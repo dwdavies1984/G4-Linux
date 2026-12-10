@@ -10,6 +10,7 @@ for f in *.svg; do
   rsvg-convert -w 47 -h 47 "$f" | convert - -background none -gravity center -extent 52x52 "dock/$n.png"
   rsvg-convert -w 128 -h 128 "$f" -o "128/$n.png"
 done
+rsvg-convert -h 200 ../menu-g4.svg -o ../welcome-g4.png
 rsvg-convert -h 416 ../menu-g4.svg -o ../menu-g4.png
 convert ../menu-g4.png -filter Box -resize x13 -modulate 106,112 ../menu-g4.png
 # A sheet of them all, to look at.

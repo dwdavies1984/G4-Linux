@@ -373,6 +373,19 @@ static Known *known_for(const char *name, const char *class)
 /* The file browser shows a launcher's name, and runs it without asking, once
  * it has recorded the launcher's checksum. Those in /Applications are the
  * system's own, so record them for this person. */
+/* The first time someone logs in: g4-welcome. */
+static gboolean welcome_once(gpointer u)
+{
+	(void)u;
+	g_autofree char *done = settings_file("welcomed"), *dir = g_path_get_dirname(done);
+	if (g_file_test(done, G_FILE_TEST_EXISTS) || !g_find_program_in_path("g4-welcome"))
+		return FALSE;
+	g_mkdir_with_parents(dir, 0755);
+	g_file_set_contents(done, "", 0, NULL);
+	run("exec g4-welcome");
+	return FALSE;
+}
+
 static int untrusted;
 static void trust(const char *path, GKeyFile *k)
 {
@@ -2240,6 +2253,7 @@ int main(int argc, char **argv)
 	tick(NULL);
 	g_timeout_add_seconds(5, tick, NULL);
 	g_timeout_add_seconds(2, trust_applications, GINT_TO_POINTER(0));
+	g_timeout_add(1500, welcome_once, NULL);
 	gtk_main();
 	return 0;
 }

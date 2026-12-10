@@ -31,7 +31,7 @@ src_compile() {
 }
 
 src_install() {
-	dobin g4-shell g4-login
+	dobin g4-shell g4-login g4-welcome
 	insinto /usr/share/velocity/shell
 	doins dock.conf menu.conf
 }

@@ -21,7 +21,7 @@ pkg_nofetch() {
 
 src_install() {
 	insinto /usr/share/velocity
-	doins fetch/g4-logo.txt fetch/g4-logo-narrow.txt desktop/Xresources system/models.txt art/menu-g4.png
+	doins fetch/g4-logo.txt fetch/g4-logo-narrow.txt desktop/Xresources system/models.txt art/menu-g4.png art/welcome-g4.png
 	insinto /usr/share/velocity/icons
 	doins art/icons/*.png
 	# The Dock's pictures, and G4 Linux's own wallpapers (a personal build
