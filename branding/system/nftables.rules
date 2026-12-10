@@ -1,0 +1,23 @@
+#!/usr/sbin/nft -f
+# G4 Linux's firewall: everything may go out; nothing comes in unless it
+# answers a connection this machine made. Edit, then: rc-service nftables reload
+flush ruleset
+
+table inet filter {
+	chain input {
+		type filter hook input priority filter; policy drop;
+		ct state established,related accept
+		ct state invalid drop
+		iif "lo" accept
+		meta l4proto { icmp, ipv6-icmp } accept
+		# Addresses from the network: DHCPv4 and DHCPv6 replies.
+		udp dport 68 accept
+		ip6 saddr fe80::/10 udp dport 546 accept
+	}
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+	}
+	chain output {
+		type filter hook output priority filter; policy accept;
+	}
+}

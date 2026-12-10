@@ -1,0 +1,9 @@
+{
+  Workspace = "Desktop 1";
+  Workspaces = (
+    { Name = "Desktop 1"; },
+    { Name = "Desktop 2"; },
+    { Name = "Desktop 3"; },
+    { Name = "Desktop 4"; }
+  );
+}

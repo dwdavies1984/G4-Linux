@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Everything after the package build, in order, stopping at the first failure:
+# the system image, its check, the CD image, then three runs of the emulated
+# G4: the live desktop, an unattended install onto a blank disk, and the
+# installed disk starting by itself (Open Firmware, GRUB, the login screen).
+# Runs inside the forge VM:
+#
+#   bin/forge run scripts/tests/full-run.sh          the full edition (out/g4linux.iso)
+#   bin/forge run scripts/tests/full-run.sh --cd     the CD edition (out/g4linux-cd.iso)
+#   ... --from iso|live|install|disk                 start at that step
+#
+# Screenshots go to out/screens/EDITION-STEP/, logs to out/logs/full-run-*.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+. "$ROOT/forge/lib.sh"
+
+edition=full; from=image
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --cd) edition=cd ;;
+    --from) from="$2"; shift ;;
+    *) echo "unknown option $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+if [ "$edition" = cd ]; then
+  export VELOCITY_SETS="velocity/system velocity/desktop"
+  iso="out/g4linux-cd.iso"
+else
+  iso="out/g4linux.iso"
+fi
+export VELOCITY_ISO="$ROOT/$iso"
+disk="$WORK/test-disk-$edition.img"
+logs="$ROOT/out/logs"; mkdir -p "$logs"
+case "$from" in image|iso|live|install|disk) ;; *) echo "--from: one of image iso live install disk" >&2; exit 2 ;; esac
+started=0
+
+step() {   # step NAME: true when NAME is to run (from --from on)
+  [ "$1" = "$from" ] && started=1
+  [ "$started" = 1 ] || { echo "== $1: skipped"; return 1; }
+  echo "== $1 ($(date +%H:%M))"
+}
+keep_screens() {   # keep_screens STEP: move the emulator's screenshots aside
+  local d="$ROOT/out/screens/$edition-$1"
+  rm -rf "$d"; mkdir -p "$d"
+  mv "$ROOT"/out/screens/cd-*.png "$d/" 2>/dev/null
+  cp "$logs/qemu-cd.log" "$logs/full-run-$edition-$1-console.log" 2>/dev/null
+  echo "   screenshots: out/screens/$edition-$1/ ($(ls "$d" | wc -l))"
+}
+fail() { echo "FAILED at $1: see $2"; exit 1; }
+
+if step image; then
+  "$ROOT/forge/image.sh" > "$logs/full-run-$edition-image.log" 2>&1 || fail image "out/logs/full-run-$edition-image.log"
+  grep -E "system:|root.sfs" "$logs/full-run-$edition-image.log" | sed 's/^/   /'
+  "$ROOT/scripts/tests/check-image.sh" | sed 's/^/   /'
+  [ "${PIPESTATUS[0]}" = 0 ] || fail "the image check" "the lines above"
+fi
+
+if step iso; then
+  "$ROOT/forge/iso.sh" > "$logs/full-run-$edition-iso.log" 2>&1 || fail iso "out/logs/full-run-$edition-iso.log"
+  tail -n 2 "$logs/full-run-$edition-iso.log" | sed 's/^/   /'
+fi
+
+if step live; then
+  # The whole way, as on the PowerBook: Open Firmware, GRUB, the live desktop.
+  "$ROOT/scripts/qemu-cd.sh" --check --iso "$iso" --minutes 15 > "$logs/full-run-$edition-live.log" 2>&1
+  grep -E "^== " "$logs/full-run-$edition-live.log" | sed 's/^/   /'
+  keep_screens live
+  grep -qE "^== (FAILED|EXITED)" "$logs/full-run-$edition-live.log" && fail live "out/logs/full-run-$edition-live.log"
+fi
+
+if step install; then
+  rm -f "$disk"
+  "$ROOT/scripts/qemu-cd.sh" --check --iso "$iso" --direct --append "velocity.install=auto" \
+    --disk "$disk" --minutes 120 > "$logs/full-run-$edition-install.log" 2>&1
+  grep -E "^== |velocity-install" "$logs/full-run-$edition-install.log" | tail -n 8 | sed 's/^/   /'
+  keep_screens install
+  grep -q "velocity-install: finished" "$logs/full-run-$edition-install.log" ||
+    fail install "out/logs/full-run-$edition-install.log"
+fi
+
+if step disk; then
+  "$ROOT/scripts/qemu-cd.sh" --check --from-disk --disk "$disk" --minutes 15 > "$logs/full-run-$edition-disk.log" 2>&1
+  grep -E "^== |login:" "$logs/full-run-$edition-disk.log" | tail -n 4 | sed 's/^/   /'
+  keep_screens disk
+  grep -qE "^== (FAILED|EXITED)" "$logs/full-run-$edition-disk.log" && fail disk "out/logs/full-run-$edition-disk.log"
+fi
+echo "== done ($(date +%H:%M)): look at the last screenshots of each step"

@@ -1,0 +1,72 @@
+# Per-package settings for G4 Linux. Global ones are in make.defaults.
+
+# The newest protocols: HTTP/3 over QUIC, Encrypted Client Hello and HTTPS records.
+net-misc/curl http3 quic httpsrr adns brotli zstd websockets
+
+# Graphics: nouveau needs no LLVM; the X server is only the X.Org one.
+media-libs/mesa -llvm -vaapi -vdpau -opencl -lm-sensors -sysprof -valgrind
+x11-base/xorg-server xorg -xephyr -xnest -xvfb
+x11-wm/windowmaker gif jpeg png tiff webp xpm xrandr -imagemagick -modelock
+x11-misc/wdm pam truetype
+
+# GRUB boots the PowerBook through Open Firmware; it needs no extras.
+sys-boot/grub fonts -device-mapper -themes -truetype -nls -mount -sdl
+
+# The live CD's start-up program is a static busybox.
+sys-apps/busybox static -pam
+
+# Files and removable drives.
+xfce-base/thunar X exif libnotify pcre policykit udisks -trash-panel-plugin
+# -gcr: gvfs's certificate prompts need gcr 4, which brings GTK 4 with it.
+gnome-base/gvfs udisks udev policykit elogind cdda fuse http sftp archive -gcr -afp -bluray -gphoto2 -ios -mtp -nfs -onedrive -samba -keyring
+
+# Sound and video.
+media-plugins/audacious-plugins gtk X alsa mp3 flac vorbis opus aac ffmpeg cdda cue gme http libnotify modplug openmpt sid sndfile soxr wavpack -opengl -qt6 -qtmedia -pipewire -pulseaudio -sdl
+media-sound/audacious gtk -qt6
+media-video/mpv X xv alsa dvd cdda lua egl libmpv -vulkan -pipewire -pulseaudio -javascript lua_single_target_lua5-1
+media-libs/libsdl2 X alsa opengl -gles2 -kms -vulkan -wayland -pipewire -pulseaudio
+media-libs/gst-plugins-base alsa ogg vorbis theora pango orc egl opengl -gles2 -gbm
+games-fps/chocolate-doom png vorbis libsamplerate midi -fluidsynth
+
+# Apps.
+# neon (Audacious's web streams) reads OpenSSL 4's hidden fields: GnuTLS instead.
+net-libs/neon gnutls ssl
+app-text/mupdf X javascript jpeg2k ssl -opengl -archive -barcode
+net-irc/weechat python perl -lua -guile -php -ruby -tcl
+app-misc/fastfetch X dbus drm xcb xrandr -opencl -vulkan -opengl -wayland -imagemagick -chafa -gnome -lua -sqlite
+x11-misc/xscreensaver elogind locking pam gtk -ffmpeg -gdm -new-login -offensive
+x11-misc/dunst X dunstify xdg -wayland
+app-laptop/pbbuttonsd alsa -oss -acpi -ibam
+
+# Build-order fixes: Pillow's font support closes a dependency loop
+# (docutils, Pillow, HarfBuzz, GLib) and is only needed for drawing text.
+dev-python/pillow -truetype
+# The text pinentry is enough, and its GTK version would pull in GTK 4.
+app-crypt/pinentry -gtk
+
+# Lighter builds: no PDF thumbnails (they need Poppler and Boost), no Rust
+# parts in Git, and no Vulkan shader compiler for mpv's renderer.
+xfce-base/tumbler -pdf -epub -odf -raw -gstreamer
+dev-vcs/git -rust -perforce -subversion -tk
+media-libs/libplacebo -shaderc opengl
+
+# VLC with its Qt 6 interface and Winamp-style skins; DVD menus, no encoders.
+media-video/vlc gui skins dvd ffmpeg alsa X xml truetype fontconfig libass lua mad mp3 ogg opus vorbis flac theora vpx dav1d matroska png jpeg svg taglib libsamplerate soxr modplug gme sid bidi archive dbus udev -encode -x264 -x265 -twolame -jack -pulseaudio -wayland -vaapi -vdpau -gstreamer -chromecast -upnp -zeroconf -samba -nfs -sftp -srt -live -projectm -fluidsynth -vnc -keyring
+dev-qt/qtbase gui widgets X opengl dbus libinput sql sqlite -wayland -vulkan -libproxy -accessibility
+dev-qt/qtdeclarative -jit
+
+# WebKitGTK for the GTK 3 browser: CPU rendering, no JIT (none exists for
+# 32-bit PowerPC), modern image formats.
+net-libs/webkit-gtk avif jpegxl spell gstreamer X -wayland -systemd -keyring -gamepad -introspection -seccomp -pdf
+
+# Build tools: distcc's monitor window would pull in GTK.
+sys-devel/distcc -gui -gtk -zeroconf
+# The static busybox needs a static libcrypt.
+sys-libs/libxcrypt static-libs
+virtual/libcrypt static-libs
+# GPG's passphrase prompt in a terminal, not the GTK one: that one needs gcr 4
+# and so GTK 4, a second toolkit the G4 would build and carry for one dialog.
+app-crypt/pinentry ncurses -gtk -qt6 -efl -emacs
+# gcr 4 without its GTK 4 widgets, should anything still want it. gcr 3 keeps
+# its GTK 3 widgets for gnome-keyring.
+app-crypt/gcr:4 -gtk

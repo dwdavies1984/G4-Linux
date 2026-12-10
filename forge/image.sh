@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Assemble the G4 Linux system from the build root and compress it for the
+# live CD. Runs inside the forge VM:
+#
+#   bin/forge image      -> $WORK/image-root (the system), $WORK/live/root.sfs
+#
+# The build root is a complete Gentoo system with every G4 Linux package
+# installed, so the image starts as a copy of it. Then:
+#   1. the tools only the build root needs are removed (emerge --depclean),
+#   2. the machine's settings are applied (velocity-setup, from velocity/branding),
+#   3. the kernel and its modules go in,
+#   4. and the tree is squashed with xz and its PowerPC branch filter.
+#
+# VELOCITY_PARTIAL=1 makes a test image from whatever is built so far.
+# VELOCITY_SETS="velocity/system velocity/desktop" makes a smaller edition that
+# fits a CD; the rest then comes from the iMac with velocity-get. From macOS:
+#   bin/forge run env VELOCITY_SETS="velocity/system velocity/desktop" forge/image.sh
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$ROOT/forge/lib.sh"
+IMG="$WORK/image-root"
+KOUT="$ROOT/out/kernel/current"
+OUT="$WORK/live"   # on the VM's own disk: the CD is made from here
+SETS="${VELOCITY_SETS:-velocity/system velocity/desktop velocity/apps velocity/media velocity/web}"
+
+[ -f "$KOUT/release" ] || { echo "no kernel: run bin/forge kernel" >&2; exit 1; }
+release="$(cat "$KOUT/release")"
+
+world=""; missing=""
+for p in $SETS; do
+  if installed_pvr "$BR" "$p" >/dev/null; then world="$world $p"; else missing="$missing $p"; fi
+done
+if [ -n "$missing" ]; then
+  [ "${VELOCITY_PARTIAL:-0}" = 1 ] ||
+    { echo "not built yet:$missing (bin/forge build, or VELOCITY_PARTIAL=1 for a test image)" >&2; exit 1; }
+  echo "   test image without:$missing"
+fi
+[ -n "$world" ] || { echo "nothing is built yet" >&2; exit 1; }
+
+# Nothing may still be mounted in the image from an earlier, interrupted run.
+chroot_umount "$IMG"
+
+# ---- 1. Copy the build root ----
+log "Copying the build root into $IMG"
+sudo mkdir -p "$IMG"
+# Bind mounts from the same disk look like ordinary directories to rsync, so
+# every mount in the build root is excluded by name.
+sudo rsync -aHAX --numeric-ids --one-file-system --delete --delete-excluded \
+  --exclude='/proc/*' --exclude='/sys/*' --exclude='/dev/*' --exclude='/run/*' \
+  --exclude='/tmp/*' --exclude='/var/tmp/*' \
+  --exclude='/var/cache/binpkgs/*' --exclude='/var/cache/distfiles/*' \
+  --exclude='/var/cache/edb/*' --exclude='/var/db/repos/velocity/*' \
+  --exclude='/var/log/portage/*' --exclude='/var/log/emerge.log' \
+  --exclude='/var/log/emerge-fetch.log' --exclude='/var/log/distccd.log' \
+  --exclude='/root/.bash_history' --exclude='/root/.cache' --exclude='/root/.lesshst' \
+  --exclude='/etc/resolv.conf' --exclude='/usr/src/*' \
+  "$BR/" "$IMG/"
+
+# G4 Linux's own package repository, as plain files rather than a bind mount,
+# and the sources of its local packages so they can be rebuilt on the machine.
+sudo rsync -a --delete "$ROOT/overlay/" "$IMG/var/db/repos/velocity/"
+for f in "$WORK"/distfiles/claude-g4-*.tar.gz "$WORK"/distfiles/velocity-*.tar.gz; do
+  [ -f "$f" ] && sudo cp "$f" "$IMG/var/cache/distfiles/"
+done
+
+# ---- 2. Portage settings for the PowerBook itself ----
+log "Writing the PowerBook's own Portage settings"
+sudo tee "$IMG/etc/portage/make.conf" >/dev/null <<'EOF'
+# Portage settings for this PowerBook G4. Every package is built for its CPU,
+# a PowerPC 7447A (G4) with AltiVec, as G4 Linux's own packages were.
+COMMON_FLAGS="-O2 -pipe -mcpu=7450 -maltivec -mabi=altivec"
+CFLAGS="${COMMON_FLAGS}"
+CXXFLAGS="${COMMON_FLAGS}"
+FCFLAGS="${COMMON_FLAGS}"
+FFLAGS="${COMMON_FLAGS}"
+CPU_FLAGS_PPC="altivec"
+
+# One core and 1.25 GB of memory: two compile jobs, one package at a time.
+MAKEOPTS="-j2"
+EMERGE_DEFAULT_OPTS="--jobs=1"
+
+BINPKG_FORMAT="gpkg"
+ACCEPT_LICENSE="-* @FREE @BINARY-REDISTRIBUTABLE"
+LC_MESSAGES=C.UTF-8
+EOF
+printf '%s\n' $world | sudo tee "$IMG/var/lib/portage/world" >/dev/null
+sudo truncate -s 0 "$IMG/var/lib/portage/world_sets" 2>/dev/null || true
+
+# ---- 3. Remove what only the build root needs ----
+mkdir -p "$ROOT/out/logs"
+chroot_mount "$IMG"
+trap 'chroot_umount "$IMG"' EXIT
+log "Removing build-only packages (emerge --depclean, emulated: takes a while)"
+in_chroot "$IMG" "emerge --depclean --with-bdeps=n --color=n" > "$ROOT/out/logs/image-depclean.log" 2>&1 ||
+  { echo "depclean failed: see out/logs/image-depclean.log" >&2; exit 1; }
+grep -E '^Number removed' "$ROOT/out/logs/image-depclean.log" | sed 's/^/   /' || true
+# The compiler wrappers that sent jobs to the forge's helper.
+sudo rm -rf "$IMG/usr/lib/distcc" "$IMG/etc/distcc"
+# Documentation (Gentoo keeps it compressed, so it costs its full size on the
+# disc) and translations other than English. G4 Linux's own documents stay.
+log "Removing documentation and translations other than English"
+sudo find "$IMG/usr/share/doc" -mindepth 1 -maxdepth 1 ! -name 'claude-g4-*' ! -name 'freedoom-*' -exec rm -rf {} +
+sudo rm -rf "$IMG"/usr/share/info/* "$IMG"/usr/share/gtk-doc/*
+sudo find "$IMG/usr/share/locale" -mindepth 1 -maxdepth 1 -type d ! -name en ! -name 'en_*' -exec rm -rf {} +
+
+# ---- 4. Kernel and modules ----
+log "Installing kernel $release"
+sudo install -D -m 0644 "$KOUT/vmlinux"    "$IMG/boot/vmlinux-$release"
+sudo install -D -m 0644 "$KOUT/System.map" "$IMG/boot/System.map-$release"
+sudo install -D -m 0644 "$KOUT/config"     "$IMG/boot/config-$release"
+moddir="$IMG/lib/modules"; [ -L "$IMG/lib" ] && moddir="$IMG/usr/lib/modules"
+sudo mkdir -p "$moddir"; sudo rm -rf "$moddir/$release"
+sudo cp -a "$KOUT/modules/lib/modules/$release" "$moddir/"
+sudo rm -f "$moddir/$release/build" "$moddir/$release/source"
+
+# ---- 5. The machine's settings ----
+log "Applying G4 Linux's settings (velocity-setup)"
+if [ -x "$IMG/usr/libexec/velocity/velocity-setup" ]; then
+  in_chroot "$IMG" "/usr/libexec/velocity/velocity-setup --image"
+else
+  echo "   (velocity/branding has no velocity-setup yet: skipped)"
+fi
+chroot_umount "$IMG"; trap - EXIT
+# Static nodes for the first moments of boot, before devtmpfs is mounted.
+[ -e "$IMG/dev/console" ] || sudo mknod -m 600 "$IMG/dev/console" c 5 1
+[ -e "$IMG/dev/null" ]    || sudo mknod -m 666 "$IMG/dev/null" c 1 3
+# Never ship the forge's address book or machine identity.
+sudo rm -f "$IMG/etc/resolv.conf" "$IMG/etc/machine-id" "$IMG/var/lib/dbus/machine-id"
+sudo find "$IMG/tmp" "$IMG/var/tmp" -mindepth 1 -delete
+
+# ---- 6. Squash ----
+log "Squashing the system (xz with the PowerPC filter)"
+mkdir -p "$OUT"
+sudo du -sh --apparent-size "$IMG" | awk '{print "   system: " $1}'
+sudo mksquashfs "$IMG" "$OUT/root.sfs.part" -noappend -no-progress -quiet \
+  -comp xz -Xbcj powerpc -b 1M -processors "$(nproc)"
+sudo chown "$(id -u):$(id -g)" "$OUT/root.sfs.part"
+mv "$OUT/root.sfs.part" "$OUT/root.sfs"
+printf '%s\n' "$release" > "$OUT/release"
+log "$OUT/root.sfs: $(du -h "$OUT/root.sfs" | cut -f1)"

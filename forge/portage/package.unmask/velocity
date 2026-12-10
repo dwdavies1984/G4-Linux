@@ -1,0 +1,6 @@
+# WebKitGTK 2.54 and later render pages and run JavaScript wrongly on
+# big-endian CPUs such as the G4, so Gentoo masks them there. 2.52.6 is the
+# last version that works on big-endian, but it has known security holes.
+# G4 Linux keeps a copy (overlay/net-libs/webkit-gtk) until the
+# big-endian fixes reach a newer version.
+=net-libs/webkit-gtk-2.52.6*

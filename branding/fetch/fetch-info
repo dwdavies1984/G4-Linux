@@ -1,0 +1,50 @@
+#!/bin/sh
+# One line about the system's modern parts, for fastfetch's custom rows.
+# Installed as /usr/libexec/velocity/fetch-info; prints nothing if a part is missing.
+case "$1" in
+machine)
+	# Open Firmware's model name, made readable by models.txt. (The errors go
+	# first: the shell complains about a missing file before it reads on.)
+	m=$(tr -d '\0' 2>/dev/null < /proc/device-tree/model)
+	if [ -n "$m" ]; then
+		awk -F'|' -v m="$m" '$1 == m { print $3 " (" $4 ")"; found = 1 } END { if (!found) print m }' \
+			/usr/share/velocity/models.txt 2>/dev/null || echo "$m"
+	else
+		cat /sys/devices/virtual/dmi/id/product_name 2>/dev/null
+	fi
+	;;
+cpu)
+	awk -F': *' '/^cpu[ \t]*:/ && /altivec/ { split($2, n, ","); cpu = n[1]; vec = " + AltiVec" }
+		/^clock/ && cpu { mhz = $2 + 0 }
+		/^model name/ && !name { name = $2 }
+		END { if (!cpu) print name ? name : "PowerPC"
+		      else if (mhz >= 995) printf "PowerPC G4 %s, %.2f GHz%s\n", cpu, mhz / 1000, vec
+		      else if (mhz) printf "PowerPC G4 %s, %d MHz%s\n", cpu, mhz, vec
+		      else printf "PowerPC G4 %s%s\n", cpu, vec }' /proc/cpuinfo 2>/dev/null
+	;;
+compiler)
+	v=$(gcc -dumpfullversion 2>/dev/null) && echo "GCC $v"
+	;;
+crypto)
+	openssl version 2>/dev/null | awk '{ print $1, $2 }'
+	;;
+tls)
+	command -v openssl >/dev/null 2>&1 || exit 0
+	# OpenSSL 3.5 and later offer hybrid post-quantum key exchange by default.
+	if openssl list -kem-algorithms 2>/dev/null | grep -q 'ML-KEM-768'; then
+		echo "1.3, post-quantum (ML-KEM-768)"
+	else
+		echo "1.3"
+	fi
+	;;
+ciphers)
+	openssl ciphers -s -tls1_3 2>/dev/null | tr ':' '\n' | grep '^TLS_' |
+		sed -e 's/^TLS_//' -e 's/_SHA[0-9]*$//' -e 's/CHACHA20_POLY1305/ChaCha20/' \
+		    -e 's/AES_\([0-9]*\)_\([A-Z]*\)/AES-\1-\2/' |
+		paste -sd' ' -
+	;;
+*)
+	echo "usage: fetch-info machine|cpu|compiler|crypto|tls|ciphers" >&2
+	exit 2
+	;;
+esac

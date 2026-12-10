@@ -1,0 +1,83 @@
+{
+  NewStyle = mac;
+  WindowTitleFont = "Inter:semibold:pixelsize=13";
+  MenuTitleFont = "Inter:semibold:pixelsize=13";
+  MenuTextFont = "Inter:medium:pixelsize=13";
+  IconTitleFont = "Inter:medium:pixelsize=10";
+  ClipTitleFont = "Inter:semibold:pixelsize=11";
+  LargeDisplayFont = "Inter:medium:pixelsize=26";
+  TitleJustify = center;
+  WindowTitleMinHeight = 26;
+  WindowTitleMaxHeight = 26;
+  MenuTitleMinHeight = 26;
+  MenuTitleMaxHeight = 26;
+  MenuTextExtendSpace = 2;
+
+  FTitleBack = (vgradient, "#f8f8f9", "#e8e8ea");
+  FTitleColor = "#38383b";
+  PTitleBack = (solid, "#f4f4f5");
+  PTitleColor = "#7a7a80";
+  UTitleBack = (solid, "#f4f4f5");
+  UTitleColor = "#a6a6ab";
+  ResizebarBack = (solid, "#eeeef0");
+  FrameBorderWidth = 1;
+  FrameBorderColor = "#bdbdc2";
+  FrameFocusedBorderColor = "#a3a3a9";
+  FrameSelectedBorderColor = "#0a84ff";
+
+  MenuTitleBack = (solid, "#eeeef0");
+  MenuTitleColor = "#38383b";
+  MenuTextBack = (solid, "#f7f7f8");
+  MenuTextColor = "#1d1d1f";
+  MenuDisabledColor = "#a9a9ae";
+  HighlightColor = "#0a78f0";
+  HighlightTextColor = white;
+  MenuStyle = flat;
+
+  IconBack = (solid, "#e6e6e9");
+  IconTitleColor = "#1d1d1f";
+  IconTitleBack = "#f4f4f5";
+  WorkspaceBack = (solid, "#1c2440");
+  WorkspaceMapBack = (solid, "#1c2440");
+
+  DisableDock = YES;
+  DisableClip = YES;
+  DisableDrawers = YES;
+  DisableMiniwindows = YES;
+  DbClickFullScreen = YES;
+
+  FocusMode = manual;
+  RaiseDelay = 0;
+  OpaqueMove = YES;
+  OpaqueResize = YES;
+  WindowPlacement = center;
+  WindowPlaceOrigin = (24, 32);
+  EdgeResistance = 16;
+  DisableWSMouseActions = NO;
+  MouseLeftButtonAction = None;
+  MouseRightButtonAction = OpenApplicationsMenu;
+  MouseMiddleButtonAction = OpenWindowListMenu;
+  MouseWheelAction = None;
+
+  IconificationStyle = None;
+  DisableAnimations = YES;
+  Superfluous = NO;
+  WindowTitleBalloons = NO;
+  MiniwindowPreviewBalloons = NO;
+  WorkspaceNameDisplayPosition = center;
+  DontLinkWorkspaces = YES;
+  DoubleClickTime = 300;
+
+  ModifierKey = Mod1;
+  MiniaturizeKey = "Mod4+m";
+  CloseKey = "Mod4+w";
+  HideKey = "Mod4+h";
+  HideOthersKey = None;
+  MaximizeKey = "Mod4+Control+f";
+  FocusNextKey = "Mod4+Tab";
+  FocusPrevKey = "Mod4+Shift+Tab";
+  NextWorkspaceKey = "Control+Right";
+  PrevWorkspaceKey = "Control+Left";
+  RootMenuKey = F12;
+  WindowListKey = F11;
+}

@@ -1,0 +1,738 @@
+diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/WindowMaker.h wm-mac/src/WindowMaker.h
+--- WindowMaker-0.96.0/src/WindowMaker.h	2023-08-08 00:52:28.000000000 +1200
++++ wm-mac/src/WindowMaker.h	2026-12-11 09:37:48.956118104 +1300
+@@ -228,6 +228,7 @@
+ #define TS_NEW		0
+ #define TS_OLD		1
+ #define TS_NEXT		2
++#define TS_MAC		3
+ 
+ /* workspace border position */
+ #define	WB_NONE		0
+diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/defaults.c wm-mac/src/defaults.c
+--- WindowMaker-0.96.0/src/defaults.c	2023-08-08 00:52:28.000000000 +1200
++++ wm-mac/src/defaults.c	2026-12-11 09:37:48.956118104 +1300
+@@ -195,7 +195,7 @@
+ 
+ static WOptionEnumeration seTitlebarModes[] = {
+ 	{"new", TS_NEW, 0}, {"old", TS_OLD, 0},
+-	{"next", TS_NEXT, 0}, {NULL, 0, 0}
++	{"next", TS_NEXT, 0}, {"mac", TS_MAC, 0}, {NULL, 0, 0}
+ };
+ 
+ static WOptionEnumeration seColormapModes[] = {
+diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/framewin.c wm-mac/src/framewin.c
+--- WindowMaker-0.96.0/src/framewin.c	2023-01-07 10:34:50.000000000 +1300
++++ wm-mac/src/framewin.c	2026-12-11 10:06:45.602579567 +1300
+@@ -28,6 +28,11 @@
+ 
+ #include <stdlib.h>
+ #include <string.h>
++#include <math.h>
++
++#ifdef USE_XSHAPE
++#include <X11/extensions/shape.h>
++#endif
+ 
+ #include <wraster.h>
+ 
+@@ -60,6 +65,231 @@
+ 
+ static void allocFrameBorderPixel(Colormap colormap, const char *color_name, unsigned long **pixel);
+ 
++/*----------------------------------------------------------------------
++ * The "mac" style: three round buttons at the left of a flat title bar,
++ * and rounded corners.
++ *--------------------------------------------------------------------- */
++#define MAC_SIZE	14	/* of a button's window: a 12 pixel disc, with soft edges */
++#define MAC_PITCH	20	/* from one button to the next */
++#define MAC_LEFT	9	/* where the first one starts */
++#define MAC_RADIUS	10	/* of a window's corners */
++#define MAC_MENU_RADIUS	7
++
++enum { MAC_CLOSE, MAC_MINI, MAC_ZOOM };
++enum { MAC_PLAIN, MAC_FADED, MAC_HOVER, MAC_PUSHED };
++
++static void macHover(WObjDescriptor *desc, XEvent *event);
++
++#define MAC_X(kind) (MAC_LEFT + (kind) * MAC_PITCH)
++
++/* The title bar's color at row y. */
++static void macBarColor(WTexture *t, int y, int h, float rgb[3])
++{
++	if (t->any.type == WTEX_VGRADIENT && h > 1) {
++		float f = (float) y / (h - 1);
++
++		rgb[0] = t->gradient.color1.red + f * (t->gradient.color2.red - t->gradient.color1.red);
++		rgb[1] = t->gradient.color1.green + f * (t->gradient.color2.green - t->gradient.color1.green);
++		rgb[2] = t->gradient.color1.blue + f * (t->gradient.color2.blue - t->gradient.color1.blue);
++	} else {
++		rgb[0] = t->any.color.red >> 8;
++		rgb[1] = t->any.color.green >> 8;
++		rgb[2] = t->any.color.blue >> 8;
++	}
++}
++
++/* A button's picture, drawn once for each look and kept. */
++static Pixmap macButton(WScreen *scr, WTexture *t, int kind, int look, int bar)
++{
++	static const unsigned char disc[4][3] = { {255, 95, 87}, {254, 188, 46}, {40, 200, 64}, {214, 214, 216} };
++	static const unsigned char rim[4][3] = { {224, 68, 62}, {222, 161, 35}, {26, 171, 41}, {196, 196, 199} };
++	static const unsigned char mark[3][3] = { {104, 8, 4}, {133, 78, 0}, {0, 88, 12} };
++	static struct { Pixmap pix; int bar; float top[3], low[3]; } kept[3][4];
++	float top[3], low[3];
++	int x, y, i, j, k;
++	RImage *img;
++	int face = look == MAC_FADED ? 3 : kind;
++
++	macBarColor(t, 0, bar, top);
++	macBarColor(t, bar - 1, bar, low);
++	if (kept[kind][look].pix) {
++		if (kept[kind][look].bar == bar && !memcmp(kept[kind][look].top, top, sizeof(top))
++		    && !memcmp(kept[kind][look].low, low, sizeof(low)))
++			return kept[kind][look].pix;
++		XFreePixmap(dpy, kept[kind][look].pix);
++		kept[kind][look].pix = None;
++	}
++
++	img = RCreateImage(MAC_SIZE, MAC_SIZE, False);
++	if (!img)
++		return None;
++	for (y = 0; y < MAC_SIZE; y++) {
++		float bg[3];
++
++		macBarColor(t, (bar - MAC_SIZE) / 2 + y, bar, bg);
++		for (x = 0; x < MAC_SIZE; x++) {
++			float sum[3] = { 0, 0, 0 };
++
++			for (j = 0; j < 8; j++)
++				for (i = 0; i < 8; i++) {
++					float px = x + (i + 0.5f) / 8 - MAC_SIZE / 2.0f;
++					float py = y + (j + 0.5f) / 8 - MAC_SIZE / 2.0f;
++					float d = sqrtf(px * px + py * py), a = fabsf(px), b = fabsf(py);
++					int drawn = 0;
++
++					if (look >= MAC_HOVER && d < 5.2f) {
++						if (kind == MAC_CLOSE)
++							drawn = fabsf(a - b) < 0.95f && a < 2.75f && b < 2.75f;
++						else if (kind == MAC_MINI)
++							drawn = a < 3.2f && b < 0.75f;
++						else
++							drawn = (a < 3.0f && b < 0.75f) || (b < 3.0f && a < 0.75f);
++					}
++					for (k = 0; k < 3; k++) {
++						float c = bg[k];
++
++						if (d <= 6.0f)
++							c = drawn ? mark[kind][k] : d > 5.2f ? rim[face][k] : disc[face][k];
++						if (d <= 6.0f && look == MAC_PUSHED)
++							c *= 0.80f;
++						sum[k] += c;
++					}
++				}
++			for (k = 0; k < 3; k++)
++				img->data[(y * MAC_SIZE + x) * 3 + k] = (unsigned char) (sum[k] / 64 + 0.5f);
++		}
++	}
++	if (!RConvertImage(scr->rcontext, img, &kept[kind][look].pix))
++		kept[kind][look].pix = None;
++	RReleaseImage(img);
++	kept[kind][look].bar = bar;
++	memcpy(kept[kind][look].top, top, sizeof(top));
++	memcpy(kept[kind][look].low, low, sizeof(low));
++	return kept[kind][look].pix;
++}
++
++static void macPaintButton(WFrameWindow *fwin, WCoreWindow *button, int pushed)
++{
++	WScreen *scr = fwin->screen_ptr;
++	int kind = button == fwin->right_button ? MAC_CLOSE : button == fwin->left_button ? MAC_MINI : MAC_ZOOM;
++	int look = pushed ? MAC_PUSHED : fwin->flags.hover ? MAC_HOVER
++	    : fwin->flags.state == WS_FOCUSED || fwin->flags.single_texture ? MAC_PLAIN : MAC_FADED;
++	Pixmap pix = macButton(scr, fwin->title_texture[fwin->flags.state], kind, look, fwin->titlebar->height);
++
++	if (pix) {
++		XSetClipMask(dpy, scr->copy_gc, None);
++		XCopyArea(dpy, pix, button->window, scr->copy_gc, 0, 0, MAC_SIZE, MAC_SIZE, 0, 0);
++	}
++}
++
++/* The buttons show their marks while the pointer is over any of them. */
++static void macHover(WObjDescriptor *desc, XEvent *event)
++{
++	WFrameWindow *fwin = desc->parent;
++
++	if (!fwin->titlebar)
++		return;
++	fwin->flags.hover = event->type == EnterNotify;
++	if (fwin->right_button)
++		macPaintButton(fwin, fwin->right_button, False);
++	if (fwin->left_button)
++		macPaintButton(fwin, fwin->left_button, False);
++	if (fwin->zoom_button)
++		macPaintButton(fwin, fwin->zoom_button, False);
++}
++
++/* Put the buttons in their places. */
++static void macPlaceButtons(WFrameWindow *fwin, int theight)
++{
++	int y = (theight - MAC_SIZE) / 2;
++
++	if (fwin->right_button)
++		wCoreConfigure(fwin->right_button, MAC_X(MAC_CLOSE), y, MAC_SIZE, MAC_SIZE);
++	if (fwin->left_button)
++		wCoreConfigure(fwin->left_button, MAC_X(MAC_MINI), y, MAC_SIZE, MAC_SIZE);
++	if (fwin->zoom_button)
++		wCoreConfigure(fwin->zoom_button, MAC_X(MAC_ZOOM), y, MAC_SIZE, MAC_SIZE);
++}
++
++/* A pixel value for a color given as 0xrrggbb. */
++static unsigned long macPixel(WScreen *scr, const char *name)
++{
++	XColor c;
++
++	return wGetColorForColormap(scr->w_colormap, name, &c) ? c.pixel : scr->black_pixel;
++}
++
++/* Round the corners of a window with a title bar, or of a menu. */
++static void macRound(WFrameWindow *fwin)
++{
++#ifdef USE_XSHAPE
++	XRectangle r[2 * MAC_RADIUS + 1];
++	int n = 0, i, top, low, w, h, bw;
++	WWindow *wwin = fwin->flags.is_client_window_frame ? fwin->child : NULL;
++
++	if (wPreferences.new_style != TS_MAC || !w_global.xext.shape.supported)
++		return;
++	if (wwin && wwin->flags.shaped)
++		return;		/* the program gave its window a shape of its own */
++	if (!fwin->titlebar && !fwin->flags.single_texture) {
++		XShapeCombineMask(dpy, fwin->core->window, ShapeBounding, 0, 0, None, ShapeSet);
++		return;
++	}
++	bw = fwin->screen_ptr->frame_border_width;
++	w = fwin->core->width + 2 * bw;
++	h = fwin->core->height + 2 * bw;
++	top = fwin->flags.single_texture ? MAC_MENU_RADIUS : MAC_RADIUS;
++	low = fwin->flags.single_texture ? MAC_MENU_RADIUS : MAC_RADIUS;
++	if (h < 2 * MAC_RADIUS || w < 4 * MAC_RADIUS)
++		top = low = 0;
++	for (i = 0; i < top; i++) {
++		int in = (int) (top - sqrtf(top * top - (top - i - 0.5f) * (top - i - 0.5f)) + 0.5f);
++
++		r[n].x = in; r[n].y = i; r[n].width = w - 2 * in; r[n].height = 1;
++		n++;
++	}
++	r[n].x = 0; r[n].y = top; r[n].width = w; r[n].height = h - top - low;
++	n++;
++	for (i = low - 1; i >= 0; i--) {
++		int in = (int) (low - sqrtf(low * low - (low - i - 0.5f) * (low - i - 0.5f)) + 0.5f);
++
++		r[n].x = in; r[n].y = h - 1 - i; r[n].width = w - 2 * in; r[n].height = 1;
++		n++;
++	}
++	XShapeCombineRectangles(dpy, fwin->core->window, ShapeBounding, -bw, -bw, r, n, ShapeSet, YXBanded);
++#endif
++}
++
++/* The resize bar: an invisible strip over the bottom of the program's window. */
++static WCoreWindow *macGripCreate(WCoreWindow *parent, int x, int y, int width, int height)
++{
++	WCoreWindow *core = wmalloc(sizeof(WCoreWindow));
++	XSetWindowAttributes attribs;
++
++	attribs.event_mask = ButtonPressMask | ButtonReleaseMask | ButtonMotionMask;
++	attribs.cursor = wPreferences.cursor[WCUR_VERTICALRESIZE];
++	core->window = XCreateWindow(dpy, parent->window, x, y, width, height, 0, 0, InputOnly,
++				     CopyFromParent, CWEventMask | CWCursor, &attribs);
++	core->width = width;
++	core->height = height;
++	core->screen_ptr = parent->screen_ptr;
++	core->descriptor.self = core;
++	XSaveContext(dpy, core->window, w_global.context.client_win, (XPointer) & core->descriptor);
++
++	return core;
++}
++
++/* Keep it over the program's window, but not over a rolled-up title bar. */
++void wFrameWindowPlaceGrip(WFrameWindow *fwin)
++{
++	if (wPreferences.new_style != TS_MAC || !fwin->resizebar)
++		return;
++	if (fwin->core->height > fwin->top_width + RESIZEBAR_HEIGHT)
++		XRaiseWindow(dpy, fwin->resizebar->window);
++	else
++		XLowerWindow(dpy, fwin->resizebar->window);
++}
++
+ static void allocFrameBorderPixel(Colormap colormap, const char *color_name, unsigned long **pixel) {
+ 	XColor xcol;
+ 
+@@ -151,6 +381,8 @@
+ 		bsize = theight;
+ 	} else if (wPreferences.new_style == TS_OLD) {
+ 		bsize = theight - 7;
++	} else if (wPreferences.new_style == TS_MAC) {
++		bsize = MAC_SIZE;
+ 	} else {
+ 		bsize = theight - 8;
+ 	}
+@@ -179,6 +411,8 @@
+ 				if (fwin->right_button)
+ 					wCoreConfigure(fwin->right_button, width - bsize + 1, 0, bsize, bsize);
+ 
++			} else if (wPreferences.new_style == TS_MAC) {
++				macPlaceButtons(fwin, theight);
+ 			} else {	/* !new_style */
+ 				if (fwin->left_button)
+ 					wCoreConfigure(fwin->left_button, 3, (theight - bsize) / 2, bsize, bsize);
+@@ -219,6 +453,10 @@
+ 				wCoreDestroy(fwin->right_button);
+ 			fwin->right_button = NULL;
+ 
++			if (fwin->zoom_button)
++				wCoreDestroy(fwin->zoom_button);
++			fwin->zoom_button = NULL;
++
+ 			wCoreDestroy(fwin->titlebar);
+ 			fwin->titlebar = NULL;
+ 
+@@ -233,9 +471,19 @@
+ 			fwin->flags.titlebar = 1;
+ 			fwin->titlebar = wCoreCreate(fwin->core, 0, 0, width + 1, theight);
+ 
++			if ((flags & WFF_ZOOM_BUTTON) && wPreferences.new_style == TS_MAC) {
++				fwin->zoom_button = wCoreCreate(fwin->titlebar, MAC_X(MAC_ZOOM),
++								(theight - bsize) / 2, bsize, bsize);
++				XMapRaised(dpy, fwin->zoom_button->window);
++			}
++
+ 			if (flags & WFF_LEFT_BUTTON) {
+ 				fwin->flags.left_button = 1;
+-				if (wPreferences.new_style == TS_NEW) {
++				if (wPreferences.new_style == TS_MAC) {
++					fwin->left_button = wCoreCreate(fwin->titlebar, MAC_X(MAC_MINI),
++									(theight - bsize) / 2, bsize, bsize);
++					XMapRaised(dpy, fwin->left_button->window);
++				} else if (wPreferences.new_style == TS_NEW) {
+ 					fwin->left_button = wCoreCreate(fwin->core, 0, 0, bsize, bsize);
+ 
+ 					if (width < theight * 4)
+@@ -298,7 +546,10 @@
+ 
+ 			if (flags & WFF_RIGHT_BUTTON) {
+ 				fwin->flags.right_button = 1;
+-				if (wPreferences.new_style == TS_NEW) {
++				if (wPreferences.new_style == TS_MAC) {
++					fwin->right_button = wCoreCreate(fwin->titlebar, MAC_X(MAC_CLOSE),
++									 (theight - bsize) / 2, bsize, bsize);
++				} else if (wPreferences.new_style == TS_NEW) {
+ 					fwin->right_button =
+ 					    wCoreCreate(fwin->core, width - bsize + 1, 0, bsize, bsize);
+ 				} else if (wPreferences.new_style == TS_OLD) {
+@@ -332,11 +583,17 @@
+ 	checkTitleSize(fwin);
+ 
+ 	if (flags & WFF_RESIZEBAR) {
+-		fwin->bottom_width = RESIZEBAR_HEIGHT;
++		int over = wPreferences.new_style == TS_MAC ? RESIZEBAR_HEIGHT : 0;
++
++		fwin->bottom_width = RESIZEBAR_HEIGHT - over;
+ 
+ 		if (!fwin->resizebar) {
+ 			fwin->flags.resizebar = 1;
+-			fwin->resizebar = wCoreCreate(fwin->core, 0,
++			if (over)
++				fwin->resizebar = macGripCreate(fwin->core, 0, height + fwin->top_width - over,
++								width, RESIZEBAR_HEIGHT);
++			else
++				fwin->resizebar = wCoreCreate(fwin->core, 0,
+ 						      height + fwin->top_width, width, RESIZEBAR_HEIGHT);
+ 			fwin->resizebar_corner_width = RESIZEBAR_CORNER_WIDTH;
+ 			if (width < RESIZEBAR_CORNER_WIDTH * 2 + RESIZEBAR_MIN_WIDTH) {
+@@ -346,12 +603,13 @@
+ 			}
+ 
+ 			XMapWindow(dpy, fwin->resizebar->window);
+-			XLowerWindow(dpy, fwin->resizebar->window);
++			if (!over)
++				XLowerWindow(dpy, fwin->resizebar->window);
+ 
+ 			fwin->flags.need_texture_remake = 1;
+ 		} else {
+ 			if (height + fwin->top_width + fwin->bottom_width != fwin->core->height)
+-				wCoreConfigure(fwin->resizebar, 0, height + fwin->top_width,
++				wCoreConfigure(fwin->resizebar, 0, height + fwin->top_width - over,
+ 					       width, RESIZEBAR_HEIGHT);
+ 		}
+ 	} else {
+@@ -410,6 +668,25 @@
+ 		fwin->right_button->descriptor.handle_mousedown = buttonMouseDown;
+ 	}
+ 
++	if (fwin->zoom_button) {
++		fwin->zoom_button->descriptor.parent = fwin;
++		fwin->zoom_button->descriptor.parent_type = WCLASS_FRAME;
++		fwin->zoom_button->descriptor.handle_expose = handleButtonExpose;
++		fwin->zoom_button->descriptor.handle_mousedown = buttonMouseDown;
++	}
++
++	if (wPreferences.new_style == TS_MAC) {
++		WCoreWindow *b[3] = { fwin->right_button, fwin->left_button, fwin->zoom_button };
++
++		for (i = 0; i < 3; i++) {
++			if (b[i]) {
++				b[i]->descriptor.handle_enternotify = macHover;
++				b[i]->descriptor.handle_leavenotify = macHover;
++			}
++		}
++		macRound(fwin);
++	}
++
+ 	checkTitleSize(fwin);
+ 
+ 	allocFrameBorderPixel(fwin->colormap, WMGetColorRGBDescription(scr->frame_border_color), &fwin->border_pixel);
+@@ -446,6 +723,9 @@
+ 	if (fwin->right_button)
+ 		wCoreDestroy(fwin->right_button);
+ 
++	if (fwin->zoom_button)
++		wCoreDestroy(fwin->zoom_button);
++
+ 	if (fwin->resizebar)
+ 		wCoreDestroy(fwin->resizebar);
+ 
+@@ -571,6 +851,11 @@
+ 		XUnmapWindow(dpy, fwin->left_button->window);
+ 		fwin->flags.hide_left_button = 1;
+ 	}
++
++	if ((flags & WFF_ZOOM_BUTTON) && fwin->zoom_button) {
++		XUnmapWindow(dpy, fwin->zoom_button->window);
++		fwin->flags.hide_zoom_button = 1;
++	}
+ #ifdef XKB_BUTTON_HINT
+ 	if ((flags & WFF_LANGUAGE_BUTTON) && fwin->language_button) {
+ 		XUnmapWindow(dpy, fwin->language_button->window);
+@@ -620,6 +905,11 @@
+ 		fwin->flags.hide_left_button = 0;
+ 	}
+ 
++	if ((flags & WFF_ZOOM_BUTTON) && fwin->zoom_button && fwin->flags.hide_zoom_button) {
++		XMapWindow(dpy, fwin->zoom_button->window);
++		fwin->flags.hide_zoom_button = 0;
++	}
++
+ 	if (fwin->titlebar) {
+ 		if (wPreferences.new_style == TS_NEW) {
+ 			updateTitlebar(fwin);
+@@ -727,7 +1017,8 @@
+ 				wwarning(_("error rendering image:%s"), RMessageForError(RErrorCode));
+ 		}
+ 	} else {
+-		RBevelImage(img, RBEV_RAISED2);
++		if (wPreferences.new_style != TS_MAC)
++			RBevelImage(img, RBEV_RAISED2);
+ 
+ 		if (!RConvertImage(scr->rcontext, img, title))
+ 			wwarning(_("error rendering image:%s"), RMessageForError(RErrorCode));
+@@ -834,6 +1125,8 @@
+ 			XClearWindow(dpy, fwin->right_button->window);
+ 			handleButtonExpose(&fwin->right_button->descriptor, NULL);
+ 		}
++		if (fwin->zoom_button)
++			handleButtonExpose(&fwin->zoom_button->descriptor, NULL);
+ 	}
+ }
+ 
+@@ -895,7 +1188,7 @@
+ 		}
+ 	}
+ 	if (fwin->resizebar_texture && fwin->resizebar_texture[0]
+-	    && fwin->resizebar && state == 0) {
++	    && fwin->resizebar && state == 0 && wPreferences.new_style != TS_MAC) {
+ 
+ 		FREE_PIXMAP(fwin->resizebar_back[0]);
+ 
+@@ -959,12 +1252,32 @@
+ 	}
+ 
+ 	if (fwin->titlebar && !fwin->flags.repaint_only_resizebar
+-	    && fwin->title_texture[state]->any.type == WTEX_SOLID) {
++	    && fwin->title_texture[state]->any.type == WTEX_SOLID
++	    && wPreferences.new_style != TS_MAC) {
+ 		wDrawBevel(fwin->titlebar->window, fwin->titlebar->width,
+ 			   fwin->titlebar->height, (WTexSolid *) fwin->title_texture[state], WREL_RAISED);
+ 	}
+ 
+-	if (fwin->resizebar && !fwin->flags.repaint_only_titlebar
++	if (wPreferences.new_style == TS_MAC && fwin->core) {
++		/* Fine lines: under the title, and around the corners, where
++		 * rounding cuts the window's border off. */
++		WScreen *s = fwin->screen_ptr;
++		int bw = s->frame_border_width, w = fwin->core->width, d = 2 * MAC_RADIUS - 1;
++		unsigned long edge = fwin->flags.state == WS_FOCUSED && fwin->focused_border_pixel
++		    ? *fwin->focused_border_pixel : fwin->border_pixel ? *fwin->border_pixel : s->black_pixel;
++
++		XSetClipMask(dpy, s->copy_gc, None);
++		if (fwin->titlebar && !fwin->flags.repaint_only_resizebar) {
++			XSetForeground(dpy, s->copy_gc, macPixel(s, "#d3d3d6"));
++			XDrawLine(dpy, fwin->titlebar->window, s->copy_gc, 0, fwin->titlebar->height - 1,
++				  w, fwin->titlebar->height - 1);
++			if (!fwin->flags.single_texture) {
++				XSetForeground(dpy, s->copy_gc, edge);
++				XDrawArc(dpy, fwin->titlebar->window, s->copy_gc, -bw, -bw, d, d, 90 * 64, 90 * 64);
++				XDrawArc(dpy, fwin->titlebar->window, s->copy_gc, w + bw - 1 - d, -bw, d, d, 0, 90 * 64);
++			}
++		}
++	} else if (fwin->resizebar && !fwin->flags.repaint_only_titlebar
+ 	    && fwin->resizebar_texture[0]->any.type == WTEX_SOLID) {
+ 		Window win;
+ 		int w, h;
+@@ -1003,7 +1316,14 @@
+ 		int titlelen;
+ 		int allButtons = 1;
+ 
+-		if (wPreferences.new_style != TS_NEW) {
++		if (wPreferences.new_style == TS_MAC) {
++			if (!fwin->flags.single_texture)
++				lofs = rofs = MAC_X(MAC_ZOOM) + MAC_SIZE + 8;
++			else if (fwin->right_button && !fwin->flags.hide_right_button)
++				lofs = MAC_X(MAC_CLOSE) + MAC_SIZE + 8;
++			else
++				lofs = 12;
++		} else if (wPreferences.new_style != TS_NEW) {
+ 			if (fwin->left_button && !fwin->flags.hide_left_button && !fwin->flags.lbutton_dont_fit)
+ 				lofs += fwin->left_button->width + 3;
+ 			else
+@@ -1094,6 +1414,8 @@
+ 			handleButtonExpose(&fwin->left_button->descriptor, NULL);
+ 		if (fwin->right_button)
+ 			handleButtonExpose(&fwin->right_button->descriptor, NULL);
++		if (fwin->zoom_button)
++			handleButtonExpose(&fwin->zoom_button->descriptor, NULL);
+ #ifdef XKB_BUTTON_HINT
+ 		if (fwin->language_button)
+ 			handleButtonExpose(&fwin->language_button->descriptor, NULL);
+@@ -1166,7 +1488,9 @@
+ 			}
+ 		}
+ 
+-		if (wPreferences.new_style == TS_NEW) {
++		if (wPreferences.new_style == TS_MAC) {
++			;	/* the buttons stay at the left */
++		} else if (wPreferences.new_style == TS_NEW) {
+ 			if (fwin->right_button)
+ 				XMoveWindow(dpy, fwin->right_button->window,
+ 					    width - fwin->right_button->width + 1, 0);
+@@ -1189,6 +1513,8 @@
+ 		if (fwin->core->width < RESIZEBAR_CORNER_WIDTH * 2 + RESIZEBAR_MIN_WIDTH)
+ 			fwin->resizebar_corner_width = fwin->core->width / 2;
+ 	}
++	wFrameWindowPlaceGrip(fwin);
++	macRound(fwin);
+ }
+ 
+ void wFrameWindowConfigure(WFrameWindow * fwin, int x, int y, int width, int height)
+@@ -1293,6 +1619,11 @@
+ 	int x = 0, y = 0, d = 0;
+ 	int left = 0, width = 0;
+ 
++	if (wPreferences.new_style == TS_MAC) {
++		macPaintButton(button->descriptor.parent, button, pushed);
++		return;
++	}
++
+ 	/* setup stuff according to the state */
+ 	if (pushed) {
+ 		if (image) {
+@@ -1501,6 +1832,9 @@
+ 		} else if (button == fwin->right_button) {
+ 			if (fwin->on_click_right)
+ 				(*fwin->on_click_right) (button, fwin->child, &ev);
++		} else if (button == fwin->zoom_button) {
++			if (fwin->on_click_zoom)
++				(*fwin->on_click_zoom) (button, fwin->child, &ev);
+ 		}
+ #ifdef XKB_BUTTON_HINT
+ 		else if (button == fwin->language_button) {
+diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/framewin.h wm-mac/src/framewin.h
+--- WindowMaker-0.96.0/src/framewin.h	2021-08-23 23:53:29.000000000 +1200
++++ wm-mac/src/framewin.h	2026-12-11 10:06:45.602579567 +1300
+@@ -41,6 +41,7 @@
+ #define WFF_LANGUAGE_BUTTON	(1<<6)
+ #endif
+ #define WFF_SELECTED	(1<<7)
++#define WFF_ZOOM_BUTTON	(1<<8)	/* "mac" style only */
+ 
+ 
+ #define WFF_IS_SHADED	(1<<16)
+@@ -56,6 +57,7 @@
+     WCoreWindow *language_button;
+ #endif
+     WCoreWindow *right_button;	       /* close button */
++    WCoreWindow *zoom_button;	       /* maximize button ("mac" style) */
+ 
+     short workspace;		       /* workspace that the window occupies */
+ 
+@@ -105,6 +107,7 @@
+ #endif
+ 
+     void (*on_click_right)(WCoreWindow *sender, void *data, XEvent *event);
++    void (*on_click_zoom)(WCoreWindow *sender, void *data, XEvent *event);
+     void (*on_dblclick_right)(WCoreWindow *sender, void *data, XEvent *event);
+ 
+     void (*on_mousedown_titlebar)(WCoreWindow *sender, void *data, XEvent *event);
+@@ -147,6 +150,9 @@
+         unsigned int is_client_window_frame:1;
+ 
+         unsigned int incomplete_title:1;
++
++        unsigned int hide_zoom_button:1;
++        unsigned int hover:1;	       /* pointer is over the buttons */
+     } flags;
+     int depth;
+     Visual *visual;
+@@ -174,6 +180,8 @@
+ 
+ void wFrameWindowPaint(WFrameWindow *fwin);
+ 
++void wFrameWindowPlaceGrip(WFrameWindow *fwin);
++
+ void wFrameWindowConfigure(WFrameWindow *fwin, int x, int y, int width, int height);
+ 
+ void wFrameWindowResize(WFrameWindow *fwin, int width, int height);
+diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/moveres.c wm-mac/src/moveres.c
+--- WindowMaker-0.96.0/src/moveres.c	2023-08-08 00:52:28.000000000 +1200
++++ wm-mac/src/moveres.c	2026-12-11 10:06:45.602579567 +1300
+@@ -475,7 +475,7 @@
+ 	if (HAS_RESIZEBAR(wwin) && !wwin->flags.shaded) {
+ 		/* Can't use wwin-frame->bottom_width because, in some cases
+ 		   (e.g. interactive placement), frame does not point to anything. */
+-		bottom = RESIZEBAR_HEIGHT;
++		bottom = wwin->frame->bottom_width;
+ 	}
+ 	XDrawRectangle(dpy, root, gc, x - 1, y - 1, width + 1, height + 1);
+ 
+diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/texture.c wm-mac/src/texture.c
+--- WindowMaker-0.96.0/src/texture.c	2021-08-23 23:53:29.000000000 +1200
++++ wm-mac/src/texture.c	2026-12-11 09:37:48.960133973 +1300
+@@ -534,7 +534,7 @@
+ 	GC light, dim, dark;
+ 	XSegment segs[4];
+ 
+-	if (relief == WREL_FLAT)
++	if (relief == WREL_FLAT || (wPreferences.new_style == TS_MAC && relief == WREL_MENUENTRY))
+ 		return;
+ 
+ 	light = texture->light_gc;
+diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/wconfig.h.in wm-mac/src/wconfig.h.in
+--- WindowMaker-0.96.0/src/wconfig.h.in	2023-01-07 10:34:50.000000000 +1300
++++ wm-mac/src/wconfig.h.in	2026-12-11 09:37:48.956118104 +1300
+@@ -344,7 +344,7 @@
+ #define MAX_WINDOW_SHORTCUTS      10
+ #define MIN_TITLEFONT_HEIGHT(h)   ((h)>14 ? (h) : 14)
+ #define TITLEBAR_HEIGHT           18  /* window's titlebar height */
+-#define RESIZEBAR_HEIGHT          8   /* height of the resizebar */
++#define RESIZEBAR_HEIGHT          6   /* height of the resizebar */
+ #define RESIZEBAR_MIN_WIDTH       20  /* min width of handles-corner_width */
+ #define RESIZEBAR_CORNER_WIDTH    28  /* width of the corner of resizebars */
+ #define MENU_INDICATOR_SPACE      12
+diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/window.c wm-mac/src/window.c
+--- WindowMaker-0.96.0/src/window.c	2023-08-08 00:52:28.000000000 +1200
++++ wm-mac/src/window.c	2026-12-11 10:06:45.602579567 +1300
+@@ -93,6 +93,9 @@
+ /* iconify button */
+ static void windowIconifyClick(WCoreWindow *sender, void *data, XEvent *event);
+ 
++/* zoom button ("mac" style) */
++static void windowZoomClick(WCoreWindow *sender, void *data, XEvent *event);
++
+ #ifdef XKB_BUTTON_HINT
+ static void windowLanguageClick(WCoreWindow *sender, void *data, XEvent *event);
+ #endif
+@@ -1147,6 +1150,8 @@
+ 	if (wPreferences.modelock)
+ 		foo |= WFF_LANGUAGE_BUTTON;
+ #endif
++	if (wPreferences.new_style == TS_MAC)
++		foo |= WFF_ZOOM_BUTTON;
+ 	if (HAS_TITLEBAR(wwin))
+ 		foo |= WFF_TITLEBAR;
+ 
+@@ -1182,6 +1187,9 @@
+ 	if (WFLAGP(wwin, no_miniaturize_button))
+ 		foo |= WFF_LEFT_BUTTON;
+ 
++	if (!IS_RESIZABLE(wwin))
++		foo |= WFF_ZOOM_BUTTON;
++
+ #ifdef XKB_BUTTON_HINT
+ 	if (WFLAGP(wwin, no_language_button) || WFLAGP(wwin, no_focusable))
+ 		foo |= WFF_LANGUAGE_BUTTON;
+@@ -1192,6 +1200,7 @@
+ 	wwin->frame->child = wwin;
+ 	wwin->frame->workspace = workspace;
+ 	wwin->frame->on_click_left = windowIconifyClick;
++	wwin->frame->on_click_zoom = windowZoomClick;
+ 
+ #ifdef XKB_BUTTON_HINT
+ 	if (wPreferences.modelock)
+@@ -1206,6 +1215,7 @@
+ 
+ 	XSelectInput(dpy, wwin->client_win, wwin->event_mask & ~StructureNotifyMask);
+ 	XReparentWindow(dpy, wwin->client_win, wwin->frame->core->window, 0, wwin->frame->top_width);
++	wFrameWindowPlaceGrip(wwin->frame);
+ 	XSelectInput(dpy, wwin->client_win, wwin->event_mask);
+ 
+ 	{
+@@ -1470,6 +1480,7 @@
+ 	wwin->client.y += wwin->frame->top_width;
+ 
+ 	XReparentWindow(dpy, wwin->client_win, wwin->frame->core->window, 0, wwin->frame->top_width);
++	wFrameWindowPlaceGrip(wwin->frame);
+ 	wWindowConfigure(wwin, wwin->frame_x, wwin->frame_y, wwin->client.width, wwin->client.height);
+ 
+ 	/* setup the frame descriptor */
+@@ -2368,6 +2379,8 @@
+ 		flags |= WFF_LANGUAGE_BUTTON;
+ #endif
+ 
++		if (wPreferences.new_style == TS_MAC)
++			flags |= WFF_ZOOM_BUTTON;
+ 		if (HAS_TITLEBAR(wwin))
+ 			flags |= WFF_TITLEBAR;
+ 		if (HAS_RESIZEBAR(wwin) && IS_RESIZABLE(wwin))
+@@ -3192,3 +3205,21 @@
+ 		}
+ 	}
+ }
++
++static void windowZoomClick(WCoreWindow *sender, void *data, XEvent *event)
++{
++	WWindow *wwin = data;
++
++	/* Parameter not used, but tell the compiler that it is ok */
++	(void) sender;
++
++	CloseWindowMenu(wwin->screen_ptr);
++
++	if (event->xbutton.button != Button1)
++		return;
++
++	if (wwin->flags.maximized)
++		wUnmaximizeWindow(wwin);
++	else
++		wMaximizeWindow(wwin, MAX_VERTICAL | MAX_HORIZONTAL, wGetHeadForWindow(wwin));
++}
+diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/wmspec.c wm-mac/src/wmspec.c
+--- WindowMaker-0.96.0/src/wmspec.c	2023-03-14 03:40:46.000000000 +1300
++++ wm-mac/src/wmspec.c	2026-12-11 09:55:52.871253715 +1300
+@@ -1357,6 +1357,7 @@
+ 		wwin->client_flags.no_resizable = 1;
+ 		wwin->client_flags.no_miniaturizable = 1;
+ 		wwin->client_flags.no_border = 1;	/* XXX: really not a single decoration. */
++		wwin->client_flags.no_focusable = 1;
+ 		wwin->client_flags.no_resizebar = 1;
+ 		wwin->client_flags.no_shadeable = 1;
+ 		wwin->client_flags.no_movable = 1;

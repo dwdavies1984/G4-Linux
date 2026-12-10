@@ -1,0 +1,10 @@
+// G4 Linux: people in the wheel group (the installer puts the owner there)
+// may mount disks and manage power without a password prompt. Window Maker
+// has no polkit agent to ask for one, so otherwise these would just fail.
+polkit.addRule(function(action, subject) {
+	if (subject.isInGroup("wheel") && subject.local && subject.active &&
+	    (action.id.indexOf("org.freedesktop.udisks2.") == 0 ||
+	     action.id.indexOf("org.freedesktop.login1.") == 0)) {
+		return polkit.Result.YES;
+	}
+});

@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Package G4 Linux's own sources for its overlay (overlay/). Each local
+# package's ebuild names a tarball; this makes those tarballs from the source
+# tree, puts them where Portage keeps downloads, and writes the Manifests.
+# Runs inside the forge VM: bin/forge overlay
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$ROOT/forge/lib.sh"
+mkdir -p "$WORK/distfiles"
+
+# pack CATEGORY/PACKAGE TARBALL-PATTERN SOURCE-PARENT SOURCE-DIR
+# The tarball pattern may use @PV@, the version from the newest ebuild.
+pack() {
+  local pkg="$1" pattern="$2" parent="$3" dir="$4" ebuild pv name out
+  ebuild="$(ls "$ROOT/overlay/$pkg"/*.ebuild | sort -V | tail -n 1)"
+  pv="$(basename "$ebuild" .ebuild)"; pv="${pv#"${pkg#*/}"-}"
+  name="${pattern//@PV@/$pv}"
+  out="$WORK/distfiles/$name"
+  # Reproducible: the same sources always give the same tarball and Manifest.
+  tar -C "$parent" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+      --exclude='*.o' --exclude='*.ppm' --exclude='__pycache__' \
+      --exclude="$dir/claude-g4" --exclude="$dir/velocity-splash" --exclude="$dir/test-render" \
+      --exclude="$dir/velocity-browser" \
+      -cf - "$dir" | gzip -9n > "$out.part"
+  mv "$out.part" "$out"
+  python3 - "$out" "$ROOT/overlay/$pkg/Manifest" <<'PY'
+import hashlib, os, sys
+path, manifest = sys.argv[1:]
+data = open(path, "rb").read()
+name = os.path.basename(path)
+line = "DIST {} {} BLAKE2B {} SHA512 {}\n".format(
+    name, len(data), hashlib.blake2b(data).hexdigest(), hashlib.sha512(data).hexdigest())
+# Other files' entries stay (an older version's tarball may still be needed).
+keep = []
+if os.path.exists(manifest):
+    keep = [l for l in open(manifest) if l.split()[:2] != ["DIST", name]]
+open(manifest, "w").write("".join(keep) + line)
+PY
+  log "Packed $name ($(du -h "$out" | cut -f1))"
+}
+
+# remote CATEGORY/PACKAGE URL [NAME]: a download (saved as NAME, if given),
+# checked into the Manifest once.
+remote() {
+  local pkg="$1" url="$2" name="${3:-${2##*/}}" out
+  out="$WORK/distfiles/$name"
+  [ -s "$out" ] || { log "Downloading $name"; curl -fsSL --retry 3 -o "$out.part" "$url"; mv "$out.part" "$out"; }
+  python3 - "$out" "$ROOT/overlay/$pkg/Manifest" <<'PY2'
+import hashlib, os, sys
+path, manifest = sys.argv[1:]
+data = open(path, "rb").read()
+name = os.path.basename(path)
+keep = []
+if os.path.exists(manifest):
+    keep = [l for l in open(manifest) if l.split()[:2] != ["DIST", name]]
+open(manifest, "w").write("".join(keep) + "DIST {} {} BLAKE2B {} SHA512 {}\n".format(
+    name, len(data), hashlib.blake2b(data).hexdigest(), hashlib.sha512(data).hexdigest()))
+PY2
+}
+
+pack velocity/claude-g4 "claude-g4-@PV@.tar.gz" "$ROOT/apps" claude-g4
+pack velocity/branding "velocity-branding-@PV@.tar.gz" "$ROOT" branding
+pack velocity/installer "velocity-installer-@PV@.tar.gz" "$ROOT" installer
+pack velocity/splash "velocity-splash-@PV@.tar.gz" "$ROOT" splash
+pack velocity/browser "velocity-browser-@PV@.tar.gz" "$ROOT" browser
+pack velocity/shell "velocity-shell-@PV@.tar.gz" "$ROOT" shell
+remote velocity/freedoom https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0.13.0.zip
+remote media-fonts/inter https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip
+remote x11-themes/apple-cursor https://github.com/ful1e5/apple_cursor/releases/download/v2.0.1/macOS.tar.xz apple-cursor-2.0.1-macOS.tar.xz
+for chip in R100 R200 R300; do
+  remote sys-firmware/radeon-microcode \
+    "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/radeon/${chip}_cp.bin?h=20240909" \
+    "radeon-${chip}_cp-20240909.bin"
+done
+remote dev-lang/quickjs-ng https://github.com/quickjs-ng/quickjs/archive/refs/tags/v0.18.0.tar.gz quickjs-ng-0.18.0.tar.gz

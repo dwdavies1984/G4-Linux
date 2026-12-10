@@ -1,0 +1,28 @@
+# G4 Linux for the 12-inch PowerBook G4 (PowerBook6,2: PowerPC 7447A with
+# AltiVec, GeForce FX Go5200, AirPort Extreme, 1.25 GB of RAM).
+# Builds on Gentoo's 64-bit-time desktop profile for 32-bit PowerPC.
+
+CPU_FLAGS_PPC="altivec"
+# Profiles add to their parents' lists (ppc32 adds mga, r128 and radeon), so
+# start from nothing, then name the G4 laptops' chips: NVIDIA (12-inch
+# PowerBooks), ATI Radeon (15- and 17-inch PowerBooks, iBook G4, later
+# Titaniums) and ATI Rage 128 (the first Titaniums).
+VIDEO_CARDS="-* nouveau radeon r128 fbdev"
+INPUT_DEVICES="libinput"
+GRUB_PLATFORMS="ieee1275"
+L10N="en-GB en"
+
+# Not on this machine, or too heavy for it: Wayland and Vulkan need a newer
+# GPU, Qt and KDE are left out to keep the desktop on one toolkit (GTK 3),
+# and plain ALSA replaces sound servers to save CPU and memory.
+USE="-bluetooth -cups -ppds -pipewire -pulseaudio -jack -qml -qt5 -qt6 -kde -plasma"
+USE="${USE} -wayland -vulkan -screencast -wxwidgets -systemd -acpi -gpm -zeroconf"
+USE="${USE} -gnome-online-accounts -geolocation -llvm -introspection -vala -gtk-doc"
+USE="${USE} -doc -test -x264 -x265"
+
+# What it does have and use.
+USE="${USE} X xv gtk alsa dbus elogind policykit udev udisks upower libnotify"
+USE="${USE} startup-notification truetype fontconfig harfbuzz icu"
+USE="${USE} ssl http2 ipv6 zstd lz4 lzma"
+USE="${USE} webp avif jpegxl dvd cdda mp3 flac ogg vorbis opus aac a52 mpeg"
+USE="${USE} theora vpx dav1d libass spell"

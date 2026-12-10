@@ -1,0 +1,12 @@
+[Icon Theme]
+Name=G4
+Comment=G4 Linux: the Mac's own icons when this system has them, Adwaita's otherwise
+Inherits=G4-Mac,Adwaita,hicolor
+Directories=scalable/apps
+
+[scalable/apps]
+Size=64
+MinSize=16
+MaxSize=256
+Context=Applications
+Type=Scalable

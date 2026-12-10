@@ -1,0 +1,38 @@
+GRUB's 32-bit PowerPC Linux loader finds the kernel's physical entry point by
+masking its virtual entry with 0xc0000000. G4 Linux's kernel starts at
+0x90000000 (CONFIG_KERNEL_START, so all 1.25 GB of the PowerBook's memory is
+lowmem), which masks to 0x10000000: GRUB loaded the kernel at 0x2040000 and
+jumped to 0x12040000, and the G4 stopped at the program-check vector. Find the
+entry through the program header of the segment that holds it instead.
+
+--- a/grub-core/loader/powerpc/ieee1275/linux.c	2026-12-11 07:23:02
++++ b/grub-core/loader/powerpc/ieee1275/linux.c	2026-12-11 07:23:02
+@@ -196,6 +196,7 @@
+   grub_uint32_t align;
+   grub_uint32_t offset;
+   Elf32_Addr entry;
++  Elf32_Phdr *phdr;
+ 
+   linux_size = grub_elf32_size (elf, &base_addr, &align);
+   if (linux_size == 0)
+@@ -206,6 +207,20 @@
+   /* Linux's entry point incorrectly contains a virtual address.  */
+   entry = elf->ehdr.ehdr32.e_entry & ~ELF32_LOADMASK;
+ 
++  /* Masking only works for kernels based at 0xc0000000.  A kernel built
++     with another CONFIG_KERNEL_START, such as 0x90000000 to map more memory
++     without highmem, would be entered 256 MB past its start.  Translate the
++     entry through the program header of the segment that holds it.  */
++  FOR_ELF32_PHDRS (elf, phdr)
++    if (phdr->p_type == PT_LOAD
++	&& elf->ehdr.ehdr32.e_entry >= phdr->p_vaddr
++	&& elf->ehdr.ehdr32.e_entry - phdr->p_vaddr < phdr->p_memsz)
++      {
++	entry = (elf->ehdr.ehdr32.e_entry - phdr->p_vaddr + phdr->p_paddr)
++		& ~ELF32_LOADMASK;
++	break;
++      }
++
+   /* Linux's incorrectly contains a virtual address.  */
+   base_addr &= ~ELF32_LOADMASK;
+   offset = entry - base_addr;

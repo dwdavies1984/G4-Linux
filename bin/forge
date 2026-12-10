@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# forge: drive the G4 Linux build VM from macOS.
+#
+#   bin/forge up            create (first run) or start the build VM
+#   bin/forge kernel        build the PowerBook kernel  -> out/kernel/
+#   bin/forge rootfs        build the QEMU test disk     -> out/images/
+#   bin/forge qemu [opts]   boot the emulated G4 (see scripts/qemu-g4.sh)
+#   bin/forge buildroot     create the Gentoo PowerPC build root (packages)
+#   bin/forge br CMD...     run a command inside the build root
+#   bin/forge distcc        build and start the cross-compiling helper
+#   bin/forge overlay       pack G4 Linux's own sources for its packages
+#   bin/forge plan ARGS...  preview what Portage would build (emerge --pretend)
+#   bin/forge build [STAGE] build the packages: desktop apps media web finish
+#   bin/forge image         assemble the system from the build root -> root.sfs
+#   bin/forge iso           make the bootable CD                    -> out/g4linux.iso
+#   bin/forge qemu-cd [opt] boot the CD in the emulated G4 (see scripts/qemu-cd.sh)
+#   bin/forge serve [PORT]  serve the built packages to the PowerBook (velocity-get)
+#   bin/forge shell         open a shell in the VM at the repo root
+#   bin/forge run CMD...    run a command in the VM at the repo root
+#   bin/forge down          stop the VM (keeps everything)
+#   bin/forge destroy       delete the VM (outputs in out/ survive)
+#
+# Written for the bash 3.2 that ships with macOS.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LIMACTL="$ROOT/.tools/lima/bin/limactl"
+VM="velocity-forge"
+
+die() { echo "forge: $*" >&2; exit 1; }
+[ -x "$LIMACTL" ] || die "Lima not found at $LIMACTL (see README: Getting started)"
+
+vm_status() { "$LIMACTL" list --format '{{.Status}}' "$VM" 2>/dev/null || true; }
+
+in_vm() { "$LIMACTL" shell --workdir "$ROOT" "$VM" -- "$@"; }
+
+cmd="${1:-help}"; shift || true
+case "$cmd" in
+  up)
+    case "$(vm_status)" in
+      Running) echo "forge: $VM is already running" ;;
+      Stopped) "$LIMACTL" start "$VM" ;;
+      "")
+        "$LIMACTL" create --name="$VM" --tty=false \
+          --set ".mounts[0].location = \"$ROOT\"" \
+          "$ROOT/forge/lima.yaml"
+        "$LIMACTL" start "$VM"
+        ;;
+      *) die "$VM is in state '$(vm_status)'; try: $LIMACTL list" ;;
+    esac
+    ;;
+  down)    "$LIMACTL" stop "$VM" ;;
+  destroy) "$LIMACTL" delete --force "$VM" ;;
+  status)  "$LIMACTL" list "$VM" ;;
+  shell)   "$LIMACTL" shell --workdir "$ROOT" "$VM" ;;
+  run)     in_vm "$@" ;;
+  kernel)  in_vm kernel/build.sh "$@" ;;
+  rootfs)  in_vm rootfs/make-test-image.sh "$@" ;;
+  qemu)    in_vm scripts/qemu-g4.sh "$@" ;;
+  buildroot) in_vm forge/buildroot.sh "$@" ;;
+  br)      in_vm forge/buildroot.sh --run "$@" ;;
+  distcc)  in_vm forge/distcc.sh "$@" ;;
+  overlay) in_vm forge/overlay.sh "$@" ;;
+  plan)    in_vm forge/plan.sh "$@" ;;
+  build)   in_vm forge/build.sh "$@" ;;
+  image)   in_vm forge/image.sh "$@" ;;
+  initramfs) in_vm forge/initramfs.sh "$@" ;;
+  iso)     in_vm forge/iso.sh "$@" ;;
+  qemu-cd) in_vm scripts/qemu-cd.sh "$@" ;;
+  serve)
+    # The packages live on the VM's disk; copy them where macOS can see them
+    # (the repo folder is shared), then serve them on the home network.
+    port="${1:-8080}"
+    in_vm bash -c 'mkdir -p out/binpkgs &&
+      rsync -a --delete --exclude=velocity-server "${VELOCITY_WORK:-$HOME/work}/binpkgs/" out/binpkgs/ &&
+      printf "velocity package server\n" > out/binpkgs/velocity-server'
+    addr="$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || echo "this Mac's address")"
+    echo "forge: serving $(du -sh "$ROOT/out/binpkgs" | cut -f1) of packages at http://$addr:$port/"
+    echo "forge: on the PowerBook, run: velocity-get   (or: velocity-get --from $addr:$port)"
+    echo "forge: if macOS asks whether Python may accept incoming connections, allow it. Ctrl-C stops."
+    exec python3 -m http.server "$port" --bind 0.0.0.0 --directory "$ROOT/out/binpkgs"
+    ;;
+  help|-h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) die "unknown command '$cmd' (try: bin/forge help)" ;;
+esac

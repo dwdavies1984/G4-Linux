@@ -1,0 +1,32 @@
+# G4 Linux's default programs for links and files (per person: ~/.config/mimeapps.list).
+[Default Applications]
+x-scheme-handler/http=velocity-browser.desktop
+x-scheme-handler/https=velocity-browser.desktop
+text/html=velocity-browser.desktop
+application/xhtml+xml=velocity-browser.desktop
+application/pdf=mupdf.desktop
+audio/mpeg=audacious.desktop
+audio/flac=audacious.desktop
+audio/ogg=audacious.desktop
+audio/x-vorbis+ogg=audacious.desktop
+audio/x-opus+ogg=audacious.desktop
+audio/x-wav=audacious.desktop
+audio/mp4=audacious.desktop
+audio/x-mod=audacious.desktop
+audio/x-it=audacious.desktop
+audio/x-s3m=audacious.desktop
+audio/x-xm=audacious.desktop
+audio/prs.sid=audacious.desktop
+video/mp4=vlc.desktop
+video/x-matroska=vlc.desktop
+video/webm=vlc.desktop
+video/mpeg=vlc.desktop
+video/x-msvideo=vlc.desktop
+video/quicktime=vlc.desktop
+video/ogg=vlc.desktop
+image/png=org.xfce.ristretto.desktop
+image/jpeg=org.xfce.ristretto.desktop
+image/gif=org.xfce.ristretto.desktop
+image/webp=org.xfce.ristretto.desktop
+text/plain=org.xfce.mousepad.desktop
+inode/directory=thunar.desktop

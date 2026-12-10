@@ -1,0 +1,44 @@
+# The forge: the Linux build machine that runs on the Mac.
+#
+# Everything that produces bits for the PowerBook (kernel, packages, disk
+# images) runs inside this VM, never on macOS directly: macOS has a
+# case-insensitive filesystem and BSD userland, and Linux build systems
+# assume neither. The VM is disposable; `bin/forge destroy && bin/forge up`
+# rebuilds it from this file.
+#
+# Created by `bin/forge up`, which also points the mount below at wherever
+# this repository lives.
+
+minimumLimaVersion: 2.0.0
+base:
+  - template:_images/debian-13
+
+vmType: vz          # Apple Virtualization.framework: native speed, no QEMU needed on the Mac
+cpus: 12            # host has 16 threads; leave some for macOS
+memory: 24GiB
+disk: 160GiB        # sparse: only grows as packages/images accumulate
+
+mountType: virtiofs
+mounts:
+  - location: "~/Git/PowerBookG4"   # replaced by bin/forge with the real repo path
+    writable: true                  # build outputs land in out/
+
+# Lima installs rootless containerd by default; we use plain Docker instead.
+containerd:
+  system: false
+  user: false
+
+provision:
+  - mode: system
+    script: |
+      #!/bin/bash
+      set -eux -o pipefail
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update
+      apt-get install -y --no-install-recommends \
+        build-essential bc bison flex libssl-dev libelf-dev cpio kmod rsync ccache \
+        python3 xz-utils zstd pigz git curl wget ca-certificates gnupg file expect \
+        e2fsprogs dosfstools parted mtools \
+        qemu-system-ppc qemu-user-binfmt seabios ipxe-qemu qemu-utils \
+        docker.io docker-buildx
+      usermod -aG docker "{{.User}}"

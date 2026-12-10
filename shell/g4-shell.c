@@ -1,0 +1,1831 @@
+/*
+ * g4-shell: G4 Linux's desktop: the menu bar, the Dock and the wallpaper.
+ *
+ * Window Maker moves the windows; this draws everything around them. The
+ * "frosted glass" is the wallpaper, blurred once when it is chosen, so the G4
+ * needs no compositor for it and redraws cost one copy.
+ *
+ *   g4-shell                  run the desktop
+ *   g4-shell --wallpaper FILE change the wallpaper of the one that is running
+ *   g4-shell --about          show "About This PowerBook"
+ *
+ * Settings: ~/.config/g4linux/{wallpaper,dock.conf,menu.conf}; the defaults
+ * are in /usr/share/velocity/shell.
+ */
+#define _GNU_SOURCE
+#include <gtk/gtk.h>
+#include <gdk/gdkx.h>
+#include <X11/Xatom.h>
+#include <X11/Xutil.h>
+#include <cairo-xlib.h>
+#include <alsa/asoundlib.h>
+#include <glib/gstdio.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define DATA "/usr/share/velocity"
+#define BAR 24                /* height of the menu bar */
+#define ICON 52               /* a Dock icon, with the margins the Mac's own have */
+#define GAP 1                 /* between icons */
+#define PAD 6                 /* around them */
+#define DOCK_H (ICON + 2 * PAD)
+#define DOCK_UP 5             /* the Dock floats this far above the screen's edge */
+#define RADIUS 17
+
+static int SW, SH;            /* the screen */
+static Display *dpy;
+static Window root;
+static gboolean hardware_test; /* G4_SHELL_TEST: sample battery, Wi-Fi and volume */
+
+/* ------------------------------------------------------------------ X11 -- */
+
+static Atom atom(const char *name) { return XInternAtom(dpy, name, False); }
+
+/* A window property that is a list of 32-bit values. Free with XFree. */
+static unsigned long *prop(Window w, const char *name, unsigned long *n)
+{
+	Atom type;
+	int format;
+	unsigned long left;
+	unsigned char *data = NULL;
+	*n = 0;
+	gdk_x11_display_error_trap_push(gdk_display_get_default());
+	if (XGetWindowProperty(dpy, w, atom(name), 0, 1 << 20, False, AnyPropertyType, &type,
+			       &format, n, &left, &data) != Success || format != 32) {
+		if (data)
+			XFree(data);
+		data = NULL;
+		*n = 0;
+	}
+	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
+	return (unsigned long *)data;
+}
+
+static gboolean has_atom(Window w, const char *name, const char *value)
+{
+	unsigned long n;
+	unsigned long *v = prop(w, name, &n);
+	gboolean yes = FALSE;
+	for (unsigned long i = 0; v && i < n; i++)
+		yes |= v[i] == atom(value);
+	if (v)
+		XFree(v);
+	return yes;
+}
+
+static Window active_window(void)
+{
+	unsigned long n, *v = prop(root, "_NET_ACTIVE_WINDOW", &n);
+	Window w = v && n ? v[0] : None;
+	if (v)
+		XFree(v);
+	return w;
+}
+
+static char *window_title(Window w)
+{
+	Atom type;
+	int format;
+	unsigned long n, left;
+	unsigned char *data = NULL;
+	char *t = NULL;
+	gdk_x11_display_error_trap_push(gdk_display_get_default());
+	if (XGetWindowProperty(dpy, w, atom("_NET_WM_NAME"), 0, 1024, False, atom("UTF8_STRING"),
+			       &type, &format, &n, &left, &data) == Success && data && n)
+		t = g_strndup((char *)data, n);
+	if (data)
+		XFree(data);
+	if (!t) {
+		char *name = NULL;
+		if (XFetchName(dpy, w, &name) && name) {
+			t = g_locale_to_utf8(name, -1, NULL, NULL, NULL);
+			XFree(name);
+		}
+	}
+	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
+	return t ? t : g_strdup("Window");
+}
+
+static void window_class(Window w, char **name, char **class)
+{
+	XClassHint h = {0};
+	*name = *class = NULL;
+	gdk_x11_display_error_trap_push(gdk_display_get_default());
+	if (XGetClassHint(dpy, w, &h)) {
+		*name = g_strdup(h.res_name);
+		*class = g_strdup(h.res_class);
+		XFree(h.res_name);
+		XFree(h.res_class);
+	}
+	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
+}
+
+static void tell(Window w, const char *what, long a, long b, long c)
+{
+	XEvent e = {.xclient = {.type = ClientMessage, .window = w, .message_type = atom(what), .format = 32}};
+	e.xclient.data.l[0] = a;
+	e.xclient.data.l[1] = b;
+	e.xclient.data.l[2] = c;
+	gdk_x11_display_error_trap_push(gdk_display_get_default());
+	XSendEvent(dpy, root, False, SubstructureNotifyMask | SubstructureRedirectMask, &e);
+	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
+}
+static void activate(Window w) { tell(w, "_NET_ACTIVE_WINDOW", 2, gtk_get_current_event_time(), 0); }
+static void close_window(Window w) { tell(w, "_NET_CLOSE_WINDOW", gtk_get_current_event_time(), 2, 0); }
+static void minimise(Window w)
+{
+	gdk_x11_display_error_trap_push(gdk_display_get_default());
+	XIconifyWindow(dpy, w, DefaultScreen(dpy));
+	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
+}
+
+/* Is this a window a person opened, rather than a panel? */
+static gboolean ordinary(Window w)
+{
+	return !has_atom(w, "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DOCK")
+		&& !has_atom(w, "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DESKTOP")
+		&& !has_atom(w, "_NET_WM_STATE", "_NET_WM_STATE_SKIP_TASKBAR");
+}
+
+/* Is the window still open? */
+static gboolean still_open(Window w)
+{
+	unsigned long n, *v = prop(root, "_NET_CLIENT_LIST", &n);
+	gboolean yes = FALSE;
+	for (unsigned long i = 0; v && i < n; i++)
+		yes |= v[i] == w;
+	if (v)
+		XFree(v);
+	return yes;
+}
+
+static void reserve(GtkWidget *w, long top, long bottom)
+{
+	long s[12] = {0, 0, top, bottom, 0, 0, 0, 0, 0, top ? SW - 1 : 0, 0, bottom ? SW - 1 : 0};
+	Window x = GDK_WINDOW_XID(gtk_widget_get_window(w));
+	XChangeProperty(dpy, x, atom("_NET_WM_STRUT"), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)s, 4);
+	XChangeProperty(dpy, x, atom("_NET_WM_STRUT_PARTIAL"), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)s, 12);
+}
+
+/* ------------------------------------------------------------- Programs -- */
+
+static void run(const char *cmd)
+{
+	char *argv[] = {"/bin/sh", "-c", (char *)cmd, NULL};
+	g_spawn_async(g_get_home_dir(), argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
+		      NULL, NULL, NULL, NULL);
+}
+
+static char *settings_file(const char *name) { return g_build_filename(g_get_user_config_dir(), "g4linux", name, NULL); }
+
+/* A settings file: the person's own, or ours. */
+static GKeyFile *settings(const char *name)
+{
+	GKeyFile *k = g_key_file_new();
+	g_autofree char *own = settings_file(name);
+	g_autofree char *ours = g_build_filename(DATA "/shell", name, NULL);
+	if (!g_key_file_load_from_file(k, own, G_KEY_FILE_NONE, NULL))
+		g_key_file_load_from_file(k, ours, G_KEY_FILE_NONE, NULL);
+	return k;
+}
+
+/* ------------------------------------------------- Wallpaper and glass -- */
+
+#include "glass.h"
+
+static char *wall_file;
+
+static void put_on_root(void)
+{
+	static Pixmap shown;
+	Visual *vis = DefaultVisual(dpy, DefaultScreen(dpy));
+	Pixmap pm = XCreatePixmap(dpy, root, SW, SH, DefaultDepth(dpy, DefaultScreen(dpy)));
+	cairo_surface_t *xs = cairo_xlib_surface_create(dpy, pm, vis, SW, SH);
+	cairo_t *cr = cairo_create(xs);
+	cairo_set_source_surface(cr, wall, 0, 0);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	cairo_surface_flush(xs);
+	cairo_surface_destroy(xs);
+	XSetWindowBackgroundPixmap(dpy, root, pm);
+	XChangeProperty(dpy, root, atom("_XROOTPMAP_ID"), XA_PIXMAP, 32, PropModeReplace, (unsigned char *)&pm, 1);
+	XChangeProperty(dpy, root, atom("ESETROOT_PMAP_ID"), XA_PIXMAP, 32, PropModeReplace, (unsigned char *)&pm, 1);
+	XClearWindow(dpy, root);
+	if (shown)
+		XFreePixmap(dpy, shown);
+	shown = pm;
+	XFlush(dpy);
+}
+
+/* ----------------------------------------------------------------- Dock -- */
+
+typedef struct {
+	char *name, *cmd, **match;
+	gboolean pinned, trash;
+	cairo_surface_t *icon;
+	GArray *wins;           /* Window */
+	int x;                  /* its left edge in the Dock */
+	int hop;                /* frames left of its launch hop */
+} Item;
+
+static GtkWidget *dock, *tag, *tag_label;
+static cairo_surface_t *dock_glass;
+static GPtrArray *items;
+static int dock_w, hover = -1, pressed = -1;
+
+static cairo_surface_t *icon_from_pixbuf(GdkPixbuf *p)
+{
+	cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ICON, ICON);
+	cairo_t *cr = cairo_create(s);
+	double w = gdk_pixbuf_get_width(p), h = gdk_pixbuf_get_height(p), k = ICON / MAX(w, h);
+	if (k > 1)
+		k = MIN(k, 1.25);
+	cairo_translate(cr, (ICON - w * k) / 2, (ICON - h * k) / 2);
+	cairo_scale(cr, k, k);
+	gdk_cairo_set_source_pixbuf(cr, p, 0, 0);
+	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	return s;
+}
+
+static cairo_surface_t *icon_named(const char *name)
+{
+	/* The Mac's own picture if this system has it (a personal build), then
+	 * G4 Linux's, then the icon theme's. */
+	g_autofree char *mac = g_strconcat(DATA "/icons/mac/", name, ".png", NULL);
+	g_autofree char *ours = g_strconcat(DATA "/icons/apps/", name, ".png", NULL);
+	g_autoptr(GdkPixbuf) p = NULL;
+	if (name[0] == '/')
+		p = gdk_pixbuf_new_from_file(name, NULL);
+	else if (g_file_test(mac, G_FILE_TEST_EXISTS))
+		p = gdk_pixbuf_new_from_file(mac, NULL);
+	else if (g_file_test(ours, G_FILE_TEST_EXISTS))
+		p = gdk_pixbuf_new_from_file(ours, NULL);
+	else
+		p = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), name, 64, GTK_ICON_LOOKUP_FORCE_SIZE, NULL);
+	return p ? icon_from_pixbuf(p) : NULL;
+}
+
+/* The picture a program gives its own window. */
+static cairo_surface_t *icon_of_window(Window w)
+{
+	unsigned long n, *v = prop(w, "_NET_WM_ICON", &n);
+	unsigned long *best = NULL;
+	for (unsigned long i = 0; v && i + 2 < n && v[i] && v[i + 1];) {
+		unsigned long size = v[i] * v[i + 1];
+		if (i + 2 + size > n)
+			break;
+		if (!best || (v[i] > best[0] && best[0] < 64) || (v[i] < best[0] && v[i] >= 48))
+			best = v + i;
+		i += 2 + size;
+	}
+	cairo_surface_t *out = NULL;
+	if (best) {
+		int W = best[0], H = best[1];
+		g_autoptr(GdkPixbuf) p = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, W, H);
+		guchar *px = gdk_pixbuf_get_pixels(p);
+		int stride = gdk_pixbuf_get_rowstride(p);
+		for (int y = 0; y < H; y++)
+			for (int x = 0; x < W; x++) {
+				unsigned long c = best[2 + y * W + x];
+				guchar *q = px + y * stride + x * 4;
+				q[0] = c >> 16; q[1] = c >> 8; q[2] = c; q[3] = c >> 24;
+			}
+		out = icon_from_pixbuf(p);
+	}
+	if (v)
+		XFree(v);
+	return out;
+}
+
+static Item *item_new(const char *name, const char *cmd, char **match, cairo_surface_t *icon, gboolean pinned)
+{
+	Item *it = g_new0(Item, 1);
+	it->name = g_strdup(name);
+	it->cmd = g_strdup(cmd);
+	it->match = match;
+	it->icon = icon ? icon : icon_named("program");
+	it->pinned = pinned;
+	it->wins = g_array_new(FALSE, FALSE, sizeof(Window));
+	return it;
+}
+
+static void item_free(Item *it)
+{
+	g_free(it->name);
+	g_free(it->cmd);
+	g_strfreev(it->match);
+	if (it->icon)
+		cairo_surface_destroy(it->icon);
+	g_array_free(it->wins, TRUE);
+	g_free(it);
+}
+
+static gboolean item_matches(Item *it, const char *s)
+{
+	for (char **m = it->match; s && m && *m; m++)
+		if (!g_ascii_strcasecmp(*m, s))
+			return TRUE;
+	return FALSE;
+}
+
+/* WM_WINDOW_ROLE: how one terminal (--role=claude) differs from another. */
+static char *window_role(Window w)
+{
+	Atom type;
+	int format;
+	unsigned long n, left;
+	unsigned char *data = NULL;
+	char *role = NULL;
+	gdk_x11_display_error_trap_push(gdk_display_get_default());
+	if (XGetWindowProperty(dpy, w, atom("WM_WINDOW_ROLE"), 0, 256, False, XA_STRING, &type, &format, &n, &left,
+			       &data) == Success && data && n)
+		role = g_strndup((char *)data, n);
+	if (data)
+		XFree(data);
+	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
+	return role;
+}
+
+/* The Dock's item for a window: by its role, then its name, then its class. */
+static Item *item_for(Window w)
+{
+	g_autofree char *name = NULL, *class = NULL, *role = window_role(w);
+	window_class(w, &name, &class);
+	const char *by[] = {role, name, class};
+	for (guint k = 0; k < G_N_ELEMENTS(by); k++)
+		for (guint i = 0; by[k] && i < items->len; i++)
+			if (item_matches(items->pdata[i], by[k]))
+				return items->pdata[i];
+	return NULL;
+}
+
+static void paint_dock_glass(void)
+{
+	int x = (SW - dock_w) / 2, y = SH - DOCK_H - DOCK_UP;
+	double light;
+	cairo_surface_t *f = frost(x, y, dock_w, DOCK_H, 13, &light);
+	if (dock_glass)
+		cairo_surface_destroy(dock_glass);
+	dock_glass = cairo_image_surface_create(CAIRO_FORMAT_RGB24, dock_w, DOCK_H);
+	cairo_t *cr = cairo_create(dock_glass);
+	if (wall) {
+		cairo_set_source_surface(cr, wall, -x, -y);
+		cairo_paint(cr);
+	}
+	rounded(cr, 0, 0, dock_w, DOCK_H, RADIUS);
+	cairo_clip(cr);
+	cairo_set_source_surface(cr, f, 0, 0);
+	cairo_paint(cr);
+	cairo_set_source_rgba(cr, 1, 1, 1, light < .35 ? .20 : .34);
+	cairo_paint(cr);
+	cairo_reset_clip(cr);
+	/* A dark rim, and a lit edge inside it. */
+	cairo_set_line_width(cr, 1);
+	rounded(cr, .5, .5, dock_w - 1, DOCK_H - 1, RADIUS - .5);
+	cairo_set_source_rgba(cr, 0, 0, 0, .22);
+	cairo_stroke(cr);
+	rounded(cr, 1.5, 1.5, dock_w - 3, DOCK_H - 3, RADIUS - 1.5);
+	cairo_set_source_rgba(cr, 1, 1, 1, .38);
+	cairo_stroke(cr);
+	cairo_destroy(cr);
+	cairo_surface_destroy(f);
+}
+
+static void layout_dock(void)
+{
+	int x = PAD + 2, rules = 0;
+	for (guint i = 0; i < items->len; i++) {
+		Item *it = items->pdata[i], *before = i ? items->pdata[i - 1] : NULL;
+		/* A rule sets off the programs that are only visiting, and the Trash. */
+		if (before && (it->pinned != before->pinned || (it->trash && before->pinned)))
+			rules = 1, x += 9;
+		it->x = x;
+		x += ICON + GAP;
+	}
+	(void)rules;
+	int w = x - GAP + PAD + 2;
+	gboolean resized = w != dock_w;
+	dock_w = w;
+	if (resized || !dock_glass) {
+		paint_dock_glass();
+		gtk_widget_set_size_request(dock, dock_w, DOCK_H);
+		gtk_window_resize(GTK_WINDOW(dock), dock_w, DOCK_H);
+		gtk_window_move(GTK_WINDOW(dock), (SW - dock_w) / 2, SH - DOCK_H - DOCK_UP);
+		if (gtk_widget_get_realized(dock)) {
+			gdk_window_move_resize(gtk_widget_get_window(dock), (SW - dock_w) / 2,
+					       SH - DOCK_H - DOCK_UP, dock_w, DOCK_H);
+			cut(gtk_widget_get_window(dock), dock_w, DOCK_H, RADIUS);
+		}
+	}
+	gtk_widget_queue_draw(dock);
+}
+
+static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
+{
+	(void)w; (void)u;
+	cairo_set_source_surface(cr, dock_glass, 0, 0);
+	cairo_paint(cr);
+	for (guint i = 0; i < items->len; i++) {
+		Item *it = items->pdata[i];
+		int y = PAD - 1;
+		if (it->hop > 0)
+			y -= (int)(7 * fabs(sin(it->hop * G_PI / 10)));
+		if (i > 0 && it->x - ((Item *)items->pdata[i - 1])->x > ICON + GAP) {
+			cairo_set_source_rgba(cr, 0, 0, 0, .18);
+			cairo_rectangle(cr, it->x - 6, 12, 1, DOCK_H - 24);
+			cairo_fill(cr);
+			cairo_set_source_rgba(cr, 1, 1, 1, .25);
+			cairo_rectangle(cr, it->x - 5, 12, 1, DOCK_H - 24);
+			cairo_fill(cr);
+		}
+		if (it->icon) {
+			cairo_set_source_surface(cr, it->icon, it->x, y);
+			cairo_paint(cr);
+			if ((int)i == pressed) {
+				cairo_set_source_rgba(cr, 0, 0, 0, .35);
+				cairo_mask_surface(cr, it->icon, it->x, y);
+			}
+		}
+		if (it->wins->len) {
+			cairo_arc(cr, it->x + ICON / 2., DOCK_H - 4.5, 2, 0, 2 * G_PI);
+			cairo_set_source_rgba(cr, 0, 0, 0, .65);
+			cairo_fill(cr);
+		}
+	}
+	return TRUE;
+}
+
+static int item_at(double x)
+{
+	for (guint i = 0; i < items->len; i++) {
+		Item *it = items->pdata[i];
+		if (x >= it->x - GAP / 2 && x < it->x + ICON + GAP / 2)
+			return i;
+	}
+	return -1;
+}
+
+static void show_tag(int i)
+{
+	if (i < 0) {
+		gtk_widget_hide(tag);
+		return;
+	}
+	Item *it = items->pdata[i];
+	gtk_label_set_text(GTK_LABEL(tag_label), it->name);
+	GtkRequisition r;
+	gtk_widget_show_all(tag_label);
+	gtk_widget_get_preferred_size(tag, NULL, &r);
+	gtk_window_resize(GTK_WINDOW(tag), r.width, r.height);
+	int x = (SW - dock_w) / 2 + it->x + ICON / 2 - r.width / 2;
+	gtk_window_move(GTK_WINDOW(tag), CLAMP(x, 4, SW - r.width - 4), SH - DOCK_H - DOCK_UP - r.height - 7);
+	gtk_widget_show(tag);
+	cut(gtk_widget_get_window(tag), r.width, r.height, 7);
+}
+
+static gboolean hop(gpointer u)
+{
+	(void)u;
+	gboolean more = FALSE;
+	for (guint i = 0; i < items->len; i++) {
+		Item *it = items->pdata[i];
+		if (it->hop > 0) {
+			it->hop--;
+			more |= it->hop > 0;
+			gtk_widget_queue_draw_area(dock, it->x, 0, ICON, DOCK_H);
+		}
+	}
+	return more;
+}
+
+static void launch(Item *it)
+{
+	if (!it->cmd)
+		return;
+	run(it->cmd);
+	it->hop = 40;
+	g_timeout_add(45, hop, NULL);
+}
+
+static void click_item(Item *it)
+{
+	if (!it->wins->len) {
+		launch(it);
+		return;
+	}
+	Window a = active_window();
+	for (guint i = 0; i < it->wins->len; i++)
+		if (g_array_index(it->wins, Window, i) == a) {
+			/* Its window is at the front: the next one, or away. */
+			if (it->wins->len > 1)
+				activate(g_array_index(it->wins, Window, (i + 1) % it->wins->len));
+			else
+				minimise(a);
+			return;
+		}
+	for (guint i = 0; i < it->wins->len; i++)
+		activate(g_array_index(it->wins, Window, i));
+}
+
+static gboolean on_dock_motion(GtkWidget *w, GdkEventMotion *e, gpointer u)
+{
+	(void)w; (void)u;
+	int i = item_at(e->x);
+	if (i != hover) {
+		hover = i;
+		show_tag(i);
+	}
+	return FALSE;
+}
+static gboolean on_dock_leave(GtkWidget *w, GdkEventCrossing *e, gpointer u)
+{
+	(void)w; (void)e; (void)u;
+	hover = -1;
+	show_tag(-1);
+	return FALSE;
+}
+
+static GtkWidget *menu_add(GtkWidget *menu, const char *label, GCallback cb, gpointer data);
+static GtkWidget *menu_line(GtkWidget *menu);
+static void style_menu(GtkWidget *menu);
+
+static void on_activate_window(GtkMenuItem *m, gpointer w) { (void)m; activate(GPOINTER_TO_SIZE(w)); }
+static void on_new_window(GtkMenuItem *m, Item *it) { (void)m; launch(it); }
+static void on_quit_item(GtkMenuItem *m, Item *it)
+{
+	(void)m;
+	for (guint i = 0; i < it->wins->len; i++)
+		close_window(g_array_index(it->wins, Window, i));
+}
+static void on_empty_trash(GtkMenuItem *m, gpointer u) { (void)m; (void)u; run("gio trash --empty"); }
+
+static void menu_over_dock(GtkMenu *menu, gint *x, gint *y, gboolean *push, gpointer data)
+{
+	Item *it = data;
+	GtkRequisition r;
+	gtk_widget_get_preferred_size(GTK_WIDGET(menu), NULL, &r);
+	*x = CLAMP((SW - dock_w) / 2 + it->x + ICON / 2 - r.width / 2, 4, SW - r.width - 4);
+	*y = SH - DOCK_H - DOCK_UP - r.height - 6;
+	*push = FALSE;
+}
+
+static void item_menu(Item *it, GdkEventButton *e)
+{
+	GtkWidget *menu = gtk_menu_new();
+	for (guint i = 0; i < it->wins->len; i++) {
+		Window w = g_array_index(it->wins, Window, i);
+		g_autofree char *t = window_title(w);
+		GtkWidget *m = menu_add(menu, t, G_CALLBACK(on_activate_window), GSIZE_TO_POINTER(w));
+		GtkWidget *l = gtk_bin_get_child(GTK_BIN(m));
+		gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
+		gtk_label_set_max_width_chars(GTK_LABEL(l), 34);
+	}
+	if (it->wins->len)
+		menu_line(menu);
+	if (it->trash)
+		menu_add(menu, "Empty Trash", G_CALLBACK(on_empty_trash), NULL);
+	if (it->cmd)
+		menu_add(menu, it->wins->len ? "New Window" : "Open", G_CALLBACK(on_new_window), it);
+	if (it->wins->len)
+		menu_add(menu, "Quit", G_CALLBACK(on_quit_item), it);
+	style_menu(menu);
+	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+	gtk_menu_popup(GTK_MENU(menu), NULL, NULL, menu_over_dock, it, e->button, e->time);
+	G_GNUC_END_IGNORE_DEPRECATIONS
+}
+
+static gboolean on_dock_press(GtkWidget *w, GdkEventButton *e, gpointer u)
+{
+	(void)w; (void)u;
+	int i = item_at(e->x);
+	if (e->type != GDK_BUTTON_PRESS || i < 0)
+		return FALSE;
+	show_tag(-1);
+	if (e->button == 3 || (e->state & GDK_CONTROL_MASK)) {
+		item_menu(items->pdata[i], e);
+	} else if (e->button == 1) {
+		pressed = i;
+		gtk_widget_queue_draw(dock);
+	}
+	return TRUE;
+}
+static gboolean on_dock_release(GtkWidget *w, GdkEventButton *e, gpointer u)
+{
+	(void)w; (void)u;
+	int i = item_at(e->x), was = pressed;
+	pressed = -1;
+	gtk_widget_queue_draw(dock);
+	if (e->button == 1 && was >= 0 && i == was)
+		click_item(items->pdata[i]);
+	return TRUE;
+}
+
+static gboolean trash_full(void)
+{
+	g_autofree char *dir = g_build_filename(g_get_user_data_dir(), "Trash", "files", NULL);
+	GDir *d = g_dir_open(dir, 0, NULL);
+	gboolean full = d && g_dir_read_name(d);
+	if (d)
+		g_dir_close(d);
+	return full;
+}
+
+/* Show the Trash full or empty, as it is. */
+static void update_trash(void)
+{
+	static int was = -1;
+	int full = trash_full();
+	if (full == was || !items)
+		return;
+	was = full;
+	for (guint i = 0; i < items->len; i++) {
+		Item *it = items->pdata[i];
+		cairo_surface_t *pic = it->trash ? icon_named(full ? "trash-full" : "trash") : NULL;
+		if (pic) {
+			if (it->icon)
+				cairo_surface_destroy(it->icon);
+			it->icon = pic;
+		}
+	}
+	if (dock)
+		gtk_widget_queue_draw(dock);
+}
+
+/* ------------------------------------------------------------- Menu bar -- */
+
+static GtkWidget *bar, *app_item, *app_label, *clock_label, *window_menu, *battery_item, *wifi_item, *sound_item;
+static GtkWidget *battery_area, *battery_label, *wifi_area, *sound_area;
+static cairo_surface_t *bar_glass;
+static gboolean bar_dark;
+static double battery = -1, volume = -1;
+static gboolean charging, muted;
+static int wifi = -1;         /* -1 no card, 0 not connected, 1-3 bars */
+static Window last_active;    /* the window that was in front */
+
+static GtkWidget *menu_add(GtkWidget *menu, const char *label, GCallback cb, gpointer data)
+{
+	GtkWidget *m = gtk_menu_item_new_with_label(label);
+	if (cb)
+		g_signal_connect(m, "activate", cb, data);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), m);
+	return m;
+}
+static GtkWidget *menu_line(GtkWidget *menu)
+{
+	GtkWidget *m = gtk_separator_menu_item_new();
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), m);
+	return m;
+}
+
+/* Rounded corners for a menu. With a compositor its own transparency does it. */
+static void on_menu_size(GtkWidget *menu, GdkRectangle *a, gpointer u)
+{
+	(void)u;
+	GtkWidget *top = gtk_widget_get_toplevel(menu);
+	if (gtk_widget_get_realized(top) && !gdk_screen_is_composited(gtk_widget_get_screen(menu)))
+		cut(gtk_widget_get_window(top), a->width, a->height, 7);
+}
+static void style_menu(GtkWidget *menu)
+{
+	g_signal_connect(menu, "size-allocate", G_CALLBACK(on_menu_size), NULL);
+	gtk_widget_show_all(menu);
+}
+
+static void on_run(GtkMenuItem *m, const char *cmd) { (void)m; run(cmd); }
+
+static gboolean confirm(const char *question, const char *detail, const char *yes)
+{
+	GtkWidget *d = gtk_message_dialog_new(NULL, 0, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "%s", question);
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", detail);
+	gtk_dialog_add_button(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL);
+	GtkWidget *b = gtk_dialog_add_button(GTK_DIALOG(d), yes, GTK_RESPONSE_OK);
+	gtk_style_context_add_class(gtk_widget_get_style_context(b), "suggested-action");
+	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
+	gtk_window_set_position(GTK_WINDOW(d), GTK_WIN_POS_CENTER);
+	gtk_window_set_keep_above(GTK_WINDOW(d), TRUE);
+	int r = gtk_dialog_run(GTK_DIALOG(d));
+	gtk_widget_destroy(d);
+	return r == GTK_RESPONSE_OK;
+}
+static void on_restart(GtkMenuItem *m, gpointer u)
+{
+	(void)m; (void)u;
+	if (confirm("Restart the PowerBook now?", "Save your work first: programs that are open will close.", "Restart"))
+		run("loginctl reboot");
+}
+static void on_shutdown(GtkMenuItem *m, gpointer u)
+{
+	(void)m; (void)u;
+	if (confirm("Shut down the PowerBook now?", "Save your work first: programs that are open will close.", "Shut Down"))
+		run("loginctl poweroff");
+}
+static void on_logout(GtkMenuItem *m, gpointer u)
+{
+	(void)m; (void)u;
+	if (confirm("Log out now?", "Save your work first: programs that are open will close.", "Log Out"))
+		run("pkill -TERM -u \"$(id -u)\" -x wmaker");
+}
+
+/* ---- About This PowerBook ---- */
+
+static char *command_output(const char *cmd)
+{
+	char *out = NULL;
+	char *argv[] = {"/bin/sh", "-c", (char *)cmd, NULL};
+	g_spawn_sync(NULL, argv, NULL, G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, &out, NULL, NULL, NULL);
+	if (!out)
+		return g_strdup("");
+	return g_strstrip(out);
+}
+
+static void about_row(GtkWidget *grid, int row, const char *key, const char *value)
+{
+	GtkWidget *k = gtk_label_new(key), *v = gtk_label_new(value);
+	gtk_label_set_xalign(GTK_LABEL(k), 1);
+	gtk_label_set_xalign(GTK_LABEL(v), 0);
+	gtk_label_set_selectable(GTK_LABEL(v), TRUE);
+	gtk_widget_set_can_focus(v, FALSE);
+	gtk_style_context_add_class(gtk_widget_get_style_context(k), "g4-key");
+	gtk_grid_attach(GTK_GRID(grid), k, 0, row, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), v, 1, row, 1, 1);
+}
+
+static void on_more_info(GtkButton *b, gpointer u)
+{
+	(void)b; (void)u;
+	run("xfce4-terminal --title='About This PowerBook' --geometry=98x26 --hold -x fastfetch");
+}
+
+/* Which G4 this is, from Open Firmware and models.txt. */
+typedef struct { char *id, *icon, *name, *detail; } Machine;
+static Machine machine;
+
+static void find_machine(void)
+{
+	g_autofree char *id = NULL, *table = NULL;
+	if (hardware_test)
+		id = g_strdup("PowerBook6,2");          /* the preview shows the 12-inch */
+	else if (g_file_get_contents("/proc/device-tree/model", &id, NULL, NULL))
+		g_strstrip(id);
+	machine.id = g_strdup(id ? id : "");
+	if (g_file_get_contents(DATA "/models.txt", &table, NULL, NULL)) {
+		g_auto(GStrv) lines = g_strsplit(table, "\n", -1);
+		for (char **l = lines; *l && !machine.name; l++) {
+			g_auto(GStrv) f = g_strsplit(*l, "|", 4);
+			if (g_strv_length(f) == 4 && !strcmp(f[0], machine.id)) {
+				machine.icon = g_strdup(f[1]);
+				machine.name = g_strdup(f[2]);
+				machine.detail = g_strdup(f[3]);
+			}
+		}
+	}
+	if (!machine.name) {
+		machine.icon = g_strdup("computer");
+		machine.name = g_strdup("G4 Linux");
+		machine.detail = g_strdup(machine.id);
+	}
+}
+
+/* "About This PowerBook", "About This iBook" */
+static char *about_label(void)
+{
+	g_autofree char *kind = g_str_has_suffix(machine.name, " G4") ? g_strndup(machine.name, strlen(machine.name) - 3) : g_strdup("Computer");
+	return g_strdup_printf("About This %s", kind);
+}
+
+static GtkWidget *machine_picture(void)
+{
+	g_autofree char *file = g_strdup_printf(DATA "/icons/models/%s.png", machine.icon);
+	GdkPixbuf *p = gdk_pixbuf_new_from_file_at_scale(file, 168, 168, TRUE, NULL);
+	if (!p)
+		p = gdk_pixbuf_new_from_file_at_scale(DATA "/icons/powerbook.png", 168, 168, TRUE, NULL);
+	if (!p)
+		p = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), "computer", 128, 0, NULL);
+	GtkWidget *img = p ? gtk_image_new_from_pixbuf(p) : gtk_image_new();
+	if (p)
+		g_object_unref(p);
+	return img;
+}
+
+static void about(GtkMenuItem *m, gpointer u)
+{
+	(void)m; (void)u;
+	static GtkWidget *win;
+	if (win) {
+		gtk_window_present(GTK_WINDOW(win));
+		return;
+	}
+	g_autofree char *title = about_label();
+	win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	gtk_window_set_title(GTK_WINDOW(win), title);
+	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(win), TRUE);
+	gtk_window_set_resizable(GTK_WINDOW(win), FALSE);
+	gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
+	gtk_window_set_type_hint(GTK_WINDOW(win), GDK_WINDOW_TYPE_HINT_DIALOG);
+	gtk_style_context_add_class(gtk_widget_get_style_context(win), "g4-about");
+	g_signal_connect(win, "destroy", G_CALLBACK(gtk_widget_destroyed), &win);
+
+	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	gtk_container_set_border_width(GTK_CONTAINER(box), 24);
+	gtk_container_add(GTK_CONTAINER(win), box);
+	gtk_box_pack_start(GTK_BOX(box), machine_picture(), FALSE, FALSE, 0);
+
+	GtkWidget *name = gtk_label_new(NULL), *sub = gtk_label_new(machine.detail);
+	g_autofree char *markup = g_markup_printf_escaped("<span size='21000' weight='600'>%s</span>", machine.name);
+	gtk_label_set_markup(GTK_LABEL(name), markup);
+	gtk_style_context_add_class(gtk_widget_get_style_context(sub), "g4-key");
+	gtk_box_pack_start(GTK_BOX(box), name, FALSE, FALSE, 8);
+	gtk_box_pack_start(GTK_BOX(box), sub, FALSE, FALSE, 0);
+
+	GtkWidget *grid = gtk_grid_new();
+	gtk_grid_set_row_spacing(GTK_GRID(grid), 5);
+	gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
+	gtk_widget_set_halign(grid, GTK_ALIGN_CENTER);
+	/* In the preview (emulation on the iMac) the hardware's are sample values. */
+	g_autofree char *cpu = hardware_test ? g_strdup("PowerPC G4, 1 GHz + AltiVec")
+		: command_output("/usr/libexec/velocity/fetch-info cpu");
+	g_autofree char *mem = hardware_test ? g_strdup("1.25 GB")
+		: command_output("awk '/^MemTotal/ { g = $2 / 1048576; printf \"%.2f GB\", int(g * 4 + .9) / 4 }' /proc/meminfo");
+	g_autofree char *gpu = hardware_test ? g_strdup("NVIDIA GeForce FX Go5200, 64 MB")
+		: command_output("lspci 2>/dev/null | sed -n 's/.*VGA compatible controller: //p' | head -1 | cut -c1-46");
+	g_autofree char *os = command_output(". /etc/os-release; echo \"$PRETTY_NAME\"");
+	g_autofree char *kern = command_output(hardware_test ? "echo \"Linux $(ls /lib/modules | head -1)\"" : "uname -sr");
+	about_row(grid, 0, "Processor", cpu);
+	about_row(grid, 1, "Memory", mem);
+	if (*gpu)
+		about_row(grid, 2, "Graphics", gpu);
+	about_row(grid, 3, "System", os);
+	about_row(grid, 4, "Kernel", kern);
+	gtk_box_pack_start(GTK_BOX(box), grid, FALSE, FALSE, 18);
+	GtkWidget *more = gtk_button_new_with_label("More Info…");
+	gtk_widget_set_halign(more, GTK_ALIGN_CENTER);
+	g_signal_connect(more, "clicked", G_CALLBACK(on_more_info), NULL);
+	gtk_box_pack_start(GTK_BOX(box), more, FALSE, FALSE, 0);
+	gtk_widget_show_all(win);
+	gtk_widget_grab_focus(more);
+}
+
+/* ---- Choosing the wallpaper ---- */
+
+static void set_wallpaper(const char *file, gboolean remember);
+/* "10.5-Leopard.jpg" -> "10.5 Leopard" */
+static char *picture_name(const char *file)
+{
+	g_autofree char *base = g_path_get_basename(file);
+	char *dot = strrchr(base, '.');
+	if (dot)
+		*dot = 0;
+	gboolean first = TRUE;
+	for (char *c = base; *c; c++) {
+		if (*c == '-' || *c == '_') {
+			*c = ' ';
+			first = TRUE;
+		} else {
+			if (first)
+				*c = g_ascii_toupper(*c);
+			first = FALSE;
+		}
+	}
+	return g_steal_pointer(&base);
+}
+
+#define THUMB_W 148
+#define THUMB_H 111
+
+/* A small picture of a wallpaper, with rounded corners: made when the system
+ * was built, or now for a person's own. */
+static GtkWidget *thumbnail(const char *file)
+{
+	g_autofree char *dir = g_path_get_dirname(file), *base = g_path_get_basename(file);
+	g_autofree char *small = g_build_filename(dir, "thumbs", base, NULL);
+	g_autoptr(GdkPixbuf) p = gdk_pixbuf_new_from_file(small, NULL);
+	if (!p)
+		p = gdk_pixbuf_new_from_file_at_scale(file, THUMB_W, THUMB_H, TRUE, NULL);
+	cairo_surface_t *c = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, THUMB_W, THUMB_H);
+	cairo_t *cr = cairo_create(c);
+	rounded(cr, 0, 0, THUMB_W, THUMB_H, 7);
+	cairo_clip(cr);
+	cairo_set_source_rgb(cr, .8, .8, .82);
+	cairo_paint(cr);
+	if (p) {
+		gdk_cairo_set_source_pixbuf(cr, p, (THUMB_W - gdk_pixbuf_get_width(p)) / 2, (THUMB_H - gdk_pixbuf_get_height(p)) / 2);
+		cairo_paint(cr);
+	}
+	cairo_destroy(cr);
+	GtkWidget *image = gtk_image_new_from_surface(c);
+	cairo_surface_destroy(c);
+	return image;
+}
+
+static int by_version(gconstpointer a, gconstpointer b) { return strverscmp(*(char **)a, *(char **)b); }
+
+/* Every wallpaper there is: the system's, then the person's own. */
+static GPtrArray *all_wallpapers(void)
+{
+	GPtrArray *files = g_ptr_array_new_with_free_func(g_free);
+	g_autofree char *own = g_build_filename(g_get_home_dir(), "Pictures", "Wallpapers", NULL);
+	const char *dirs[] = {DATA "/wallpapers", own};
+	for (int d = 0; d < 2; d++) {
+		GDir *dir = g_dir_open(dirs[d], 0, NULL);
+		const char *n;
+		guint from = files->len;
+		while (dir && (n = g_dir_read_name(dir)))
+			if (g_str_has_suffix(n, ".jpg") || g_str_has_suffix(n, ".png") || g_str_has_suffix(n, ".jpeg"))
+				g_ptr_array_add(files, g_build_filename(dirs[d], n, NULL));
+		if (dir)
+			g_dir_close(dir);
+		if (files->len > from)
+			qsort(files->pdata + from, files->len - from, sizeof(gpointer), by_version);
+	}
+	return files;
+}
+
+static void on_pick(GtkFlowBox *f, GtkFlowBoxChild *c, gpointer u)
+{
+	(void)f; (void)u;
+	const char *file = g_object_get_data(G_OBJECT(c), "file");
+	if (file && g_strcmp0(file, wall_file))
+		set_wallpaper(file, TRUE);
+}
+
+static void wallpapers(GtkMenuItem *m, gpointer u)
+{
+	(void)m; (void)u;
+	static GtkWidget *win;
+	if (win) {
+		gtk_window_present(GTK_WINDOW(win));
+		return;
+	}
+	win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	gtk_window_set_title(GTK_WINDOW(win), "Wallpaper");
+	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(win), TRUE);
+	gtk_window_set_default_size(GTK_WINDOW(win), 4 * (THUMB_W + 26) + 34, 486);
+	gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
+	gtk_style_context_add_class(gtk_widget_get_style_context(win), "g4-walls");
+	g_signal_connect(win, "destroy", G_CALLBACK(gtk_widget_destroyed), &win);
+	GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL), *flow = gtk_flow_box_new();
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+	gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(flow), TRUE);
+	gtk_flow_box_set_activate_on_single_click(GTK_FLOW_BOX(flow), TRUE);
+	gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(flow), 5);
+	gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(flow), 2);
+	g_signal_connect(flow, "child-activated", G_CALLBACK(on_pick), NULL);
+	gtk_container_add(GTK_CONTAINER(scroll), flow);
+	gtk_container_add(GTK_CONTAINER(win), scroll);
+	g_autoptr(GPtrArray) files = all_wallpapers();
+	for (guint i = 0; i < files->len; i++) {
+		const char *file = files->pdata[i];
+		g_autofree char *name = picture_name(file);
+		GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4), *label = gtk_label_new(name);
+		gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+		gtk_label_set_max_width_chars(GTK_LABEL(label), 18);
+		gtk_box_pack_start(GTK_BOX(box), thumbnail(file), FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(box), label, FALSE, FALSE, 0);
+		GtkWidget *child = gtk_flow_box_child_new();
+		gtk_container_add(GTK_CONTAINER(child), box);
+		g_object_set_data_full(G_OBJECT(child), "file", g_strdup(file), g_free);
+		gtk_container_add(GTK_CONTAINER(flow), child);
+		if (!g_strcmp0(file, wall_file))
+			gtk_flow_box_select_child(GTK_FLOW_BOX(flow), GTK_FLOW_BOX_CHILD(child));
+	}
+	gtk_widget_show_all(win);
+}
+
+static void on_shadows(GtkCheckMenuItem *m, gpointer u)
+{
+	(void)u;
+	g_autofree char *off = settings_file("no-shadows");
+	if (gtk_check_menu_item_get_active(m)) {
+		g_unlink(off);
+		run("pgrep -x picom >/dev/null || exec picom --config " DATA "/shell/picom.conf");
+	} else {
+		g_file_set_contents(off, "", 0, NULL);
+		run("pkill -x picom");
+	}
+}
+
+static void on_g4_menu(GtkWidget *menu, gpointer u)
+{
+	(void)u;
+	/* Made fresh each time it opens, so it is always right. */
+	GList *kids = gtk_container_get_children(GTK_CONTAINER(menu));
+	for (GList *k = kids; k; k = k->next)
+		gtk_widget_destroy(k->data);
+	g_list_free(kids);
+	g_autofree char *about_this = about_label();
+	menu_add(menu, about_this, G_CALLBACK(about), NULL);
+	menu_line(menu);
+	menu_add(menu, "Software Update…", G_CALLBACK(on_run),
+		 "xfce4-terminal --title='Software Update' --geometry=90x26 --hold -x sudo velocity-get --update");
+	menu_add(menu, "Get More Programs…", G_CALLBACK(on_run),
+		 "xfce4-terminal --title='Get More Programs' --geometry=90x26 --hold -x sudo velocity-get");
+	menu_line(menu);
+	menu_add(menu, "Wallpaper…", G_CALLBACK(wallpapers), NULL);
+	g_autofree char *picom = g_find_program_in_path("picom");
+	if (picom) {
+		GtkWidget *m = gtk_check_menu_item_new_with_label("Window Shadows");
+		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(m), gdk_screen_is_composited(gdk_screen_get_default()));
+		g_signal_connect(m, "toggled", G_CALLBACK(on_shadows), NULL);
+		gtk_menu_shell_append(GTK_MENU_SHELL(menu), m);
+	}
+	menu_line(menu);
+	menu_add(menu, "Sleep", G_CALLBACK(on_run), "loginctl suspend");
+	menu_add(menu, "Restart…", G_CALLBACK(on_restart), NULL);
+	menu_add(menu, "Shut Down…", G_CALLBACK(on_shutdown), NULL);
+	menu_line(menu);
+	menu_add(menu, "Lock Screen", G_CALLBACK(on_run), "xscreensaver-command -lock");
+	const char *real = g_get_real_name();
+	g_autofree char *out = g_strdup_printf("Log Out %s…", real && *real && strcmp(real, "Unknown") ? real : g_get_user_name());
+	menu_add(menu, out, G_CALLBACK(on_logout), NULL);
+	gtk_widget_show_all(menu);
+}
+
+/* ---- The other menus ---- */
+
+/* menu.conf: [Programs] is the menu itself, every other group a submenu. */
+static GtkWidget *programs_menu(void)
+{
+	GtkWidget *menu = gtk_menu_new();
+	g_autoptr(GKeyFile) k = settings("menu.conf");
+	g_auto(GStrv) groups = g_key_file_get_groups(k, NULL);
+	for (char **g = groups; g && *g; g++) {
+		GtkWidget *into = menu;
+		if (g_strcmp0(*g, "Programs")) {
+			into = gtk_menu_new();
+			gtk_menu_item_set_submenu(GTK_MENU_ITEM(menu_add(menu, *g, NULL, NULL)), into);
+		}
+		g_auto(GStrv) keys = g_key_file_get_keys(k, *g, NULL, NULL);
+		for (char **n = keys; n && *n; n++)
+			menu_add(into, *n, G_CALLBACK(on_run), g_key_file_get_string(k, *g, *n, NULL));
+		if (into == menu)
+			menu_line(menu);
+		else
+			style_menu(into);
+	}
+	style_menu(menu);
+	return menu;
+}
+
+static void on_go(GtkMenuItem *m, const char *where)
+{
+	(void)m;
+	g_autofree char *q = g_shell_quote(where);
+	g_autofree char *cmd = g_strconcat("thunar ", q, NULL);
+	run(cmd);
+}
+static GtkWidget *go_menu(void)
+{
+	GtkWidget *menu = gtk_menu_new();
+	const char *home = g_get_home_dir();
+	menu_add(menu, "Home", G_CALLBACK(on_go), (gpointer)home);
+	menu_line(menu);
+	struct { const char *name; GUserDirectory d; } at[] = {
+		{"Documents", G_USER_DIRECTORY_DOCUMENTS}, {"Downloads", G_USER_DIRECTORY_DOWNLOAD},
+		{"Music", G_USER_DIRECTORY_MUSIC}, {"Pictures", G_USER_DIRECTORY_PICTURES}, {"Videos", G_USER_DIRECTORY_VIDEOS}};
+	for (guint i = 0; i < G_N_ELEMENTS(at); i++) {
+		const char *d = g_get_user_special_dir(at[i].d);
+		menu_add(menu, at[i].name, G_CALLBACK(on_go), d ? (gpointer)d : g_build_filename(home, at[i].name, NULL));
+	}
+	menu_line(menu);
+	menu_add(menu, "Discs and Drives", G_CALLBACK(on_go), "computer:///");
+	menu_add(menu, "Trash", G_CALLBACK(on_go), "trash:///");
+	style_menu(menu);
+	return menu;
+}
+
+static void on_minimise_active(GtkMenuItem *m, gpointer u) { (void)m; (void)u; minimise(last_active); }
+static void on_close_active(GtkMenuItem *m, gpointer u) { (void)m; (void)u; close_window(last_active); }
+static void on_zoom_active(GtkMenuItem *m, gpointer u)
+{
+	(void)m; (void)u;
+	tell(last_active, "_NET_WM_STATE", 2, atom("_NET_WM_STATE_MAXIMIZED_VERT"), atom("_NET_WM_STATE_MAXIMIZED_HORZ"));
+}
+static void on_desktop(GtkMenuItem *m, gpointer n) { (void)m; tell(root, "_NET_CURRENT_DESKTOP", GPOINTER_TO_INT(n), 0, 0); }
+
+static void on_window_menu(GtkWidget *menu, gpointer u)
+{
+	(void)u;
+	GList *kids = gtk_container_get_children(GTK_CONTAINER(menu));
+	for (GList *k = kids; k; k = k->next)
+		gtk_widget_destroy(k->data);
+	g_list_free(kids);
+	Window a = last_active;
+	gboolean any = a && still_open(a);
+	gtk_widget_set_sensitive(menu_add(menu, "Minimise", G_CALLBACK(on_minimise_active), NULL), any);
+	gtk_widget_set_sensitive(menu_add(menu, "Zoom", G_CALLBACK(on_zoom_active), NULL), any);
+	gtk_widget_set_sensitive(menu_add(menu, "Close", G_CALLBACK(on_close_active), NULL), any);
+	menu_line(menu);
+	unsigned long n, *v = prop(root, "_NET_CLIENT_LIST", &n);
+	for (unsigned long i = 0; v && i < n; i++) {
+		if (!ordinary(v[i]))
+			continue;
+		g_autofree char *t = window_title(v[i]);
+		GtkWidget *m = gtk_check_menu_item_new_with_label(t);
+		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(m), v[i] == a);
+		GtkWidget *l = gtk_bin_get_child(GTK_BIN(m));
+		gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
+		gtk_label_set_max_width_chars(GTK_LABEL(l), 40);
+		g_signal_connect(m, "activate", G_CALLBACK(on_activate_window), GSIZE_TO_POINTER(v[i]));
+		gtk_menu_shell_append(GTK_MENU_SHELL(menu), m);
+	}
+	if (v)
+		XFree(v);
+	menu_line(menu);
+	unsigned long *c = prop(root, "_NET_CURRENT_DESKTOP", &n);
+	unsigned long now = c && n ? c[0] : 0;
+	if (c)
+		XFree(c);
+	for (int i = 0; i < 4; i++) {
+		g_autofree char *t = g_strdup_printf("Desktop %d", i + 1);
+		GtkWidget *m = gtk_check_menu_item_new_with_label(t);
+		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(m), (unsigned long)i == now);
+		g_signal_connect(m, "activate", G_CALLBACK(on_desktop), GINT_TO_POINTER(i));
+		gtk_menu_shell_append(GTK_MENU_SHELL(menu), m);
+	}
+	gtk_widget_show_all(menu);
+}
+
+/* ---- Battery, Wi-Fi, sound ---- */
+
+static double number_in(const char *dir, const char *file)
+{
+	g_autofree char *path = g_build_filename(dir, file, NULL), *s = NULL;
+	return g_file_get_contents(path, &s, NULL, NULL) ? g_ascii_strtod(s, NULL) : -1;
+}
+
+static void read_battery(void)
+{
+	battery = -1;
+	charging = FALSE;
+	GDir *d = g_dir_open("/sys/class/power_supply", 0, NULL);
+	const char *n;
+	while (d && (n = g_dir_read_name(d))) {
+		g_autofree char *dir = g_build_filename("/sys/class/power_supply", n, NULL);
+		double full = number_in(dir, "energy_full"), now = number_in(dir, "energy_avg"), pc = number_in(dir, "capacity");
+		if (now < 0)
+			now = number_in(dir, "energy_now");
+		if (full > 0 && now >= 0)
+			battery = CLAMP(100 * now / full, 0, 100);
+		else if (pc >= 0)
+			battery = pc;
+		else
+			continue;
+		g_autofree char *path = g_build_filename(dir, "status", NULL), *s = NULL;
+		charging = g_file_get_contents(path, &s, NULL, NULL) && g_str_has_prefix(s, "Charging");
+		break;
+	}
+	if (d)
+		g_dir_close(d);
+}
+
+static void read_wifi(void)
+{
+	wifi = -1;
+	g_autofree char *s = NULL;
+	if (!g_file_get_contents("/proc/net/wireless", &s, NULL, NULL))
+		return;
+	g_auto(GStrv) lines = g_strsplit(s, "\n", -1);
+	for (int i = 2; lines[0] && lines[1] && lines[i]; i++) {
+		double status, link, level;
+		char *colon = strchr(lines[i], ':');
+		if (!colon)
+			continue;
+		wifi = 0;
+		if (sscanf(colon + 1, "%lf %lf %lf", &status, &link, &level) == 3 && link > 0)
+			wifi = level > -60 || level > 0 ? 3 : level > -72 ? 2 : 1;
+	}
+}
+
+static snd_mixer_elem_t *mixer_elem(void)
+{
+	static snd_mixer_t *mixer;
+	static gboolean tried;
+	static snd_mixer_elem_t *elem;
+	if (!tried) {
+		tried = TRUE;
+		if (snd_mixer_open(&mixer, 0) < 0)
+			return NULL;
+		if (snd_mixer_attach(mixer, "default") < 0 || snd_mixer_selem_register(mixer, NULL, NULL) < 0 || snd_mixer_load(mixer) < 0)
+			return NULL;
+		for (snd_mixer_elem_t *e = snd_mixer_first_elem(mixer); e; e = snd_mixer_elem_next(e)) {
+			if (!snd_mixer_selem_has_playback_volume(e))
+				continue;
+			if (!elem || !strcmp(snd_mixer_selem_get_name(e), "Master"))
+				elem = e;
+		}
+	}
+	if (elem)
+		snd_mixer_handle_events(mixer);
+	return elem;
+}
+static void read_sound(void)
+{
+	snd_mixer_elem_t *e = mixer_elem();
+	volume = -1;
+	muted = FALSE;
+	if (!e)
+		return;
+	long lo, hi, v;
+	snd_mixer_selem_get_playback_volume_range(e, &lo, &hi);
+	if (hi <= lo || snd_mixer_selem_get_playback_volume(e, 0, &v) < 0)
+		return;
+	volume = (double)(v - lo) / (hi - lo);
+	int on = 1;
+	if (snd_mixer_selem_has_playback_switch(e))
+		snd_mixer_selem_get_playback_switch(e, 0, &on);
+	muted = !on || volume <= 0;
+}
+static void set_sound(double v, int mute)
+{
+	snd_mixer_elem_t *e = mixer_elem();
+	if (e) {
+		long lo, hi;
+		snd_mixer_selem_get_playback_volume_range(e, &lo, &hi);
+		if (v >= 0)
+			snd_mixer_selem_set_playback_volume_all(e, lo + CLAMP(v, 0, 1) * (hi - lo));
+		if (snd_mixer_selem_has_playback_switch(e))
+			snd_mixer_selem_set_playback_switch_all(e, !mute);
+	}
+	read_sound();
+	gtk_widget_queue_draw(sound_area);
+}
+
+static void read_hardware(void)
+{
+	if (hardware_test) {
+		battery = 84; charging = FALSE; wifi = 3; volume = .7;
+	} else {
+		read_battery();
+		read_wifi();
+		read_sound();
+	}
+	gtk_widget_set_visible(battery_item, battery >= 0);
+	gtk_widget_set_visible(wifi_item, wifi >= 0);
+	gtk_widget_set_visible(sound_item, volume >= 0);
+	if (battery >= 0) {
+		g_autofree char *t = g_strdup_printf("%.0f%%", battery);
+		gtk_label_set_text(GTK_LABEL(battery_label), t);
+	}
+	gtk_widget_queue_draw(bar);
+}
+
+static void ink(GtkWidget *w, cairo_t *cr, double alpha)
+{
+	/* The color of the text beside it: white on a blue menu title. */
+	GtkWidget *item = gtk_widget_get_ancestor(w, GTK_TYPE_MENU_ITEM);
+	GdkRGBA c;
+	GtkStyleContext *s = gtk_widget_get_style_context(item);
+	gtk_style_context_get_color(s, gtk_style_context_get_state(s), &c);
+	cairo_set_source_rgba(cr, c.red, c.green, c.blue, c.alpha * alpha);
+}
+static gboolean draw_battery(GtkWidget *w, cairo_t *cr, gpointer u)
+{
+	(void)u;
+	double y = (gtk_widget_get_allocated_height(w) - 11) / 2.;
+	cairo_set_line_width(cr, 1);
+	ink(w, cr, .5);
+	rounded(cr, .5, y + .5, 21, 10, 3);
+	cairo_stroke(cr);
+	cairo_arc(cr, 23, y + 5.5, 1.8, -G_PI / 2, G_PI / 2);
+	cairo_fill(cr);
+	if (battery <= 12 && !charging)
+		cairo_set_source_rgb(cr, .93, .22, .2);
+	else if (charging)
+		cairo_set_source_rgb(cr, .18, .72, .32);
+	else
+		ink(w, cr, 1);
+	rounded(cr, 2, y + 2, MAX(3, 18 * battery / 100), 7, 1.6);
+	cairo_fill(cr);
+	return TRUE;
+}
+static gboolean draw_wifi(GtkWidget *w, cairo_t *cr, gpointer u)
+{
+	(void)u;
+	double x = gtk_widget_get_allocated_width(w) / 2., y = gtk_widget_get_allocated_height(w) / 2. + 5.5;
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT);
+	for (int i = 3; i >= 1; i--) {
+		ink(w, cr, wifi >= i ? 1 : .28);
+		double r = i == 1 ? 0 : 4.1 + 4.2 * (i - 2);
+		if (i == 1) {
+			cairo_move_to(cr, x, y);
+			cairo_arc(cr, x, y, 3.6, -G_PI * .75, -G_PI * .25);
+			cairo_close_path(cr);
+			cairo_fill(cr);
+		} else {
+			cairo_set_line_width(cr, 2.3);
+			cairo_arc(cr, x, y, r + 2.4, -G_PI * .75, -G_PI * .25);
+			cairo_stroke(cr);
+		}
+	}
+	return TRUE;
+}
+static gboolean draw_sound(GtkWidget *w, cairo_t *cr, gpointer u)
+{
+	(void)u;
+	double y = gtk_widget_get_allocated_height(w) / 2.;
+	ink(w, cr, 1);
+	cairo_move_to(cr, 1, y - 2);
+	cairo_line_to(cr, 3.6, y - 2);
+	cairo_line_to(cr, 7, y - 5);
+	cairo_line_to(cr, 7, y + 5);
+	cairo_line_to(cr, 3.6, y + 2);
+	cairo_line_to(cr, 1, y + 2);
+	cairo_close_path(cr);
+	cairo_fill(cr);
+	cairo_set_line_width(cr, 1.5);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	for (int i = 0; i < 3; i++) {
+		ink(w, cr, !muted && volume > i * .33 ? 1 : .25);
+		cairo_arc(cr, 6.5, y, 3 + 2.7 * i, -.8, .8);
+		cairo_stroke(cr);
+	}
+	return TRUE;
+}
+
+static gboolean on_sound_scroll(GtkWidget *w, GdkEventScroll *e, gpointer u)
+{
+	(void)w; (void)u;
+	set_sound(volume + (e->direction == GDK_SCROLL_UP ? .06 : -.06), FALSE);
+	return TRUE;
+}
+static gboolean tick(gpointer u)
+{
+	(void)u;
+	update_trash();
+	g_autoptr(GDateTime) t = g_date_time_new_now_local();
+	g_autofree char *s = g_date_time_format(t, "%a %-d %b  %-I:%M %p");
+	gtk_label_set_text(GTK_LABEL(clock_label), s);
+	static int n;
+	if (n++ % 6 == 0)
+		read_hardware();
+	return TRUE;
+}
+
+/* ---- Little windows under the menu bar: the calendar, the volume ---- */
+
+static gboolean on_pop_click(GtkWidget *w, GdkEventButton *e, gpointer u)
+{
+	(void)u;
+	GtkAllocation a;
+	gtk_widget_get_allocation(w, &a);
+	int x, y;
+	gdk_window_get_origin(gtk_widget_get_window(w), &x, &y);
+	if (e->x_root < x || e->y_root < y || e->x_root >= x + a.width || e->y_root >= y + a.height) {
+		gtk_grab_remove(w);
+		gdk_seat_ungrab(gdk_display_get_default_seat(gdk_display_get_default()));
+		gtk_widget_hide(w);
+		return TRUE;
+	}
+	return FALSE;
+}
+static GtkWidget *pop_new(GtkWidget *child)
+{
+	GtkWidget *w = gtk_window_new(GTK_WINDOW_POPUP);
+	gtk_style_context_add_class(gtk_widget_get_style_context(w), "g4-pop");
+	gtk_container_add(GTK_CONTAINER(w), child);
+	gtk_widget_add_events(w, GDK_BUTTON_PRESS_MASK);
+	g_signal_connect(w, "button-press-event", G_CALLBACK(on_pop_click), NULL);
+	gtk_widget_show_all(child);
+	return w;
+}
+static void pop_show(GtkWidget *w, int middle)
+{
+	GtkRequisition r;
+	gtk_widget_get_preferred_size(w, NULL, &r);
+	gtk_window_move(GTK_WINDOW(w), CLAMP(middle - r.width / 2, 6, SW - r.width - 6), BAR + 4);
+	gtk_widget_show(w);
+	cut(gtk_widget_get_window(w), r.width, r.height, 9);
+	gdk_seat_grab(gdk_display_get_default_seat(gdk_display_get_default()), gtk_widget_get_window(w),
+		      GDK_SEAT_CAPABILITY_ALL_POINTING, TRUE, NULL, NULL, NULL, NULL);
+	gtk_grab_add(w);
+}
+static int middle_of(GtkWidget *w)
+{
+	GtkAllocation a;
+	gtk_widget_get_allocation(w, &a);
+	int x = 0, y = 0;
+	gdk_window_get_origin(gtk_widget_get_window(w), &x, &y);
+	return x + a.x + a.width / 2;
+}
+
+static gboolean on_clock(GtkWidget *w, GdkEventButton *e, gpointer u)
+{
+	(void)e; (void)u;
+	static GtkWidget *pop, *cal;
+	if (!pop) {
+		cal = gtk_calendar_new();
+		pop = pop_new(cal);
+	}
+	g_autoptr(GDateTime) t = g_date_time_new_now_local();
+	gtk_calendar_select_month(GTK_CALENDAR(cal), g_date_time_get_month(t) - 1, g_date_time_get_year(t));
+	gtk_calendar_select_day(GTK_CALENDAR(cal), g_date_time_get_day_of_month(t));
+	pop_show(pop, middle_of(w));
+	return TRUE;
+}
+
+static void on_slide(GtkRange *r, gpointer u)
+{
+	(void)u;
+	double v = gtk_range_get_value(r);
+	if (fabs(v - volume) > .004)
+		set_sound(v, FALSE);
+}
+static gboolean on_sound(GtkWidget *w, GdkEventButton *e, gpointer u)
+{
+	(void)u;
+	static GtkWidget *pop, *slide;
+	if (e->button != 1) {
+		set_sound(-1, !muted);     /* any other button: mute */
+		return TRUE;
+	}
+	if (!pop) {
+		GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+		gtk_container_set_border_width(GTK_CONTAINER(box), 10);
+		GtkWidget *l = gtk_label_new("Sound");
+		gtk_label_set_xalign(GTK_LABEL(l), 0);
+		gtk_style_context_add_class(gtk_widget_get_style_context(l), "g4-app");
+		slide = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 1, .02);
+		gtk_scale_set_draw_value(GTK_SCALE(slide), FALSE);
+		gtk_widget_set_size_request(slide, 210, -1);
+		g_signal_connect(slide, "value-changed", G_CALLBACK(on_slide), NULL);
+		gtk_box_pack_start(GTK_BOX(box), l, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(box), slide, FALSE, FALSE, 0);
+		pop = pop_new(box);
+	}
+	read_sound();
+	gtk_range_set_value(GTK_RANGE(slide), volume);
+	pop_show(pop, middle_of(w));
+	return TRUE;
+}
+
+/* ---- Putting the bar together ---- */
+
+static gboolean on_bar_draw(GtkWidget *w, cairo_t *cr, gpointer u)
+{
+	(void)w; (void)u;
+	cairo_set_source_surface(cr, bar_glass, 0, 0);
+	cairo_paint(cr);
+	return FALSE;
+}
+
+static void paint_bar_glass(void)
+{
+	double light;
+	if (bar_glass)
+		cairo_surface_destroy(bar_glass);
+	bar_glass = frost(0, 0, SW, BAR, 12, &light);
+	bar_dark = light < .52;
+	cairo_t *cr = cairo_create(bar_glass);
+	if (bar_dark)
+		cairo_set_source_rgba(cr, .04, .04, .07, .34);
+	else
+		cairo_set_source_rgba(cr, 1, 1, 1, .42);
+	cairo_paint(cr);
+	cairo_set_source_rgba(cr, 0, 0, 0, bar_dark ? .28 : .12);
+	cairo_rectangle(cr, 0, BAR - 1, SW, 1);
+	cairo_fill(cr);
+	cairo_destroy(cr);
+	GtkStyleContext *s = gtk_widget_get_style_context(bar);
+	if (bar_dark)
+		gtk_style_context_add_class(s, "dark");
+	else
+		gtk_style_context_remove_class(s, "dark");
+}
+
+static GtkWidget *bar_item(GtkWidget *menubar, GtkWidget *child, GtkWidget *menu)
+{
+	GtkWidget *m = gtk_menu_item_new();
+	gtk_container_add(GTK_CONTAINER(m), child);
+	if (menu)
+		gtk_menu_item_set_submenu(GTK_MENU_ITEM(m), menu);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menubar), m);
+	return m;
+}
+
+static GtkWidget *drawing(int w, GCallback draw)
+{
+	GtkWidget *a = gtk_drawing_area_new();
+	gtk_widget_set_size_request(a, w, BAR);
+	g_signal_connect(a, "draw", draw, NULL);
+	return a;
+}
+
+static GtkWidget *panel(const char *role)
+{
+	GtkWidget *w = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	gtk_window_set_title(GTK_WINDOW(w), role);
+	gtk_window_set_role(GTK_WINDOW(w), role);
+	gtk_window_set_type_hint(GTK_WINDOW(w), GDK_WINDOW_TYPE_HINT_DOCK);
+	gtk_window_set_decorated(GTK_WINDOW(w), FALSE);
+	gtk_window_set_accept_focus(GTK_WINDOW(w), FALSE);
+	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(w), TRUE);
+	gtk_window_set_keep_above(GTK_WINDOW(w), TRUE);
+	gtk_window_stick(GTK_WINDOW(w));
+	gtk_widget_set_app_paintable(w, TRUE);
+	return w;
+}
+
+static void make_bar(void)
+{
+	bar = panel("menubar");
+	gtk_style_context_add_class(gtk_widget_get_style_context(bar), "g4-bar");
+	gtk_window_set_default_size(GTK_WINDOW(bar), SW, BAR);
+	gtk_widget_set_size_request(bar, SW, BAR);
+	g_signal_connect(bar, "draw", G_CALLBACK(on_bar_draw), NULL);
+	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	gtk_container_add(GTK_CONTAINER(bar), box);
+
+	GtkWidget *left = gtk_menu_bar_new(), *right = gtk_menu_bar_new();
+	gtk_box_pack_start(GTK_BOX(box), left, FALSE, FALSE, 4);
+	gtk_box_pack_end(GTK_BOX(box), right, FALSE, FALSE, 4);
+
+	GtkWidget *g4 = gtk_menu_new();
+	g_signal_connect(g4, "show", G_CALLBACK(on_g4_menu), NULL);
+	menu_add(g4, "About", G_CALLBACK(about), NULL);
+	style_menu(g4);
+	bar_item(left, gtk_image_new_from_file(DATA "/icons/menu-g4.png"), g4);
+
+	app_label = gtk_label_new("G4 Linux");
+	gtk_style_context_add_class(gtk_widget_get_style_context(app_label), "g4-app");
+	window_menu = gtk_menu_new();
+	app_item = bar_item(left, app_label, NULL);
+	bar_item(left, gtk_label_new("Programs"), programs_menu());
+	bar_item(left, gtk_label_new("Go"), go_menu());
+	g_signal_connect(window_menu, "show", G_CALLBACK(on_window_menu), NULL);
+	menu_add(window_menu, "Minimise", NULL, NULL);
+	style_menu(window_menu);
+	bar_item(left, gtk_label_new("Window"), window_menu);
+
+	sound_area = drawing(17, G_CALLBACK(draw_sound));
+	sound_item = bar_item(right, sound_area, NULL);
+	g_signal_connect(sound_item, "button-press-event", G_CALLBACK(on_sound), NULL);
+	gtk_widget_add_events(sound_item, GDK_SCROLL_MASK);
+	g_signal_connect(sound_item, "scroll-event", G_CALLBACK(on_sound_scroll), NULL);
+
+	GtkWidget *net = gtk_menu_new();
+	menu_add(net, "Wi-Fi Networks…", G_CALLBACK(on_run), "xfce4-terminal --title='Wi-Fi' -x iwctl");
+	style_menu(net);
+	wifi_area = drawing(19, G_CALLBACK(draw_wifi));
+	wifi_item = bar_item(right, wifi_area, net);
+
+	GtkWidget *b = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
+	battery_label = gtk_label_new("");
+	battery_area = drawing(25, G_CALLBACK(draw_battery));
+	gtk_box_pack_start(GTK_BOX(b), battery_label, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(b), battery_area, FALSE, FALSE, 0);
+	battery_item = bar_item(right, b, NULL);
+
+	clock_label = gtk_label_new("");
+	GtkWidget *clock = bar_item(right, clock_label, NULL);
+	g_signal_connect(clock, "button-press-event", G_CALLBACK(on_clock), NULL);
+	gtk_widget_show_all(box);
+}
+
+/* ---- Keeping up with the windows ---- */
+
+static void update_windows(void)
+{
+	unsigned long n, *v = prop(root, "_NET_CLIENT_LIST", &n);
+	for (guint i = 0; i < items->len; i++)
+		g_array_set_size(((Item *)items->pdata[i])->wins, 0);
+	for (unsigned long i = 0; v && i < n; i++) {
+		if (!ordinary(v[i]))
+			continue;
+		Item *it = item_for(v[i]);
+		if (!it) {
+			g_autofree char *name = NULL, *class = NULL;
+			window_class(v[i], &name, &class);
+			if (!class)
+				continue;
+			char **match = g_new0(char *, 2);
+			match[0] = g_strdup(class);
+			/* The theme's picture first, so it matches the others. */
+			g_autofree char *lower = g_ascii_strdown(class, -1);
+			cairo_surface_t *pic = icon_named(lower);
+			if (!pic)
+				pic = icon_of_window(v[i]);
+			class[0] = g_ascii_toupper(class[0]);
+			it = item_new(class, NULL, match, pic, FALSE);
+			/* Before the Trash, which is always last. */
+			g_ptr_array_insert(items, items->len ? (int)items->len - 1 : 0, it);
+		}
+		g_array_append_val(it->wins, v[i]);
+		it->hop = MIN(it->hop, 10);
+	}
+	if (v)
+		XFree(v);
+	for (guint i = items->len; i-- > 0;) {
+		Item *it = items->pdata[i];
+		if (!it->pinned && !it->wins->len)
+			g_ptr_array_remove_index(items, i);
+	}
+	layout_dock();
+}
+
+static void update_active(void)
+{
+	Window a = active_window();
+	const char *name = "G4 Linux";
+	g_autofree char *rname = NULL, *class = NULL;
+	if (a && !still_open(a))
+		a = None;
+	if ((!a || !ordinary(a)) && last_active && still_open(last_active) && gtk_grab_get_current())
+		return;              /* only a menu: the same program is still in front */
+	if (a && ordinary(a)) {
+		last_active = a;
+		Item *it = item_for(a);
+		if (it) {
+			name = it->name;
+		} else {
+			window_class(a, &rname, &class);
+			if (class && class[0]) {
+				class[0] = g_ascii_toupper(class[0]);
+				name = class;
+			}
+		}
+	} else {
+		last_active = None;
+	}
+	gtk_label_set_text(GTK_LABEL(app_label), name);
+}
+
+static gboolean later(gpointer u)
+{
+	gboolean *waiting = u;
+	*waiting = FALSE;
+	update_windows();
+	update_active();
+	return FALSE;
+}
+
+static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
+{
+	(void)e; (void)u;
+	XEvent *ev = (XEvent *)x;
+	static gboolean waiting;
+	if (ev->type == PropertyNotify && !waiting
+	    && (ev->xproperty.atom == atom("_NET_CLIENT_LIST") || ev->xproperty.atom == atom("_NET_ACTIVE_WINDOW"))) {
+		waiting = TRUE;
+		g_timeout_add(60, later, &waiting);
+	}
+	return GDK_FILTER_CONTINUE;
+}
+
+static void set_wallpaper(const char *file, gboolean remember)
+{
+	cairo_surface_t *s = picture(file);
+	if (!s)
+		return;
+	if (wall)
+		cairo_surface_destroy(wall);
+	wall = s;
+	char *copy = g_strdup(file);
+	g_free(wall_file);
+	wall_file = copy;
+	put_on_root();
+	paint_bar_glass();
+	gtk_widget_queue_draw(bar);
+	if (dock_w) {
+		paint_dock_glass();
+		gtk_widget_queue_draw(dock);
+	}
+	if (remember) {
+		g_autofree char *f = settings_file("wallpaper"), *dir = g_path_get_dirname(f);
+		g_mkdir_with_parents(dir, 0755);
+		g_file_set_contents(f, file, -1, NULL);
+	}
+}
+
+static void make_dock(void)
+{
+	items = g_ptr_array_new_with_free_func((GDestroyNotify)item_free);
+	g_autoptr(GKeyFile) k = settings("dock.conf");
+	g_auto(GStrv) groups = g_key_file_get_groups(k, NULL);
+	for (char **g = groups; g && *g; g++) {
+		g_autofree char *icon = g_key_file_get_string(k, *g, "Icon", NULL);
+		g_autofree char *cmd = g_key_file_get_string(k, *g, "Exec", NULL);
+		Item *it = item_new(*g, cmd, g_key_file_get_string_list(k, *g, "Match", NULL, NULL),
+				    icon ? icon_named(icon) : NULL, TRUE);
+		it->trash = !g_strcmp0(icon, "trash");
+		g_ptr_array_add(items, it);
+	}
+
+	dock = panel("dock");
+	gtk_widget_add_events(dock, GDK_POINTER_MOTION_MASK | GDK_LEAVE_NOTIFY_MASK | GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK);
+	g_signal_connect(dock, "draw", G_CALLBACK(on_dock_draw), NULL);
+	g_signal_connect(dock, "motion-notify-event", G_CALLBACK(on_dock_motion), NULL);
+	g_signal_connect(dock, "leave-notify-event", G_CALLBACK(on_dock_leave), NULL);
+	g_signal_connect(dock, "button-press-event", G_CALLBACK(on_dock_press), NULL);
+	g_signal_connect(dock, "button-release-event", G_CALLBACK(on_dock_release), NULL);
+
+	tag = gtk_window_new(GTK_WINDOW_POPUP);
+	gtk_window_set_type_hint(GTK_WINDOW(tag), GDK_WINDOW_TYPE_HINT_TOOLTIP);
+	gtk_style_context_add_class(gtk_widget_get_style_context(tag), "g4-tag");
+	tag_label = gtk_label_new("");
+	gtk_container_add(GTK_CONTAINER(tag), tag_label);
+}
+
+static const char *CSS =
+	"* { -gtk-icon-shadow: none; }"
+	".g4-bar menubar { background: transparent; border: none; box-shadow: none; padding: 0; margin: 0; }"
+	".g4-bar menubar > menuitem { padding: 0 9px; margin: 0; min-height: 24px; border: none; border-radius: 5px;"
+	"  color: #1d1d1f; font-family: Inter; font-size: 13px; font-weight: 500; text-shadow: none; background: none; box-shadow: none; }"
+	".g4-bar menubar > menuitem:hover { background: rgba(0,0,0,.13); color: #1d1d1f; }"
+	".g4-bar.dark menubar > menuitem { color: #fff; }"
+	".g4-bar.dark menubar > menuitem:hover { background: rgba(255,255,255,.22); color: #fff; }"
+	".g4-bar .g4-app { font-weight: 700; }"
+	"menu { background: #f6f6f8; border: 1px solid #c2c2c7; border-radius: 7px; padding: 5px; margin: 0; }"
+	"menu menuitem { color: #1d1d1f; font-family: Inter; font-size: 13px; font-weight: 400; padding: 3px 11px;"
+	"  min-height: 17px; border-radius: 5px; text-shadow: none; }"
+	"menu menuitem:hover { background: #0a78f0; color: #fff; }"
+	"menu menuitem:disabled { color: #a9a9ae; }"
+	"menu separator { background: #dcdce0; min-height: 1px; margin: 5px 11px; }"
+	"menu menuitem check, menu menuitem radio { color: inherit; background: none; border: none; box-shadow: none; min-width: 13px; min-height: 13px; margin-right: 5px; }"
+	".g4-tag { background: rgba(246,246,248,1); border: 1px solid #b9b9be; border-radius: 7px; }"
+	".g4-tag label { color: #1d1d1f; font-family: Inter; font-size: 13px; font-weight: 500; padding: 3px 11px 4px; }"
+	".g4-pop { background: #f6f6f8; border: 1px solid #c2c2c7; border-radius: 9px; }"
+	".g4-pop calendar { background: #f6f6f8; color: #1d1d1f; border: none; font-family: Inter; font-size: 13px; padding: 8px; }"
+	".g4-pop calendar.header { border: none; font-weight: 600; background: none; }"
+	".g4-pop calendar:selected { background: #0a78f0; color: #fff; border-radius: 6px; }"
+	".g4-pop label { color: #1d1d1f; font-family: Inter; font-size: 13px; }"
+	".g4-pop .g4-app { font-weight: 600; }"
+	".g4-about { background: #f6f6f8; color: #1d1d1f; font-family: Inter; }"
+	".g4-about .g4-key { color: #77777d; }"
+	".g4-walls scrolledwindow, .g4-walls viewport, .g4-walls flowbox { background: #ffffff; border: none; }"
+	".g4-walls flowbox { padding: 8px; }"
+	".g4-walls flowboxchild { padding: 6px 7px 5px; border-radius: 9px; }"
+	".g4-walls flowboxchild label { font-family: Inter; font-size: 13px; color: #1d1d1f; }"
+	".g4-walls flowboxchild:hover { background: #ececef; }"
+	".g4-walls flowboxchild:selected { background: #0a78f0; }"
+	".g4-walls flowboxchild:selected label { color: #fff; }";
+
+int main(int argc, char **argv)
+{
+	gdk_set_allowed_backends("x11");
+	if (argc > 2 && !strcmp(argv[1], "--wallpaper")) {
+		/* Ask the one that is running, through a property of the root window. */
+		gtk_init(&argc, &argv);
+		Display *d = GDK_DISPLAY_XDISPLAY(gdk_display_get_default());
+		g_autofree char *full = g_canonicalize_filename(argv[2], NULL);
+		XChangeProperty(d, DefaultRootWindow(d), XInternAtom(d, "_G4_WALLPAPER", False), XA_STRING, 8,
+				PropModeReplace, (unsigned char *)full, strlen(full));
+		XFlush(d);
+		return 0;
+	}
+	gtk_init(&argc, &argv);
+	hardware_test = g_getenv("G4_SHELL_TEST") != NULL;
+	find_machine();
+	if (argc > 1 && !strcmp(argv[1], "--about")) {
+		GtkCssProvider *p = gtk_css_provider_new();
+		gtk_css_provider_load_from_data(p, CSS, -1, NULL);
+		gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(p), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+		about(NULL, NULL);
+		gtk_main();
+		return 0;
+	}
+	GdkScreen *screen = gdk_screen_get_default();
+	dpy = GDK_DISPLAY_XDISPLAY(gdk_display_get_default());
+	root = DefaultRootWindow(dpy);
+	SW = gdk_window_get_width(gdk_screen_get_root_window(screen));
+	SH = gdk_window_get_height(gdk_screen_get_root_window(screen));
+
+	GtkCssProvider *css = gtk_css_provider_new();
+	gtk_css_provider_load_from_data(css, CSS, -1, NULL);
+	gtk_style_context_add_provider_for_screen(screen, GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+
+	make_bar();
+	make_dock();
+
+	/* The chosen wallpaper, or the first one. */
+	g_autofree char *f = settings_file("wallpaper"), *chosen = NULL;
+	if (g_file_get_contents(f, &chosen, NULL, NULL))
+		g_strstrip(chosen);
+	set_wallpaper(chosen && g_file_test(chosen, G_FILE_TEST_EXISTS) ? chosen : default_wallpaper(), FALSE);
+	if (!bar_glass)
+		paint_bar_glass();
+
+	gtk_widget_realize(bar);
+	reserve(bar, BAR, 0);
+	gtk_window_move(GTK_WINDOW(bar), 0, 0);
+	gtk_widget_show(bar);
+
+	gtk_widget_realize(dock);
+	reserve(dock, 0, DOCK_H + DOCK_UP + 3);
+	dock_w = 0;
+	update_windows();
+	gtk_widget_show(dock);
+	gdk_window_move(gtk_widget_get_window(dock), (SW - dock_w) / 2, SH - DOCK_H - DOCK_UP);
+	cut(gtk_widget_get_window(dock), dock_w, DOCK_H, RADIUS);
+
+	GdkWindow *rw = gdk_screen_get_root_window(screen);
+	gdk_window_set_events(rw, gdk_window_get_events(rw) | GDK_PROPERTY_CHANGE_MASK);
+	gdk_window_add_filter(rw, on_root_event, NULL);
+	update_active();
+	tick(NULL);
+	g_timeout_add_seconds(5, tick, NULL);
+	gtk_main();
+	return 0;
+}

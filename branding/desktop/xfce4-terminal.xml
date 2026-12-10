@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- G4 Linux's terminal: JetBrains Mono on graphite, the rainbow's colours,
+     and nothing around the text. -->
+<channel name="xfce4-terminal" version="1.0">
+  <property name="misc-menubar-default" type="bool" value="false"/>
+  <property name="misc-default-geometry" type="string" value="100x29"/>
+  <property name="misc-cursor-blinks" type="bool" value="false"/>
+  <property name="misc-cursor-shape" type="string" value="TERMINAL_CURSOR_SHAPE_BLOCK"/>
+  <property name="misc-show-unsafe-paste-dialog" type="bool" value="false"/>
+  <property name="misc-slim-tabs" type="bool" value="true"/>
+  <property name="font-use-system" type="bool" value="false"/>
+  <property name="font-name" type="string" value="JetBrains Mono 10"/>
+  <property name="scrolling-bar" type="string" value="TERMINAL_SCROLLBAR_NONE"/>
+  <property name="scrolling-lines" type="uint" value="5000"/>
+  <property name="title-initial" type="string" value="Terminal"/>
+  <property name="title-mode" type="string" value="TERMINAL_TITLE_REPLACE"/>
+  <property name="color-foreground" type="string" value="#e4e6ea"/>
+  <property name="color-background" type="string" value="#16181d"/>
+  <property name="color-cursor" type="string" value="#009ddc"/>
+  <property name="color-cursor-use-default" type="bool" value="false"/>
+  <property name="color-selection-background" type="string" value="#264f78"/>
+  <property name="color-selection-use-default" type="bool" value="false"/>
+  <property name="color-bold-is-bright" type="bool" value="true"/>
+  <property name="color-palette" type="string" value="#16181d;#e03a3e;#61bb46;#fdb827;#009ddc;#963d97;#36b5a8;#c8ccd4;#545862;#f5821f;#8ad46e;#ffd36b;#4cc2f1;#c26cc4;#6fd8cc;#ffffff"/>
+</channel>

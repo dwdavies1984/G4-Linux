@@ -1,0 +1,74 @@
+# Packages taken from Gentoo's testing branch (~ppc): the newest TLS stack,
+# and apps that have not been marked stable on 32-bit PowerPC yet.
+dev-libs/openssl ~ppc
+net-misc/curl ~ppc
+app-misc/fastfetch ~ppc
+sys-block/zram-init ~ppc
+net-misc/dhcpcd ~ppc
+app-editors/vim ~ppc
+app-editors/vim-core ~ppc
+app-misc/tmux ~ppc
+x11-plugins/wmbattery ~ppc
+x11-plugins/wmix ~ppc
+x11-misc/dunst ~ppc
+x11-misc/xscreensaver ~ppc
+media-fonts/noto-emoji ~ppc
+media-sound/audacious ~ppc
+media-plugins/audacious-plugins ~ppc
+media-video/mpv ~ppc
+app-text/mupdf ~ppc
+net-irc/weechat ~ppc
+games-fps/chocolate-doom ~ppc
+sci-calculators/galculator ~ppc
+
+
+# NetSurf, a light browser with its own engine, and its libraries.
+www-client/netsurf ~ppc
+dev-build/netsurf-buildsystem ~ppc
+dev-libs/libcss ~ppc
+dev-libs/libnsfb ~ppc
+dev-libs/libnslog ~ppc
+dev-libs/libnsutils ~ppc
+dev-libs/libparserutils ~ppc
+dev-libs/libutf8proc ~ppc
+dev-libs/libwapcaplet ~ppc
+dev-libs/nsgenbind ~ppc
+media-libs/libnsbmp ~ppc
+media-libs/libnsgif ~ppc
+media-libs/libnspsl ~ppc
+media-libs/librosprite ~ppc
+media-libs/libsvgtiny ~ppc
+net-libs/libdom ~ppc
+net-libs/libhubbub ~ppc
+
+# Needed by the apps above (testing on ppc).
+media-libs/sdl2-net ~ppc
+media-libs/libsidplayfp ~ppc
+media-libs/libresidfp ~ppc
+
+# Needed by the apps above (testing on ppc).
+dev-libs/yyjson ~ppc
+
+# VLC 3.0.24, the first VLC 3 with a Qt 6 interface, is only keyworded for
+# other architectures so far; its Qt 6 libraries are in ppc testing.
+=media-video/vlc-3.0.24 amd64
+=net-libs/librist-0.2.11 amd64
+dev-qt/qtbase ~ppc
+dev-qt/qtdeclarative ~ppc
+dev-qt/qtsvg ~ppc
+dev-qt/qtshadertools ~ppc
+dev-qt/qttools ~ppc
+dev-qt/qtimageformats ~ppc
+dev-qt/qtwayland ~ppc
+dev-qt/qttranslations ~ppc
+
+# WebKitGTK, the browser engine (see package.unmask).
+=net-libs/webkit-gtk-2.52.6* ~ppc
+
+# The desktop's look: window shadows, and the terminal's typeface (fonts are
+# the same on every machine; Gentoo just hasn't marked this one for ppc).
+=x11-misc/picom-13 **
+dev-libs/uthash ~ppc
+media-fonts/jetbrains-mono **
+# The Radeon X driver has no PowerPC keyword, but builds and runs there.
+=x11-drivers/xf86-video-ati-22.0.0 **

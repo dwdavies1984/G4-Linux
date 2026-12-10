@@ -1,0 +1,175 @@
+#!/bin/bash
+# velocity-setup: apply G4 Linux's settings to this machine.
+#
+#   velocity-setup --image             everything, when the system image is made
+#   velocity-setup --hostname NAME     the computer's name
+#   velocity-setup --keyboard LAYOUT   keyboard: nz-mac, gb-mac, gb, us-mac, us, de-mac, fr-mac...
+#   velocity-setup --timezone ZONE     e.g. Pacific/Auckland
+#   velocity-setup --root DIR ...      act on the system mounted at DIR (the installer)
+#
+# It writes the settings that live in other packages' files (services, the
+# locale, Window Maker's global defaults, the login screen) from the defaults
+# velocity/branding installs in /usr/share/velocity. Safe to run again.
+set -uo pipefail
+
+S=/usr/share/velocity
+R=""          # the system to change; empty for this one
+say() { printf '   %s\n' "$*"; }
+die() { printf 'velocity-setup: %s\n' "$*" >&2; exit 1; }
+
+# in_root CMD...: run CMD in the target system.
+in_root() { if [ -n "$R" ]; then chroot "$R" "$@"; else "$@"; fi; }
+
+set_hostname() {
+	local name="$1"
+	[[ "$name" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] || die "not a usable computer name: $name"
+	echo "$name" > "$R/etc/hostname"
+	sed -i "s/^hostname=.*/hostname=\"$name\"/" "$R/etc/conf.d/hostname"
+	# Some programs want their own name to resolve.
+	sed -i '/# velocity-setup$/d' "$R/etc/hosts"
+	printf '127.0.1.1\t%s # velocity-setup\n' "$name" >> "$R/etc/hosts"
+	say "computer name: $name"
+}
+
+set_timezone() {
+	local zone="$1"
+	[ -f "$R/usr/share/zoneinfo/$zone" ] || die "unknown time zone: $zone"
+	echo "$zone" > "$R/etc/timezone"
+	ln -sfn "../usr/share/zoneinfo/$zone" "$R/etc/localtime"
+	say "time zone: $zone"
+}
+
+# Keyboards by name: console keymap, then X layout and variant.
+set_keyboard() {
+	local kmap layout variant=""
+	case "$1" in
+		# New Zealand: the US layout, with macrons on the right Option key.
+		nz-mac) kmap=us; layout=nz ;;
+		gb-mac) kmap=uk; layout=gb; variant=mac ;;
+		gb)     kmap=uk; layout=gb ;;
+		us-mac) kmap=us; layout=us; variant=mac ;;
+		us)     kmap=us; layout=us ;;
+		de-mac) kmap=de-latin1; layout=de; variant=mac ;;
+		fr-mac) kmap=fr-latin1; layout=fr; variant=mac ;;
+		es-mac) kmap=es; layout=es; variant=mac ;;
+		it-mac) kmap=it; layout=it; variant=mac ;;
+		*) die "unknown keyboard: $1 (nz-mac gb-mac gb us-mac us de-mac fr-mac es-mac it-mac)" ;;
+	esac
+	sed -i "s/^keymap=.*/keymap=\"$kmap\"/" "$R/etc/conf.d/keymaps"
+	mkdir -p "$R/etc/X11/xorg.conf.d"
+	cat > "$R/etc/X11/xorg.conf.d/00-keyboard.conf" <<-EOF
+	# Written by velocity-setup --keyboard $1
+	Section "InputClass"
+	    Identifier "keyboard"
+	    MatchIsKeyboard "on"
+	    Option "XkbModel" "pc105"
+	    Option "XkbLayout" "$layout"
+	    Option "XkbVariant" "$variant"
+	EndSection
+	EOF
+	say "keyboard: $1"
+}
+
+# service NAME RUNLEVEL: start NAME at boot, if it is installed.
+service() {
+	if [ -e "$R/etc/init.d/$1" ]; then
+		mkdir -p "$R/etc/runlevels/$2"
+		ln -sfn "/etc/init.d/$1" "$R/etc/runlevels/$2/$1"
+	else
+		say "($1 is not installed: not started at boot)"
+	fi
+}
+
+# put SRC DEST [MODE]: install one of our defaults over another package's file.
+put() {
+	[ -f "$S/$1" ] || { say "(no $S/$1)"; return 0; }
+	mkdir -p "$(dirname "$R$2")"
+	install -m "${3:-0644}" "$S/$1" "$R$2"
+}
+
+# wdmres KEY VALUE: set DisplayManager*KEY in WDM's configuration.
+wdmres() {
+	local f="$R/etc/X11/wdm/wdm-config"
+	if grep -q "^DisplayManager\*$1:" "$f"; then
+		sed -i "s|^DisplayManager\*$1:.*|DisplayManager*$1:\t$2|" "$f"
+	else
+		printf 'DisplayManager*%s:\t%s\n' "$1" "$2" >> "$f"
+	fi
+}
+
+image() {
+	echo "G4 Linux settings:"
+
+	# ---- Identity ----
+	rm -f "$R/etc/os-release"; put system/os-release /etc/os-release
+	set_hostname powerbook
+
+	# ---- Language, time, keyboard ----
+	printf '%s\n' "en_NZ.UTF-8 UTF-8" "en_GB.UTF-8 UTF-8" "en_US.UTF-8 UTF-8" "C.UTF-8 UTF-8" > "$R/etc/locale.gen"
+	in_root locale-gen --quiet >/dev/null 2>&1 || in_root locale-gen >/dev/null || say "(locale-gen failed)"
+	# Programs with no New Zealand English use the British (colour, not color).
+	printf 'LANG="en_NZ.UTF-8"\nLC_COLLATE="C.UTF-8"\nLANGUAGE="en_NZ:en_GB:en"\n' > "$R/etc/env.d/02locale"
+	set_timezone Pacific/Auckland
+	set_keyboard nz-mac
+
+	# ---- Services ----
+	for s in elogind zram-init alsasound; do service "$s" boot; done
+	for s in dbus display-manager iwd dhcpcd chronyd sysklogd cronie pbbuttonsd nftables; do
+		service "$s" default
+	done
+	[ -f "$R/etc/conf.d/display-manager" ] &&
+		sed -i 's/^DISPLAYMANAGER=.*/DISPLAYMANAGER="wdm"/' "$R/etc/conf.d/display-manager"
+	[ -f "$R/etc/conf.d/nftables" ] &&
+		sed -i 's/^SAVE_ON_STOP=.*/SAVE_ON_STOP="no"/' "$R/etc/conf.d/nftables"
+
+	# ---- Network, firewall, memory ----
+	put system/nftables.rules /var/lib/nftables/rules-save 0600
+	put system/iwd.conf /etc/iwd/main.conf
+	if [ -f "$R/etc/dhcpcd.conf" ] && ! grep -q '^# ---- G4 Linux ----' "$R/etc/dhcpcd.conf"; then
+		cat "$S/system/dhcpcd.conf" >> "$R/etc/dhcpcd.conf"
+	fi
+	put system/zram-init.conf /etc/conf.d/zram-init
+
+	# ---- Accounts ----
+	put system/sudoers /etc/sudoers.d/10-velocity-wheel 0440
+	in_root passwd -l root >/dev/null 2>&1 || true
+
+	# ---- Desktop ----
+	if [ -d "$S/windowmaker" ]; then
+		for f in "$S"/windowmaker/*; do
+			[ -f "$f" ] || continue
+			install -D -m 0644 "$f" "$R/etc/X11/WindowMaker/$(basename "$f")"
+		done
+	fi
+	# The login screen: WDM runs G4 Linux's own login window (g4-login), with
+	# the Mac pointer, and G4 Linux's session for the "WindowMaker" choice.
+	local wdm="$R/etc/X11/wdm"
+	if [ -f "$wdm/wdm-config" ]; then
+		wdmres wdmLogin "/usr/bin/g4-login"
+		wdmres wdmCursorTheme "macOS"
+		wdmres wdmWm "WindowMaker"
+		wdmres wdmReboot "/sbin/reboot"
+		wdmres wdmHalt "/sbin/poweroff"
+		wdmres wdmAnimations "false"
+		[ -f "$wdm/Xclients" ] && sed -i 's|^\([[:space:]]*\)WMAKER_PATH=.*|\1WMAKER_PATH=/usr/bin/velocity-session|' "$wdm/Xclients"
+	else
+		say "(WDM is not installed: login screen not set up)"
+	fi
+	service velocity-live boot
+	service velocity-splash sysinit
+	say "done"
+}
+
+[ $# -gt 0 ] || { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[ "$(id -u)" = 0 ] || die "run as root (sudo velocity-setup ...)"
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--root) R="${2%/}"; [ -d "$R/etc" ] || die "no system at $2"; S="$R$S"; shift ;;
+		--image) image ;;
+		--hostname) set_hostname "${2:?}"; shift ;;
+		--keyboard) set_keyboard "${2:?}"; shift ;;
+		--timezone) set_timezone "${2:?}"; shift ;;
+		*) die "unknown option $1" ;;
+	esac
+	shift
+done

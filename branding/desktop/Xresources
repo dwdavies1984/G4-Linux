@@ -1,0 +1,37 @@
+! G4 Linux's terminal look: dark, DejaVu Sans Mono, the rainbow's colours.
+XTerm*faceName:          DejaVu Sans Mono
+XTerm*faceSize:          10
+XTerm*renderFont:        true
+XTerm*locale:            true
+XTerm*termName:          xterm-256color
+XTerm*internalBorder:    6
+XTerm*scrollBar:         false
+XTerm*saveLines:         5000
+XTerm*metaSendsEscape:   true
+XTerm*selectToClipboard: true
+XTerm*background:        #1b1d23
+XTerm*foreground:        #e4e6ea
+XTerm*cursorColor:       #009ddc
+XTerm*color0:            #1b1d23
+XTerm*color1:            #e03a3e
+XTerm*color2:            #61bb46
+XTerm*color3:            #fdb827
+XTerm*color4:            #009ddc
+XTerm*color5:            #963d97
+XTerm*color6:            #36b5a8
+XTerm*color7:            #c8ccd4
+XTerm*color8:            #545862
+XTerm*color9:            #f5821f
+XTerm*color10:           #8ad46e
+XTerm*color11:           #ffd36b
+XTerm*color12:           #4cc2f1
+XTerm*color13:           #c26cc4
+XTerm*color14:           #6fd8cc
+XTerm*color15:           #ffffff
+Xft.dpi:                 96
+Xft.antialias:           true
+Xft.hinting:             true
+Xft.hintstyle:           hintslight
+Xft.rgba:                rgb
+Xcursor.theme:           macOS
+Xcursor.size:            24

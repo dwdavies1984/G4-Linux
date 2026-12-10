@@ -1,0 +1,167 @@
+/* G4 Linux's GTK 3 theme: light windows, white content, blue highlights.
+ * It builds on GTK's own Adwaita. Colours are flat and shadows few: on the
+ * PowerBook all of this is drawn by the processor. */
+@import url("resource:///org/gtk/libgtk/theme/Adwaita/gtk-contained.css");
+
+@define-color theme_bg_color #f5f5f7;
+@define-color theme_fg_color #1d1d1f;
+@define-color theme_base_color #ffffff;
+@define-color theme_text_color #1d1d1f;
+@define-color theme_selected_bg_color #0a78f0;
+@define-color theme_selected_fg_color #ffffff;
+@define-color theme_unfocused_bg_color #f5f5f7;
+@define-color theme_unfocused_base_color #ffffff;
+@define-color theme_unfocused_selected_bg_color #0a78f0;
+@define-color insensitive_fg_color #a5a5aa;
+@define-color borders #d2d2d7;
+@define-color unfocused_borders #dcdce0;
+
+/* ---- Windows ---- */
+* { text-shadow: none; -gtk-icon-shadow: none; outline-color: rgba(10,120,240,.45); }
+window, .background, dialog, messagedialog { background-color: #f5f5f7; color: #1d1d1f; }
+.view, iconview, treeview.view, textview text, list, flowbox { background-color: #ffffff; color: #1d1d1f; }
+label { color: inherit; }
+label:disabled { color: #a5a5aa; }
+separator, paned > separator { background-color: #dcdce0; background-image: none; }
+paned > separator { min-width: 1px; min-height: 1px; border: none; }
+frame > border, .frame, scrolledwindow.frame { border-color: #d2d2d7; }
+scrolledwindow undershoot, scrolledwindow overshoot { background: none; border: none; box-shadow: none; }
+
+/* ---- Selections ---- */
+*:selected, *:selected:focus, *:selected:backdrop,
+.view:selected, .view:selected:focus, iconview:selected, iconview:selected:focus,
+treeview.view:selected, treeview.view:selected:focus, textview text selection, textview text selection:focus,
+entry selection, entry selection:focus, label selection, row:selected, list row:selected, flowbox flowboxchild:selected {
+	background-color: #0a78f0; background-image: none; color: #ffffff; }
+iconview:selected, .view:selected { border-radius: 5px; }
+treeview.view:hover { background-color: transparent; }
+treeview.view.cell:selected, treeview.view:selected { border-color: #0a78f0; }
+rubberband, .rubberband, iconview rubberband, .view rubberband { background-color: rgba(10,120,240,.14); border: 1px solid rgba(10,120,240,.6); }
+
+/* ---- Menus ---- */
+menubar, .menubar { background-color: #f5f5f7; background-image: none; border: none; box-shadow: none; padding: 1px 4px; }
+menubar > menuitem, .menubar > menuitem { padding: 4px 9px; border-radius: 5px; color: #1d1d1f; }
+menubar > menuitem:hover, .menubar > menuitem:hover { background-color: #e2e2e6; box-shadow: none; color: #1d1d1f; }
+menu, .menu, .context-menu { background-color: #f6f6f8; border: 1px solid #c2c2c7; border-radius: 0; padding: 5px; margin: 0; }
+.csd menu, .csd .menu, .csd .context-menu { border-radius: 7px; }
+menu menuitem, .menu menuitem { color: #1d1d1f; padding: 3px 10px; min-height: 17px; border-radius: 5px; }
+menu menuitem:hover, .menu menuitem:hover { background-color: #0a78f0; color: #ffffff; }
+menu menuitem:hover > *, .menu menuitem:hover > * { color: #ffffff; }
+menu menuitem:disabled, menu menuitem label:disabled { color: #a9a9ae; }
+menu menuitem accelerator { color: #8a8a90; }
+menu menuitem:hover accelerator { color: #ffffff; }
+menu separator, .menu separator { background-color: #dcdce0; min-height: 1px; margin: 5px 10px; }
+popover.background { background-color: #f6f6f8; border: 1px solid #c2c2c7; border-radius: 9px; }
+tooltip, tooltip.background { background-color: #f6f6f8; border: 1px solid #c2c2c7; border-radius: 0; color: #1d1d1f; }
+tooltip * { color: #1d1d1f; background-color: transparent; padding: 1px; }
+
+/* ---- Buttons ---- */
+button, spinbutton button, combobox button, filechooser button {
+	min-height: 18px; padding: 3px 11px; border: 1px solid #cbcbd0; border-radius: 6px;
+	background-color: #ffffff; background-image: none; color: #1d1d1f; box-shadow: 0 1px 1px rgba(0,0,0,.05); }
+button:hover { background-color: #f3f3f5; background-image: none; }
+button:active, button:checked { background-color: #dedee3; background-image: none; color: #1d1d1f; box-shadow: none; }
+button:disabled { background-color: #f7f7f9; background-image: none; border-color: #dcdce0; color: #b0b0b5; }
+button:disabled label { color: #b0b0b5; }
+button.suggested-action, button.default, dialog button.default, messagedialog button.suggested-action {
+	background-color: #0a78f0; background-image: none; border-color: #0a67d6; color: #ffffff; }
+button.suggested-action label, button.default label { color: #ffffff; }
+button.suggested-action:hover, button.default:hover { background-color: #2b8cf6; }
+button.suggested-action:active, button.default:active { background-color: #0861c6; }
+button.destructive-action { background-color: #ffffff; background-image: none; border-color: #cbcbd0; color: #d9251c; }
+button.image-button { padding: 3px 6px; }
+button.flat, toolbar button, .toolbar button, .flat, button.link, infobar button.close, tab button {
+	background-color: transparent; background-image: none; border-color: transparent; box-shadow: none; }
+button.flat:hover, toolbar button:hover, .toolbar button:hover { background-color: #e4e4e8; border-color: transparent; }
+button.flat:active, toolbar button:active, button.flat:checked, toolbar button:checked { background-color: #d8d8dd; border-color: transparent; }
+toolbar button:disabled, button.flat:disabled { background-color: transparent; border-color: transparent; }
+buttonbox.linked button, .linked > button { border-radius: 0; }
+.linked > button:first-child { border-radius: 6px 0 0 6px; }
+.linked > button:last-child { border-radius: 0 6px 6px 0; }
+.linked > button:only-child { border-radius: 6px; }
+messagedialog .dialog-action-area button { border-radius: 6px; margin: 4px; }
+messagedialog .dialog-vbox, messagedialog .dialog-action-area { background-color: #f5f5f7; }
+messagedialog .dialog-action-area { padding: 4px 12px 12px; }
+messagedialog label.title { font-weight: 600; }
+
+/* ---- Text boxes ---- */
+entry, spinbutton:not(.vertical) { min-height: 22px; padding: 1px 8px; border: 1px solid #cbcbd0; border-radius: 6px; background-color: #ffffff; background-image: none; color: #1d1d1f; box-shadow: none; }
+entry:focus, spinbutton:focus:not(.vertical) { border-color: #0a78f0; box-shadow: 0 0 0 2px rgba(10,120,240,.28) inset; }
+entry:disabled { background-color: #f7f7f9; color: #a5a5aa; }
+entry progress { background: none; border-color: #0a78f0; }
+spinbutton button { border: none; border-radius: 0; background-color: transparent; box-shadow: none; }
+
+/* ---- Ticks, switches, sliders, progress ---- */
+check, radio, treeview.view check, treeview.view radio { border: 1px solid #bdbdc3; background-color: #ffffff; background-image: none; box-shadow: none; color: #ffffff; min-width: 13px; min-height: 13px; }
+check { border-radius: 4px; }
+check:checked, check:indeterminate, radio:checked, treeview.view check:checked, treeview.view radio:checked { background-color: #0a78f0; background-image: none; border-color: #0a67d6; color: #ffffff; }
+check:disabled, radio:disabled { background-color: #f0f0f3; border-color: #d8d8dc; }
+menu menuitem check, menu menuitem radio { color: inherit; background: none; border: none; box-shadow: none; min-width: 13px; min-height: 13px; }
+switch { border: 1px solid #cbcbd0; border-radius: 13px; background-color: #e2e2e6; background-image: none; color: transparent; box-shadow: none; }
+switch:checked { background-color: #30c552; border-color: #28b048; color: transparent; }
+switch slider { border: 1px solid #c6c6cb; border-radius: 50%; background-color: #ffffff; background-image: none; min-width: 20px; min-height: 18px; box-shadow: none; }
+scale trough { background-color: #dfdfe3; border: none; border-radius: 3px; min-height: 4px; min-width: 4px; }
+scale highlight { background-color: #0a78f0; border: none; border-radius: 3px; }
+scale slider { border: 1px solid #c6c6cb; background-color: #ffffff; background-image: none; box-shadow: 0 1px 2px rgba(0,0,0,.18); }
+progressbar trough { background-color: #dfdfe3; border: none; border-radius: 3px; min-height: 6px; }
+progressbar progress { background-color: #0a78f0; background-image: none; border: none; border-radius: 3px; min-height: 6px; }
+levelbar block.filled { background-color: #0a78f0; border-color: #0a78f0; }
+
+/* ---- Scroll bars: slim and rounded ---- */
+scrollbar, scrollbar trough { background-color: transparent; background-image: none; border: none; }
+scrollbar.vertical { border-left: 1px solid #ececef; background-color: #fafafb; }
+scrollbar.horizontal { border-top: 1px solid #ececef; background-color: #fafafb; }
+scrollbar slider { background-color: #c1c1c6; border: 3px solid transparent; border-radius: 10px; min-width: 7px; min-height: 7px; }
+scrollbar slider:hover { background-color: #95959b; }
+scrollbar slider:active { background-color: #7c7c82; }
+scrollbar.vertical slider { min-height: 32px; }
+scrollbar.horizontal slider { min-width: 32px; }
+
+/* ---- Toolbars, tabs, headings, the bottom bar ---- */
+toolbar, .primary-toolbar, toolbar.primary-toolbar, .inline-toolbar, searchbar, actionbar > revealer > box {
+	background-color: #f5f5f7; background-image: none; border: none; border-bottom: 1px solid #dcdce0; box-shadow: none; padding: 5px 7px; }
+.inline-toolbar { border: 1px solid #dcdce0; }
+headerbar, .titlebar { background-color: #f5f5f7; background-image: none; border-bottom: 1px solid #d2d2d7; box-shadow: none; color: #1d1d1f; min-height: 36px; }
+statusbar { background-color: #f5f5f7; border-top: 1px solid #dcdce0; color: #6e6e73; font-size: 92%; padding: 1px 6px; }
+notebook { background-color: #ffffff; }
+notebook > header { background-color: #ebebee; border-color: #d2d2d7; background-image: none; box-shadow: none; }
+notebook > header > tabs > tab { background: none; border: none; box-shadow: none; color: #6e6e73; padding: 4px 12px; min-height: 20px; margin: 2px; border-radius: 6px; }
+notebook > header > tabs > tab:hover { background-color: #e0e0e4; color: #1d1d1f; box-shadow: none; }
+notebook > header > tabs > tab:checked { background-color: #ffffff; color: #1d1d1f; box-shadow: 0 1px 1px rgba(0,0,0,.12); }
+notebook > header > tabs > tab label { font-weight: 500; }
+notebook > stack:not(:only-child) { background-color: #ffffff; }
+treeview.view header button { background-color: #ffffff; background-image: none; border: none; border-bottom: 1px solid #dcdce0; border-right: 1px solid #ececef; border-radius: 0; box-shadow: none; color: #6e6e73; font-weight: 500; padding: 3px 8px; }
+treeview.view header button:hover { background-color: #f5f5f7; color: #1d1d1f; }
+infobar, infobar.info, infobar.question { background-color: #e4f0fe; }
+infobar.warning { background-color: #fff3d6; }
+infobar.error { background-color: #fde3e1; }
+infobar > revealer > box { background-color: transparent; border-color: #d2d2d7; color: #1d1d1f; }
+calendar { background-color: #ffffff; color: #1d1d1f; border: 1px solid #dcdce0; }
+calendar:selected { background-color: #0a78f0; color: #ffffff; border-radius: 6px; }
+
+/* ---- Side bars ---- */
+.sidebar, .sidebar .view, .sidebar treeview.view, placessidebar, placessidebar list, stacksidebar list {
+	background-color: #e9ebf0; background-image: none; border: none; color: #2c2c30; }
+.sidebar treeview.view:selected, .sidebar treeview.view:selected:focus, placessidebar row:selected {
+	background-color: #c9d0dc; color: #1d1d1f; border-radius: 6px; }
+placessidebar row { margin: 0 6px; border-radius: 6px; padding: 2px 4px; }
+placessidebar row:hover { background-color: #dcdfe6; }
+paned > separator.sidebar { background-color: #d5d7dd; }
+
+/* ---- The file manager ---- */
+.thunar toolbar { padding: 5px 8px; }
+.thunar toolbar entry { border-radius: 7px; background-color: #e7e7ea; border-color: #e7e7ea; }
+.thunar toolbar entry:focus { background-color: #ffffff; border-color: #0a78f0; }
+.thunar toolbar .path-bar button, .thunar .path-bar-button { border-radius: 6px; border: none; background-color: transparent; padding: 3px 8px; font-weight: 500; }
+.thunar .sidebar .view { padding: 2px; }
+.thunar scrolledwindow.sidebar { border: none; }
+.thunar .standard-view { background-color: #ffffff; }
+.thunar .standard-view .view:selected { background-color: #0a78f0; color: #ffffff; border-radius: 5px; }
+.thunar statusbar { min-height: 18px; }
+
+/* ---- The terminal ---- */
+terminal-window notebook, vte-terminal { background-color: #16181d; }
+vte-terminal { padding: 4px 7px; }
+terminal-window scrollbar, terminal-window scrollbar.vertical { background-color: #16181d; border: none; }
+terminal-window scrollbar slider { background-color: #4b4f59; }
+terminal-window notebook > header { background-color: #f5f5f7; }

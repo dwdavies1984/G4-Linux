@@ -1,0 +1,3 @@
+# G4 Linux: the owner's account (in wheel) administers the machine with sudo;
+# root's own password is locked.
+%wheel ALL=(ALL:ALL) ALL

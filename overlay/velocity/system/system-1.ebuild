@@ -1,0 +1,43 @@
+# G4 Linux: the base system.
+EAPI=8
+
+DESCRIPTION="G4 Linux's base system for the PowerBook G4"
+LICENSE="metapackage"
+SLOT="0"
+KEYWORDS="ppc"
+
+RDEPEND="
+	app-admin/sudo
+	app-admin/sysklogd
+	sys-process/cronie
+	net-misc/chrony
+	sys-apps/powerpc-utils
+	app-laptop/pbbuttonsd
+	sys-block/zram-init
+	sys-block/parted
+	sys-fs/hfsutils
+	sys-fs/hfsplusutils
+	sys-fs/dosfstools
+	sys-fs/exfatprogs
+	sys-fs/ntfs3g
+	sys-boot/grub
+	net-wireless/iwd
+	net-misc/dhcpcd
+	sys-firmware/b43-firmware
+	net-firewall/nftables
+	net-vpn/wireguard-tools
+	net-misc/openssh
+	net-misc/curl
+	dev-libs/openssl
+	app-editors/nano
+	app-editors/vim
+	app-misc/tmux
+	sys-process/htop
+	app-portage/gentoolkit
+	dev-vcs/git
+	app-arch/unzip
+	app-arch/7zip
+	media-sound/alsa-utils
+	velocity/branding
+	velocity/claude-g4
+"

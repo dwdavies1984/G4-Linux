@@ -1,0 +1,5 @@
+# The live CD's user: the desktop starts as soon as it logs in on tty1.
+[ -f ~/.bashrc ] && . ~/.bashrc
+if [ "$(tty)" = /dev/tty1 ] && [ -z "${DISPLAY:-}" ]; then
+	exec startx -- -nolisten tcp vt1 >/dev/null 2>&1
+fi

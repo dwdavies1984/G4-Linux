@@ -1,0 +1,47 @@
+#!/bin/sh
+# velocity-session: G4 Linux's desktop. The login screen (WDM) and the live
+# CD start it: settings first, the helpers, then the menu bar and Dock
+# (g4-shell) and Window Maker, which looks after the windows.
+
+# Terminal colours and fonts: G4 Linux's, then the person's own.
+xrdb -merge /usr/share/velocity/Xresources
+[ -f "$HOME/.Xresources" ] && xrdb -merge "$HOME/.Xresources"
+
+# A session bus for GTK programs, Thunar and notifications.
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-launch >/dev/null; then
+	eval "$(dbus-launch --sh-syntax --exit-with-session)"
+	export DBUS_SESSION_BUS_ADDRESS
+fi
+
+# Documents, Music, Pictures... on first login.
+command -v xdg-user-dirs-update >/dev/null && xdg-user-dirs-update
+
+# Notifications; USB drives, CDs and DVDs opened as they go in; the screen lock.
+command -v dunst >/dev/null && dunst &
+command -v thunar >/dev/null && thunar --daemon &
+command -v xscreensaver >/dev/null && xscreensaver --no-splash &
+
+# Window Maker keeps a person's own settings here, not in ~/GNUstep.
+export WMAKER_USER_ROOT="$HOME/.config/windowmaker"
+mkdir -p "$WMAKER_USER_ROOT/Defaults"
+
+# GTK draws everything on the CPU here: no animations, no smooth scrolling.
+export GTK_OVERLAY_SCROLLING=0
+export NO_AT_BRIDGE=1
+
+# The menu bar, the Dock and the wallpaper; started again if it ever stops.
+(
+	tries=0
+	while [ "$tries" -lt 5 ]; do
+		g4-shell && break
+		tries=$((tries + 1))
+		sleep 1
+	done
+) &
+shell=$!
+
+# The desktop lasts as long as Window Maker does.
+wmaker
+kill "$shell" 2>/dev/null
+pkill -u "$(id -u)" -x g4-shell 2>/dev/null
+exit 0

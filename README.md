@@ -1,0 +1,178 @@
+# G4 Linux
+
+A modern Linux for Apple's G4 laptops, the PowerBook G4 and iBook G4: the
+latest kernel, accelerated graphics, Wi-Fi, modern TLS and networking, and a
+Mac-style desktop (menu bar, Dock, Mac-style windows and login screen, built
+on Window Maker), with every package compiled for the G4 and its AltiVec unit.
+It is built from Gentoo. Its packages and commands still carry the earlier
+codename, Velocity (Apple's name for AltiVec), as in `velocity-get`.
+
+**Status: work in progress, no release yet.** It is developed on a 12-inch
+PowerBook G4 (1 GHz) and in QEMU's emulated G4. The other G4 laptops have
+their drivers built in and should work, but are untested.
+
+## Which Macs
+
+| Machine | Graphics | Notes |
+| --- | --- | --- |
+| PowerBook G4 12-inch (2003-2005) | NVIDIA GeForce4 420 Go / FX Go5200 (nouveau) | The development machine |
+| PowerBook G4 15- and 17-inch aluminium (2003-2005) | ATI Mobility Radeon 9600/9700 (radeon) | Up to 2 GB of memory |
+| iBook G4 (2003-2005) | ATI Radeon 9200/9550 (radeon) | |
+| PowerBook G4 Titanium (2001-2002) | ATI Rage 128 (framebuffer) or Radeon 7500/9000 (radeon) | The first models' original AirPort card has no Linux driver any more: use Ethernet or a USB Wi-Fi stick |
+
+The installer and the desktop work out which machine they are on from its
+firmware. The screen's size comes from the panel itself, 1024x768 to 1680x1050.
+
+## How it works
+
+The PowerBook never compiles anything. A Linux VM on the iMac (the *forge*)
+builds the kernel and every package for the G4, assembles them into a live CD
+with an installer, and boot-tests it in an emulated G4 (QEMU `mac99`).
+
+```
+iMac (macOS) ── Lima VM "velocity-forge" (Debian 13)
+                 ├── kernel build   kernel.org GCC 15.3 cross-compiler
+                 ├── build root     Gentoo ppc stage3 (64-bit time, OpenRC) under qemu-user,
+                 │                  emulating the G4's 7447A so AltiVec code runs
+                 ├── distcc helper  native GCC 16 cross-compiler: compile jobs run at full speed
+                 ├── image + CD     squashfs system + busybox initramfs + GRUB -> g4linux.iso
+                 └── QEMU mac99     emulated G4 with a PMU, 1.25 GB RAM, boots the CD
+```
+
+## What's on it
+
+| Area | Programs |
+| --- | --- |
+| Desktop | A Mac-style menu bar and Dock (`g4-shell`), Window Maker 0.96 with Mac-style windows, a Mac-style login screen (`g4-login`), a light GTK theme, the Mac pointer, and a boot splash that fills the G4 logo with the rainbow |
+| Files and USB | Thunar; USB drives mount by themselves, including NTFS (ntfs-3g), HFS+, exFAT and, read-only, APFS (modern Macs) |
+| Web | velocity-browser (WebKitGTK 2.52.6, tabs, tracker blocker), NetSurf for light pages |
+| Claude | `claude-g4`, our own Claude client in C, with tools that ask before they act |
+| JavaScript | QuickJS-ng (`qjs`), modern JavaScript; Node.js has no 32-bit PowerPC port |
+| Music and video | Audacious (MP3, FLAC, Ogg, Opus and more), cmus, VLC with DVD playback, mpv |
+| Chat | WeeChat (IRC) |
+| Documents | MuPDF, Mousepad, Geany |
+| Games | Chocolate Doom with Freedoom 1 and 2 |
+| System | GCC 16, OpenSSL with TLS 1.3, iwd Wi-Fi, nftables firewall, zram swap, fastfetch |
+
+## Getting started
+
+Lima (the VM manager) is unpacked into `.tools/lima/`; nothing is installed
+system-wide. Homebrew ships no prebuilt Lima/QEMU/Docker for Intel Macs, so
+we use Lima's signed release binary. To set it up on a fresh checkout:
+
+```sh
+V=2.3.1
+curl -fsSLO https://github.com/lima-vm/lima/releases/download/v$V/lima-$V-Darwin-x86_64.tar.gz
+curl -fsSLO https://github.com/lima-vm/lima/releases/download/v$V/SHA256SUMS
+grep " lima-$V-Darwin-x86_64.tar.gz\$" SHA256SUMS | shasum -a 256 -c -
+mkdir -p .tools/lima && tar -xzf lima-$V-Darwin-x86_64.tar.gz -C .tools/lima
+```
+
+Then:
+
+```sh
+bin/forge up              # create/start the build VM (first run: ~3 min)
+bin/forge kernel          # build the PowerBook kernel  -> out/kernel/<version>/
+bin/forge buildroot       # the Gentoo PowerPC build root, once
+bin/forge distcc          # the cross-compiling helper, once
+bin/forge build           # every package, in stages (hours under emulation)
+bin/forge image           # assemble the system      -> root.sfs
+bin/forge iso             # make the boot CD         -> out/g4linux.iso
+bin/forge qemu-cd --check # boot the CD unattended, with screenshots in out/screens/
+bin/forge qemu-cd         # boot it interactively: watch at vnc://localhost:5901
+```
+
+## Installing on the PowerBook
+
+1. Burn `out/g4linux.iso` with the writer plugged into the iMac: a CD-R if it
+   is under 700 MB, otherwise a DVD-R. In Terminal, `hdiutil burn out/g4linux.iso`
+   (it asks for a blank disc and checks it after writing).
+2. Put the disc in the PowerBook and hold **C** as it chimes.
+3. Pick from the menu. **Try it** starts the desktop from the CD, with an
+   Install icon in the dock. **Install G4 Linux** goes straight to the
+   installer, with no desktop.
+4. The installer asks for a disk (erase it, or use free space beside Mac OS X),
+   your name, login and password, the keyboard, the time zone, and whether to
+   keep DVD playback. Nothing changes until you confirm.
+5. Restart, holding the trackpad button so the CD comes out. G4 Linux starts at
+   a graphical login.
+
+If the PowerBook doesn't start G4 Linux by itself, hold **Option** as it chimes
+and pick the disk. The installer says so when it couldn't set this up for you.
+
+### If the disc is too big for a CD
+
+The full system needs a DVD-R. For a CD-R, make the smaller edition (the system
+and desktop) and fetch the rest from the iMac after installing:
+
+```sh
+bin/forge run env VELOCITY_SETS="velocity/system velocity/desktop" forge/image.sh
+bin/forge run env VELOCITY_ISO=out/g4linux-cd.iso forge/iso.sh
+```
+
+Then, with the PowerBook installed and on the same network as the iMac:
+
+```sh
+bin/forge serve           # on the iMac: shares the built packages on port 8080
+velocity-get              # on the PowerBook: finds the iMac, installs apps, media and web
+```
+
+It installs ready-built packages; nothing compiles on the G4. It is also in
+the root menu (System, Get more programs from the iMac), and the dock and menu
+entries for programs the CD left out offer it (through `velocity-run`) instead
+of doing nothing. Later, after the iMac has rebuilt with newer versions,
+`velocity-get --update` brings the PowerBook up to date the same way
+(`--pretend` shows what it would do).
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `bin/forge` | Drives the build VM from macOS |
+| `forge/lima.yaml` | The build VM: Debian 13, 12 CPUs, 24 GB, Apple Virtualization |
+| `forge/buildroot.sh`, `forge/portage/` | The Gentoo PowerPC build root and its Portage settings |
+| `forge/build.sh` | Builds the package sets in stages, logging to `out/logs/build-*.log` |
+| `forge/image.sh`, `forge/initramfs.sh`, `forge/iso.sh` | System image, CD start-up program, boot CD |
+| `overlay/` | G4 Linux's Gentoo profile and packages (`velocity/*` sets, our programs, QuickJS-ng) |
+| `kernel/kernel.env` | Pinned kernel and compiler versions |
+| `kernel/config/*.config` | Kernel config layers on top of upstream `pmac32_defconfig` |
+| `kernel/build.sh` | Fetch, verify, configure, check, build, collect |
+| `kernel/check-config.sh` | Fails the build if Kconfig silently dropped any setting we asked for |
+| `live/` | The CD's start-up program and GRUB menu |
+| `installer/` | The text installer and the live session |
+| `branding/` | Artwork and wallpapers, the GTK theme, system settings, Window Maker defaults |
+| `shell/` | The menu bar and Dock (`g4-shell`) and the login screen (`g4-login`) |
+| `splash/` | The boot splash |
+| `browser/` | velocity-browser |
+| `apps/claude-g4/` | The Claude client |
+| `rootfs/make-test-image.sh` | Gentoo stage3 (signature-checked) -> ext4 test disk |
+| `scripts/qemu-g4.sh`, `scripts/qemu-cd.sh` | Boot the emulated G4 from the test disk or the CD |
+| `scripts/tests/` | Smoke tests: the browser, QuickJS-ng big-endian |
+| `out/` | Build outputs (not in git) |
+| `personal/` | Apple's wallpapers and icons for a personal build (not in git, never published) |
+
+## Kernel config layers
+
+| File | Purpose |
+| --- | --- |
+| `00-powerbook6_2.config` | The machines: G4 CPU, nouveau, radeon and aty128fb instead of the old fbdev drivers, b43, PMU, snd-aoa, CardBus, and removal of drivers for hardware no G4 laptop has |
+| `10-lowmem.config` | 1.25 GB mapped directly (kernel at 0x90000000, 2 GB user space), HIGHMEM only for machines with more. GRUB needs our patch to start a kernel there (`forge/portage/patches/sys-boot/grub/`) |
+| `20-performance.config` | zram, MGLRU, PSI, lazy preemption, init-system needs |
+| `30-net-modern.config` | IPv6, BBR, fq_codel/CAKE, kTLS, WireGuard, nftables, iwd's crypto needs |
+| `40-media.config` | The live CD (squashfs, overlayfs, loop, ISO 9660) and the file systems of USB drives and DVDs: HFS+, FAT, exFAT, UDF, FUSE for NTFS |
+| (module) | APFS: linux-apfs-rw, built with the kernel and patched for big-endian CPUs (`kernel/patches/apfs/`) |
+| `90-qemu.config` | Drivers only the emulator needs (as modules) |
+
+## Licence
+
+G4 Linux's own software is under the GNU General Public License, version 2
+(`LICENSE`), like Gentoo's, and its artwork under Creative Commons
+Attribution-ShareAlike 4.0 (`LICENSE-artwork`), like Gentoo's artwork. The
+programs it installs keep their own licences.
+
+Some things cannot be passed on, so they are not in this repository or in
+public images: Apple's wallpapers and icons (the wallpaper window's **Get More
+Wallpapers** button downloads Apple's wallpapers for your own use), and the
+firmware for Broadcom's Wi-Fi chips, which the installer fetches. G4 Linux is
+not affiliated with Apple; Mac, PowerBook, iBook and AltiVec are Apple's
+trademarks.

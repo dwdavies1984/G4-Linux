@@ -1,0 +1,48 @@
+(
+  "G4 Linux",
+  ("Terminal", EXEC, "xfce4-terminal"),
+  ("Files", EXEC, "thunar"),
+  ("Web browser", EXEC, "velocity-run web velocity-browser"),
+  ("Claude", EXEC, "xterm -name claude -title Claude -e claude-g4"),
+  (
+    "Internet",
+    ("Web browser", EXEC, "velocity-run web velocity-browser"),
+    ("NetSurf (light and quick)", EXEC, "velocity-run apps netsurf-gtk3"),
+    ("WeeChat (IRC chat)", EXEC, "velocity-run apps xterm -name weechat -title WeeChat -e weechat"),
+    ("Wi-Fi networks (iwctl)", EXEC, "xterm -name iwctl -title Wi-Fi -e iwctl")
+  ),
+  (
+    "Music and video",
+    ("Audacious", EXEC, "velocity-run apps audacious"),
+    ("VLC", EXEC, "velocity-run media vlc"),
+    ("mpv", EXEC, "velocity-run apps mpv --player-operation-mode=pseudo-gui"),
+    ("cmus (music in a terminal)", EXEC, "velocity-run apps xterm -name cmus -title cmus -e cmus")
+  ),
+  (
+    "Writing and tools",
+    ("Geany (code)", EXEC, "velocity-run apps geany"),
+    ("Mousepad (text)", EXEC, "mousepad"),
+    ("Pictures (Ristretto)", EXEC, "ristretto"),
+    ("Archives (Xarchiver)", EXEC, "xarchiver"),
+    ("Calculator", EXEC, "velocity-run apps galculator")
+  ),
+  (
+    "Games",
+    ("Freedoom: Phase 1", EXEC, "velocity-run apps chocolate-doom -iwad /usr/share/doom/freedoom1.wad"),
+    ("Freedoom: Phase 2", EXEC, "velocity-run apps chocolate-doom -iwad /usr/share/doom/freedoom2.wad")
+  ),
+  (
+    "System",
+    ("About this PowerBook", EXEC, "xterm -name fetch -title 'About this PowerBook' -geometry 100x30 -hold -e fastfetch"),
+    ("Processes (htop)", EXEC, "xterm -name htop -title htop -e htop"),
+    ("Window Maker preferences", EXEC, "WPrefs"),
+    ("Get more programs from the iMac", EXEC, "xterm -name velocity-get -title 'Get more programs' -hold -e sudo velocity-get"),
+    ("Workspaces", WORKSPACE_MENU),
+    ("Arrange icons", ARRANGE_ICONS),
+    ("Refresh the screen", REFRESH)
+  ),
+  ("Lock the screen", EXEC, "xscreensaver-command -lock"),
+  ("Log out", EXIT),
+  ("Restart", EXEC, "loginctl reboot"),
+  ("Shut down", EXEC, "loginctl poweroff")
+)

@@ -1,0 +1,11 @@
+--- a/bootsched.c	2026-12-11 02:22:25.603708193 +1300
++++ b/bootsched.c	2026-12-11 02:22:25.603708193 +1300
+@@ -262,7 +262,7 @@
+ 	if (!quiet) {
+ 		uptime -= RTC_OFFSET;
+ 		fprintf(stderr, "will be up again %s",
+-			asctime(localtime(&uptime)));
++			asctime(localtime(&(time_t){ uptime })));
+ 	}
+ 	return 0;
+ }

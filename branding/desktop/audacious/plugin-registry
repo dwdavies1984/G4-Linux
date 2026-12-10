@@ -1,0 +1,5 @@
+format 10
+iface /usr/lib/audacious/General/skins.so
+enabled 1
+iface /usr/lib/audacious/General/gtkui.so
+enabled 0

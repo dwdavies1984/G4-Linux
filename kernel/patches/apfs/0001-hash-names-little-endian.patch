@@ -1,0 +1,26 @@
+APFS hashes each normalized filename as CRC-32C over its UTF-32 code points
+stored little-endian. The driver hashed them in CPU byte order, so on
+big-endian machines (the PowerBook G4) every lookup on a case- or
+normalization-insensitive volume (the macOS default) missed: listing a
+directory worked, but opening anything in it gave ENOENT.
+Tested: scripts/tests/apfs-be.sh (a volume made by macOS's hdiutil).
+
+--- a/key.c
++++ b/key.c
+@@ -324,12 +324,15 @@
+ 
+ 	while (1) {
+ 		unicode_t utf32;
++		__le32 utf32_le;
+ 
+ 		utf32 = apfs_normalize_next(&cursor, case_fold);
+ 		if (!utf32)
+ 			break;
+ 
+-		hash = crc32c(hash, &utf32, sizeof(utf32));
++		/* Hashed as little-endian UTF-32, whatever the CPU */
++		utf32_le = cpu_to_le32(utf32);
++		hash = crc32c(hash, &utf32_le, sizeof(utf32_le));
+ 	}
+ 
+ 	/* The filename length doesn't matter, so it's left as zero */

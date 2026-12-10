@@ -1,0 +1,22 @@
+#!/bin/sh
+# velocity-run SET COMMAND...: run COMMAND, which needs a program from one of
+# G4 Linux's larger sets (apps, media, web). The CD edition comes without
+# them: then this says so, and offers to fetch the set from the iMac with
+# velocity-get, instead of the dock or menu doing nothing. The program is the
+# command's first word, or the word after -e when a terminal runs it.
+set_="$1"; shift
+prog="$1"; prev=""
+for w in "$@"; do
+	[ "$prev" = "-e" ] && { prog="$w"; break; }
+	prev="$w"
+done
+command -v "$prog" >/dev/null 2>&1 && exec "$@"
+
+if grep -qw velocity.live /proc/cmdline 2>/dev/null; then
+	exec xterm -name velocity-get -title "Get more programs" -hold -e sh -c \
+		'echo "$1 is not on this disc. Install G4 Linux, then get it from the iMac with:"; echo; echo "  velocity-get $2"' \
+		sh "$prog" "$set_"
+fi
+exec xterm -name velocity-get -title "Get more programs" -hold -e sh -c \
+	'echo "$1 is not installed yet: it comes with the $2 set, ready-built on the iMac."; echo; sudo velocity-get "$2"' \
+	sh "$prog" "$set_"

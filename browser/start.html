@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Start</title>
+<style>
+  html { background: linear-gradient(#1a1d24, #090a0d) fixed; color: #e4e6ea;
+         font: 15px "DejaVu Sans", sans-serif; height: 100%; }
+  body { max-width: 40em; margin: 0 auto; padding: 9vh 1em; text-align: center; }
+  .g4 { font: bold 76px/0.74 "DejaVu Sans", sans-serif; letter-spacing: 4px; margin: 0;
+        display: inline-block; padding-top: 6px;
+        background: linear-gradient(#61bb46 0 16.6%, #fdb827 0 33.3%, #f5821f 0 50%,
+                    #e03a3e 0 66.6%, #963d97 0 83.3%, #009ddc 0);
+        -webkit-background-clip: text; color: transparent; }
+  form { margin: 2.2em 0; }
+  input { width: 70%; font: inherit; padding: .55em .8em; border-radius: 6px;
+          border: 1px solid #3a3f4b; background: #2b2f38; color: #fff; }
+  input:focus { outline: 2px solid #009ddc; }
+  ul { list-style: none; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: .6em; }
+  a { display: block; padding: .5em .9em; border-radius: 6px; background: #2b2f38;
+      color: #e4e6ea; text-decoration: none; }
+  a:hover { background: #009ddc; color: #fff; }
+  p.note { color: #8d939e; font-size: 12px; margin-top: 3em; }
+</style>
+<h1 class="g4">G4</h1>
+<form action="https://html.duckduckgo.com/html/" method="get">
+  <input name="q" placeholder="Search the web" autofocus>
+</form>
+<ul>
+  <li><a href="https://lite.duckduckgo.com/lite/">DuckDuckGo Lite</a>
+  <li><a href="https://en.m.wikipedia.org/">Wikipedia</a>
+  <li><a href="https://lite.cnn.com/">CNN Lite</a>
+  <li><a href="https://text.npr.org/">NPR text</a>
+  <li><a href="https://news.ycombinator.com/">Hacker News</a>
+  <li><a href="https://old.reddit.com/">Reddit (old)</a>
+  <li><a href="https://lobste.rs/">Lobsters</a>
+  <li><a href="https://forums.gentoo.org/">Gentoo forums</a>
+</ul>
+<p class="note">Pages heavy with JavaScript are slow on a G4: the menu's JavaScript switch turns it off.
+Your own start page: ~/.config/velocity-browser/start.html</p>
+</html>

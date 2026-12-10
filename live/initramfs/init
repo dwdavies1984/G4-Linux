@@ -1,0 +1,67 @@
+#!/bin/busybox sh
+# G4 Linux live CD: the first program the kernel runs.
+#
+# Finds the CD, mounts its compressed system (velocity/root.sfs) read-only,
+# lays a writable layer in RAM over it, and starts the real system. The CD,
+# the pristine system and the RAM layer stay reachable under /mnt/live for
+# the installer.
+
+/bin/busybox --install -s /bin
+export PATH=/bin
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+
+rescue() {
+	echo
+	echo "velocity: $*"
+	echo "velocity: starting a rescue shell (type 'exit' to try booting anyway)"
+	setsid cttyhack sh
+}
+
+quiet=0
+grep -qw quiet /proc/cmdline && quiet=1
+say() { [ "$quiet" = 1 ] || echo "velocity: $*"; }
+
+say "looking for the G4 Linux CD"
+found=
+for try in $(seq 1 30); do
+	for dev in /dev/sr* /dev/sd* /dev/hd* /dev/vd*; do
+		[ -b "$dev" ] || continue
+		mount -t iso9660 -o ro "$dev" /mnt/cdrom 2>/dev/null || continue
+		if [ -f /mnt/cdrom/velocity/root.sfs ]; then
+			found="$dev"
+			break 2
+		fi
+		umount /mnt/cdrom
+	done
+	sleep 1
+done
+[ -n "$found" ] || rescue "no G4 Linux CD found"
+say "found it on $found"
+
+mount -t squashfs -o loop,ro /mnt/cdrom/velocity/root.sfs /mnt/lower ||
+	rescue "could not mount the system image"
+mount -t tmpfs -o mode=0755,size=60% tmpfs /mnt/rw
+mkdir -p /mnt/rw/upper /mnt/rw/work
+mount -t overlay overlay \
+	-o lowerdir=/mnt/lower,upperdir=/mnt/rw/upper,workdir=/mnt/rw/work /mnt/root ||
+	rescue "could not set up the writable layer"
+
+# Keep the CD and the layers visible to the installer in the new system.
+mkdir -p /mnt/root/mnt/live/cdrom /mnt/root/mnt/live/lower /mnt/root/mnt/live/rw
+mount --move /mnt/cdrom /mnt/root/mnt/live/cdrom
+mount --move /mnt/lower /mnt/root/mnt/live/lower
+mount --move /mnt/rw /mnt/root/mnt/live/rw
+
+init=/sbin/init
+for arg in $(cat /proc/cmdline); do
+	case "$arg" in init=*) init="${arg#init=}" ;; esac
+done
+# A system that can't start would end in a kernel panic: stop here instead.
+[ -x "/mnt/root$init" ] || [ -L "/mnt/root$init" ] || rescue "The system on the CD has no $init."
+
+umount /sys /proc
+mount --move /dev /mnt/root/dev 2>/dev/null || umount /dev
+exec switch_root /mnt/root "$init"

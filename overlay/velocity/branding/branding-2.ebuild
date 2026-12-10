@@ -1,0 +1,82 @@
+# G4 Linux's look and settings: the artwork and wallpapers, the GTK theme,
+# the fetch, Window Maker's settings, and the system's defaults.
+EAPI=8
+
+DESCRIPTION="G4 Linux's artwork, desktop session and system settings"
+SRC_URI="velocity-${P}.tar.gz"
+S="${WORKDIR}/branding"
+LICENSE="GPL-2 CC-BY-SA-4.0"
+SLOT="0"
+KEYWORDS="ppc"
+RESTRICT="fetch mirror"
+
+RDEPEND="
+	app-misc/fastfetch
+	dev-libs/openssl
+"
+
+pkg_nofetch() {
+	einfo "${A} is made from the G4 Linux source tree by forge/overlay.sh."
+}
+
+src_install() {
+	insinto /usr/share/velocity
+	doins fetch/g4-logo.txt fetch/g4-logo-narrow.txt desktop/Xresources system/models.txt art/menu-g4.png
+	insinto /usr/share/velocity/icons
+	doins art/icons/*.png
+	# The Dock's pictures, and G4 Linux's own wallpapers (a personal build
+	# adds the Mac's).
+	insinto /usr/share/velocity/icons/apps
+	doins art/apps/dock/*.png
+	insinto /usr/share/velocity/wallpapers
+	doins art/wallpapers/g4/*.jpg
+	insinto /usr/share/velocity/wallpapers/thumbs
+	doins art/wallpapers/g4/thumbs/*.jpg
+	insinto /usr/share/velocity/system
+	doins system/{os-release,nftables.rules,sudoers,zram-init.conf,dhcpcd.conf,iwd.conf}
+	insinto /usr/share/velocity/windowmaker
+	doins desktop/windowmaker/*
+
+	# The look: G4 Linux's GTK theme, its icon theme (the Mac's icons when a
+	# personal build has them), and the Mac pointer by default.
+	insinto /usr/share/themes/G4
+	doins -r desktop/theme/.
+	insinto /usr/share/icons/G4
+	doins desktop/icons/G4/index.theme
+	insinto /usr/share/icons/default
+	doins desktop/icons/default/index.theme
+
+	exeinto /usr/libexec/velocity
+	doexe fetch/fetch-info system/velocity-setup
+	dobin desktop/velocity-session
+
+	insinto /etc/xdg/fastfetch
+	doins fetch/config.jsonc
+	insinto /etc/sysctl.d
+	newins system/sysctl.conf 90-velocity.conf
+	insinto /etc/polkit-1/rules.d
+	newins system/polkit.rules 50-velocity.rules
+	insinto /etc/gtk-3.0
+	doins desktop/settings.ini
+	insinto /etc/xdg/xfce4/xfconf/xfce-perchannel-xml
+	doins desktop/thunar-volman.xml desktop/thunar.xml desktop/xfce4-terminal.xml
+	insinto /etc/X11/xorg.conf.d
+	doins desktop/20-velocity-input.conf
+	insinto /etc/bash/bashrc.d
+	newins desktop/bashrc-fetch.sh 90-velocity-fetch.sh
+	insinto /etc/xdg
+	doins desktop/mimeapps.list
+
+	# New accounts start Audacious in its Winamp-style skinned look. The
+	# registry is in an older format on purpose: Audacious then takes only the
+	# on/off choices from it and rescans its plugins.
+	insinto /etc/skel/.config/audacious
+	doins desktop/audacious/config desktop/audacious/plugin-registry
+}
+
+pkg_postinst() {
+	elog "G4 Linux's settings for the parts of the system other packages own"
+	elog "(services, locale, login screen, Window Maker) are applied by"
+	elog "    /usr/libexec/velocity/velocity-setup --image"
+	elog "which the system image runs once. Run it again to restore them."
+}

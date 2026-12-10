@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Build the PowerBook G4 kernel. Runs inside the forge VM: `bin/forge kernel`.
+#
+#   1. fetch and verify the kernel source and kernel.org's cross-compiler
+#   2. configure: upstream pmac32_defconfig + kernel/config/*.config
+#   3. check that every setting we asked for actually landed
+#   4. build vmlinux and modules (ccache makes rebuilds fast), and the APFS
+#      module from linux-apfs-rw, patched (kernel/patches/apfs)
+#   5. copy the results to out/kernel/<version>/
+#
+# Set VELOCITY_ALLOW_DRIFT=1 to build even if step 3 finds dropped settings.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$ROOT/kernel/kernel.env"
+
+WORK="${VELOCITY_WORK:-$HOME/work}"   # VM-local disk: much faster than the shared repo mount
+DL="$WORK/downloads"
+SRC="$WORK/src/linux-$KERNEL_VERSION"
+BUILD="$WORK/build/linux-$KERNEL_VERSION"
+TCDIR="$WORK/toolchains/gcc-$GCC_VERSION-nolibc/powerpc-linux"
+OUT="$ROOT/out/kernel/$KERNEL_VERSION"
+mkdir -p "$DL" "$WORK/src" "$WORK/toolchains" "$BUILD"
+
+log() { printf '\n==> %s\n' "$*"; }
+
+fetch() { # url -> prints the local path under $DL
+  local f="$DL/$(basename "$1")"
+  [ -s "$f" ] || { curl -fL --retry 3 -sS -o "$f.part" "$1" && mv "$f.part" "$f"; }
+  printf '%s\n' "$f"
+}
+
+verify() { # checksum-list-url file-in-$DL
+  local line
+  line="$(curl -fsSL "$1" 2>/dev/null | grep " $2\$" || true)"
+  if [ -z "$line" ]; then
+    echo "   WARNING: no published checksum for $2; relying on HTTPS alone"
+    return 0
+  fi
+  (cd "$DL" && printf '%s\n' "$line" | sha256sum -c -)
+}
+
+# ---- 1. Sources and toolchain ----
+if [ ! -f "$SRC/Makefile" ]; then
+  log "Fetching Linux $KERNEL_VERSION"
+  base="https://cdn.kernel.org/pub/linux/kernel/v${KERNEL_VERSION%%.*}.x"
+  fetch "$base/linux-$KERNEL_VERSION.tar.xz" >/dev/null
+  verify "$base/sha256sums.asc" "linux-$KERNEL_VERSION.tar.xz"
+  tar -xf "$DL/linux-$KERNEL_VERSION.tar.xz" -C "$WORK/src"
+fi
+
+if [ ! -x "$TCDIR/bin/powerpc-linux-gcc" ]; then
+  log "Fetching GCC $GCC_VERSION cross-compiler (kernel.org crosstool)"
+  tcbase="https://mirrors.edge.kernel.org/pub/tools/crosstool/files/bin/x86_64/$GCC_VERSION"
+  tcfile="x86_64-gcc-$GCC_VERSION-nolibc-powerpc-linux.tar.xz"
+  fetch "$tcbase/$tcfile" >/dev/null
+  verify "$tcbase/sha256sums.asc" "$tcfile"
+  tar -xf "$DL/$tcfile" -C "$WORK/toolchains"
+fi
+
+export ARCH=powerpc
+export CROSS_COMPILE="$TCDIR/bin/powerpc-linux-"
+export KBUILD_BUILD_USER=g4linux KBUILD_BUILD_HOST=forge
+export CCACHE_DIR="$WORK/ccache"
+KMAKE=(make -C "$SRC" O="$BUILD" -j"$(nproc)" CC="ccache ${CROSS_COMPILE}gcc")
+
+# ---- 2 + 3. Configure, then prove the configuration is what we asked for ----
+log "Configuring: pmac32_defconfig + kernel/config/*.config"
+"${KMAKE[@]}" -s pmac32_defconfig
+"$SRC/scripts/kconfig/merge_config.sh" -m -O "$BUILD" "$BUILD/.config" \
+  "$ROOT"/kernel/config/*.config > "$BUILD/merge.log"
+"${KMAKE[@]}" -s olddefconfig
+if ! "$ROOT/kernel/check-config.sh" "$BUILD/.config" "$ROOT"/kernel/config/*.config; then
+  [ "${VELOCITY_ALLOW_DRIFT:-0}" = 1 ] || exit 1
+  echo "   continuing anyway (VELOCITY_ALLOW_DRIFT=1)"
+fi
+
+# ---- 4. Build ----
+log "Building vmlinux and modules with $(nproc) jobs"
+start=$(date +%s)
+"${KMAKE[@]}" vmlinux modules
+echo "   built in $(( $(date +%s) - start ))s"
+
+log "Building the APFS module (linux-apfs-rw $APFS_VERSION)"
+apfs_tgz="$DL/linux-apfs-rw-$APFS_VERSION.tar.gz"
+[ -s "$apfs_tgz" ] || { curl -fL --retry 3 -sS -o "$apfs_tgz.part" \
+  "https://github.com/linux-apfs/linux-apfs-rw/archive/refs/tags/v$APFS_VERSION.tar.gz" &&
+  mv "$apfs_tgz.part" "$apfs_tgz"; }
+echo "$APFS_SHA256  $apfs_tgz" | sha256sum -c --quiet ||
+  { echo "linux-apfs-rw $APFS_VERSION: checksum mismatch" >&2; exit 1; }
+APFS_SRC="$WORK/src/linux-apfs-rw-$APFS_VERSION"
+rm -rf "$APFS_SRC"; tar -xf "$apfs_tgz" -C "$WORK/src"
+for p in "$ROOT"/kernel/patches/apfs/*.patch; do patch -d "$APFS_SRC" -p1 -s --no-backup-if-mismatch < "$p"; done
+(cd "$APFS_SRC" && ./genver.sh)
+"${KMAKE[@]}" M="$APFS_SRC" modules
+
+# ---- 5. Collect ----
+log "Collecting results into out/kernel/$KERNEL_VERSION"
+rm -rf "$OUT"; mkdir -p "$OUT"
+release="$("${KMAKE[@]}" -s kernelrelease)"
+"${CROSS_COMPILE}strip" -o "$OUT/vmlinux" "$BUILD/vmlinux"
+cp "$BUILD/System.map" "$OUT/System.map"
+cp "$BUILD/.config" "$OUT/config"
+"${KMAKE[@]}" -s modules_install INSTALL_MOD_PATH="$OUT/modules" INSTALL_MOD_STRIP=1
+"${KMAKE[@]}" -s M="$APFS_SRC" modules_install INSTALL_MOD_PATH="$OUT/modules" INSTALL_MOD_DIR=extra INSTALL_MOD_STRIP=1
+printf '%s\n' "$release" > "$OUT/release"
+ln -sfn "$KERNEL_VERSION" "$ROOT/out/kernel/current"
+echo "   kernel $release: vmlinux $(du -h "$OUT/vmlinux" | cut -f1), modules $(du -sh "$OUT/modules" | cut -f1)"

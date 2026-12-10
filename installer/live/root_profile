@@ -1,0 +1,8 @@
+# The CD's text installer ("Install G4 Linux" in the CD's menu).
+[ -f ~/.bashrc ] && . ~/.bashrc
+if [ "$(tty)" = /dev/tty1 ]; then
+	case " $(cat /proc/cmdline) " in
+		*" velocity.install=auto "*) velocity-install --auto ;;
+		*) velocity-install; echo "Type 'velocity-install' to run the installer again, or 'reboot'." ;;
+	esac
+fi

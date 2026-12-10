@@ -1,0 +1,20 @@
+# Build outputs (kernels, disk images, logs, downloaded stage tarballs)
+/out/
+# Pinned third-party tools (Lima) unpacked by setup
+/.tools/
+.DS_Store
+
+# Things that are not ours to publish: Apple's wallpapers and icons, firmware.
+# Only a personal build (forge/iso.sh --personal) puts them in an image.
+/personal/
+
+# Programs built in the source tree, and scratch files
+*.o
+*.ppm
+__pycache__/
+/apps/claude-g4/claude-g4
+/shell/g4-shell
+/shell/g4-login
+/splash/velocity-splash
+/splash/test-render
+/browser/velocity-browser

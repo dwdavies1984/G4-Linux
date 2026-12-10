@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=X-GNOME-Metatheme
+Name=G4
+Comment=G4 Linux: light, with blue highlights
+Encoding=UTF-8
+
+[X-GNOME-Metatheme]
+GtkTheme=G4
+IconTheme=Adwaita

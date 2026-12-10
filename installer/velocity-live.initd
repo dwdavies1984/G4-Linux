@@ -1,0 +1,54 @@
+#!/sbin/openrc-run
+# G4 Linux live CD: when the system runs from the CD (velocity.live on the
+# kernel command line), make the "live" user, log it straight into the
+# desktop and offer the installer. Every change lives in RAM and is gone at
+# the next start; on an installed system this does nothing.
+
+description="G4 Linux live session"
+
+depend() {
+	need localmount
+	after bootmisc
+	before display-manager
+}
+
+# cmdline_has WORD: is WORD on the kernel command line, alone or as WORD=...?
+cmdline_has() {
+	local a
+	for a in $(cat /proc/cmdline); do
+		case "$a" in "$1"|"$1"=*) return 0 ;; esac
+	done
+	return 1
+}
+
+start() {
+	cmdline_has velocity.live || return 0
+	ebegin "Setting up the live session"
+
+	local groups="" g
+	for g in wheel users audio video cdrom usb input plugdev; do
+		getent group "$g" >/dev/null && groups="${groups:+$groups,}$g"
+	done
+	id live >/dev/null 2>&1 || useradd -m -c "G4 Linux live" -G "$groups" -s /bin/bash live
+	passwd -d live >/dev/null
+	echo "live ALL=(ALL:ALL) NOPASSWD: ALL" > /etc/sudoers.d/90-live
+	chmod 0440 /etc/sudoers.d/90-live
+
+	# The live desktop: its Dock has the installer, and X starts on tty1
+	# without a login screen.
+	install -D -m 0644 /usr/share/velocity/live/dock.conf /home/live/.config/g4linux/dock.conf
+	install -m 0644 /usr/share/velocity/live/xinitrc /home/live/.xinitrc
+	install -m 0644 /usr/share/velocity/live/bash_profile /home/live/.bash_profile
+	chown -R live: /home/live
+	rm -f /etc/runlevels/default/display-manager
+
+	local who=live
+	if cmdline_has velocity.install; then
+		# The CD's text installer: root on tty1 runs it, no desktop.
+		who=root
+		install -m 0644 /usr/share/velocity/live/root_profile /root/.bash_profile
+	fi
+	sed -i "s|^c1:.*|c1:12345:respawn:/sbin/agetty --autologin $who --noclear 38400 tty1 linux|" /etc/inittab
+	telinit q
+	eend 0
+}
