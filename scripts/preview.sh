@@ -88,7 +88,10 @@ case "$cmd" in
   start)   mounts; screen; setup; session; echo "Live at http://localhost:$WEB/g4.html" ;;
   mounts)  mounts ;;
   session) session ;;
-  run)     detach "$P/run.log" "$0" user "exec $*" ;;
+  run)     # With the session's message bus, as the Dock would start it.
+           pid=$(pgrep -u 1000 -f "ppc-binfmt-P /usr/bin/g4-shell" | head -n 1)
+           bus=$([ -n "$pid" ] && sudo cat "/proc/$pid/environ" | tr '\0' '\n' | grep '^DBUS_SESSION_BUS_ADDRESS=' || true)
+           detach "$P/run.log" "$0" user "exec env $bus $*" ;;
   user)    as_user "$*" ;;
   root)    in_chroot "$M" "$*" ;;
   shot)    mkdir -p "$ROOT/out/screens/$(dirname "${1:?name}")"

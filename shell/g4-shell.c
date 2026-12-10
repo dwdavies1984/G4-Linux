@@ -970,7 +970,7 @@ static void about(GtkMenuItem *m, gpointer u)
 	g_autofree char *gpu = hardware_test ? g_strdup("NVIDIA GeForce FX Go5200, 64 MB")
 		: command_output("lspci 2>/dev/null | sed -n 's/.*VGA compatible controller: //p' | head -1 | cut -c1-46");
 	g_autofree char *os = command_output(". /etc/os-release; echo \"$PRETTY_NAME\"");
-	g_autofree char *kern = command_output(hardware_test ? "echo \"Linux $(ls /lib/modules | head -1)\"" : "uname -sr");
+	g_autofree char *kern = command_output(hardware_test ? "echo \"Linux $(cat " DATA "/preview-kernel 2>/dev/null || ls /lib/modules | head -1)\"" : "uname -sr");
 	about_row(grid, 0, "Processor", cpu);
 	about_row(grid, 1, "Memory", mem);
 	if (*gpu)

@@ -3,7 +3,7 @@
  * languages G4 Linux's fonts can write, over their wallpaper, frosted, as
  * Mac OS X once greeted its owners. It ends on "Kia ora", from where G4 Linux
  * was made, then the rainbow G4, and melts into the desktop. A click or a key
- * skips it.
+ * skips it. Its chime is G4 Linux's own (branding/sounds/make-welcome.py).
  *
  *   g4-welcome            (g4-shell runs it once, at the first login)
  */
@@ -195,6 +195,11 @@ int main(int argc, char **argv)
 		      GDK_SEAT_CAPABILITY_ALL, TRUE, NULL, NULL, NULL, NULL);
 	start = g_get_monotonic_time();
 	gtk_widget_add_tick_callback(win, on_tick, NULL, NULL);
+	g_autofree char *aplay = g_find_program_in_path("aplay");
+	if (aplay && g_file_test(DATA "/sounds/welcome.wav", G_FILE_TEST_EXISTS)) {
+		char *chime[] = {aplay, "-q", DATA "/sounds/welcome.wav", NULL};
+		g_spawn_async(NULL, chime, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, NULL);
+	}
 	gtk_main();
 	return 0;
 }

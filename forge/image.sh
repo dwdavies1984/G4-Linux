@@ -11,6 +11,12 @@
 #   3. the kernel and its modules go in,
 #   4. and the tree is squashed with xz and its PowerPC branch filter.
 #
+# Two editions: "personal" adds what is not G4 Linux's to publish (Apple's
+# wallpapers, icons and fonts, Broadcom's Wi-Fi firmware: velocity/personal,
+# made from personal/); "public" is what a release carries, and is checked for
+# it. The default is personal where personal/ exists:
+#   bin/forge image [--public|--personal]
+#
 # VELOCITY_PARTIAL=1 makes a test image from whatever is built so far.
 # VELOCITY_SETS="velocity/system velocity/desktop" makes a smaller edition that
 # fits a CD; the rest then comes from the iMac with velocity-get. From macOS:
@@ -23,6 +29,20 @@ IMG="$WORK/image-root"
 KOUT="$ROOT/out/kernel/current"
 OUT="$WORK/live"   # on the VM's own disk: the CD is made from here
 SETS="${VELOCITY_SETS:-velocity/system velocity/desktop velocity/apps velocity/media velocity/web}"
+
+EDITION="${G4_EDITION:-}"
+for a in "$@"; do case "$a" in --public) EDITION=public ;; --personal) EDITION=personal ;; esac; done
+[ -n "$EDITION" ] || { [ -d "$ROOT/personal" ] && EDITION=personal || EDITION=public; }
+if [ "$EDITION" = personal ]; then
+  [ -d "$ROOT/personal" ] || { echo "a personal edition needs the personal/ folder" >&2; exit 1; }
+  # Built fresh from personal/ each time, and never kept as a ready-built package.
+  log "Personal edition: building velocity/personal"
+  "$ROOT/forge/overlay.sh" >/dev/null
+  in_chroot "$BR" "emerge --oneshot --usepkg=n --buildpkg=n --quiet-build=y --color=n velocity/personal" \
+    > "$ROOT/out/logs/personal.log" 2>&1 || { echo "velocity/personal failed: see out/logs/personal.log" >&2; exit 1; }
+  SETS="$SETS velocity/personal"
+fi
+log "Edition: $EDITION"
 
 [ -f "$KOUT/release" ] || { echo "no kernel: run bin/forge kernel" >&2; exit 1; }
 release="$(cat "$KOUT/release")"
@@ -95,6 +115,23 @@ log "Removing build-only packages (emerge --depclean, emulated: takes a while)"
 in_chroot "$IMG" "emerge --depclean --with-bdeps=n --color=n" > "$ROOT/out/logs/image-depclean.log" 2>&1 ||
   { echo "depclean failed: see out/logs/image-depclean.log" >&2; exit 1; }
 grep -E '^Number removed' "$ROOT/out/logs/image-depclean.log" | sed 's/^/   /' || true
+# A public image must hold nothing that is not G4 Linux's to give away.
+if [ "$EDITION" = public ]; then
+  left=""
+  for p in velocity/personal sys-firmware/b43-firmware; do
+    installed_pvr "$IMG" "$p" >/dev/null && left="$left $p"
+  done
+  for d in usr/share/fonts/apple-sf usr/share/icons/G4-Mac usr/share/velocity/icons/mac lib/firmware/b43; do
+    sudo test -e "$IMG/$d" && left="$left /$d"
+  done
+  grep -v '^#' "$ROOT/branding/art/wallpapers/mac-wallpapers.list" | cut -d'|' -f1 | while read -r w; do
+    sudo test -e "$IMG/usr/share/velocity/wallpapers/$w.jpg" && echo "/usr/share/velocity/wallpapers/$w.jpg"
+  done > "$ROOT/out/logs/public-check.txt"
+  [ -s "$ROOT/out/logs/public-check.txt" ] && left="$left (Apple's wallpapers: out/logs/public-check.txt)"
+  [ -z "$left" ] || { echo "the public image still holds:$left" >&2; exit 1; }
+  log "Public edition: nothing personal in it"
+fi
+echo "$EDITION" | sudo tee "$IMG/etc/g4linux-edition" >/dev/null
 # The compiler wrappers that sent jobs to the forge's helper.
 sudo rm -rf "$IMG/usr/lib/distcc" "$IMG/etc/distcc"
 # Documentation (Gentoo keeps it compressed, so it costs its full size on the

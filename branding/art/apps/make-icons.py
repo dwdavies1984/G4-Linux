@@ -115,19 +115,16 @@ ICONS["vlc"] = tile("#ffffff", "#d9dde5",
     '<linearGradient id="base" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff9a26"/><stop offset="1" stop-color="#e06400"/></linearGradient>'
     '<linearGradient id="w"><stop offset="0" stop-color="#fff"/><stop offset=".6" stop-color="#f5f5f5"/><stop offset="1" stop-color="#c9c9cf"/></linearGradient>', rim=.9)
 
-# ---- Freedoom: a horned skull over fire ----
-skull = ('<path d="M64 38c15.5 0 26 10 26 24.5 0 8-3.2 13.2-7.5 16.5-1.6 1.2-2 2.5-2 4.5v4.5a4 4 0 0 1-4 4h-25a4 4 0 0 1-4-4v-4.5c0-2-.4-3.3-2-4.5-4.3-3.3-7.5-8.5-7.5-16.5C38 48 48.5 38 64 38z"/>'
-         '<path d="M44.5 47C35 45 28.5 37 28 24.5c5.5 8.5 13 11.5 22.5 14.5zM83.5 47C93 45 99.5 37 100 24.5c-5.5 8.5-13 11.5-22.5 14.5z"/>')
-ICONS["doom"] = tile("#8d1a12", "#180302",
-    '<ellipse cx="64" cy="122" rx="70" ry="44" fill="url(#fire)"/>'
-    '<path d="M6 120V92c8 6 8-12 15-8 3-10 9-4 12 3 4-14 10-7 13 2 5-13 11-12 15 1 6-12 11-9 14 2 4-13 10-10 13 1 4-11 10-9 13-1 5-6 9 1 13-4v32z" fill="url(#fl)"/>'
-    + shadowed(skull, 2, .6) + f'<g fill="url(#bone)">{skull}</g>'
-    '<g fill="#1a0403"><path d="M45.5 60q9-3.5 14.5 5.5-3 8.5-10.5 8-6-2.5-4-13.5zM82.5 60q-9-3.5-14.5 5.5 3 8.5 10.5 8 6-2.5 4-13.5zM64 73l4 8h-8z"/>'
-    '<path d="M56.2 84h1.8v8h-1.8zM63.1 84h1.8v8h-1.8zM70 84h1.8v8h-1.8z"/></g>'
-    '<circle cx="52.5" cy="66" r="2.8" fill="#ff5a1f"/><circle cx="75.5" cy="66" r="2.8" fill="#ff5a1f"/>',
-    '<radialGradient id="fire"><stop offset="0" stop-color="#ffb02e" stop-opacity=".95"/><stop offset=".55" stop-color="#ff4d0d" stop-opacity=".6"/><stop offset="1" stop-color="#ff2a00" stop-opacity="0"/></radialGradient>'
-    '<linearGradient id="fl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff7a1a"/><stop offset="1" stop-color="#ffd23c"/></linearGradient>'
-    '<linearGradient id="bone" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff6e2"/><stop offset="1" stop-color="#cdb48c"/></linearGradient>', middle="#560b08")
+# ---- Freedoom: the game's own marine face (STFST01, from the WAD G4 Linux
+# ships, BSD licence; doom-face.py), pixel for pixel, over a hellish glow ----
+face = open(os.path.join(HERE, "doom-face.svg-part")).read()
+ICONS["doom"] = tile("#5a0d08", "#0d0201",
+    '<ellipse cx="64" cy="128" rx="80" ry="46" fill="url(#fire)"/>'
+    '<g transform="translate(64 66) scale(3.1) translate(-12 -14.5)" shape-rendering="crispEdges">'
+    '<g transform="translate(0.6 0.9)" opacity=".55" filter="url(#gs)"><rect width="24" height="29" fill="#000"/></g>'
+    + face + '</g>',
+    '<radialGradient id="fire"><stop offset="0" stop-color="#ff7a1a" stop-opacity=".85"/><stop offset=".6" stop-color="#d81e00" stop-opacity=".35"/><stop offset="1" stop-color="#ff2a00" stop-opacity="0"/></radialGradient>',
+    middle="#320604", rim=.5)
 
 # ---- Install: a drive and an arrow ----
 arrow = '<path d="M58 24h12v26h13L64 71 45 50h13z"/>'

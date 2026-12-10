@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Make the bootable G4 Linux CD. Runs inside the forge VM:
 #
-#   bin/forge iso        -> out/g4linux.iso (needs bin/forge image first)
+#   bin/forge iso        -> out/g4linux.iso, or out/g4linux-public.iso for a public image
+#                           (needs bin/forge image first)
 #   bin/forge run env VELOCITY_ISO=out/g4linux-cd.iso forge/iso.sh    another name
 #
 # Open Firmware (hold C at the chime) boots GRUB from the CD's HFS+ side;
@@ -14,7 +15,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/forge/lib.sh"
 LIVE="${VELOCITY_LIVE:-$WORK/live}"   # root.sfs and release (tests use their own)
 KOUT="$ROOT/out/kernel/current"
-ISO="${VELOCITY_ISO:-$ROOT/out/g4linux.iso}"
+# A public edition's CD is named so, so the two are never mixed up.
+EDITION="$(cat "$WORK/image-root/etc/g4linux-edition" 2>/dev/null || echo personal)"
+[ "$EDITION" = public ] && ISO="${VELOCITY_ISO:-$ROOT/out/g4linux-public.iso}"
+ISO="${VELOCITY_ISO:-${ISO:-$ROOT/out/g4linux.iso}}"
 case "$ISO" in /*) ;; *) ISO="$ROOT/$ISO" ;; esac
 
 [ -f "$LIVE/root.sfs" ] || { echo "no system image: run bin/forge image" >&2; exit 1; }

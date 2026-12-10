@@ -21,7 +21,7 @@ pack() {
   tar -C "$parent" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
       --exclude='*.o' --exclude='*.ppm' --exclude='__pycache__' \
       --exclude="$dir/claude-g4" --exclude="$dir/velocity-splash" --exclude="$dir/test-render" \
-      --exclude="$dir/velocity-browser" \
+      --exclude="$dir/velocity-browser" --exclude="$dir/tools" \
       -cf - "$dir" | gzip -9n > "$out.part"
   mv "$out.part" "$out"
   python3 - "$out" "$ROOT/overlay/$pkg/Manifest" <<'PY'
@@ -65,6 +65,10 @@ pack velocity/installer "velocity-installer-@PV@.tar.gz" "$ROOT" installer
 pack velocity/splash "velocity-splash-@PV@.tar.gz" "$ROOT" splash
 pack velocity/browser "velocity-browser-@PV@.tar.gz" "$ROOT" browser
 pack velocity/shell "velocity-shell-@PV@.tar.gz" "$ROOT" shell
+# The personal extras, only where this tree has them (they are never published).
+if [ -d "$ROOT/personal" ]; then
+  pack velocity/personal "velocity-personal-@PV@.tar.gz" "$ROOT" personal
+fi
 remote velocity/freedoom https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0.13.0.zip
 remote media-fonts/inter https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip
 remote x11-themes/apple-cursor https://github.com/ful1e5/apple_cursor/releases/download/v2.0.1/macOS.tar.xz apple-cursor-2.0.1-macOS.tar.xz

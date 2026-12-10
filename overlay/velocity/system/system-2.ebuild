@@ -23,7 +23,7 @@ RDEPEND="
 	sys-boot/grub
 	net-wireless/iwd
 	net-misc/dhcpcd
-	sys-firmware/b43-firmware
+	net-wireless/b43-fwcutter
 	net-firewall/nftables
 	net-vpn/wireguard-tools
 	net-misc/openssh
