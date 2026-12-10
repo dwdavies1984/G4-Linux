@@ -1337,6 +1337,26 @@ static void wallpapers(GtkMenuItem *m, gpointer u)
 	}
 }
 
+/* The Wi-Fi menu, and "Get Wi-Fi Firmware" while the AirPort has none. */
+static void on_wifi_menu(GtkWidget *menu, gpointer u)
+{
+	(void)u;
+	GList *kids = gtk_container_get_children(GTK_CONTAINER(menu));
+	for (GList *k = kids; k; k = k->next)
+		gtk_widget_destroy(k->data);
+	g_list_free(kids);
+	int needed = 1;
+	char *check[] = {"velocity-wifi-firmware", "--check", NULL};
+	if (g_spawn_sync(NULL, check, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
+			 NULL, NULL, NULL, NULL, &needed, NULL) && g_spawn_check_wait_status(needed, NULL)) {
+		menu_add(menu, "Get Wi-Fi Firmware…", G_CALLBACK(on_run),
+			 "xfce4-terminal --title='Wi-Fi Firmware' --hold -x velocity-wifi-firmware");
+		menu_line(menu);
+	}
+	menu_add(menu, "Wi-Fi Networks…", G_CALLBACK(on_run), "xfce4-terminal --title='Wi-Fi' -x iwctl");
+	gtk_widget_show_all(menu);
+}
+
 static void on_shadows(GtkMenuItem *m, gpointer want)
 {
 	(void)m;
@@ -1348,6 +1368,41 @@ static void on_shadows(GtkMenuItem *m, gpointer want)
 		g_file_set_contents(off, "", 0, NULL);
 		run("pkill -x picom");
 	}
+}
+
+/* A newer release, found by velocity-update --check: its version, or NULL. */
+static char *update_ready;
+static void on_update_checked(GObject *src, GAsyncResult *res, gpointer u)
+{
+	(void)u;
+	g_autofree char *out = NULL;
+	GSubprocess *p = G_SUBPROCESS(src);
+	if (!g_subprocess_communicate_utf8_finish(p, res, &out, NULL, NULL))
+		return;
+	g_clear_pointer(&update_ready, g_free);
+	/* "G4 Linux 2027.01 is available. (...)" when there is one. */
+	if (g_subprocess_get_if_exited(p) && g_subprocess_get_exit_status(p) == 0 && out && g_str_has_prefix(out, "G4 Linux ")) {
+		g_auto(GStrv) w = g_strsplit(out, " ", 4);
+		if (g_strv_length(w) >= 3)
+			update_ready = g_strdup(w[2]);
+	}
+}
+static gboolean check_updates(gpointer u);
+static gboolean check_updates_once(gpointer u)
+{
+	check_updates(u);
+	return FALSE;
+}
+static gboolean check_updates(gpointer u)
+{
+	(void)u;
+	GSubprocess *p = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE, NULL,
+					  "velocity-update", "--check", NULL);
+	if (p) {
+		g_subprocess_communicate_utf8_async(p, NULL, NULL, on_update_checked, NULL);
+		g_object_unref(p);
+	}
+	return TRUE;
 }
 
 /* The Genie: Window Maker draws it unless this file exists. */
@@ -1374,8 +1429,9 @@ static void on_g4_menu(GtkWidget *menu, gpointer u)
 	g_autofree char *about_this = about_label();
 	menu_add(menu, about_this, G_CALLBACK(about), NULL);
 	menu_line(menu);
-	menu_add(menu, "Software Update…", G_CALLBACK(on_run),
-		 "xfce4-terminal --title='Software Update' --geometry=90x26 --hold -x sudo velocity-get --update");
+	g_autofree char *update = update_ready ? g_strdup_printf("Software Update… (G4 Linux %s)", update_ready) : g_strdup("Software Update…");
+	menu_add(menu, update, G_CALLBACK(on_run),
+		 "xfce4-terminal --title='Software Update' --geometry=90x26 --hold -x sudo velocity-update");
 	menu_add(menu, "Get More Programs…", G_CALLBACK(on_run),
 		 "xfce4-terminal --title='Get More Programs' --geometry=90x26 --hold -x sudo velocity-get");
 	menu_line(menu);
@@ -2001,7 +2057,8 @@ static void make_bar(void)
 	g_signal_connect(sound_item, "scroll-event", G_CALLBACK(on_sound_scroll), NULL);
 
 	GtkWidget *net = gtk_menu_new();
-	menu_add(net, "Wi-Fi Networks…", G_CALLBACK(on_run), "xfce4-terminal --title='Wi-Fi' -x iwctl");
+	g_signal_connect(net, "show", G_CALLBACK(on_wifi_menu), NULL);
+	menu_add(net, "Wi-Fi Networks…", NULL, NULL);
 	style_menu(net);
 	wifi_area = drawing(19, G_CALLBACK(draw_wifi));
 	wifi_item = bar_item(right, wifi_area, net);
@@ -2288,6 +2345,9 @@ int main(int argc, char **argv)
 	g_timeout_add_seconds(5, tick, NULL);
 	g_timeout_add_seconds(2, trust_applications, GINT_TO_POINTER(0));
 	g_timeout_add(1500, welcome_once, NULL);
+	/* Software Update: look two minutes in, then every six hours. */
+	g_timeout_add_seconds(120, check_updates_once, NULL);
+	g_timeout_add_seconds(6 * 3600, check_updates, NULL);
 	gtk_main();
 	return 0;
 }

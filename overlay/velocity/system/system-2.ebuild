@@ -7,6 +7,7 @@ SLOT="0"
 KEYWORDS="ppc"
 
 RDEPEND="
+	sys-kernel/g4linux-kernel
 	app-admin/sudo
 	app-admin/sysklogd
 	sys-process/cronie

@@ -1,0 +1,54 @@
+#!/bin/bash
+# velocity-wifi-firmware: fetch the firmware the PowerBook's AirPort Extreme
+# (Broadcom b43) needs. G4 Linux may not include it: Broadcom never allowed
+# it to be passed on, so, as other distributions do, it is downloaded from
+# where Gentoo gets it and cut out of Broadcom's driver with b43-fwcutter.
+#
+#   velocity-wifi-firmware            fetch it if it is missing, then start Wi-Fi
+#   velocity-wifi-firmware --check    say whether it is needed (exit 0: it is)
+#
+# Needs a connection: Ethernet, or a phone plugged in by USB with tethering on.
+# dhcpcd runs it by itself whenever one comes up.
+set -uo pipefail
+
+ARCHIVE=broadcom-wl-6.30.163.46.tar.bz2
+URLS=(
+	"https://www.lwfinger.com/b43-firmware/$ARCHIVE"
+	"http://www.lwfinger.com/b43-firmware/$ARCHIVE"
+	"https://distfiles.gentoo.org/distfiles/$ARCHIVE"
+)
+SHA512=0144894fbbb5e8ebab6c423d9bd0f3249be94f2f468a50b8bf721a3b17f1f6e57467c79e87abc8d136bfc92e701ed046885fead892e9a73efa5217d710311ae9
+FW=/lib/firmware
+
+needed() {
+	# A Broadcom wireless chip (on its SSB bus), and no firmware for it.
+	grep -qs '^MODALIAS=ssb:v4243id0812' /sys/bus/ssb/devices/*/uevent || return 1
+	[ ! -e "$FW/b43/ucode5.fw" ] && [ ! -e "$FW/b43/ucode15.fw" ]
+}
+
+case "${1:-}" in
+	--check) needed; exit $? ;;
+	-h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+esac
+needed || { echo "The Wi-Fi firmware is in place (or this machine needs none)."; exit 0; }
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+exec 9>/run/velocity-wifi-firmware.lock
+flock -n 9 || exit 0      # already fetching
+
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+echo "Fetching Broadcom's Wi-Fi firmware..."
+got=""
+for url in "${URLS[@]}"; do
+	if curl -fsSL --retry 2 --max-time 300 -o "$tmp/$ARCHIVE" "$url" &&
+	   [ "$(sha512sum "$tmp/$ARCHIVE" | cut -d' ' -f1)" = "$SHA512" ]; then
+		got=yes; break
+	fi
+done
+[ -n "$got" ] || { echo "Could not fetch it. Is this machine online (Ethernet, or a phone's USB tethering)?" >&2; exit 1; }
+tar -xjf "$tmp/$ARCHIVE" -C "$tmp" || exit 1
+b43-fwcutter -w "$FW" "$tmp/${ARCHIVE%.tar.bz2}.wl_apsta.o" >/dev/null || exit 1
+echo "Firmware installed. Starting Wi-Fi..."
+modprobe -r b43 2>/dev/null; modprobe b43
+rc-service -q iwd restart 2>/dev/null || true
+echo "Done: choose a network from the Wi-Fi menu in the menu bar."

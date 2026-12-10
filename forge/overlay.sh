@@ -65,6 +65,31 @@ pack velocity/installer "velocity-installer-@PV@.tar.gz" "$ROOT" installer
 pack velocity/splash "velocity-splash-@PV@.tar.gz" "$ROOT" splash
 pack velocity/browser "velocity-browser-@PV@.tar.gz" "$ROOT" browser
 pack velocity/shell "velocity-shell-@PV@.tar.gz" "$ROOT" shell
+# The kernel, as a package, from the last kernel build: a tarball of it, and
+# an ebuild for its version (copied from the newest one) if there is none yet.
+if [ -f "$ROOT/out/kernel/current/release" ]; then
+  kv="$(cat "$ROOT/out/kernel/current/release")"; kpv="${kv%%-*}"
+  kdir="$ROOT/overlay/sys-kernel/g4linux-kernel"
+  [ -f "$kdir/g4linux-kernel-$kpv.ebuild" ] ||
+    cp "$(ls "$kdir"/*.ebuild | sort -V | tail -n 1)" "$kdir/g4linux-kernel-$kpv.ebuild"
+  kout="$WORK/distfiles/g4linux-kernel-$kpv.tar.xz"
+  if [ ! -s "$kout" ] || [ "$ROOT/out/kernel/current/vmlinux" -nt "$kout" ]; then
+    tar -C "$ROOT/out/kernel/current" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+        -cf - vmlinux System.map config release modules | xz -T0 -6 > "$kout.part"
+    mv "$kout.part" "$kout"
+  fi
+  python3 - "$kout" "$kdir/Manifest" <<'PY3'
+import hashlib, os, sys
+path, manifest = sys.argv[1:]
+data = open(path, "rb").read()
+name = os.path.basename(path)
+keep = [l for l in open(manifest) if l.split()[:2] != ["DIST", name]] if os.path.exists(manifest) else []
+open(manifest, "w").write("".join(keep) + "DIST {} {} BLAKE2B {} SHA512 {}\n".format(
+    name, len(data), hashlib.blake2b(data).hexdigest(), hashlib.sha512(data).hexdigest()))
+PY3
+  log "Packed the kernel $kv ($(du -h "$kout" | cut -f1))"
+fi
+
 # The personal extras, only where this tree has them (they are never published).
 if [ -d "$ROOT/personal" ]; then
   pack velocity/personal "velocity-personal-@PV@.tar.gz" "$ROOT" personal
@@ -76,5 +101,12 @@ for chip in R100 R200 R300; do
   remote sys-firmware/radeon-microcode \
     "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/radeon/${chip}_cp.bin?h=20240909" \
     "radeon-${chip}_cp-20240909.bin"
+done
+for f in rt2870.bin ath9k_htc/htc_9271-1.4.0.fw ath9k_htc/htc_7010-1.4.0.fw carl9170-1.fw \
+         mediatek/mt7601u.bin rtlwifi/rtl8188eufw.bin rtlwifi/rtl8192cufw.bin rtlwifi/rtl8192cufw_TMSC.bin \
+         rtlwifi/rtl8192eu_nic.bin rtlwifi/rtl8723bu_nic.bin rtlwifi/rtl8188fufw.bin; do
+  remote sys-firmware/usb-wifi-firmware \
+    "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/$f?h=20240909" \
+    "usb-wifi-${f//\//-}-20240909"
 done
 remote dev-lang/quickjs-ng https://github.com/quickjs-ng/quickjs/archive/refs/tags/v0.18.0.tar.gz quickjs-ng-0.18.0.tar.gz

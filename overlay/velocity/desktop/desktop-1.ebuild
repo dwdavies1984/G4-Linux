@@ -15,6 +15,7 @@ RDEPEND="
 	x11-drivers/xf86-video-r128
 	x11-drivers/xf86-video-fbdev
 	sys-firmware/radeon-microcode
+	sys-firmware/usb-wifi-firmware
 	x11-drivers/xf86-input-libinput
 	x11-apps/setxkbmap
 	x11-apps/xrandr

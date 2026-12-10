@@ -44,6 +44,13 @@ if [ "$EDITION" = personal ]; then
 fi
 log "Edition: $EDITION"
 
+# The kernel goes in as a package (so Software Update can replace it), built
+# fresh from the last kernel build.
+log "Packing and installing the kernel package"
+"$ROOT/forge/overlay.sh" >/dev/null
+in_chroot "$BR" "emerge --oneshot --usepkg=n --quiet-build=y --color=n sys-kernel/g4linux-kernel" \
+  > "$ROOT/out/logs/kernel-package.log" 2>&1 || { echo "the kernel package failed: see out/logs/kernel-package.log" >&2; exit 1; }
+
 [ -f "$KOUT/release" ] || { echo "no kernel: run bin/forge kernel" >&2; exit 1; }
 release="$(cat "$KOUT/release")"
 
@@ -142,13 +149,11 @@ sudo rm -rf "$IMG"/usr/share/info/* "$IMG"/usr/share/gtk-doc/*
 sudo find "$IMG/usr/share/locale" -mindepth 1 -maxdepth 1 -type d ! -name en ! -name 'en_*' -exec rm -rf {} +
 
 # ---- 4. Kernel and modules ----
-log "Installing kernel $release"
-sudo install -D -m 0644 "$KOUT/vmlinux"    "$IMG/boot/vmlinux-$release"
-sudo install -D -m 0644 "$KOUT/System.map" "$IMG/boot/System.map-$release"
-sudo install -D -m 0644 "$KOUT/config"     "$IMG/boot/config-$release"
+# The kernel package (sys-kernel/g4linux-kernel) put them in place; make sure.
+log "Checking kernel $release"
 moddir="$IMG/lib/modules"; [ -L "$IMG/lib" ] && moddir="$IMG/usr/lib/modules"
-sudo mkdir -p "$moddir"; sudo rm -rf "$moddir/$release"
-sudo cp -a "$KOUT/modules/lib/modules/$release" "$moddir/"
+sudo test -s "$IMG/boot/vmlinux-$release" && sudo test -d "$moddir/$release" ||
+  { echo "the image has no kernel $release: see out/logs/kernel-package.log" >&2; exit 1; }
 sudo rm -f "$moddir/$release/build" "$moddir/$release/source"
 
 # ---- 5. The machine's settings ----

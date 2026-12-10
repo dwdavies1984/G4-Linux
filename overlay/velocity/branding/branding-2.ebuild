@@ -22,6 +22,11 @@ pkg_nofetch() {
 src_install() {
 	insinto /usr/share/velocity
 	doins fetch/g4-logo.txt fetch/g4-logo-narrow.txt desktop/Xresources system/models.txt art/menu-g4.png art/welcome-g4.png
+	# Software Update trusts G4 Linux's release key (forge/release-key.sh).
+	if [[ -f system/g4linux-release.gpg ]]; then
+		insinto /usr/share/velocity/keys
+		doins system/g4linux-release.gpg system/g4linux-release.asc
+	fi
 	insinto /usr/share/velocity/sounds
 	doins sounds/welcome.wav
 	insinto /usr/share/velocity/icons

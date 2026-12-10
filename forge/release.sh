@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Make a G4 Linux release in out/release/VERSION, ready for GitHub: the public
+# CD and its checksums, every package in the public image ready-built and
+# signed (Software Update installs only these), the package settings they
+# were built with, and update.json, which tells Software Update where they are.
+# Everything is signed with G4 Linux's release key (forge/release-key.sh).
+# Runs in the forge VM, after a public image and its CD:
+#   bin/forge image --public && bin/forge iso
+#   bin/forge run forge/release.sh VERSION
+# Then, on the Mac: scripts/publish-release.sh VERSION
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$ROOT/forge/lib.sh"
+VERSION="${1:?a version, such as 2026.12.0}"
+REPO="${G4_REPO:-dwdavies1984/G4-Linux}"
+IMG="$WORK/image-root"
+OUT="$ROOT/out/release/$VERSION"
+KEYHOME="$WORK/release-gnupg"
+ISO="$ROOT/out/g4linux-public.iso"
+
+[ "$(cat "$IMG/etc/g4linux-edition" 2>/dev/null)" = public ] ||
+  { echo "the image is not the public edition: bin/forge image --public" >&2; exit 1; }
+[ -f "$ISO" ] && [ "$ISO" -nt "$IMG/etc/g4linux-edition" ] || { echo "make its CD first: bin/forge iso" >&2; exit 1; }
+[ -d "$KEYHOME" ] || { echo "no release key: bin/forge run forge/release-key.sh" >&2; exit 1; }
+fpr="$(GNUPGHOME="$KEYHOME" gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr/ {print $10; exit}')"
+sign() { GNUPGHOME="$KEYHOME" gpg --batch --yes --local-user "$fpr" --detach-sign --output "$1.sig" "$1"; }
+rm -rf "$OUT"; mkdir -p "$OUT/packages"
+
+# ---- 1. The packages: those the public image has, as it has them ----
+log "Collecting the public image's packages"
+stage="$BR/tmp/release-$VERSION"
+sudo rm -rf "$stage"; sudo mkdir -p "$stage"
+sudo python3 - "$BR/var/cache/binpkgs" "$IMG/var/db/pkg" "$stage" <<'PY'
+import os, shutil, sys
+pkgdir, vdb, stage = sys.argv[1:]
+# Portage's index: one block per package, the header block first.
+blocks, cur = [], {}
+for line in open(os.path.join(pkgdir, "Packages")):
+    line = line.rstrip("\n")
+    if not line:
+        if cur: blocks.append(cur)
+        cur = {}
+        continue
+    k, _, v = line.partition(": ")
+    cur[k] = v
+if cur: blocks.append(cur)
+by_cpv = {}
+for b in blocks[1:]:
+    by_cpv.setdefault(b.get("CPV"), []).append(b)
+missing, taken = [], 0
+never = {"velocity/personal", "sys-firmware/b43-firmware"}     # not ours to give away
+for cat in sorted(os.listdir(vdb)):
+    for pf in sorted(os.listdir(os.path.join(vdb, cat))):
+        cpv = f"{cat}/{pf}"
+        if cat.startswith("virtual") and False: continue
+        cp = cpv.rsplit("-", 2 if pf.split("-")[-1].startswith("r") else 1)[0]
+        if any(cpv.startswith(n + "-") for n in never):
+            continue
+        built = open(os.path.join(vdb, cat, pf, "BUILD_TIME")).read().strip() if os.path.exists(os.path.join(vdb, cat, pf, "BUILD_TIME")) else ""
+        cands = [b for b in by_cpv.get(cpv, []) if "bindist" not in b.get("RESTRICT", "")]
+        exact = [b for b in cands if b.get("BUILD_TIME") == built] or cands
+        if not exact:
+            missing.append(cpv); continue
+        b = max(exact, key=lambda b: int(b.get("BUILD_ID", "0")))
+        src = os.path.join(pkgdir, b["PATH"])
+        dst = os.path.join(stage, b["PATH"])
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(src, dst)
+        taken += 1
+print(f"   {taken} packages; {len(missing)} without a ready-built package")
+if missing:
+    open(os.path.join(stage, "MISSING"), "w").write("\n".join(missing) + "\n")
+PY
+[ ! -s "$stage/MISSING" ] || { echo "these have no ready-built package (rebuild them with --buildpkg):" >&2; sudo cat "$stage/MISSING" >&2; exit 1; }
+
+# ---- 2. Signed, indexed, and flattened (GitHub's release files have no folders) ----
+log "Signing them"
+sudo cp -a "$KEYHOME" "$BR/tmp/release-gnupg"
+trap 'sudo rm -rf "$BR/tmp/release-gnupg"' EXIT
+in_chroot "$BR" "export FEATURES=binpkg-signing BINPKG_GPG_SIGNING_GPG_HOME=/tmp/release-gnupg BINPKG_GPG_SIGNING_KEY=$fpr;
+  find /tmp/release-$VERSION -name '*.gpkg.tar' -print0 | xargs -0 -n 50 gpkg-sign --skip-signed >/dev/null &&
+  PKGDIR=/tmp/release-$VERSION emaint binhost --fix >/dev/null"
+sudo rm -rf "$BR/tmp/release-gnupg"; trap - EXIT
+sudo python3 - "$stage" "$OUT/packages" <<'PY'
+import os, re, shutil, sys
+stage, out = sys.argv[1:]
+lines = open(os.path.join(stage, "Packages")).read().split("\n")
+for i, line in enumerate(lines):
+    if line.startswith("PATH: "):
+        path = line[6:]
+        flat = re.sub(r"[^A-Za-z0-9._-]", "_", path.replace("/", "--"))
+        shutil.move(os.path.join(stage, path), os.path.join(out, flat))
+        lines[i] = "PATH: " + flat
+open(os.path.join(out, "Packages"), "w").write("\n".join(lines))
+PY
+sudo rm -rf "$stage"; sudo chown -R "$(id -u):$(id -g)" "$OUT"
+n=$(ls "$OUT/packages" | wc -l)
+[ "$n" -le 1000 ] || { echo "$n files: more than one GitHub release can hold (1000)" >&2; exit 1; }
+
+# ---- 3. The package settings they were built with ----
+log "Packing the package settings"
+sudo tar -C "$BR/var/db/repos" --exclude=.git --exclude=distfiles -cf - gentoo velocity | xz -T0 -6 > "$OUT/repos-$VERSION.tar.xz"
+sign "$OUT/repos-$VERSION.tar.xz"
+
+# ---- 4. What Software Update reads ----
+notes="$ROOT/release-notes/$VERSION.md"
+python3 - "$OUT/update.json" "$VERSION" "$REPO" "$notes" <<'PY'
+import json, os, sys
+out, version, repo, notes = sys.argv[1:]
+text = open(notes).read().strip().split("\n\n")[0] if os.path.exists(notes) else ""
+base = f"https://github.com/{repo}/releases/download"
+json.dump({"version": version, "binhost": f"{base}/packages-{version}",
+           "repos": f"{base}/v{version}/repos-{version}.tar.xz", "notes": text}, open(out, "w"), indent=1)
+PY
+sign "$OUT/update.json"
+
+# ---- 5. The CD ----
+log "The CD"
+cp "$ISO" "$OUT/g4linux-$VERSION.iso"
+(cd "$OUT" && sha256sum "g4linux-$VERSION.iso" "repos-$VERSION.tar.xz" > SHA256SUMS)
+sign "$OUT/SHA256SUMS"
+log "Release $VERSION is ready in out/release/$VERSION ($n package files). Next, on the Mac: scripts/publish-release.sh $VERSION"

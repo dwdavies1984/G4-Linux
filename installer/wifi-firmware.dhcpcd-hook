@@ -1,0 +1,10 @@
+# G4 Linux: as soon as any connection comes up (Ethernet, a phone's USB
+# tethering), fetch the AirPort Extreme's firmware if it is missing, so Wi-Fi
+# starts working without anyone having to ask.
+case "$reason" in
+BOUND|BOUND6|REBOOT|ROUTERADVERT)
+	if /usr/bin/velocity-wifi-firmware --check; then
+		( /usr/bin/velocity-wifi-firmware > /var/log/velocity-wifi-firmware.log 2>&1 & )
+	fi
+	;;
+esac
