@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Wi-Fi
+Comment=Join a wireless network
+Exec=xfce4-terminal --title=Wi-Fi -x iwctl
+Icon=network-wireless
+Terminal=false

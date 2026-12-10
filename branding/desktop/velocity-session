@@ -16,6 +16,11 @@ fi
 # Documents, Music, Pictures... on first login.
 command -v xdg-user-dirs-update >/dev/null && xdg-user-dirs-update
 
+# The Applications folder in the file browser's sidebar.
+mkdir -p "$HOME/.config/gtk-3.0"
+grep -qs '^file:///Applications' "$HOME/.config/gtk-3.0/bookmarks" ||
+	echo 'file:///Applications Applications' >> "$HOME/.config/gtk-3.0/bookmarks"
+
 # Notifications; USB drives, CDs and DVDs opened as they go in; the screen lock.
 command -v dunst >/dev/null && dunst &
 command -v thunar >/dev/null && thunar --daemon &
@@ -25,9 +30,14 @@ command -v xscreensaver >/dev/null && xscreensaver --no-splash &
 export WMAKER_USER_ROOT="$HOME/.config/windowmaker"
 mkdir -p "$WMAKER_USER_ROOT/Defaults"
 
+# Text a touch fuller, as the Mac draws it (FreeType's stem darkening).
+export FREETYPE_PROPERTIES="autofitter:no-stem-darkening=0 cff:no-stem-darkening=0"
+
 # GTK draws everything on the CPU here: no animations, no smooth scrolling.
 export GTK_OVERLAY_SCROLLING=0
 export NO_AT_BRIDGE=1
+# Qt programs (VLC, qBittorrent) take GTK's colours, fonts and file dialogs.
+export QT_QPA_PLATFORMTHEME=gtk3
 
 # The menu bar, the Dock and the wallpaper; started again if it ever stops.
 (

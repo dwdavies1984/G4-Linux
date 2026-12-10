@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Software Update
+Comment=Bring G4 Linux up to date
+Exec=xfce4-terminal --title='Software Update' --geometry=90x26 --hold -x sudo velocity-get --update
+Icon=g4-update
+Terminal=false

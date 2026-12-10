@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Sound Mixer
+Comment=Set the sound's levels
+Exec=xfce4-terminal --title='Sound Mixer' -x alsamixer
+Icon=multimedia-volume-control
+Terminal=false

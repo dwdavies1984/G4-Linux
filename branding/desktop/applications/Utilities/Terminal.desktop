@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Terminal
+Comment=Use the command line
+Exec=xfce4-terminal
+Icon=g4-terminal
+Terminal=false

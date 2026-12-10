@@ -300,6 +300,109 @@ static cairo_surface_t *icon_of_window(Window w)
 	return out;
 }
 
+/* The launchers in /Applications, by the program each runs: the names and
+ * icons to show for windows the Dock has no item of its own for. */
+typedef struct { char *name, *icon; } Known;
+static GHashTable *known;
+
+static char *program_of(const char *exec)
+{
+	g_auto(GStrv) argv = NULL;
+	if (!exec || !g_shell_parse_argv(exec, NULL, &argv, NULL))
+		return NULL;
+	int i = 0;
+	if (argv[i] && g_str_has_suffix(argv[i], "velocity-run"))
+		i += 2;                               /* velocity-run SET PROGRAM ... */
+	while (argv[i] && strchr(argv[i], '=') && argv[i][0] != '-')
+		i++;                                  /* VAR=value PROGRAM */
+	return argv[i] ? g_path_get_basename(argv[i]) : NULL;
+}
+
+static void known_free(Known *k)
+{
+	g_free(k->name);
+	g_free(k->icon);
+	g_free(k);
+}
+
+static void each_launcher(void (*fn)(const char *path, GKeyFile *k))
+{
+	const char *dirs[] = {"/Applications", "/Applications/Utilities"};
+	for (guint d = 0; d < G_N_ELEMENTS(dirs); d++) {
+		GDir *dir = g_dir_open(dirs[d], 0, NULL);
+		const char *n;
+		while (dir && (n = g_dir_read_name(dir))) {
+			if (!g_str_has_suffix(n, ".desktop"))
+				continue;
+			g_autofree char *path = g_build_filename(dirs[d], n, NULL);
+			g_autoptr(GKeyFile) k = g_key_file_new();
+			if (g_key_file_load_from_file(k, path, G_KEY_FILE_NONE, NULL))
+				fn(path, k);
+		}
+		if (dir)
+			g_dir_close(dir);
+	}
+}
+
+static void learn(const char *path, GKeyFile *k)
+{
+	(void)path;
+	g_autofree char *exec = g_key_file_get_string(k, "Desktop Entry", "Exec", NULL);
+	char *prog = program_of(exec);
+	if (!prog || !strcmp(prog, "xfce4-terminal") || g_hash_table_contains(known, prog)) {
+		g_free(prog);
+		return;
+	}
+	Known *it = g_new0(Known, 1);
+	it->name = g_key_file_get_locale_string(k, "Desktop Entry", "Name", NULL, NULL);
+	it->icon = g_key_file_get_string(k, "Desktop Entry", "Icon", NULL);
+	g_hash_table_insert(known, prog, it);
+}
+
+static Known *known_for(const char *name, const char *class)
+{
+	if (!known) {
+		known = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)known_free);
+		each_launcher(learn);
+	}
+	g_autofree char *a = name ? g_ascii_strdown(name, -1) : NULL, *b = class ? g_ascii_strdown(class, -1) : NULL;
+	Known *k = a ? g_hash_table_lookup(known, a) : NULL;
+	return k ? k : b ? g_hash_table_lookup(known, b) : NULL;
+}
+
+/* The file browser shows a launcher's name, and runs it without asking, once
+ * it has recorded the launcher's checksum. Those in /Applications are the
+ * system's own, so record them for this person. */
+static int untrusted;
+static void trust(const char *path, GKeyFile *k)
+{
+	(void)k;
+	g_autofree char *data = NULL;
+	gsize len;
+	if (!g_file_get_contents(path, &data, &len, NULL))
+		return;
+	g_autofree char *sum = g_compute_checksum_for_data(G_CHECKSUM_SHA256, (guchar *)data, len);
+	g_autoptr(GFile) f = g_file_new_for_path(path);
+	g_autoptr(GFileInfo) info = g_file_query_info(f, "metadata::xfce-exe-checksum", G_FILE_QUERY_INFO_NONE, NULL, NULL);
+	const char *have = info ? g_file_info_get_attribute_string(info, "metadata::xfce-exe-checksum") : NULL;
+	if (!g_strcmp0(have, sum))
+		return;
+	g_autoptr(GError) err = NULL;
+	if (!g_file_set_attribute_string(f, "metadata::xfce-exe-checksum", sum, G_FILE_QUERY_INFO_NONE, NULL, &err)) {
+		untrusted++;
+		g_printerr("g4-shell: could not mark %s as trusted: %s\n", path, err->message);
+	}
+}
+static gboolean trust_applications(gpointer tries)
+{
+	untrusted = 0;
+	each_launcher(trust);
+	/* GVfs may still be starting: try again shortly, a few times. */
+	if (untrusted && GPOINTER_TO_INT(tries) < 5)
+		g_timeout_add_seconds(3, trust_applications, GINT_TO_POINTER(GPOINTER_TO_INT(tries) + 1));
+	return FALSE;
+}
+
 static Item *item_new(const char *name, const char *cmd, char **match, cairo_surface_t *icon, gboolean pinned)
 {
 	Item *it = g_new0(Item, 1);
@@ -690,6 +793,7 @@ static void on_menu_size(GtkWidget *menu, GdkRectangle *a, gpointer u)
 }
 static void style_menu(GtkWidget *menu)
 {
+	gtk_menu_set_reserve_toggle_size(GTK_MENU(menu), FALSE);
 	g_signal_connect(menu, "size-allocate", G_CALLBACK(on_menu_size), NULL);
 	gtk_widget_show_all(menu);
 }
@@ -706,6 +810,7 @@ static gboolean confirm(const char *question, const char *detail, const char *ye
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
 	gtk_window_set_position(GTK_WINDOW(d), GTK_WIN_POS_CENTER);
 	gtk_window_set_keep_above(GTK_WINDOW(d), TRUE);
+	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(d), TRUE);
 	int r = gtk_dialog_run(GTK_DIALOG(d));
 	gtk_widget_destroy(d);
 	return r == GTK_RESPONSE_OK;
@@ -951,6 +1056,196 @@ static void on_pick(GtkFlowBox *f, GtkFlowBoxChild *c, gpointer u)
 		set_wallpaper(file, TRUE);
 }
 
+static GtkWidget *add_tile(GtkWidget *flow, const char *file)
+{
+	g_autofree char *name = picture_name(file);
+	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4), *label = gtk_label_new(name);
+	gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+	gtk_label_set_max_width_chars(GTK_LABEL(label), 18);
+	gtk_box_pack_start(GTK_BOX(box), thumbnail(file), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(box), label, FALSE, FALSE, 0);
+	GtkWidget *child = gtk_flow_box_child_new();
+	gtk_container_add(GTK_CONTAINER(child), box);
+	g_object_set_data_full(G_OBJECT(child), "file", g_strdup(file), g_free);
+	gtk_container_add(GTK_CONTAINER(flow), child);
+	if (!g_strcmp0(file, wall_file))
+		gtk_flow_box_select_child(GTK_FLOW_BOX(flow), GTK_FLOW_BOX_CHILD(child));
+	return child;
+}
+
+/* ---- Getting Apple's wallpapers: downloaded on request, fitted to this screen ---- */
+
+typedef struct { char *name, *url; gint64 bytes; } Remote;
+
+static void remote_free(Remote *r)
+{
+	g_free(r->name);
+	g_free(r->url);
+	g_free(r);
+}
+
+/* The ones in mac-wallpapers.list that this machine doesn't have yet. */
+static GPtrArray *missing_wallpapers(void)
+{
+	GPtrArray *list = g_ptr_array_new_with_free_func((GDestroyNotify)remote_free);
+	g_autofree char *text = NULL;
+	if (!g_file_get_contents(DATA "/wallpapers/mac-wallpapers.list", &text, NULL, NULL))
+		return list;
+	g_autofree char *own = g_build_filename(g_get_home_dir(), "Pictures", "Wallpapers", NULL);
+	g_auto(GStrv) lines = g_strsplit(text, "\n", -1);
+	for (char **l = lines; *l; l++) {
+		g_auto(GStrv) f = **l == '#' ? NULL : g_strsplit(*l, "|", 3);
+		if (!f || g_strv_length(f) != 3)
+			continue;
+		g_autofree char *base = g_strconcat(f[0], ".jpg", NULL);
+		g_autofree char *ours = g_build_filename(DATA "/wallpapers", base, NULL), *mine = g_build_filename(own, base, NULL);
+		if (g_file_test(ours, G_FILE_TEST_EXISTS) || g_file_test(mine, G_FILE_TEST_EXISTS))
+			continue;
+		Remote *r = g_new0(Remote, 1);
+		r->name = g_strdup(f[0]);
+		r->url = g_strdup(f[1]);
+		r->bytes = g_ascii_strtoll(f[2], NULL, 10);
+		g_ptr_array_add(list, r);
+	}
+	return list;
+}
+
+typedef struct {
+	GPtrArray *todo;
+	int sw, sh;
+	GCancellable *stop;
+	GtkWidget *flow, *label, *bar, *button;   /* NULL once the window has closed */
+} Fetch;
+static Fetch *fetching;
+
+typedef struct { int done, total; char *name, *file; gboolean finished; } Progress;
+
+static gboolean on_fetch_progress(gpointer data)
+{
+	Progress *p = data;
+	Fetch *f = fetching;
+	if (f && f->label) {
+		if (p->file)
+			gtk_widget_show_all(add_tile(f->flow, p->file));
+		gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(f->bar), (double)p->done / MAX(p->total, 1));
+		g_autofree char *t = p->finished ? g_strdup(p->done == p->total ? "Done: they are in your Pictures folder, under Wallpapers."
+								      : "Stopped. Get More Wallpapers carries on where it left off.")
+				   : p->name ? g_strdup_printf("Downloading %s (%d of %d)…", p->name, p->done + 1, p->total) : NULL;
+		if (t)
+			gtk_label_set_text(GTK_LABEL(f->label), t);
+		if (p->finished) {
+			gtk_widget_hide(f->bar);
+			gtk_widget_set_visible(f->button, p->done < p->total);
+			gtk_button_set_label(GTK_BUTTON(f->button), "Get More Wallpapers…");
+		}
+	}
+	if (p->finished && f) {
+		g_ptr_array_unref(f->todo);
+		g_object_unref(f->stop);
+		g_free(f);
+		fetching = NULL;
+	}
+	g_free(p->name);
+	g_free(p->file);
+	g_free(p);
+	return FALSE;
+}
+
+static void report(int done, int total, const char *name, const char *file, gboolean finished)
+{
+	Progress *p = g_new0(Progress, 1);
+	*p = (Progress){done, total, g_strdup(name), g_strdup(file), finished};
+	g_idle_add_full(G_PRIORITY_DEFAULT, on_fetch_progress, p, NULL);
+}
+
+/* Download each, decode it no bigger than the screen needs, and keep the
+ * middle at the screen's size. Runs in its own thread. */
+static gpointer fetch_thread(gpointer data)
+{
+	Fetch *f = data;
+	g_autofree char *dir = g_build_filename(g_get_home_dir(), "Pictures", "Wallpapers", NULL);
+	g_autofree char *thumbs = g_build_filename(dir, "thumbs", NULL);
+	g_autofree char *cache = g_build_filename(g_get_user_cache_dir(), "g4linux", NULL);
+	g_autofree char *tmp = g_build_filename(cache, "wallpaper.download", NULL);
+	g_mkdir_with_parents(thumbs, 0755);
+	g_mkdir_with_parents(cache, 0700);
+	int done = 0, total = f->todo->len;
+	for (int i = 0; i < total && !g_cancellable_is_cancelled(f->stop); i++) {
+		Remote *r = f->todo->pdata[i];
+		report(done, total, r->name, NULL, FALSE);
+		g_autoptr(GSubprocess) curl = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE, NULL,
+			"curl", "-fsSL", "--retry", "2", "--max-time", "1800", "-o", tmp, r->url, NULL);
+		if (!curl)
+			break;
+		if (!g_subprocess_wait(curl, f->stop, NULL)) {
+			g_subprocess_force_exit(curl);
+			g_subprocess_wait(curl, NULL, NULL);
+			g_unlink(tmp);
+			break;
+		}
+		int w, h;
+		if (!g_subprocess_get_successful(curl) || !gdk_pixbuf_get_file_info(tmp, &w, &h) || w < 1 || h < 1) {
+			g_unlink(tmp);
+			continue;
+		}
+		double k = MAX((double)f->sw / w, (double)f->sh / h);
+		g_autoptr(GdkPixbuf) big = gdk_pixbuf_new_from_file_at_size(tmp, (int)ceil(w * k), (int)ceil(h * k), NULL);
+		g_unlink(tmp);
+		if (!big)
+			continue;
+		int bw = gdk_pixbuf_get_width(big), bh = gdk_pixbuf_get_height(big);
+		int cw = MIN(f->sw, bw), ch = MIN(f->sh, bh);
+		g_autoptr(GdkPixbuf) cut = gdk_pixbuf_new_subpixbuf(big, (bw - cw) / 2, (bh - ch) / 2, cw, ch);
+		g_autofree char *base = g_strconcat(r->name, ".jpg", NULL);
+		g_autofree char *out = g_build_filename(dir, base, NULL), *part = g_strconcat(out, ".part", NULL);
+		g_autofree char *small = g_build_filename(thumbs, base, NULL);
+		g_autoptr(GdkPixbuf) t = gdk_pixbuf_scale_simple(cut, THUMB_W, THUMB_H, GDK_INTERP_HYPER);
+		if (t)
+			gdk_pixbuf_save(t, small, "jpeg", NULL, "quality", "90", NULL);
+		if (gdk_pixbuf_save(cut, part, "jpeg", NULL, "quality", "92", NULL) && g_rename(part, out) == 0)
+			report(++done, total, NULL, out, FALSE);
+	}
+	report(done, total, NULL, NULL, TRUE);
+	return NULL;
+}
+
+static void on_get_more(GtkButton *b, gpointer u)
+{
+	(void)b; (void)u;
+	if (fetching) {          /* the button reads "Stop" while downloading */
+		g_cancellable_cancel(fetching->stop);
+		return;
+	}
+	Fetch *f = g_object_get_data(G_OBJECT(b), "fetch");
+	g_autoptr(GPtrArray) todo = missing_wallpapers();
+	if (!f || !todo->len)
+		return;
+	gint64 bytes = 0;
+	for (guint i = 0; i < todo->len; i++)
+		bytes += ((Remote *)todo->pdata[i])->bytes;
+	g_autofree char *detail = g_strdup_printf("%u pictures, about %" G_GINT64_FORMAT " MB, from 512pixels.net, for your own use. "
+						  "Each is fitted to this screen and kept in your Pictures folder.", todo->len, bytes / 1000000);
+	if (!confirm("Download Apple's Mac wallpapers?", detail, "Download"))
+		return;
+	fetching = g_new0(Fetch, 1);
+	*fetching = *f;
+	fetching->todo = g_ptr_array_ref(todo);
+	fetching->stop = g_cancellable_new();
+	gtk_widget_show(fetching->bar);
+	gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(fetching->bar), 0);
+	gtk_button_set_label(GTK_BUTTON(fetching->button), "Stop");
+	g_thread_unref(g_thread_new("wallpapers", fetch_thread, fetching));
+}
+
+static void on_walls_closed(GtkWidget *w, gpointer u)
+{
+	(void)w;
+	g_free(u);               /* the window's own Fetch template */
+	if (fetching) {          /* keep downloading, but with nothing to show it in */
+		fetching->flow = fetching->label = fetching->bar = fetching->button = NULL;
+	}
+}
+
 static void wallpapers(GtkMenuItem *m, gpointer u)
 {
 	(void)m; (void)u;
@@ -966,6 +1261,7 @@ static void wallpapers(GtkMenuItem *m, gpointer u)
 	gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
 	gtk_style_context_add_class(gtk_widget_get_style_context(win), "g4-walls");
 	g_signal_connect(win, "destroy", G_CALLBACK(gtk_widget_destroyed), &win);
+	GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL), *flow = gtk_flow_box_new();
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(flow), TRUE);
@@ -974,31 +1270,65 @@ static void wallpapers(GtkMenuItem *m, gpointer u)
 	gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(flow), 2);
 	g_signal_connect(flow, "child-activated", G_CALLBACK(on_pick), NULL);
 	gtk_container_add(GTK_CONTAINER(scroll), flow);
-	gtk_container_add(GTK_CONTAINER(win), scroll);
+	gtk_container_set_focus_vadjustment(GTK_CONTAINER(flow), gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroll)));
+	gtk_box_pack_start(GTK_BOX(outer), scroll, TRUE, TRUE, 0);
+	gtk_container_add(GTK_CONTAINER(win), outer);
 	g_autoptr(GPtrArray) files = all_wallpapers();
+	GtkWidget *now = NULL;
 	for (guint i = 0; i < files->len; i++) {
-		const char *file = files->pdata[i];
-		g_autofree char *name = picture_name(file);
-		GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4), *label = gtk_label_new(name);
-		gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
-		gtk_label_set_max_width_chars(GTK_LABEL(label), 18);
-		gtk_box_pack_start(GTK_BOX(box), thumbnail(file), FALSE, FALSE, 0);
-		gtk_box_pack_start(GTK_BOX(box), label, FALSE, FALSE, 0);
-		GtkWidget *child = gtk_flow_box_child_new();
-		gtk_container_add(GTK_CONTAINER(child), box);
-		g_object_set_data_full(G_OBJECT(child), "file", g_strdup(file), g_free);
-		gtk_container_add(GTK_CONTAINER(flow), child);
-		if (!g_strcmp0(file, wall_file))
-			gtk_flow_box_select_child(GTK_FLOW_BOX(flow), GTK_FLOW_BOX_CHILD(child));
+		GtkWidget *tile = add_tile(flow, files->pdata[i]);
+		if (!g_strcmp0(files->pdata[i], wall_file))
+			now = tile;
+	}
+
+	/* Apple's, if this machine hasn't all of them: a button to fetch them. */
+	g_autoptr(GPtrArray) more = missing_wallpapers();
+	Fetch *f = g_new0(Fetch, 1);
+	g_signal_connect(win, "destroy", G_CALLBACK(on_walls_closed), f);
+	if (more->len || fetching) {
+		GtkWidget *foot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+		gtk_style_context_add_class(gtk_widget_get_style_context(foot), "g4-foot");
+		f->flow = flow;
+		f->label = gtk_label_new(NULL);
+		f->bar = gtk_progress_bar_new();
+		f->button = gtk_button_new_with_label(fetching ? "Stop" : "Get More Wallpapers…");
+		f->sw = SW;
+		f->sh = SH;
+		g_autofree char *t = g_strdup_printf("Apple's Mac wallpapers, from 10.1 Puma to today: %u to download.", more->len);
+		gtk_label_set_text(GTK_LABEL(f->label), fetching ? "Downloading…" : t);
+		gtk_label_set_xalign(GTK_LABEL(f->label), 0);
+		gtk_label_set_ellipsize(GTK_LABEL(f->label), PANGO_ELLIPSIZE_END);
+		gtk_widget_set_size_request(f->bar, 120, -1);
+		gtk_widget_set_valign(f->bar, GTK_ALIGN_CENTER);
+		g_object_set_data(G_OBJECT(f->button), "fetch", f);
+		g_signal_connect(f->button, "clicked", G_CALLBACK(on_get_more), NULL);
+		gtk_box_pack_start(GTK_BOX(foot), f->label, TRUE, TRUE, 0);
+		gtk_box_pack_start(GTK_BOX(foot), f->bar, FALSE, FALSE, 0);
+		gtk_box_pack_end(GTK_BOX(foot), f->button, FALSE, FALSE, 0);
+		gtk_box_pack_end(GTK_BOX(outer), foot, FALSE, FALSE, 0);
+		if (fetching) {          /* a download from before the window was closed */
+			fetching->flow = f->flow;
+			fetching->label = f->label;
+			fetching->bar = f->bar;
+			fetching->button = f->button;
+		}
 	}
 	gtk_widget_show_all(win);
+	if (f->bar && !fetching)
+		gtk_widget_hide(f->bar);
+	if (now) {
+		gtk_flow_box_select_child(GTK_FLOW_BOX(flow), GTK_FLOW_BOX_CHILD(now));
+		gtk_widget_grab_focus(now);
+	} else {
+		gtk_flow_box_unselect_all(GTK_FLOW_BOX(flow));
+	}
 }
 
-static void on_shadows(GtkCheckMenuItem *m, gpointer u)
+static void on_shadows(GtkMenuItem *m, gpointer want)
 {
-	(void)u;
+	(void)m;
 	g_autofree char *off = settings_file("no-shadows");
-	if (gtk_check_menu_item_get_active(m)) {
+	if (GPOINTER_TO_INT(want)) {
 		g_unlink(off);
 		run("pgrep -x picom >/dev/null || exec picom --config " DATA "/shell/picom.conf");
 	} else {
@@ -1026,10 +1356,8 @@ static void on_g4_menu(GtkWidget *menu, gpointer u)
 	menu_add(menu, "Wallpaper…", G_CALLBACK(wallpapers), NULL);
 	g_autofree char *picom = g_find_program_in_path("picom");
 	if (picom) {
-		GtkWidget *m = gtk_check_menu_item_new_with_label("Window Shadows");
-		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(m), gdk_screen_is_composited(gdk_screen_get_default()));
-		g_signal_connect(m, "toggled", G_CALLBACK(on_shadows), NULL);
-		gtk_menu_shell_append(GTK_MENU_SHELL(menu), m);
+		gboolean on = gdk_screen_is_composited(gdk_screen_get_default());
+		menu_add(menu, on ? "Turn Window Shadows Off" : "Turn Window Shadows On", G_CALLBACK(on_shadows), GINT_TO_POINTER(!on));
 	}
 	menu_line(menu);
 	menu_add(menu, "Sleep", G_CALLBACK(on_run), "loginctl suspend");
@@ -1080,6 +1408,7 @@ static GtkWidget *go_menu(void)
 {
 	GtkWidget *menu = gtk_menu_new();
 	const char *home = g_get_home_dir();
+	menu_add(menu, "Applications", G_CALLBACK(on_go), "/Applications");
 	menu_add(menu, "Home", G_CALLBACK(on_go), (gpointer)home);
 	menu_line(menu);
 	struct { const char *name; GUserDirectory d; } at[] = {
@@ -1094,6 +1423,79 @@ static GtkWidget *go_menu(void)
 	menu_add(menu, "Trash", G_CALLBACK(on_go), "trash:///");
 	style_menu(menu);
 	return menu;
+}
+
+static Item *item_named(const char *name)
+{
+	for (guint i = 0; name && items && i < items->len; i++)
+		if (!g_strcmp0(((Item *)items->pdata[i])->name, name))
+			return items->pdata[i];
+	return NULL;
+}
+/* Menu items keep the program's name, not the Dock's item, which may be gone by the time they're chosen. */
+static Item *chosen_item(GtkMenuItem *m) { return item_named(g_object_get_data(G_OBJECT(m), "app")); }
+static void on_app_new(GtkMenuItem *m, gpointer u) { (void)u; Item *it = chosen_item(m); if (it) launch(it); }
+static void on_app_hide(GtkMenuItem *m, gpointer u)
+{
+	(void)u;
+	Item *it = chosen_item(m);
+	for (guint i = 0; it && i < it->wins->len; i++)
+		minimise(g_array_index(it->wins, Window, i));
+}
+static void on_app_hide_others(GtkMenuItem *m, gpointer u)
+{
+	(void)u;
+	Item *keep = chosen_item(m);
+	for (guint i = 0; keep && i < items->len; i++) {
+		Item *it = items->pdata[i];
+		for (guint j = 0; it != keep && j < it->wins->len; j++)
+			minimise(g_array_index(it->wins, Window, j));
+	}
+}
+static void on_app_show_all(GtkMenuItem *m, gpointer u)
+{
+	(void)m; (void)u;
+	for (guint i = 0; i < items->len; i++) {
+		Item *it = items->pdata[i];
+		for (guint j = 0; j < it->wins->len; j++)
+			activate(g_array_index(it->wins, Window, j));
+	}
+}
+static void on_app_quit(GtkMenuItem *m, gpointer u)
+{
+	(void)u;
+	Item *it = chosen_item(m);
+	for (guint i = 0; it && i < it->wins->len; i++)
+		close_window(g_array_index(it->wins, Window, i));
+}
+static GtkWidget *app_add(GtkWidget *menu, const char *label, GCallback cb, const char *app)
+{
+	GtkWidget *m = menu_add(menu, label, cb, NULL);
+	g_object_set_data_full(G_OBJECT(m), "app", g_strdup(app), g_free);
+	return m;
+}
+
+static void on_app_menu(GtkWidget *menu, gpointer u)
+{
+	(void)u;
+	GList *kids = gtk_container_get_children(GTK_CONTAINER(menu));
+	for (GList *k = kids; k; k = k->next)
+		gtk_widget_destroy(k->data);
+	g_list_free(kids);
+	Item *it = last_active ? item_for(last_active) : NULL;
+	if (it) {
+		g_autofree char *hide = g_strdup_printf("Hide %s", it->name), *quit = g_strdup_printf("Quit %s", it->name);
+		if (it->cmd) {
+			app_add(menu, "New Window", G_CALLBACK(on_app_new), it->name);
+			menu_line(menu);
+		}
+		app_add(menu, hide, G_CALLBACK(on_app_hide), it->name);
+		app_add(menu, "Hide Others", G_CALLBACK(on_app_hide_others), it->name);
+		menu_add(menu, "Show All", G_CALLBACK(on_app_show_all), NULL);
+		menu_line(menu);
+		app_add(menu, quit, G_CALLBACK(on_app_quit), it->name);
+	}
+	gtk_widget_show_all(menu);
 }
 
 static void on_minimise_active(GtkMenuItem *m, gpointer u) { (void)m; (void)u; minimise(last_active); }
@@ -1548,10 +1950,14 @@ static void make_bar(void)
 	style_menu(g4);
 	bar_item(left, gtk_image_new_from_file(DATA "/icons/menu-g4.png"), g4);
 
-	app_label = gtk_label_new("G4 Linux");
+	app_label = gtk_label_new("");
 	gtk_style_context_add_class(gtk_widget_get_style_context(app_label), "g4-app");
 	window_menu = gtk_menu_new();
-	app_item = bar_item(left, app_label, NULL);
+	GtkWidget *app_menu = gtk_menu_new();
+	g_signal_connect(app_menu, "show", G_CALLBACK(on_app_menu), NULL);
+	menu_add(app_menu, "Quit", NULL, NULL);
+	style_menu(app_menu);
+	app_item = bar_item(left, app_label, app_menu);
 	bar_item(left, gtk_label_new("Programs"), programs_menu());
 	bar_item(left, gtk_label_new("Go"), go_menu());
 	g_signal_connect(window_menu, "show", G_CALLBACK(on_window_menu), NULL);
@@ -1602,13 +2008,17 @@ static void update_windows(void)
 				continue;
 			char **match = g_new0(char *, 2);
 			match[0] = g_strdup(class);
-			/* The theme's picture first, so it matches the others. */
+			/* The Applications folder's name and icon for this program, then
+			 * the theme's picture, then the one the program gives itself. */
+			Known *k = known_for(name, class);
 			g_autofree char *lower = g_ascii_strdown(class, -1);
-			cairo_surface_t *pic = icon_named(lower);
+			cairo_surface_t *pic = k && k->icon ? icon_named(k->icon) : NULL;
+			if (!pic)
+				pic = icon_named(lower);
 			if (!pic)
 				pic = icon_of_window(v[i]);
 			class[0] = g_ascii_toupper(class[0]);
-			it = item_new(class, NULL, match, pic, FALSE);
+			it = item_new(k && k->name ? k->name : class, NULL, match, pic, FALSE);
 			/* Before the Trash, which is always last. */
 			g_ptr_array_insert(items, items->len ? (int)items->len - 1 : 0, it);
 		}
@@ -1628,8 +2038,6 @@ static void update_windows(void)
 static void update_active(void)
 {
 	Window a = active_window();
-	const char *name = "G4 Linux";
-	g_autofree char *rname = NULL, *class = NULL;
 	if (a && !still_open(a))
 		a = None;
 	if ((!a || !ordinary(a)) && last_active && still_open(last_active) && gtk_grab_get_current())
@@ -1637,19 +2045,21 @@ static void update_active(void)
 	if (a && ordinary(a)) {
 		last_active = a;
 		Item *it = item_for(a);
-		if (it) {
-			name = it->name;
-		} else {
+		g_autofree char *rname = NULL, *class = NULL;
+		const char *name = it ? it->name : NULL;
+		if (!name) {
 			window_class(a, &rname, &class);
-			if (class && class[0]) {
+			if (class && class[0])
 				class[0] = g_ascii_toupper(class[0]);
-				name = class;
-			}
+			name = class ? class : "Program";
 		}
+		gtk_label_set_text(GTK_LABEL(app_label), name);
+		gtk_widget_show(app_item);
 	} else {
+		/* Nothing in front: only the G4 menu, as the Mac shows only its own. */
 		last_active = None;
+		gtk_widget_hide(app_item);
 	}
-	gtk_label_set_text(GTK_LABEL(app_label), name);
 }
 
 static gboolean later(gpointer u)
@@ -1757,6 +2167,8 @@ static const char *CSS =
 	".g4-walls scrolledwindow, .g4-walls viewport, .g4-walls flowbox { background: #ffffff; border: none; }"
 	".g4-walls flowbox { padding: 8px; }"
 	".g4-walls flowboxchild { padding: 6px 7px 5px; border-radius: 9px; }"
+	".g4-walls .g4-foot { padding: 9px 14px; border-top: 1px solid #dcdce0; background: #f5f5f7; }"
+	".g4-walls .g4-foot label { font-family: Inter; font-size: 13px; color: #3a3a3e; }"
 	".g4-walls flowboxchild label { font-family: Inter; font-size: 13px; color: #1d1d1f; }"
 	".g4-walls flowboxchild:hover { background: #ececef; }"
 	".g4-walls flowboxchild:selected { background: #0a78f0; }"
@@ -1776,6 +2188,7 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	gtk_init(&argc, &argv);
+	gdk_set_program_class("G4 Linux");
 	hardware_test = g_getenv("G4_SHELL_TEST") != NULL;
 	find_machine();
 	if (argc > 1 && !strcmp(argv[1], "--about")) {
@@ -1826,6 +2239,7 @@ int main(int argc, char **argv)
 	update_active();
 	tick(NULL);
 	g_timeout_add_seconds(5, tick, NULL);
+	g_timeout_add_seconds(2, trust_applications, GINT_TO_POINTER(0));
 	gtk_main();
 	return 0;
 }

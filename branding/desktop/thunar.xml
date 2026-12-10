@@ -18,5 +18,6 @@
   <property name="misc-symbolic-icons-in-toolbar" type="bool" value="true"/>
   <property name="misc-small-toolbar-icons" type="bool" value="true"/>
   <property name="misc-thumbnail-mode" type="string" value="THUNAR_THUMBNAIL_MODE_ONLY_LOCAL"/>
+  <property name="misc-display-launcher-name-as-filename" type="bool" value="true"/>
   <property name="misc-window-title-style" type="string" value="THUNAR_WINDOW_TITLE_STYLE_FOLDER_NAME_WITHOUT_THUNAR_SUFFIX"/>
 </channel>

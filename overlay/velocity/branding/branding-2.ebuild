@@ -30,6 +30,7 @@ src_install() {
 	doins art/apps/dock/*.png
 	insinto /usr/share/velocity/wallpapers
 	doins art/wallpapers/g4/*.jpg
+	doins art/wallpapers/mac-wallpapers.list
 	insinto /usr/share/velocity/wallpapers/thumbs
 	doins art/wallpapers/g4/thumbs/*.jpg
 	insinto /usr/share/velocity/system
@@ -45,6 +46,23 @@ src_install() {
 	doins desktop/icons/G4/index.theme
 	insinto /usr/share/icons/default
 	doins desktop/icons/default/index.theme
+	insinto /usr/share/icons/G4-Own
+	doins desktop/icons/G4-Own/index.theme
+	insinto /usr/share/icons/G4-Own/128x128/apps
+	local icon
+	for icon in art/apps/128/*.png; do
+		newins "${icon}" "g4-${icon##*/}"
+	done
+
+	# /Applications, as on the Mac: a launcher for each program, and Utilities.
+	insinto /Applications
+	insopts -m0755
+	doins desktop/applications/*.desktop
+	insinto /Applications/Utilities
+	doins desktop/applications/Utilities/*.desktop
+	insopts -m0644
+	insinto /etc/skel/.config/gtk-3.0
+	newins desktop/gtk-bookmarks bookmarks
 
 	exeinto /usr/libexec/velocity
 	doexe fetch/fetch-info system/velocity-setup

@@ -186,6 +186,41 @@ ICONS["trash"] = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 12
 </svg>
 '''
 
+# ---- Activity: a heartbeat line on graphite ----
+grid = "".join(f'<path d="M20 {y}h88" stroke="#3a4a3a" stroke-width="1.2"/>' for y in (40, 56, 72, 88))
+beat = '<path d="M20 72h18l7-22 9 40 9-52 9 46 6-12h30" fill="none" stroke="#39e26a" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>'
+ICONS["activity"] = tile("#3b3f47", "#101215", grid + '<g filter="url(#gs)" opacity=".7">' + beat + '</g>' + beat, middle="#22252b", rim=.5)
+
+# ---- Archives: a parcel with a zip ----
+box = '<path d="M26 48l38-16 38 16v40L64 104 26 88z"/>'
+ICONS["archives"] = tile("#f5e7c8", "#d9bf8c",
+    shadowed(box, 2.5, .3) + '<path d="M26 48l38-16 38 16-38 16z" fill="#e7c98f"/><path d="M26 48l38 16v40L26 88z" fill="#c9a061"/><path d="M64 64l38-16v40L64 104z" fill="#b68a4c"/>'
+    + '<path d="M45 40l38 16v14" fill="none" stroke="#7d5a2c" stroke-width="5"/>'
+    + "".join(f'<path d="M{60 + (i % 2) * 6} {66 + i * 5}h4" stroke="#4a3a24" stroke-width="2.4"/>' for i in range(7)), middle="#ead6ad", rim=.9)
+
+# ---- Get More Programs: a bag on blue ----
+bag = '<path d="M34 50h60l-5 46a7 7 0 0 1-7 6H46a7 7 0 0 1-7-6z"/>'
+ICONS["store"] = tile("#5ec2ff", "#0a5fd8", shadowed(bag, 2.5, .3) + f'<g fill="#fff">{bag}</g>'
+    + '<path d="M50 54V44a14 14 0 0 1 28 0v10" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round"/>'
+    + '<path d="M64 66v22M54 79l10 10 10-10" fill="none" stroke="#1e7ef0" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>', middle="#2f91f5")
+
+# ---- Software Update: a circular arrow on blue ----
+ICONS["update"] = tile("#7fd3ff", "#1173ea",
+    '<g fill="none" stroke="#000" stroke-opacity=".25" stroke-width="10" stroke-linecap="round" transform="translate(0 2.5)" filter="url(#gs)"><path d="M88 52a28 28 0 1 0 4 22"/></g>'
+    + '<path d="M88 52a28 28 0 1 0 4 22" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round"/><path d="M97 33l-2 27-26-6z" fill="#fff"/>', middle="#36a3f7")
+
+# ---- Applications: the folder, with four tiles on it ----
+tiles4 = "".join(f'<rect x="{51 + (i % 2) * 14}" y="{60 + (i // 2) * 14}" width="11" height="11" rx="3" fill="{c}"/>' for i, c in enumerate(["#61bb46", "#fdb827", "#e03a3e", "#009ddc"]))
+ICONS["applications"] = ICONS["files"].replace("</svg>", "") .rstrip() + tiles4 + "\n</svg>\n"
+
+# ---- Torrents: a magnet over the G4's six colours ----
+stripes = "".join(f'<path d="M4 {20 + i * 16}h120v16H4z" fill="{c}"/>' for i, c in enumerate(RAINBOW))
+magnet = '<path d="M38 36h16v30a10 10 0 0 0 20 0V36h16v30a26 26 0 0 1-52 0z"/>'
+ICONS["torrents"] = tile("#2b2f37", "#0d0f12", f'<g opacity=".22">{stripes}</g>' + shadowed(magnet, 3, .45)
+    + f'<g fill="url(#mg)">{magnet}</g><path d="M38 36h16v12H38zM74 36h16v12H74z" fill="#e8ecf2"/>'
+    + '<path d="M64 104v-12M56 98l8 8 8-8" stroke="#61bb46" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
+    '<linearGradient id="mg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff5a52"/><stop offset="1" stop-color="#c3141a"/></linearGradient>', middle="#1a1d23", rim=.5)
+
 for name, svg in ICONS.items():
     with open(os.path.join(HERE, name + ".svg"), "w") as f:
         f.write(svg)

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Activity
+Comment=See what the PowerBook is doing
+Exec=xfce4-terminal --title=Activity --geometry=100x30 -x htop
+Icon=g4-activity
+Terminal=false

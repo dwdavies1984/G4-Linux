@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Pictures
+Comment=Look at pictures
+Exec=ristretto %F
+Icon=g4-pictures
+Terminal=false

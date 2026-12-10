@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Window Settings
+Comment=Window Maker's preferences
+Exec=WPrefs
+Icon=g4-settings
+Terminal=false

@@ -72,3 +72,6 @@ dev-libs/uthash ~ppc
 media-fonts/jetbrains-mono **
 # The Radeon X driver has no PowerPC keyword, but builds and runs there.
 =x11-drivers/xf86-video-ati-22.0.0 **
+# qBittorrent has no PowerPC keyword; it and libtorrent build and run there.
+net-p2p/qbittorrent **
+net-libs/libtorrent-rasterbar ~ppc

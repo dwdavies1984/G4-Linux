@@ -1,7 +1,7 @@
 [Icon Theme]
 Name=G4
-Comment=G4 Linux: the Mac's own icons when this system has them, Adwaita's otherwise
-Inherits=G4-Mac,Adwaita,hicolor
+Comment=G4 Linux: the Mac's own icons in a personal build, G4 Linux's otherwise
+Inherits=G4-Mac,G4-Own,Adwaita,hicolor
 Directories=scalable/apps
 
 [scalable/apps]

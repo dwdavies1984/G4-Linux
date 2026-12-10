@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Archives
+Comment=Open and make zip and other archives
+Exec=xarchiver %F
+Icon=g4-archives
+Terminal=false

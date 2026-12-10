@@ -70,3 +70,17 @@ app-crypt/pinentry ncurses -gtk -qt6 -efl -emacs
 # gcr 4 without its GTK 4 widgets, should anything still want it. gcr 3 keeps
 # its GTK 3 widgets for gnome-keyring.
 app-crypt/gcr:4 -gtk
+
+# Every format the G4 can play: FFmpeg's own decoders cover H.264, HEVC, VP8/9,
+# MPEG-2, AAC, ALAC, AC-3, DTS and Windows Media; these add the rest, and the
+# players (mpv, VLC) inherit them. Encoders stay out.
+media-video/ffmpeg speex soxr openmpt gme jpegxl dav1d opus vorbis theora webp libass
+# Pictures in modern formats, for the picture viewer and the file browser's
+# thumbnails: AVIF, JPEG XL, and HEIC (iPhone photos). Decoders only.
+media-libs/libavif gdk-pixbuf dav1d -aom -rav1e -svt-av1
+media-libs/libjxl gdk-pixbuf
+media-libs/libheif gdk-pixbuf de265 dav1d -aom -kvazaar -x265 -rav1e -svt-av1 -openh264
+# Torrents: qBittorrent, with its search tab; no web interface.
+net-p2p/qbittorrent gui dbus -webui
+# Qt programs (VLC, qBittorrent) draw like the GTK ones: GTK's colours, fonts and dialogs.
+dev-qt/qtbase gtk

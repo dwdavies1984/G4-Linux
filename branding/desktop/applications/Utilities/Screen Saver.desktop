@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Screen Saver
+Comment=Choose the screen saver
+Exec=xscreensaver-settings
+Icon=preferences-desktop-screensaver
+Terminal=false

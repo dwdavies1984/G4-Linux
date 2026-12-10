@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Browser
+Comment=Browse the web
+Exec=velocity-run web velocity-browser %U
+Icon=g4-browser
+Terminal=false

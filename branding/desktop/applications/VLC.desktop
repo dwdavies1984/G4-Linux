@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=VLC
+Comment=Play videos and DVDs
+Exec=velocity-run media vlc %U
+Icon=g4-vlc
+Terminal=false

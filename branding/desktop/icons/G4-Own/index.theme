@@ -1,0 +1,12 @@
+[Icon Theme]
+Name=G4-Own
+Comment=G4 Linux's own program icons
+Inherits=hicolor
+Directories=128x128/apps
+
+[128x128/apps]
+Size=128
+MinSize=16
+MaxSize=256
+Context=Applications
+Type=Scalable

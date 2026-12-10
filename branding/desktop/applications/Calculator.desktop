@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Calculator
+Comment=Do sums
+Exec=velocity-run apps galculator
+Icon=g4-calculator
+Terminal=false

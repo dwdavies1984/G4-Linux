@@ -23,4 +23,8 @@ RDEPEND="
 	sci-calculators/galculator
 	app-dicts/myspell-en
 	dev-lang/quickjs-ng
+	net-p2p/qbittorrent
+	media-libs/libavif
+	media-libs/libjxl
+	media-libs/libheif
 "

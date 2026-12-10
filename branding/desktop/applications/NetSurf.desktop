@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=NetSurf
+Comment=A light, quick web browser
+Exec=velocity-run apps netsurf-gtk3 %U
+Icon=netsurf
+Terminal=false
