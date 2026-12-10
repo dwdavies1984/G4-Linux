@@ -75,3 +75,6 @@ media-fonts/jetbrains-mono **
 # qBittorrent has no PowerPC keyword; it and libtorrent build and run there.
 net-p2p/qbittorrent **
 net-libs/libtorrent-rasterbar ~ppc
+# HTTP/3 for curl: the QUIC libraries have no PowerPC keyword.
+<net-libs/nghttp3-9999 **
+<net-libs/ngtcp2-9999 **

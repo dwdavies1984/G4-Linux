@@ -1,0 +1,5 @@
+# Unmasks for G4 Linux: flags Gentoo masks on 32-bit PowerPC that work here.
+
+# HTTP/3 is masked on ppc32 only because the QUIC libraries lack the keyword;
+# they build and run on the G4.
+net-misc/curl -http3 -quic -curl_quic_openssl -curl_quic_ngtcp2

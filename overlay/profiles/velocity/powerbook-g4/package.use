@@ -1,7 +1,8 @@
 # Per-package settings for G4 Linux. Global ones are in make.defaults.
 
 # The newest protocols: HTTP/3 over QUIC, Encrypted Client Hello and HTTPS records.
-net-misc/curl http3 quic httpsrr adns brotli zstd websockets
+net-misc/curl http3 quic httpsrr ech adns brotli zstd websockets
+net-libs/ngtcp2 openssl ssl -gnutls
 
 # Graphics: nouveau needs no LLVM; the X server is only the X.Org one.
 media-libs/mesa -llvm -vaapi -vdpau -opencl -lm-sensors -sysprof -valgrind

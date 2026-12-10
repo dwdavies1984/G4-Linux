@@ -72,6 +72,8 @@ src_install() {
 
 	insinto /etc/xdg/fastfetch
 	doins fetch/config.jsonc
+	insinto /etc/gnutls
+	newins system/gnutls.config config
 	insinto /etc/sysctl.d
 	newins system/sysctl.conf 90-velocity.conf
 	insinto /etc/polkit-1/rules.d
