@@ -1,0 +1,180 @@
+{
+  "_help": "The big figures, the security details and the tuning notes. A figure's version comes from its \"atom\" (a package in packages.json, or \"kernel\"); \"show\" is \"mm\" (major.minor, e.g. 7.3) or \"full\". Colours: green yellow orange red purple blue. Text may use simple HTML and the placeholders listed in site.json.",
+
+  "figures": [
+    {
+      "name": "Linux",
+      "atom": "kernel",
+      "show": "mm",
+      "colour": "green",
+      "title": "Linux {kernel}",
+      "text": "The newest stable kernel, set up for the G4 laptops: nouveau and radeon graphics, b43 Wi-Fi, the PMU, sound and CardBus."
+    },
+    {
+      "name": "GCC",
+      "atom": "sys-devel/gcc",
+      "show": "mm",
+      "colour": "yellow",
+      "title": "GCC {v:sys-devel/gcc}",
+      "text": "The programs are compiled with GCC {mm:sys-devel/gcc} for the G4’s 7450 core and its AltiVec vector unit. The kernel is built with {kernel_compiler}."
+    },
+    {
+      "name": "OpenSSL",
+      "atom": "dev-libs/openssl",
+      "show": "mm",
+      "colour": "orange",
+      "title": "OpenSSL {v:dev-libs/openssl}",
+      "text": "TLS 1.3 with hybrid post-quantum key exchange, X25519MLKEM768, on by default."
+    },
+    {
+      "name": "WebKitGTK",
+      "atom": "net-libs/webkit-gtk",
+      "show": "mm",
+      "colour": "red",
+      "title": "WebKitGTK {v:net-libs/webkit-gtk}",
+      "text": "Safari’s engine, in G4 Linux’s own browser: tabs, an ad and tracker blocker, and a switch for JavaScript."
+    },
+    {
+      "name": "FFmpeg",
+      "atom": "media-video/ffmpeg",
+      "show": "mm",
+      "colour": "purple",
+      "title": "FFmpeg {v:media-video/ffmpeg}",
+      "text": "Modern video and audio for mpv and VLC: AV1 through dav1d, HEVC, VP9, Opus and FLAC."
+    },
+    {
+      "name": "glibc",
+      "atom": "sys-libs/glibc",
+      "show": "mm",
+      "colour": "blue",
+      "title": "glibc {v:sys-libs/glibc}",
+      "text": "With 64-bit time throughout, so this 32-bit Mac is ready for the year 2038."
+    }
+  ],
+
+  "stats": [
+    {"value": "{g4_tuned}", "label": "packages compiled for the G4 so far"},
+    {"value": "0", "label": "things your PowerBook has to compile: a VM on a modern Mac builds them all"},
+    {"value": "TLS 1.3", "label": "with ML-KEM post-quantum key exchange"}
+  ],
+
+  "transcript": {
+    "command": "openssl s_client -connect cloudflare.com:443",
+    "lines": [
+      "…",
+      "Negotiated TLS1.3 group: X25519MLKEM768",
+      "New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384",
+      "Protocol: TLSv1.3"
+    ],
+    "highlight": ["X25519MLKEM768", "TLSv1.3"],
+    "caption": "Real output from G4 Linux’s PowerPC build of OpenSSL 4.1.1, run under emulation."
+  },
+
+  "security": [
+    {
+      "title": "TLS 1.3 ciphers",
+      "text": "AES-256-GCM, ChaCha20-Poly1305 and AES-128-GCM. ChaCha20 is quick in software, which suits a G4 with no AES hardware."
+    },
+    {
+      "title": "Post-quantum key exchange",
+      "text": "ML-KEM-768 hybrids: X25519MLKEM768 for TLS in OpenSSL {mm:dev-libs/openssl}, and mlkem768x25519-sha256 for SSH in OpenSSH {mm:net-misc/openssh}."
+    },
+    {
+      "title": "A firewall from the first boot",
+      "text": "nftables {v:net-firewall/nftables}: everything may go out, and nothing comes in unless it answers a connection the Mac made."
+    },
+    {
+      "title": "curl {v:net-misc/curl}",
+      "text": "HTTP/2, DNS HTTPS records, HSTS, Brotli and Zstandard compression, and WebSockets."
+    },
+    {
+      "title": "Modern networking",
+      "text": "WireGuard VPN, kernel TLS, BBR congestion control, fq_codel and CAKE queueing, IPv6 and Multipath TCP."
+    },
+    {
+      "title": "Wi-Fi with iwd",
+      "text": "iwd {v:net-wireless/iwd}, the modern Wi-Fi daemon, drives the AirPort Extreme. The installer fetches its firmware, which can’t be shipped on the CD."
+    }
+  ],
+
+  "engineering": [
+    {
+      "title": "GRUB, told where the kernel starts",
+      "text": "GRUB {v:sys-boot/grub}’s 32-bit PowerPC loader found the kernel’s entry point by masking its address with 0xc0000000. For a kernel linked at 0x90000000 that lands 256 MB past the start, and the G4 stopped at the program-check vector. Our patch reads the entry from the ELF program header instead.",
+      "sources": ["forge/portage/patches/sys-boot/grub/ppc32-kernel-start.patch"]
+    },
+    {
+      "title": "All 1.25 GB, mapped directly",
+      "text": "32-bit PowerPC normally maps 768 MB directly and reaches the rest through HIGHMEM, paying for a temporary mapping on every access. G4 Linux links the kernel at 0x90000000 instead: all of a 12-inch PowerBook’s 1.25 GB is mapped directly, each process still gets 2 GB, and HIGHMEM only comes into play on Macs with more.",
+      "sources": ["kernel/config/10-lowmem.config"]
+    },
+    {
+      "title": "APFS on a big-endian CPU",
+      "text": "Modern Macs format USB drives as APFS. The linux-apfs-rw module hashed file names in the CPU’s byte order, so on a G4 every lookup on a case-insensitive volume missed. We hash them little-endian, as APFS specifies, and a test checks every file’s SHA-256 against the Mac that wrote the disk.",
+      "sources": ["kernel/patches/apfs/0001-hash-names-little-endian.patch", "scripts/tests/apfs-be.sh"]
+    },
+    {
+      "title": "Ready for 2038",
+      "text": "G4 Linux is built on Gentoo’s 64-bit-time profile, so this 32-bit Mac keeps counting past January 2038. Where a program still mixed up its time types, like the boot scheduler in powerpc-utils, we fixed it.",
+      "sources": ["forge/portage/patches/sys-apps/powerpc-utils/time64-localtime.patch"]
+    },
+    {
+      "title": "Built on a modern Mac, for the G4",
+      "text": "A Lima VM runs a Gentoo PowerPC root under qemu-user, emulating the G4’s 7447A so AltiVec code runs, while distcc sends each compile to a native GCC {maj:sys-devel/gcc} cross-compiler at full speed. The kernel uses kernel.org’s {kernel_compiler} cross-compiler, and check-config.sh fails the build if Kconfig silently drops a single option we asked for.",
+      "sources": ["forge/portage/make.conf", "kernel/check-config.sh"]
+    },
+    {
+      "title": "Post-quantum TLS on a 2003 laptop",
+      "text": "OpenSSL {mm:dev-libs/openssl} offers X25519MLKEM768, a hybrid of classic X25519 and post-quantum ML-KEM-768, by default, and OpenSSH {mm:net-misc/openssh} does the same for SSH. OpenSSL 4 made its ASN.1 strings opaque, so neon, behind Audacious’s internet radio, is built against GnuTLS instead.",
+      "sources": ["overlay/profiles/velocity/powerbook-g4/package.use"]
+    },
+    {
+      "title": "Window Maker, Mac-style, with no compositor",
+      "text": "Window Maker {mm:x11-wm/windowmaker} gains a “mac” title-bar style: traffic-light buttons drawn in C as anti-aliased discs, rounded corners cut with the X SHAPE extension, and an invisible resize grip along the bottom edge. Next: a Genie minimise effect, drawn with shaped windows too.",
+      "sources": ["forge/portage/patches/x11-wm/windowmaker/0001-mac-style.patch"]
+    },
+    {
+      "title": "A desktop in under 3,000 lines of C",
+      "text": "g4-shell draws the menu bar and Dock with GTK 3; its frosted glass is the wallpaper, blurred once when you choose it, so it costs no CPU afterwards. g4-login replaces WDM’s greeter by speaking WDM’s own pipe protocol, and g4-welcome greets new users with an original chime synthesised in Python.",
+      "sources": ["shell/g4-shell.c", "shell/g4-login.c", "shell/g4-welcome.c", "branding/sounds/make-welcome.py"]
+    },
+    {
+      "title": "One kernel for every G4 laptop",
+      "text": "nouveau drives the NVIDIA chips; radeon KMS drives the ATI ones, with just the three microcode files they need rather than all of linux-firmware; aty128fb drives the Rage 128. The boot line sets radeon.agpmode=-1, so the Radeon’s GART runs over PCI rather than AGP, which is unreliable on PowerPC Macs.",
+      "sources": ["kernel/config/00-powerbook6_2.config", "overlay/sys-firmware/radeon-microcode/radeon-microcode-20240909.ebuild"]
+    },
+    {
+      "title": "Artwork rendered from code",
+      "text": "The wallpapers come from G4 Linux’s own C++ ray-marcher, and the 3D PowerBook and G4 chip on this page from its own path tracer, so the CD’s pictures are free to share.",
+      "sources": ["branding/art/wallpapers/wallpapers.cpp", "branding/art/wallpapers/studio.cpp"]
+    },
+    {
+      "title": "Boot-tested in an emulated G4",
+      "text": "Automated runs start the CD and an installed disk in QEMU’s emulated G4 (mac99), through Open Firmware and GRUB to the login screen. Others check the system image, the installer’s partitioning and big-endian JavaScript.",
+      "sources": ["scripts/tests/full-run.sh", "scripts/tests/"]
+    }
+  ],
+
+  "tuned": [
+    {
+      "title": "The PowerBook never compiles anything.",
+      "text": "A Linux VM on a modern Mac, the forge, builds the kernel and every package, sends compile jobs to a native cross-compiler, assembles the live CD and boot-tests it in an emulated G4."
+    },
+    {
+      "title": "Light on memory.",
+      "text": "Compressed swap in RAM (zram), the multi-generational LRU for smarter page reclaim, and a kernel that maps all of a 12-inch PowerBook’s 1.25 GB directly."
+    },
+    {
+      "title": "Responsive.",
+      "text": "Lazy preemption, a tickless idle and high-resolution timers in Linux {kernel_mm}."
+    },
+    {
+      "title": "A desktop that costs nothing.",
+      "text": "The frosted glass of the menu bar and Dock is the wallpaper, blurred once when you choose it: no compositor, and every redraw is a single copy."
+    },
+    {
+      "title": "A browser that knows its machine.",
+      "text": "Pages draw in software, WebGL and autoplaying video stay off, and each page is asked to stay under 400 MB."
+    }
+  ]
+}

@@ -1,0 +1,620 @@
+#!/usr/bin/env python3
+"""Build the G4 Linux website: site/data/*.json + site/assets -> site/public.
+
+    python3 site/build.py
+
+Standard library only; nothing is fetched. site/update.sh rescans the build
+for package versions first, then runs this, then deploys site/public.
+To look at the result:  python3 -m http.server -d site/public 8000
+
+The words are in data/site.json and data/tech.json, the featured packages in
+data/catalog.json, the screenshots in data/gallery.json, the Macs in
+data/machines.json. packages.json and release.json are generated.
+"""
+import datetime
+import hashlib
+import html
+import json
+import os
+import re
+import shutil
+import sys
+
+SITE = os.path.dirname(os.path.abspath(__file__))
+DATA = os.path.join(SITE, "data")
+ASSETS = os.path.join(SITE, "assets")
+OUT = os.path.join(SITE, "public")
+# Files served under their own names; everything else gets a content hash in
+# its name, so browsers may cache it for good (see vercel.json).
+FIXED = {"favicon.svg", "apple-touch-icon.png", "og.jpg"}
+MONTHS = ["January", "February", "March", "April", "May", "June", "July",
+          "August", "September", "October", "November", "December"]
+COMING = "Coming in the first release"
+
+
+def load(name, default=None):
+    path = os.path.join(DATA, name)
+    if not os.path.exists(path):
+        if default is not None:
+            return default
+        sys.exit("build: %s is missing" % os.path.relpath(path))
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def esc(text):
+    return html.escape(str(text), quote=True)
+
+
+def attr(text):
+    """Text for an attribute: no tags, quotes escaped."""
+    return esc(re.sub(r"<[^>]+>", "", str(text)))
+
+
+def nice_date(iso):
+    try:
+        d = datetime.date.fromisoformat(iso[:10])
+    except (TypeError, ValueError):
+        return iso or ""
+    return "%d %s %d" % (d.day, MONTHS[d.month - 1], d.year)
+
+
+def human_size(n):
+    for unit in ("bytes", "KB", "MB", "GB"):
+        if n < 1000 or unit == "GB":
+            return ("%d %s" if unit == "bytes" else "%.0f %s") % (n, unit)
+        n /= 1000.0
+
+
+def display_version(ver):
+    """A Gentoo version as people write it: 16.2.1_p20260926 -> 16.2.1,
+    8.1.3-r1 -> 8.1.3, 10.6_p2 -> 10.6, 1.0_rc2 -> 1.0-rc2."""
+    if not ver:
+        return ""
+    v = re.sub(r"-r\d+$", "", ver)
+    v = re.sub(r"_(alpha|beta|pre|rc)(\d*)", r"-\1\2", v)
+    return re.sub(r"_p\d*", "", v)
+
+
+def major_minor(ver):
+    v = display_version(ver)
+    m = re.match(r"(\d+)(?:\.(\d+))?", v)
+    if not m:
+        return v
+    return m.group(1) + ("." + m.group(2) if m.group(2) else "")
+
+
+PLACEHOLDER = re.compile(
+    r"\{(v|mm|maj):([A-Za-z0-9+_.-]+/[A-Za-z0-9+_.-]+|kernel)\}"
+    r"|\{(kernel|kernel_mm|kernel_compiler|cflags|g4_tuned|updated)\}")
+
+
+class Page:
+    def __init__(self):
+        self.site = load("site.json")
+        self.tech = load("tech.json")
+        self.catalog = load("catalog.json")
+        self.gallery = load("gallery.json")
+        self.machines = load("machines.json")
+        self.pk = load("packages.json")
+        self.release = load("release.json", {"latest": None})
+        self.urls = {}
+        self.warnings = []
+
+    # ------------------------------------------------------------ data
+
+    def pkg(self, atom):
+        """(version, status) of a package, or of "kernel"; (None, None) if unknown."""
+        if atom == "kernel":
+            k = self.pk.get("kernel", {})
+            return k.get("version"), ("built" if k.get("built") else "coming")
+        p = self.pk.get("packages", {}).get(atom)
+        if not p or not p.get("version"):
+            return None, None
+        return p["version"], p["status"]
+
+    def fill(self, text):
+        """Put versions and counts into a piece of text."""
+        def sub(m):
+            if m.group(1):
+                ver, _ = self.pkg(m.group(2))
+                if not ver:
+                    sys.exit("build: no version for %s: add it to data/catalog.json or "
+                             "data/tech.json and run site/update.sh" % m.group(2))
+                if m.group(1) == "maj":
+                    return major_minor(ver).split(".")[0]
+                return display_version(ver) if m.group(1) == "v" else major_minor(ver)
+            k = self.pk.get("kernel", {})
+            return {
+                "kernel": display_version(k.get("version", "")),
+                "kernel_mm": major_minor(k.get("version", "")),
+                "kernel_compiler": re.sub(r"^GCC (\d+\.\d+)\.\d+$", r"GCC \1", k.get("compiler") or "GCC"),
+                "cflags": self.pk.get("cflags", ""),
+                "g4_tuned": "{:,}".format(self.pk.get("counts", {}).get("g4_tuned", 0)),
+                "updated": nice_date(self.pk.get("generated", "")),
+            }[m.group(3)]
+        out = PLACEHOLDER.sub(sub, text or "")
+        left = re.findall(r"\{[a-z_]+(?::[^}]*)?\}", out)
+        if left:
+            self.warnings.append("unknown placeholder(s) %s in: %s" % (", ".join(left), text[:60]))
+        return out
+
+    # ---------------------------------------------------------- assets
+
+    def publish_assets(self):
+        if os.path.isdir(OUT):
+            shutil.rmtree(OUT)
+        os.makedirs(OUT)
+        for root, _, files in os.walk(ASSETS):
+            for name in sorted(files):
+                if name.startswith("."):
+                    continue
+                src = os.path.join(root, name)
+                rel = os.path.relpath(src, ASSETS).replace(os.sep, "/")
+                if rel in FIXED:
+                    dst = rel
+                else:
+                    with open(src, "rb") as f:
+                        digest = hashlib.sha256(f.read()).hexdigest()[:10]
+                    stem, ext = os.path.splitext(rel)
+                    dst = "a/%s.%s%s" % (stem, digest, ext)
+                os.makedirs(os.path.dirname(os.path.join(OUT, dst)) or OUT, exist_ok=True)
+                shutil.copyfile(src, os.path.join(OUT, dst))
+                self.urls[rel] = "/" + dst
+
+    def url(self, rel):
+        if rel not in self.urls:
+            sys.exit("build: site/assets/%s is missing (python3 site/tools/images.py makes the pictures)" % rel)
+        return self.urls[rel]
+
+    def has(self, rel):
+        return rel in self.urls
+
+    def picture(self, base, widths, sizes, alt, size, fallback, eager=False, cls=""):
+        """<picture> with WebP at several widths and a JPEG for older browsers."""
+        srcset = ", ".join("%s %dw" % (self.url("%s-%d.webp" % (base, w)), w)
+                           for w in widths if self.has("%s-%d.webp" % (base, w)))
+        how = 'fetchpriority="high"' if eager else 'loading="lazy" decoding="async"'
+        return ('<picture%s><source type="image/webp" srcset="%s" sizes="%s">'
+                '<img src="%s" width="%d" height="%d" alt="%s" %s></picture>'
+                % (' class="%s"' % cls if cls else "", srcset, sizes,
+                   self.url("%s-%d.jpg" % (base, fallback)), size[0], size[1], attr(alt), how))
+
+    # -------------------------------------------------------- sections
+
+    def head_html(self):
+        s = self.site
+        title = esc(s["title"])
+        desc = attr(self.fill(s["description"]))
+        url = s["url"].rstrip("/")
+        return """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>%(title)s</title>
+<meta name="description" content="%(desc)s">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#0b0b0f">
+<link rel="canonical" href="%(url)s/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="G4 Linux">
+<meta property="og:title" content="%(title)s">
+<meta property="og:description" content="%(desc)s">
+<meta property="og:url" content="%(url)s/">
+<meta property="og:image" content="%(url)s/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A 12-inch PowerBook G4 running G4 Linux">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="%(css)s">
+<script src="%(js)s" defer></script>
+</head>
+""" % {"title": title, "desc": desc, "url": url,
+       "css": self.url("style.css"), "js": self.url("site.js")}
+
+    def header_html(self):
+        s = self.site
+        links = "".join('<a href="#%s">%s</a>' % (esc(i), esc(t)) for i, t in s["nav"])
+        return """<a class="skip" href="#main">Skip to the content</a>
+<header class="site-header">
+  <div class="wrap bar">
+    <a class="brand" href="#top"><img src="%s" alt="" width="38" height="21"><span>G4 Linux</span></a>
+    <nav class="nav" aria-label="On this page">%s</nav>
+    <a class="button small primary" href="#download">Download</a>
+  </div>
+</header>
+""" % (self.url("img/g4.svg"), links)
+
+    def release_note(self, pending):
+        latest = self.release.get("latest")
+        if not latest:
+            return '<p class="release-note"><span class="dot" aria-hidden="true"></span>%s</p>' % pending
+        bits = [esc(latest.get("name") or latest.get("tag") or "Latest release")]
+        if latest.get("published"):
+            bits.append(esc(nice_date(latest["published"])))
+        iso = latest.get("iso")
+        if iso and iso.get("size"):
+            bits.append("ISO, " + human_size(iso["size"]))
+        return '<p class="release-note is-out"><span class="dot" aria-hidden="true"></span>%s</p>' % " · ".join(bits)
+
+    def figure_version(self, f, full=False):
+        ver, status = self.pkg(f["atom"])
+        if not ver:
+            sys.exit("build: no version for %s (run site/update.sh)" % f["atom"])
+        return (display_version(ver) if full or f.get("show") == "full" else major_minor(ver)), status
+
+    def hero_html(self):
+        s, h = self.site, self.site["hero"]
+        specs = []
+        for f in self.tech["figures"]:
+            ver, _ = self.figure_version(f, full=True)
+            specs.append("<li><span>%s</span> %s</li>" % (esc(f["name"]), esc(ver)))
+        art = ""
+        if self.has("img/hero-1000.webp"):
+            art = self.picture("img/hero", [1000, 1600], "(min-width: 960px) 58vw, 100vw",
+                               h["image_alt"], (1600, 1200), 1000, eager=True)
+        return """<section class="hero band-dark" id="top">
+  <div class="wrap hero-grid">
+    <div class="hero-head">
+      <p class="eyebrow">%(eyebrow)s</p>
+      <h1>%(headline)s</h1>
+    </div>
+    <div class="hero-text">
+      <p class="lede">%(lede)s</p>
+      <div class="actions">
+        <a class="button primary large" href="%(download)s">%(dl)s</a>
+        <a class="button ghost large" href="%(repo)s">%(src)s <span aria-hidden="true">→</span></a>
+      </div>
+      %(note)s
+    </div>
+    <figure class="hero-art">%(art)s</figure>
+  </div>
+  <div class="spec-strip"><ul class="wrap" aria-label="Versions">%(specs)s</ul></div>
+</section>
+""" % {"eyebrow": h["eyebrow"], "headline": h["headline"], "lede": self.fill(h["lede"]),
+       "download": esc(s["download"]), "dl": h["download"], "repo": esc(s["repo"]),
+       "src": h["source"], "note": self.release_note(h["pending"]), "art": art,
+       "specs": "".join(specs)}
+
+    def section_head(self, part, tag="h2"):
+        p = self.site[part]
+        intro = '<p class="intro">%s</p>' % self.fill(p["intro"]) if p.get("intro") else ""
+        return ('<header class="section-head"><p class="eyebrow">%s</p><%s>%s</%s>%s</header>'
+                % (p["eyebrow"], tag, self.fill(p["headline"]), tag, intro))
+
+    def tech_html(self):
+        cards = []
+        for f in self.tech["figures"]:
+            ver, status = self.figure_version(f)
+            badge = '<p class="badge">%s</p>' % COMING if status == "coming" else ""
+            cards.append("""<article class="figure c-%s">
+  <p class="figure-name">%s</p>
+  <p class="figure-num">%s</p>
+  <h3>%s</h3>
+  <p>%s</p>%s
+</article>""" % (esc(f.get("colour", "blue")), esc(f["name"]), esc(ver),
+                 self.fill(f["title"]), self.fill(f["text"]), badge))
+        stats = "".join('<li><strong>%s</strong><span>%s</span></li>'
+                        % (self.fill(x["value"]), self.fill(x["label"])) for x in self.tech.get("stats", []))
+        return """<section class="section" id="tech">
+  <div class="wrap">
+    %s
+    <div class="figures">%s</div>
+    <ul class="stats">%s</ul>
+  </div>
+</section>
+""" % (self.section_head("tech"), "".join(cards), stats)
+
+    def security_html(self):
+        t = self.tech["transcript"]
+        lines = []
+        for line in t["lines"]:
+            text = esc(line)
+            for word in t.get("highlight", []):
+                text = text.replace(esc(word), "<mark>%s</mark>" % esc(word))
+            lines.append(text)
+        code = '<span class="prompt">$</span> %s\n%s' % (esc(t["command"]), "\n".join(lines))
+        cards = "".join('<article class="card"><h3>%s</h3><p>%s</p></article>'
+                        % (self.fill(c["title"]), self.fill(c["text"])) for c in self.tech["security"])
+        return """<section class="section band-dark" id="security">
+  <div class="wrap split">
+    %s
+    <figure class="terminal">
+      <div class="terminal-bar" aria-hidden="true"><i></i><i></i><i></i><span>Terminal</span></div>
+      <pre><code>%s</code></pre>
+      <figcaption>%s</figcaption>
+    </figure>
+  </div>
+  <div class="wrap cards">%s</div>
+</section>
+""" % (self.section_head("security"), code, self.fill(t["caption"]), cards)
+
+    def tuned_html(self):
+        p = self.site["tuned"]
+        chip = ""
+        if self.has("img/altivec-1024.webp"):
+            chip = self.picture("img/altivec", [640, 1024], "(min-width: 960px) 44vw, 100vw",
+                                p["image_alt"], (1024, 768), 1024)
+        points = "".join("<li><strong>%s</strong> %s</li>" % (self.fill(x["title"]), self.fill(x["text"]))
+                         for x in self.tech["tuned"])
+        return """<section class="section alt" id="tuned">
+  <div class="wrap split tuned">
+    <figure class="chip">%s</figure>
+    <div>
+      %s
+      <pre class="flags"><code><span class="k">CFLAGS</span>="%s"</code></pre>
+      <ul class="points">%s</ul>
+    </div>
+  </div>
+</section>
+""" % (chip, self.section_head("tuned"), esc(self.pk.get("cflags", "")), points)
+
+    def desktop_html(self):
+        p = self.site["desktop"]
+        slides = self.gallery["slides"]
+        n = len(slides)
+        figs = []
+        for i, s in enumerate(slides):
+            base = "img/shot-%s" % s["id"]
+            if not self.has(base + "-1024.webp"):
+                self.warnings.append("no pictures for screenshot %r (run python3 site/tools/images.py)" % s["id"])
+                continue
+            pic = self.picture(base, [640, 1024], "(min-width: 1100px) 1024px, 88vw",
+                               "%s: %s" % (s["title"], s["text"]), (1024, 768), 1024)
+            figs.append("""<figure class="slide" id="shot-%s" role="group" aria-roledescription="slide" aria-label="%d of %d: %s">
+  %s
+  <figcaption><strong>%s</strong> %s</figcaption>
+</figure>""" % (esc(s["id"]), i + 1, n, attr(s["title"]), pic, s["title"], s["text"]))
+        return """<section class="section" id="desktop">
+  <div class="wrap">%s</div>
+  <div class="gallery" data-gallery>
+    <div class="gallery-track" tabindex="0" role="region" aria-roledescription="carousel" aria-label="Screenshots of G4 Linux">
+      %s
+    </div>
+    <div class="wrap gallery-controls">
+      <button class="round" type="button" data-prev aria-label="Previous screenshot"><span aria-hidden="true">←</span></button>
+      <p class="gallery-count" aria-live="polite"><span data-index>1</span> / %d</p>
+      <button class="round" type="button" data-next aria-label="Next screenshot"><span aria-hidden="true">→</span></button>
+    </div>
+  </div>
+  <div class="wrap notes">
+    <p>%s</p>
+    <p>%s</p>
+  </div>
+</section>
+""" % (self.section_head("desktop"), "\n".join(figs), len(figs), p["look_note"], p["honest_note"])
+
+    def source_url(self, path):
+        kind = "tree" if path.endswith("/") else "blob"
+        return "%s/%s/main/%s" % (self.site["repo"].rstrip("/"), kind, path.rstrip("/"))
+
+    def engineering_html(self):
+        p = self.site["engineering"]
+        notes = []
+        for i, e in enumerate(self.tech["engineering"]):
+            links = []
+            for path in e.get("sources", []):
+                name = path.rstrip("/").split("/")[-1] + ("/" if path.endswith("/") else "")
+                links.append('<a href="%s" title="%s"><code>%s</code></a>'
+                             % (esc(self.source_url(path)), attr(path), esc(name)))
+            src = ('<p class="sources"><span>%s</span> %s</p>' % (p["source_label"], " ".join(links))
+                   if links else "")
+            notes.append("""<article class="note">
+  <p class="note-num">%02d</p>
+  <h3>%s</h3>
+  <p>%s</p>
+  %s
+</article>""" % (i + 1, self.fill(e["title"]), self.fill(e["text"]), src))
+        return """<section class="section band-dark" id="under-the-hood">
+  <div class="wrap">
+    %s
+    <div class="notes-grid">%s</div>
+  </div>
+</section>
+""" % (self.section_head("engineering"), "".join(notes))
+
+    def roadmap_html(self):
+        p = self.site["roadmap"]
+        steps = "".join('<li><h3>%s</h3><p>%s</p></li>' % (self.fill(s["title"]), self.fill(s["text"]))
+                        for s in p["steps"])
+        return """<section class="section" id="roadmap">
+  <div class="wrap">
+    <header class="section-head"><p class="eyebrow">%s</p><h2>%s</h2></header>
+    <ol class="roadmap">%s</ol>
+  </div>
+</section>
+""" % (p["eyebrow"], self.fill(p["headline"]), steps)
+
+    def community_html(self):
+        p, s = self.site["community"], self.site
+        cards = "".join('<article class="card"><h3>%s</h3><p>%s</p></article>'
+                        % (self.fill(c["title"]), self.fill(c["text"])) for c in p["cards"])
+        return """<section class="section" id="community">
+  <div class="wrap">
+    %s
+    <div class="cards community-cards">%s</div>
+    <div class="actions">
+      <a class="button primary large" href="%s">%s <span aria-hidden="true">→</span></a>
+      <a class="button large" href="%s">%s</a>
+    </div>
+  </div>
+</section>
+""" % (self.section_head("community"), cards, esc(s["discussions"]), p["discussions_button"],
+       esc(s["issues"]), p["issues_button"])
+
+    def package_item(self, item):
+        atom = item.get("atom")
+        ver, status = self.pkg(atom) if atom else (None, None)
+        if atom and not ver:
+            self.warnings.append("no version for %s (run site/update.sh)" % atom)
+        if item.get("own"):
+            tag = '<span class="pkg-ver own">G4 Linux</span>'
+        elif ver:
+            tag = '<span class="pkg-ver">%s</span>' % esc(display_version(ver))
+        else:
+            tag = ""
+        text = self.fill(item.get("text", ""))
+        badge = '<span class="badge">%s</span>' % COMING if status == "coming" else ""
+        return '<li class="pkg%s"><span class="pkg-name">%s</span>%s%s%s</li>' % (
+            " is-coming" if status == "coming" else "", item["name"], tag,
+            '<span class="pkg-text">%s</span>' % text if text else "", badge)
+
+    def packages_html(self):
+        p = self.site["packages"]
+        groups = []
+        for g in self.catalog["groups"]:
+            groups.append('<section class="group" id="pkg-%s"><h3>%s</h3><ul class="pkg-list">%s</ul></section>'
+                          % (esc(g["id"]), g["title"], "".join(self.package_item(i) for i in g["items"])))
+        sets, total = [], 0
+        for s in self.pk.get("sets", []):
+            rows = []
+            for atom in s["packages"]:
+                ver, status = self.pkg(atom)
+                rows.append('<li%s><code>%s</code><span>%s%s</span></li>' % (
+                    ' class="is-coming"' if status == "coming" else "", esc(atom),
+                    esc(display_version(ver)) if ver else "",
+                    ' <em>coming</em>' if status == "coming" else ""))
+            total += len(rows)
+            sets.append('<section class="set"><h4><code>%s</code> <span>%s</span></h4><ul>%s</ul></section>'
+                        % (esc(s["set"]), esc(s.get("description", "")), "".join(rows)))
+        return """<section class="section" id="packages">
+  <div class="wrap">
+    %s
+    <div class="groups">%s</div>
+    <details class="all-sets">
+      <summary><span>%s</span> <small>%d packages</small></summary>
+      <p>%s</p>
+      <div class="sets">%s</div>
+    </details>
+  </div>
+</section>
+""" % (self.section_head("packages"), "".join(groups), p["all_title"], total,
+       self.fill(p["all_intro"]), "".join(sets))
+
+    def macs_html(self):
+        p = self.site["macs"]
+        cards = []
+        for m in self.machines["machines"]:
+            cards.append("""<article class="mac%s">
+  <p class="years">%s</p>
+  <h3>%s</h3>
+  <p class="gpu">%s</p>%s
+</article>""" % (" lead" if m.get("lead") else "", m["years"], m["name"], m["graphics"],
+                 '<p class="mac-note">%s</p>' % m["notes"] if m.get("notes") else ""))
+        return """<section class="section alt" id="macs">
+  <div class="wrap">
+    %s
+    <div class="macs">%s</div>
+    <p class="fine">%s</p>
+  </div>
+</section>
+""" % (self.section_head("macs"), "".join(cards), self.fill(p["note"]))
+
+    def dream_html(self):
+        d = self.site["dream"]
+        paras = "".join("<p>%s</p>" % self.fill(x) for x in d["paragraphs"])
+        return """<section class="section band-dark dream" id="dream">
+  <div class="wrap narrow">
+    <p class="eyebrow">%s</p>
+    <h2>%s</h2>
+    <p class="statement">%s</p>
+    %s
+  </div>
+</section>
+""" % (d["eyebrow"], d["headline"], self.fill(d["statement"]), paras)
+
+    def get_html(self):
+        g, s = self.site["get"], self.site
+        cmds = "\n".join('<span class="prompt">$</span> %s' % esc(c) for c in g["source_commands"])
+        return """<section class="section alt" id="download">
+  <div class="wrap">
+    <header class="section-head"><p class="eyebrow">%(eyebrow)s</p><h2>%(headline)s</h2></header>
+    <div class="get">
+      <article class="get-card download">
+        <h3>%(dt)s</h3>
+        <p>%(dtext)s</p>
+        <a class="button primary large" href="%(download)s">%(dbutton)s</a>
+        %(note)s
+      </article>
+      <article class="get-card">
+        <h3>%(st)s</h3>
+        <p>%(stext)s</p>
+        <pre class="commands"><code>%(cmds)s</code></pre>
+        <a class="button large" href="%(repo)s">%(sbutton)s <span aria-hidden="true">→</span></a>
+      </article>
+    </div>
+  </div>
+</section>
+""" % {"eyebrow": g["eyebrow"], "headline": g["headline"], "dt": g["download_title"],
+       "dtext": self.fill(g["download_text"]), "download": esc(s["download"]),
+       "dbutton": g["download_button"], "note": self.release_note(g["pending"]),
+       "st": g["source_title"], "stext": self.fill(g["source_text"]), "cmds": cmds,
+       "repo": esc(s["repo"]), "sbutton": g["source_button"]}
+
+    def footer_html(self):
+        f, s = self.site["footer"], self.site
+        return """<footer class="site-footer band-dark">
+  <div class="wrap">
+    <div class="footer-top">
+      <a class="brand" href="#top"><img src="%s" alt="" width="38" height="21"><span>G4 Linux</span></a>
+      <p>%s</p>
+    </div>
+    <p>%s</p>
+    <p>%s</p>
+    <p>%s</p>
+    <p class="meta">Packages updated %s · <a href="%s">G4 Linux on GitHub</a> · <a href="%s">Discussions</a> · <a href="%s">Report a bug</a></p>
+  </div>
+</footer>
+""" % (self.url("img/g4.svg"), f["tagline"], f["licence"], f["trademarks"], f["privacy"],
+       esc(nice_date(self.pk.get("generated", ""))), esc(s["repo"]), esc(s["discussions"]),
+       esc(s["issues"]))
+
+    # ----------------------------------------------------------- pages
+
+    def index(self):
+        return "".join([
+            self.head_html(), "<body>\n", self.header_html(), '<main id="main">\n',
+            self.hero_html(), self.tech_html(), self.security_html(), self.desktop_html(),
+            self.tuned_html(), self.engineering_html(), self.packages_html(), self.macs_html(),
+            self.dream_html(), self.roadmap_html(), self.get_html(), self.community_html(),
+            "</main>\n", self.footer_html(), "</body>\n</html>\n"])
+
+    def not_found(self):
+        return (self.head_html().replace("<title>", "<title>Not found · ", 1)
+                + """<body class="lost">
+<main class="section band-dark lost-main">
+  <div class="wrap narrow">
+    <p class="eyebrow">404</p>
+    <h1>This page isn’t here.</h1>
+    <p class="lede">Everything about G4 Linux is on one page.</p>
+    <p><a class="button primary large" href="/">Go to G4 Linux</a></p>
+  </div>
+</main>
+</body>
+</html>
+""")
+
+    def build(self):
+        self.publish_assets()
+        pages = {"index.html": self.index(), "404.html": self.not_found()}
+        url = self.site["url"].rstrip("/")
+        pages["robots.txt"] = "User-agent: *\nAllow: /\nSitemap: %s/sitemap.xml\n" % url
+        pages["sitemap.xml"] = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+                                '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                                '<url><loc>%s/</loc><lastmod>%s</lastmod></url></urlset>\n'
+                                % (esc(url), esc(self.pk.get("generated", ""))))
+        for name, text in pages.items():
+            with open(os.path.join(OUT, name), "w", encoding="utf-8") as f:
+                f.write(text)
+        for w in self.warnings:
+            print("build: warning: " + w, file=sys.stderr)
+        size = sum(os.path.getsize(os.path.join(r, n)) for r, _, fs in os.walk(OUT) for n in fs)
+        print("build: site/public is ready (%d KB; page %d KB)"
+              % (size // 1024, len(pages["index.html"].encode()) // 1024))
+
+
+if __name__ == "__main__":
+    Page().build()

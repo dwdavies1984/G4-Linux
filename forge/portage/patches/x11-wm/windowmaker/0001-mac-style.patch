@@ -1,6 +1,6 @@
 diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/WindowMaker.h wm-mac/src/WindowMaker.h
 --- WindowMaker-0.96.0/src/WindowMaker.h	2023-08-08 00:52:28.000000000 +1200
-+++ wm-mac/src/WindowMaker.h	2026-12-11 09:37:48.956118104 +1300
++++ wm-mac/src/WindowMaker.h	2026-12-11 12:29:09.930114592 +1300
 @@ -228,6 +228,7 @@
  #define TS_NEW		0
  #define TS_OLD		1
@@ -9,9 +9,279 @@ diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/WindowMaker.h wm-mac/src
  
  /* workspace border position */
  #define	WB_NONE		0
+diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/actions.c wm-mac/src/actions.c
+--- WindowMaker-0.96.0/src/actions.c	2023-08-08 00:52:28.000000000 +1200
++++ wm-mac/src/actions.c	2026-12-11 12:29:10.051898800 +1300
+@@ -25,6 +25,11 @@
+ 
+ #include <X11/Xlib.h>
+ #include <X11/Xutil.h>
++#include <X11/Xatom.h>
++#ifdef USE_XSHAPE
++#include <X11/extensions/shape.h>
++#endif
++#include <string.h>
+ #include <stdlib.h>
+ #include <stdio.h>
+ #include <unistd.h>
+@@ -1391,6 +1396,215 @@
+ }
+ #endif	/* USE_ANIMATIONS */
+ 
++#ifdef USE_XSHAPE
++/*----------------------------------------------------------------------
++ * The "mac" style's Genie: the window pours into its Dock icon.
++ *--------------------------------------------------------------------- */
++#define GENIE_MS	420	/* how long it takes */
++#define GENIE_RADIUS	10	/* the window's rounded corners (framewin.c's MAC_RADIUS) */
++#define GENIE_FILL	12	/* most screen rows one window row may stretch over */
++
++static inline int gmin(int a, int b) { return a < b ? a : b; }
++static inline int gmax(int a, int b) { return a > b ? a : b; }
++
++static double genieEase(double t)
++{
++	t = t < 0 ? 0 : t > 1 ? 1 : t;
++	return t * t * (3 - 2 * t);
++}
++
++/* Where the window goes: the rectangle the Dock gives for its icon, else the
++ * middle of the foot of the screen. */
++static void genieTarget(WWindow *wwin, int *x, int *y, int *w, int *h)
++{
++	Atom type;
++	int format;
++	unsigned long n, left;
++	unsigned char *data = NULL;
++	WScreen *scr = wwin->screen_ptr;
++
++	*w = *h = 48;
++	*x = scr->scr_width / 2 - 24;
++	*y = scr->scr_height - 56;
++	if (XGetWindowProperty(dpy, wwin->client_win, XInternAtom(dpy, "_NET_WM_ICON_GEOMETRY", False), 0, 4, False,
++			       XA_CARDINAL, &type, &format, &n, &left, &data) == Success && data && n == 4 && format == 32) {
++		long *g = (long *) data;
++
++		if (g[2] > 0 && g[3] > 0) {
++			*x = g[0];
++			*y = g[1];
++			*w = g[2];
++			*h = g[3];
++		}
++	}
++	if (data)
++		XFree(data);
++}
++
++/* The window's picture as it is on screen, taken before it goes. */
++static XImage *genieCapture(WWindow *wwin)
++{
++	int w = wwin->frame->core->width, h = wwin->frame->core->height;
++	XImage *img;
++
++	char off[1024];
++	const char *home = getenv("HOME");
++
++	/* Its own switch, apart from Window Maker's other animations: the G4
++	 * menu's "Turn Minimise Effect Off" leaves this file. */
++	snprintf(off, sizeof(off), "%s/.config/g4linux/no-genie", home ? home : "");
++	if (wPreferences.new_style != TS_MAC || !w_global.xext.shape.supported || wwin->screen_ptr->flags.startup
++	    || access(off, F_OK) == 0 || wwin->flags.shaded || w < 32 || h < 32 || w > 4096 || h > 4096)
++		return NULL;
++	img = XGetImage(dpy, wwin->frame->core->window, 0, 0, w, h, AllPlanes, ZPixmap);
++	if (img && img->bits_per_pixel != 32 && img->bits_per_pixel != 16) {
++		XDestroyImage(img);
++		img = NULL;
++	}
++	return img;
++}
++
++/* Draw the picture squeezed into a funnel to the target, from p = 0 (the
++ * window) to p = 1 (inside the icon), or back. Each row of the window keeps
++ * its place until the funnel reaches it, the lowest first. */
++static void genieAnimate(WWindow *wwin, XImage *src, int restore)
++{
++	WScreen *scr = wwin->screen_ptr;
++	int x0 = wwin->frame_x, y0 = wwin->frame_y, w0 = src->width, h0 = src->height;
++	int tx, ty, tw, th, bx, by, bw, bh, bpp = src->bits_per_pixel / 8, r = GENIE_RADIUS;
++	XSetWindowAttributes attr;
++	struct timespec t0, now;
++	XRectangle *rects;
++	XImage *dst;
++	Window win;
++	char *data;
++	GC gc;
++
++	/* G4_GENIE_MS slows it down, to look at it. */
++	const char *slow = getenv("G4_GENIE_MS");
++	double genie_ms = slow && atoi(slow) > 0 ? atoi(slow) : GENIE_MS;
++
++	genieTarget(wwin, &tx, &ty, &tw, &th);
++	if (ty < y0 + h0 / 3)
++		return;		/* it only pours downwards */
++	bx = gmax(0, gmin(x0, tx));
++	by = gmax(0, gmin(y0, ty));
++	bw = gmin(scr->scr_width, gmax(x0 + w0, tx + tw)) - bx;
++	bh = gmin(scr->scr_height, gmax(y0 + h0, ty + th)) - by;
++	if (bw <= 0 || bh <= 0)
++		return;
++	data = malloc((size_t) bw * bh * bpp);
++	rects = malloc(sizeof(XRectangle) * (h0 + 1) * GENIE_FILL);
++	if (!data || !rects) {
++		free(data);
++		free(rects);
++		return;
++	}
++	/* An ordinary window at the screen's depth. The picture may be deeper (a
++	 * program drawing with transparency gets a 32-bit frame), but its pixels
++	 * are laid out alike, so they copy straight across; the alpha is dropped. */
++	dst = XCreateImage(dpy, DefaultVisual(dpy, scr->screen), DefaultDepth(dpy, scr->screen), ZPixmap, 0, data,
++			   bw, bh, 32, 0);
++	if (!dst || dst->bits_per_pixel != src->bits_per_pixel) {
++		if (dst)
++			XDestroyImage(dst);	/* frees data */
++		else
++			free(data);
++		free(rects);
++		return;
++	}
++	dst->byte_order = src->byte_order;
++	attr.override_redirect = True;
++	attr.background_pixmap = None;
++	win = XCreateWindow(dpy, scr->root_win, bx, by, bw, bh, 0, CopyFromParent, InputOutput, CopyFromParent,
++			    CWOverrideRedirect | CWBackPixmap, &attr);
++	gc = XCreateGC(dpy, win, 0, NULL);
++	XShapeCombineRectangles(dpy, win, ShapeBounding, 0, 0, NULL, 0, ShapeSet, Unsorted);
++	XMapRaised(dpy, win);
++
++	clock_gettime(CLOCK_MONOTONIC, &t0);
++	for (;;) {
++		double ms, p, a, b;
++		int n = 0, top = bh, bottom = -1, s, last;
++
++		clock_gettime(CLOCK_MONOTONIC, &now);
++		ms = (now.tv_sec - t0.tv_sec) * 1000.0 + (now.tv_nsec - t0.tv_nsec) / 1e6;
++		p = ms / genie_ms;
++		last = p >= 1;
++		if (last)
++			p = 1;
++		if (restore)
++			p = 1 - p;
++		a = genieEase(p / 0.42);	/* the sides draw in */
++		b = genieEase((p - 0.42) / 0.58);	/* the window pours down */
++
++		for (s = 0; s < h0; s++) {
++			double v = (s + 0.5) / h0, v2 = (s + 1.5) / h0, q, q2, yd, yd2, depth, f, cx, hw, k, step, sx0;
++			int row, rows, j, in = 0, xl, xr, x, edge;
++			char *drow, *srow;
++
++			q = genieEase(b * 1.7 - (1 - v) * 0.7);
++			yd = (1 - q) * (y0 + s) + q * (ty + v * th);
++			/* Where the next row lands: this one fills the rows between. */
++			q2 = genieEase(b * 1.7 - (1 - v2) * 0.7);
++			yd2 = (1 - q2) * (y0 + s + 1) + q2 * (ty + v2 * th);
++			rows = (int) yd2 - (int) yd;
++			rows = rows < 1 ? 1 : rows > GENIE_FILL ? GENIE_FILL : rows;
++			row = (int) yd - by;
++			if (row + rows <= 0 || row >= bh)
++				continue;
++			depth = (yd - y0) / (double) gmax(1, ty - y0);
++			f = a * genieEase(depth);
++			cx = (1 - f) * (x0 + w0 / 2.0) + f * (tx + tw / 2.0);
++			hw = (1 - f) * (w0 / 2.0) + f * (tw / 2.0);
++			edge = s < r ? s : h0 - 1 - s;
++			if (edge < r)
++				in = (int) (r - sqrt(r * r - (r - edge - 0.5) * (r - edge - 0.5)) + 0.5);
++			k = 2 * hw / w0;
++			xl = (int) (cx - hw + in * k) - bx;
++			xr = (int) (cx + hw - in * k + 0.999) - bx;
++			xl = gmax(xl, 0);
++			xr = gmin(xr, bw);
++			if (xr <= xl)
++				continue;
++			srow = src->data + (size_t) s * src->bytes_per_line;
++			step = w0 / (2 * hw);
++			sx0 = (xl + bx - (cx - hw)) * step;
++			for (j = 0; j < rows; j++) {
++				if (row + j < 0 || row + j >= bh)
++					continue;
++				drow = dst->data + (size_t) (row + j) * dst->bytes_per_line;
++				for (x = xl; x < xr; x++) {
++					int sx = (int) (sx0 + (x - xl) * step);
++
++					sx = sx < 0 ? 0 : sx >= w0 ? w0 - 1 : sx;
++					memcpy(drow + (size_t) x * bpp, srow + (size_t) sx * bpp, bpp);
++				}
++				rects[n].x = xl;
++				rects[n].y = row + j;
++				rects[n].width = xr - xl;
++				rects[n].height = 1;
++				n++;
++				top = gmin(top, row + j);
++				bottom = gmax(bottom, row + j);
++			}
++		}
++		if (bottom >= top)
++			XPutImage(dpy, win, gc, dst, 0, top, 0, top, bw, bottom - top + 1);
++		XShapeCombineRectangles(dpy, win, ShapeBounding, 0, 0, rects, n, ShapeSet, Unsorted);
++		XFlush(dpy);
++		if (last)
++			break;
++		usleep(6000);	/* a moment for the X server, and the programs repainting behind */
++	}
++	XSync(dpy, False);
++	XDestroyWindow(dpy, win);
++	XFreeGC(dpy, gc);
++	XDestroyImage(dst);	/* frees data */
++	free(rects);
++}
++#endif	/* USE_XSHAPE */
++
+ void wIconifyWindow(WWindow *wwin)
+ {
+ 	XWindowAttributes attribs;
+@@ -1480,6 +1694,9 @@
+ #ifdef USE_ANIMATIONS
+ 		int ix, iy, iw, ih;
+ #endif
++#ifdef USE_XSHAPE
++		XImage *genie = genieCapture(wwin);	/* before it goes */
++#endif
+ 		XUngrabPointer(dpy, CurrentTime);
+ 		wWindowUnmap(wwin);
+ 		/* let all Expose events arrive so that we can repaint
+@@ -1492,6 +1709,14 @@
+ 			wClientSetState(wwin, IconicState, wwin->icon->icon_win);
+ 
+ 		flushExpose();
++#ifdef USE_XSHAPE
++		if (genie) {
++			genieAnimate(wwin, genie, 0);
++			if (wwin->genie_image)
++				XDestroyImage(wwin->genie_image);
++			wwin->genie_image = genie;	/* to pour it back out */
++		}
++#endif
+ #ifdef USE_ANIMATIONS
+ 		if (getAnimationGeometry(wwin, &ix, &iy, &iw, &ih))
+ 			animateResize(wwin->screen_ptr, wwin->frame_x, wwin->frame_y,
+@@ -1610,6 +1835,13 @@
+ 
+ 	/* if the window is in another workspace, do it silently */
+ 	if (!netwm_hidden) {
++#ifdef USE_XSHAPE
++		if (wwin->genie_image) {
++			genieAnimate(wwin, wwin->genie_image, 1);
++			XDestroyImage(wwin->genie_image);
++			wwin->genie_image = NULL;
++		}
++#endif
+ #ifdef USE_ANIMATIONS
+ 		int ix, iy, iw, ih;
+ 		if (getAnimationGeometry(wwin, &ix, &iy, &iw, &ih))
 diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/defaults.c wm-mac/src/defaults.c
 --- WindowMaker-0.96.0/src/defaults.c	2023-08-08 00:52:28.000000000 +1200
-+++ wm-mac/src/defaults.c	2026-12-11 09:37:48.956118104 +1300
++++ wm-mac/src/defaults.c	2026-12-11 12:29:09.938239305 +1300
 @@ -195,7 +195,7 @@
  
  static WOptionEnumeration seTitlebarModes[] = {
@@ -23,7 +293,7 @@ diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/defaults.c wm-mac/src/de
  static WOptionEnumeration seColormapModes[] = {
 diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/framewin.c wm-mac/src/framewin.c
 --- WindowMaker-0.96.0/src/framewin.c	2023-01-07 10:34:50.000000000 +1300
-+++ wm-mac/src/framewin.c	2026-12-11 10:06:45.602579567 +1300
++++ wm-mac/src/framewin.c	2026-12-11 12:29:10.007295859 +1300
 @@ -28,6 +28,11 @@
  
  #include <stdlib.h>
@@ -558,7 +828,7 @@ diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/framewin.c wm-mac/src/fr
  		else if (button == fwin->language_button) {
 diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/framewin.h wm-mac/src/framewin.h
 --- WindowMaker-0.96.0/src/framewin.h	2021-08-23 23:53:29.000000000 +1200
-+++ wm-mac/src/framewin.h	2026-12-11 10:06:45.602579567 +1300
++++ wm-mac/src/framewin.h	2026-12-11 12:29:10.007295859 +1300
 @@ -41,6 +41,7 @@
  #define WFF_LANGUAGE_BUTTON	(1<<6)
  #endif
@@ -604,7 +874,7 @@ diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/framewin.h wm-mac/src/fr
  void wFrameWindowResize(WFrameWindow *fwin, int width, int height);
 diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/moveres.c wm-mac/src/moveres.c
 --- WindowMaker-0.96.0/src/moveres.c	2023-08-08 00:52:28.000000000 +1200
-+++ wm-mac/src/moveres.c	2026-12-11 10:06:45.602579567 +1300
++++ wm-mac/src/moveres.c	2026-12-11 12:29:10.007295859 +1300
 @@ -475,7 +475,7 @@
  	if (HAS_RESIZEBAR(wwin) && !wwin->flags.shaded) {
  		/* Can't use wwin-frame->bottom_width because, in some cases
@@ -616,7 +886,7 @@ diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/moveres.c wm-mac/src/mov
  
 diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/texture.c wm-mac/src/texture.c
 --- WindowMaker-0.96.0/src/texture.c	2021-08-23 23:53:29.000000000 +1200
-+++ wm-mac/src/texture.c	2026-12-11 09:37:48.960133973 +1300
++++ wm-mac/src/texture.c	2026-12-11 12:29:09.938239305 +1300
 @@ -534,7 +534,7 @@
  	GC light, dim, dark;
  	XSegment segs[4];
@@ -628,7 +898,7 @@ diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/texture.c wm-mac/src/tex
  	light = texture->light_gc;
 diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/wconfig.h.in wm-mac/src/wconfig.h.in
 --- WindowMaker-0.96.0/src/wconfig.h.in	2023-01-07 10:34:50.000000000 +1300
-+++ wm-mac/src/wconfig.h.in	2026-12-11 09:37:48.956118104 +1300
++++ wm-mac/src/wconfig.h.in	2026-12-11 12:29:09.938239305 +1300
 @@ -344,7 +344,7 @@
  #define MAX_WINDOW_SHORTCUTS      10
  #define MIN_TITLEFONT_HEIGHT(h)   ((h)>14 ? (h) : 14)
@@ -640,7 +910,7 @@ diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/wconfig.h.in wm-mac/src/
  #define MENU_INDICATOR_SPACE      12
 diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/window.c wm-mac/src/window.c
 --- WindowMaker-0.96.0/src/window.c	2023-08-08 00:52:28.000000000 +1200
-+++ wm-mac/src/window.c	2026-12-11 10:06:45.602579567 +1300
++++ wm-mac/src/window.c	2026-12-11 12:29:10.051898800 +1300
 @@ -93,6 +93,9 @@
  /* iconify button */
  static void windowIconifyClick(WCoreWindow *sender, void *data, XEvent *event);
@@ -651,7 +921,19 @@ diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/window.c wm-mac/src/wind
  #ifdef XKB_BUTTON_HINT
  static void windowLanguageClick(WCoreWindow *sender, void *data, XEvent *event);
  #endif
-@@ -1147,6 +1150,8 @@
+@@ -174,6 +177,11 @@
+ {
+ 	int i;
+ 
++	if (wwin->genie_image) {
++		XDestroyImage(wwin->genie_image);
++		wwin->genie_image = NULL;
++	}
++
+ 	if (wwin->screen_ptr->cmap_window == wwin)
+ 		wwin->screen_ptr->cmap_window = NULL;
+ 
+@@ -1147,6 +1155,8 @@
  	if (wPreferences.modelock)
  		foo |= WFF_LANGUAGE_BUTTON;
  #endif
@@ -660,7 +942,7 @@ diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/window.c wm-mac/src/wind
  	if (HAS_TITLEBAR(wwin))
  		foo |= WFF_TITLEBAR;
  
-@@ -1182,6 +1187,9 @@
+@@ -1182,6 +1192,9 @@
  	if (WFLAGP(wwin, no_miniaturize_button))
  		foo |= WFF_LEFT_BUTTON;
  
@@ -670,7 +952,7 @@ diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/window.c wm-mac/src/wind
  #ifdef XKB_BUTTON_HINT
  	if (WFLAGP(wwin, no_language_button) || WFLAGP(wwin, no_focusable))
  		foo |= WFF_LANGUAGE_BUTTON;
-@@ -1192,6 +1200,7 @@
+@@ -1192,6 +1205,7 @@
  	wwin->frame->child = wwin;
  	wwin->frame->workspace = workspace;
  	wwin->frame->on_click_left = windowIconifyClick;
@@ -678,7 +960,7 @@ diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/window.c wm-mac/src/wind
  
  #ifdef XKB_BUTTON_HINT
  	if (wPreferences.modelock)
-@@ -1206,6 +1215,7 @@
+@@ -1206,6 +1220,7 @@
  
  	XSelectInput(dpy, wwin->client_win, wwin->event_mask & ~StructureNotifyMask);
  	XReparentWindow(dpy, wwin->client_win, wwin->frame->core->window, 0, wwin->frame->top_width);
@@ -686,7 +968,7 @@ diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/window.c wm-mac/src/wind
  	XSelectInput(dpy, wwin->client_win, wwin->event_mask);
  
  	{
-@@ -1470,6 +1480,7 @@
+@@ -1470,6 +1485,7 @@
  	wwin->client.y += wwin->frame->top_width;
  
  	XReparentWindow(dpy, wwin->client_win, wwin->frame->core->window, 0, wwin->frame->top_width);
@@ -694,7 +976,7 @@ diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/window.c wm-mac/src/wind
  	wWindowConfigure(wwin, wwin->frame_x, wwin->frame_y, wwin->client.width, wwin->client.height);
  
  	/* setup the frame descriptor */
-@@ -2368,6 +2379,8 @@
+@@ -2368,6 +2384,8 @@
  		flags |= WFF_LANGUAGE_BUTTON;
  #endif
  
@@ -703,7 +985,7 @@ diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/window.c wm-mac/src/wind
  		if (HAS_TITLEBAR(wwin))
  			flags |= WFF_TITLEBAR;
  		if (HAS_RESIZEBAR(wwin) && IS_RESIZABLE(wwin))
-@@ -3192,3 +3205,21 @@
+@@ -3192,3 +3210,21 @@
  		}
  	}
  }
@@ -725,9 +1007,20 @@ diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/window.c wm-mac/src/wind
 +	else
 +		wMaximizeWindow(wwin, MAX_VERTICAL | MAX_HORIZONTAL, wGetHeadForWindow(wwin));
 +}
+diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/window.h wm-mac/src/window.h
+--- WindowMaker-0.96.0/src/window.h	2023-08-08 00:52:28.000000000 +1200
++++ wm-mac/src/window.h	2026-12-11 12:29:10.051898800 +1300
+@@ -178,6 +178,7 @@
+  */
+ typedef struct WWindow {
+ 	struct WWindow *prev;			/* window focus list */
++	XImage *genie_image;			/* its picture, while minimised ("mac" style) */
+ 	struct WWindow *next;
+ 
+ 	WScreen *screen_ptr; 			/* pointer to the screen structure */
 diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/wmspec.c wm-mac/src/wmspec.c
 --- WindowMaker-0.96.0/src/wmspec.c	2023-03-14 03:40:46.000000000 +1300
-+++ wm-mac/src/wmspec.c	2026-12-11 09:55:52.871253715 +1300
++++ wm-mac/src/wmspec.c	2026-12-11 12:29:09.938239305 +1300
 @@ -1357,6 +1357,7 @@
  		wwin->client_flags.no_resizable = 1;
  		wwin->client_flags.no_miniaturizable = 1;

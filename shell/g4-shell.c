@@ -1350,6 +1350,19 @@ static void on_shadows(GtkMenuItem *m, gpointer want)
 	}
 }
 
+/* The Genie: Window Maker draws it unless this file exists. */
+static void on_genie(GtkMenuItem *m, gpointer want)
+{
+	(void)m;
+	g_autofree char *off = settings_file("no-genie"), *dir = g_path_get_dirname(off);
+	if (GPOINTER_TO_INT(want)) {
+		g_unlink(off);
+	} else {
+		g_mkdir_with_parents(dir, 0755);
+		g_file_set_contents(off, "", 0, NULL);
+	}
+}
+
 static void on_g4_menu(GtkWidget *menu, gpointer u)
 {
 	(void)u;
@@ -1372,6 +1385,9 @@ static void on_g4_menu(GtkWidget *menu, gpointer u)
 		gboolean on = gdk_screen_is_composited(gdk_screen_get_default());
 		menu_add(menu, on ? "Turn Window Shadows Off" : "Turn Window Shadows On", G_CALLBACK(on_shadows), GINT_TO_POINTER(!on));
 	}
+	g_autofree char *no_genie = settings_file("no-genie");
+	gboolean genie = !g_file_test(no_genie, G_FILE_TEST_EXISTS);
+	menu_add(menu, genie ? "Turn Minimise Effect Off" : "Turn Minimise Effect On", G_CALLBACK(on_genie), GINT_TO_POINTER(!genie));
 	menu_line(menu);
 	menu_add(menu, "Sleep", G_CALLBACK(on_run), "loginctl suspend");
 	menu_add(menu, "Restart…", G_CALLBACK(on_restart), NULL);
@@ -2005,6 +2021,23 @@ static void make_bar(void)
 
 /* ---- Keeping up with the windows ---- */
 
+/* Tell Window Maker where each window's Dock icon is (_NET_WM_ICON_GEOMETRY):
+ * minimising pours the window into it. */
+static void place_icons(void)
+{
+	long dx = (SW - dock_w) / 2, dy = SH - DOCK_H - DOCK_UP;
+	for (guint i = 0; i < items->len; i++) {
+		Item *it = items->pdata[i];
+		long g[4] = {dx + it->x + 5, dy + PAD + 4, ICON - 10, ICON - 10};
+		for (guint j = 0; j < it->wins->len; j++) {
+			gdk_x11_display_error_trap_push(gdk_display_get_default());
+			XChangeProperty(dpy, g_array_index(it->wins, Window, j), atom("_NET_WM_ICON_GEOMETRY"), XA_CARDINAL, 32,
+					PropModeReplace, (unsigned char *)g, 4);
+			gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
+		}
+	}
+}
+
 static void update_windows(void)
 {
 	unsigned long n, *v = prop(root, "_NET_CLIENT_LIST", &n);
@@ -2046,6 +2079,7 @@ static void update_windows(void)
 			g_ptr_array_remove_index(items, i);
 	}
 	layout_dock();
+	place_icons();
 }
 
 static void update_active(void)

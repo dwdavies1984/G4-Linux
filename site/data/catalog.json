@@ -1,0 +1,102 @@
+{
+  "_help": "The key packages shown on the page, in groups. \"atom\" is the Gentoo package; its version and whether it is built come from packages.json (run site/update.sh). \"own\": true marks G4 Linux's own programs (no version shown). An item without an atom shows no version. To feature a new package, add a line here; packages added to the set ebuilds also appear by themselves in the full list.",
+
+  "groups": [
+    {
+      "id": "desktop",
+      "title": "Desktop",
+      "items": [
+        {"name": "G4 Linux shell", "atom": "velocity/shell", "own": true, "text": "g4-shell (the menu bar and Dock), g4-login (the login screen) and g4-welcome."},
+        {"name": "Window Maker", "atom": "x11-wm/windowmaker", "text": "The window manager, patched for Mac-style windows."},
+        {"name": "X.Org Server", "atom": "x11-base/xorg-server", "text": "The display server."},
+        {"name": "Mesa", "atom": "media-libs/mesa", "text": "Graphics drivers for the GeForce and Radeon chips."},
+        {"name": "GTK", "atom": "x11-libs/gtk+", "text": "The toolkit, with a light Mac-like theme."},
+        {"name": "picom", "atom": "x11-misc/picom", "text": "Soft window shadows."},
+        {"name": "Files (Thunar)", "atom": "xfce-base/thunar", "text": "USB drives mount by themselves."},
+        {"name": "Terminal", "atom": "x11-terms/xfce4-terminal", "text": "With the rainbow G4 system summary (fastfetch)."},
+        {"name": "Inter", "atom": "media-fonts/inter", "text": "The typeface of G4 Linux’s own look."}
+      ]
+    },
+    {
+      "id": "internet",
+      "title": "Internet",
+      "items": [
+        {"name": "Browser (WebKitGTK)", "atom": "net-libs/webkit-gtk", "text": "Safari’s engine with tabs and a tracker blocker."},
+        {"name": "NetSurf", "atom": "www-client/netsurf", "text": "A light browser with its own engine."},
+        {"name": "qBittorrent", "atom": "net-p2p/qbittorrent", "text": "Torrents, with its search tab."},
+        {"name": "WeeChat", "atom": "net-irc/weechat", "text": "IRC chat."},
+        {"name": "claude-g4", "atom": "velocity/claude-g4", "own": true, "text": "Talk to Claude from a terminal: a client written in C whose tools ask before they act."},
+        {"name": "curl", "atom": "net-misc/curl", "text": "HTTP/2, DNS HTTPS records, HSTS."},
+        {"name": "OpenSSH", "atom": "net-misc/openssh", "text": "Post-quantum key exchange by default."},
+        {"name": "yt-dlp", "atom": "net-misc/yt-dlp", "text": "Save videos to watch offline."}
+      ]
+    },
+    {
+      "id": "media",
+      "title": "Music and video",
+      "items": [
+        {"name": "VLC", "atom": "media-video/vlc", "text": "With DVD menus and Winamp-style skins."},
+        {"name": "mpv", "atom": "media-video/mpv", "text": "A lean, fast video player."},
+        {"name": "Audacious", "atom": "media-sound/audacious", "text": "Music: MP3, FLAC, Ogg, Opus and more."},
+        {"name": "cmus", "atom": "media-sound/cmus", "text": "Music in a terminal."},
+        {"name": "FFmpeg", "atom": "media-video/ffmpeg", "text": "The codecs behind them all."},
+        {"name": "dav1d", "atom": "media-libs/dav1d", "text": "Fast AV1 decoding."},
+        {"name": "libdvdnav", "atom": "media-libs/libdvdnav", "text": "DVD menus and playback."}
+      ]
+    },
+    {
+      "id": "documents",
+      "title": "Documents and pictures",
+      "items": [
+        {"name": "MuPDF", "atom": "app-text/mupdf", "text": "PDFs and e-books, quickly."},
+        {"name": "Mousepad", "atom": "app-editors/mousepad", "text": "The text editor."},
+        {"name": "Geany", "atom": "dev-util/geany", "text": "An editor for programmers."},
+        {"name": "Ristretto", "atom": "media-gfx/ristretto", "text": "The picture viewer."},
+        {"name": "libheif", "atom": "media-libs/libheif", "text": "HEIC photos from iPhones."},
+        {"name": "libjxl", "atom": "media-libs/libjxl", "text": "JPEG XL pictures."},
+        {"name": "libavif", "atom": "media-libs/libavif", "text": "AVIF pictures."},
+        {"name": "Galculator", "atom": "sci-calculators/galculator", "text": "The calculator."}
+      ]
+    },
+    {
+      "id": "games",
+      "title": "Games",
+      "items": [
+        {"name": "Chocolate Doom", "atom": "games-fps/chocolate-doom", "text": "Doom, faithfully."},
+        {"name": "Freedoom", "atom": "velocity/freedoom", "text": "Phase 1 and 2: free game data for Doom engines."}
+      ]
+    },
+    {
+      "id": "programming",
+      "title": "Programming",
+      "items": [
+        {"name": "GCC", "atom": "sys-devel/gcc", "text": "C, C++ and more."},
+        {"name": "glibc", "atom": "sys-libs/glibc", "text": "64-bit time: ready for 2038."},
+        {"name": "binutils", "atom": "sys-devel/binutils", "text": "The assembler and linker."},
+        {"name": "Python", "atom": "dev-lang/python", "text": ""},
+        {"name": "Perl", "atom": "dev-lang/perl", "text": ""},
+        {"name": "QuickJS-ng", "atom": "dev-lang/quickjs-ng", "text": "Modern JavaScript (Node.js has no 32-bit PowerPC port)."},
+        {"name": "Git", "atom": "dev-vcs/git", "text": ""},
+        {"name": "Vim", "atom": "app-editors/vim", "text": ""},
+        {"name": "tmux", "atom": "app-misc/tmux", "text": ""}
+      ]
+    },
+    {
+      "id": "system",
+      "title": "System and security",
+      "items": [
+        {"name": "Linux", "atom": "kernel", "text": "Configured for the G4 laptops."},
+        {"name": "OpenSSL", "atom": "dev-libs/openssl", "text": "TLS 1.3, post-quantum key exchange."},
+        {"name": "GnuTLS", "atom": "net-libs/gnutls", "text": "TLS 1.3 for the browser and GTK programs."},
+        {"name": "nftables", "atom": "net-firewall/nftables", "text": "The firewall, on from the first boot."},
+        {"name": "WireGuard", "atom": "net-vpn/wireguard-tools", "text": "The VPN."},
+        {"name": "iwd", "atom": "net-wireless/iwd", "text": "Wi-Fi."},
+        {"name": "OpenRC", "atom": "sys-apps/openrc", "text": "Starts the system."},
+        {"name": "GRUB", "atom": "sys-boot/grub", "text": "Boots the Mac through Open Firmware."},
+        {"name": "zram-init", "atom": "sys-block/zram-init", "text": "Compressed swap in RAM."},
+        {"name": "USB drives", "text": "NTFS (ntfs-3g), HFS+, exFAT and, read-only, APFS from modern Macs."},
+        {"name": "sudo", "atom": "app-admin/sudo", "text": ""}
+      ]
+    }
+  ]
+}

@@ -80,7 +80,7 @@ session() {
   local start=/usr/bin/velocity-session
   [ -x "$M/usr/bin/g4-session" ] && start=/usr/bin/g4-session
   # (The VM has no battery, Wi-Fi or sound: the menu bar shows samples of them.)
-  detach "$P/session.log" "$0" user "exec env G4_SHELL_TEST=1 $start"
+  detach "$P/session.log" "$0" user "exec env G4_SHELL_TEST=1 ${G4_SESSION_ENV:-} $start"
 }
 
 cmd="${1:-help}"; shift || true

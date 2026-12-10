@@ -1,0 +1,4 @@
+# Made by build.py from data/ and assets/
+/public/
+.vercel
+.env*

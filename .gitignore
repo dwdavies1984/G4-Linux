@@ -18,3 +18,6 @@ __pycache__/
 /splash/velocity-splash
 /splash/test-render
 /browser/velocity-browser
+
+# The website's link to its Vercel project (site/update.sh makes it)
+site/.vercel/

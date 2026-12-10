@@ -1,0 +1,4 @@
+# Vercel gets only the finished site: build.py makes public/ locally.
+/*
+!/public
+!/vercel.json
