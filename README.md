@@ -47,7 +47,7 @@ iMac (macOS) ── Lima VM "velocity-forge" (Debian 13)
 | --- | --- |
 | Desktop | A Mac-style menu bar and Dock (`g4-shell`) with an Applications folder, Window Maker 0.96 patched for Mac-style windows and a Genie minimise, a Mac-style login screen (`g4-login`), a welcome at the first login (`g4-welcome`), a light GTK theme, the Mac pointer, and a boot splash that fills the G4 logo with the rainbow |
 | Files and USB | Thunar; USB drives mount by themselves, including NTFS (ntfs-3g), HFS+, exFAT and APFS (modern Macs, read-only) |
-| Web | G4 Linux's browser (WebKitGTK 2.52, Safari's engine: tabs, a tracker blocker, post-quantum TLS), NetSurf for light pages |
+| Web | G4 Linux's browser (WebKitGTK 2.52, Safari's engine: tabs, an ad and tracker blocker, sound and video, post-quantum TLS), NetSurf for light pages |
 | Claude | `claude-g4`, G4 Linux's own Claude client in C, with tools that ask before they act |
 | JavaScript | QuickJS-ng (`qjs`), modern JavaScript |
 | Music and video | Audacious (MP3, AAC, FLAC, Ogg, Opus, tracker and game music), VLC with DVD playback, mpv, cmus; FFmpeg 8 with AV1 (dav1d); AVIF and HEIC pictures |
@@ -181,7 +181,7 @@ tethering; common USB Wi-Fi sticks work at once.
 | `apps/claude-g4/` | The Claude client |
 | `rootfs/make-test-image.sh` | Gentoo stage3 (signature-checked) -> ext4 test disk |
 | `scripts/qemu-g4.sh`, `scripts/qemu-cd.sh` | Boot the emulated G4 from the test disk or the CD |
-| `scripts/tests/` | Smoke tests: the browser, QuickJS-ng big-endian |
+| `scripts/tests/` | Tests: booting and installing, updates, the browser (its features, by hand, and real sites) |
 | `out/` | Build outputs (not in git) |
 | `personal/` | Apple's wallpapers and icons for a personal build (not in git, never published) |
 

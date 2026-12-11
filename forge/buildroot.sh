@@ -62,6 +62,8 @@ fix_gentoo_tree() {
 if [ "${1:-}" = "--run" ]; then
   shift
   [ -x "$BR/bin/bash" ] || { echo "no build root yet: run bin/forge buildroot" >&2; exit 1; }
+  # Whatever it builds, with our fixes as they are now.
+  sudo rsync -r --delete "$ROOT/forge/portage/patches/" "$BR/etc/portage/patches/"
   mount_all
   in_chroot "$BR" "$@"
   exit

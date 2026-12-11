@@ -129,10 +129,11 @@
     },
     {
       "title": "WebKit, byte order and all",
-      "text": "WebKit scans text sixteen characters at a time with SIMD code written for Intel and ARM, which store each character’s low byte first; the G4 stores it last. So wherever a script inserted text with a curly quote, an emoji or a non-Latin letter, the page showed its HTML tags as text, and Uint8Array’s hex methods swapped digits. We audited every SIMD path in WebKit, fixed the four that depend on byte order, and a test page checks them all on the G4’s own code.",
+      "text": "In a few places WebKit assumes a number’s low byte comes first, as on Intel and ARM; the G4 stores it last. One of those places holds every rounded corner and gradient stop, so Google and most of the web crashed on sight. Others showed HTML tags as text and gave canvases the wrong colours, and GStreamer made videos invisible. We traced each one and fixed it, and 83 checks now run on the G4’s own code.",
       "sources": [
-        "forge/portage/patches/net-libs/webkit-gtk/0001-simd-big-endian.patch",
-        "scripts/tests/webkit-be.html"
+        "forge/portage/patches/net-libs/webkit-gtk/",
+        "forge/portage/patches/media-libs/gst-plugins-base/",
+        "scripts/tests/browser/checks.js"
       ]
     },
     {
