@@ -12,6 +12,8 @@
 #   ... --from iso|live|install|disk|upgrade         start at that step
 #
 # Screenshots go to out/screens/EDITION-STEP/, logs to out/logs/full-run-*.
+# Read whole before it runs, so that editing it during a long build is safe.
+{
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -116,3 +118,5 @@ if step upgrade; then
   grep -qE "^== (FAILED|EXITED)" "$logs/full-run-$edition-upgraded.log" && fail "the upgraded disk" "out/logs/full-run-$edition-upgraded.log"
 fi
 echo "== done ($(date +%H:%M)): look at the last screenshots of each step"
+exit
+}

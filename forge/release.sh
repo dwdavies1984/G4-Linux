@@ -8,6 +8,8 @@
 #   bin/forge image --public && bin/forge iso
 #   bin/forge run forge/release.sh VERSION
 # Then, on the Mac: scripts/publish-release.sh VERSION
+# Read whole before it runs, so that editing it during a long build is safe.
+{
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/forge/lib.sh"
@@ -145,3 +147,5 @@ cp "$ISO" "$OUT/g4linux-$VERSION.iso"
 (cd "$OUT" && sha256sum "g4linux-$VERSION.iso" "repos-$VERSION.tar.xz" > SHA256SUMS)
 sign "$OUT/SHA256SUMS"
 log "Release $VERSION is ready in out/release/$VERSION ($n package files). Next, on the Mac: scripts/publish-release.sh $VERSION"
+exit
+}

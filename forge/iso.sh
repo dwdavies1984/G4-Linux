@@ -9,6 +9,8 @@
 # GRUB loads the kernel and the initramfs; the initramfs mounts
 # g4linux/root.sfs. GRUB's own grub-mkrescue runs inside the build root, so
 # the boot loader and its modules always come from the same GRUB.
+# Read whole before it runs, so that editing it during a long build is safe.
+{
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -58,3 +60,5 @@ log "${ISO#$ROOT/}: $((size / 1048576)) MB"
 if [ "$size" -gt $((700 * 1048576)) ]; then
   echo "   larger than a 700 MB CD-R: burn it to a DVD-R (the PowerBook's drive reads both)"
 fi
+exit
+}

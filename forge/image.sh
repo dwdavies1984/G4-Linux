@@ -21,6 +21,8 @@
 # G4_SETS="g4linux/system g4linux/desktop" makes a smaller edition that
 # fits a CD; the rest then comes from the iMac with g4-get. From macOS:
 #   bin/forge run env G4_SETS="g4linux/system g4linux/desktop" forge/image.sh
+# Read whole before it runs, so that editing it during a long build is safe.
+{
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -217,3 +219,5 @@ sudo chown "$(id -u):$(id -g)" "$OUT/root.sfs.part"
 mv "$OUT/root.sfs.part" "$OUT/root.sfs"
 printf '%s\n' "$release" > "$OUT/release"
 log "$OUT/root.sfs: $(du -h "$OUT/root.sfs" | cut -f1)"
+exit
+}
