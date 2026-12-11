@@ -196,9 +196,31 @@ static int active_vt(void)
 	return ioctl(tty0, VT_GETSTATE, &st) == 0 ? st.v_active : -1;
 }
 
-static int take_console(void)
+static int open_console(void)
 {
 	char path[32];
+	snprintf(path, sizeof path, "/dev/tty%d", vt);
+	return open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
+}
+
+/* init makes the console in front its own for each stage of the start-up, and the
+ * kernel hangs that console up as the stage ends: what we opened goes dead, though the
+ * console stays as we set it. Unnoticed, X's request for the screen reached us but our
+ * answer got nowhere, and X waited for it for ever. Open it again. */
+static void keep_console(void)
+{
+	int mode;
+	if (tty < 0 || ioctl(tty, KDGETMODE, &mode) == 0)
+		return;
+	close(tty);
+	tty = open_console();
+	struct termios t = saved;
+	t.c_lflag &= ~(ICANON | ECHO);
+	tcsetattr(tty, TCSANOW, &t);
+}
+
+static int take_console(void)
+{
 	tty0 = open("/dev/tty0", O_RDWR | O_CLOEXEC);
 	if (tty0 < 0)
 		return -1;
@@ -206,13 +228,11 @@ static int take_console(void)
 	 * logins start there, and X starting on the splash's own console would
 	 * go unnoticed, then be switched back to text under it. */
 	vt = 8;
-	snprintf(path, sizeof path, "/dev/tty%d", vt);
-	tty = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+	tty = open_console();
 	if (tty < 0) {
 		if (ioctl(tty0, VT_OPENQRY, &vt) < 0 || vt < 2)
 			return -1;
-		snprintf(path, sizeof path, "/dev/tty%d", vt);
-		tty = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+		tty = open_console();
 		if (tty < 0)
 			return -1;
 	}
@@ -239,6 +259,7 @@ static int take_console(void)
 /* Give the screen back; to the first console if `show_text`. */
 static void release_console(int show_text)
 {
+	keep_console();
 	if (tty >= 0) {
 		struct vt_mode vm = {.mode = VT_AUTO};
 		ioctl(tty, VT_SETMODE, &vm);
@@ -371,6 +392,7 @@ int main(int argc, char **argv)
 
 		/* Someone wants the screen (X, a login): let the switch happen, and
 		 * our work is done. */
+		keep_console();
 		if (release_asked) {
 			ioctl(tty, VT_RELDISP, 1);
 			break;

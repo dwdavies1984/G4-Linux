@@ -64,7 +64,7 @@
   Superfluous = NO;
   WindowTitleBalloons = NO;
   MiniwindowPreviewBalloons = NO;
-  WorkspaceNameDisplayPosition = center;
+  WorkspaceNameDisplayPosition = none;
   DontLinkWorkspaces = YES;
   DoubleClickTime = 300;
 

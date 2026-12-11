@@ -58,6 +58,9 @@ keep_screens() {   # keep_screens STEP: move the emulator's screenshots aside
   echo "   screenshots: out/screens/$edition-$1/ ($(ls "$d" | wc -l))"
 }
 fail() { echo "FAILED at $1: see $2"; exit 1; }
+desktop_up() {   # true when the last picture is X's: it takes the emulator's 1280x800, the start-up screen the firmware's size
+  [ "$(identify -format %wx%h "$(ls "$ROOT"/out/screens/cd-*.png | tail -n 1)" 2>/dev/null)" = 1280x800 ]
+}
 
 if step image; then
   "$ROOT/forge/image.sh" > "$logs/full-run-$edition-image.log" 2>&1 || fail image "out/logs/full-run-$edition-image.log"
@@ -75,7 +78,9 @@ if step live; then
   # The whole way, as on the PowerBook: Open Firmware, GRUB, the live desktop.
   "$ROOT/scripts/qemu-cd.sh" --check --iso "$iso" --minutes 15 > "$logs/full-run-$edition-live.log" 2>&1
   grep -E "^== " "$logs/full-run-$edition-live.log" | sed 's/^/   /'
+  up=no; desktop_up && up=yes
   keep_screens live
+  [ "$up" = yes ] || fail live "out/screens/$edition-live: the desktop did not come up"
   grep -qE "^== (FAILED|EXITED)" "$logs/full-run-$edition-live.log" && fail live "out/logs/full-run-$edition-live.log"
 fi
 
@@ -93,7 +98,9 @@ if step disk; then
   # The installed disk on its own, then logging in as the test account.
   "$ROOT/scripts/qemu-cd.sh" --check --from-disk --disk "$disk" --minutes 15 --login g4linux > "$logs/full-run-$edition-disk.log" 2>&1
   grep -E "^== |login:" "$logs/full-run-$edition-disk.log" | tail -n 4 | sed 's/^/   /'
+  up=no; desktop_up && up=yes
   keep_screens disk
+  [ "$up" = yes ] || fail disk "out/screens/$edition-disk: the login window did not come up"
   grep -qE "^== (FAILED|EXITED)" "$logs/full-run-$edition-disk.log" && fail disk "out/logs/full-run-$edition-disk.log"
 fi
 if step upgrade; then
