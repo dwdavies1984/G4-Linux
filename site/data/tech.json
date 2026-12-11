@@ -128,6 +128,14 @@
       ]
     },
     {
+      "title": "WebKit, byte order and all",
+      "text": "WebKit scans text sixteen characters at a time with SIMD code written for Intel and ARM, which store each character’s low byte first; the G4 stores it last. So wherever a script inserted text with a curly quote, an emoji or a non-Latin letter, the page showed its HTML tags as text, and Uint8Array’s hex methods swapped digits. We audited every SIMD path in WebKit, fixed the four that depend on byte order, and a test page checks them all on the G4’s own code.",
+      "sources": [
+        "forge/portage/patches/net-libs/webkit-gtk/0001-simd-big-endian.patch",
+        "scripts/tests/webkit-be.html"
+      ]
+    },
+    {
       "title": "Ready for 2038",
       "text": "G4 Linux is built on Gentoo’s 64-bit-time profile, so this 32-bit Mac keeps counting past January 2038. Where a program still mixed up its time types, like the boot scheduler in powerpc-utils, we fixed it.",
       "sources": [
