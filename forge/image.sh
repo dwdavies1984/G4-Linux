@@ -58,6 +58,16 @@ own="sys-kernel/g4linux-kernel"
 for p in g4linux/branding g4linux/shell g4linux/installer g4linux/splash g4linux/claude-g4 g4linux/browser; do
   installed_pvr "$BR" "$p" >/dev/null && own="$own $p"
 done
+# Gentoo packages we patch (forge/portage/patches): rebuilt when a patch is
+# newer than the installed build, so a fix reaches the image without a hand rebuild.
+sudo rsync -r --delete "$ROOT/forge/portage/patches/" "$BR/etc/portage/patches/"
+for d in "$ROOT"/forge/portage/patches/*/*/; do
+  p="$(basename "$(dirname "$d")")/$(basename "$d")"
+  pvr="$(installed_pvr "$BR" "$p")" || continue
+  built="$(cat "$BR/var/db/pkg/$p-$pvr/BUILD_TIME" 2>/dev/null || echo 0)"
+  newest="$(find "$d" -type f -printf '%T@\n' | sort -n | tail -n 1)"
+  if [ "${newest%.*}" -gt "$built" ]; then own="$own =$p-$pvr"; fi
+done
 log "Rebuilding from the current sources:$(printf ' %s' $own | sed 's|g4linux/||g; s|sys-kernel/||')"
 in_chroot "$BR" "emerge --oneshot --usepkg=n --quiet-build=y --color=n $own" \
   > "$ROOT/out/logs/own-packages.log" 2>&1 || { echo "rebuilding them failed: see out/logs/own-packages.log" >&2; exit 1; }

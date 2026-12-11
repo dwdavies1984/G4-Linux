@@ -1,7 +1,21 @@
 diff -ruN a/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewConstructor.cpp b/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewConstructor.cpp
---- a/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewConstructor.cpp	2026-12-11 21:05:54.162876207 +1300
-+++ b/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewConstructor.cpp	2026-12-11 21:05:54.183059402 +1300
-@@ -171,11 +171,11 @@
+--- a/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewConstructor.cpp	2026-12-11 22:14:10.133556806 +1300
++++ b/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewConstructor.cpp	2026-12-11 22:14:10.244549163 +1300
+@@ -135,7 +135,13 @@
+         if (SIMD::isNonZero(flags)) [[unlikely]]
+             return false;
+ 
++#if CPU(BIG_ENDIAN)
++        // Read as 16-bit lanes, each pair of digits must hold its first digit in the
++        // low byte, as it does on little-endian machines.
++        auto converted = simde_vreinterpretq_u16_u8(simde_vrev16q_u8(nibbles));
++#else
+         auto converted = simde_vreinterpretq_u16_u8(nibbles);
++#endif
+         auto low = simde_vshrq_n_u16(converted, 8);
+         auto high = simde_vshlq_n_u16(converted, 4);
+         simde_vst1_u8(output, simde_vmovn_u16(simde_vorrq_u16(low, high)));
+@@ -171,11 +177,11 @@
                  };
  
                  for (; cursor + stride <= end; cursor += stride, output += halfStride) {
@@ -15,9 +29,23 @@ diff -ruN a/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewConstructor.cpp
                          return false;
                  }
                  return true;
+diff -ruN a/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewPrototype.cpp b/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewPrototype.cpp
+--- a/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewPrototype.cpp	2026-12-11 22:14:10.133556806 +1300
++++ b/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewPrototype.cpp	2026-12-11 22:14:10.244549163 +1300
+@@ -257,6 +257,10 @@
+             auto low = simde_vshrq_n_u16(widen, 4);
+             auto merged = SIMD::bitOr(high, low);
+             auto masked = SIMD::bitAnd(simde_vreinterpretq_u8_u16(merged), SIMD::splat<uint8_t>(0xf));
++#if CPU(BIG_ENDIAN)
++            // Each 16-bit lane is stored high byte first here: put the high nibble's digit first.
++            masked = simde_vrev16q_u8(masked);
++#endif
+             return simde_vqtbl1q_u8(characters, masked);
+         };
+ 
 diff -ruN a/Source/WTF/wtf/SIMDHelpers.h b/Source/WTF/wtf/SIMDHelpers.h
---- a/Source/WTF/wtf/SIMDHelpers.h	2026-12-11 21:05:54.162876207 +1300
-+++ b/Source/WTF/wtf/SIMDHelpers.h	2026-12-11 21:05:54.183059402 +1300
+--- a/Source/WTF/wtf/SIMDHelpers.h	2026-12-11 22:14:10.129445978 +1300
++++ b/Source/WTF/wtf/SIMDHelpers.h	2026-12-11 22:14:10.191108398 +1300
 @@ -615,6 +615,19 @@
      return end;
  }
