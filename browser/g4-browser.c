@@ -504,6 +504,17 @@ static void load_blocker(void)
 
 /* ---- Start-up ---- */
 
+/* WebKit's sandbox keeps a page that breaks into its process away from the person's files.
+ * It needs user namespaces, which the build's preview (a chroot) does not have. */
+static gboolean sandbox_works(void)
+{
+	const char *argv[] = {"bwrap", "--unshare-user", "--ro-bind", "/", "/", "--dev", "/dev", "true", NULL};
+	int status;
+	return g_spawn_sync(NULL, (char **)argv, NULL,
+		G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
+		NULL, NULL, NULL, NULL, &status, NULL) && g_spawn_check_wait_status(status, NULL);
+}
+
 static void setup(GApplication *app, gpointer data)
 {
 	(void)app; (void)data;
@@ -525,6 +536,10 @@ static void setup(GApplication *app, gpointer data)
 	context = WEBKIT_WEB_CONTEXT(g_object_new(WEBKIT_TYPE_WEB_CONTEXT,
 		"website-data-manager", data_mgr, "memory-pressure-settings", mem, NULL));
 	webkit_memory_pressure_settings_free(mem);
+	if (sandbox_works())
+		webkit_web_context_set_sandbox_enabled(context, TRUE);
+	else
+		g_warning("no sandbox here: pages run with the browser's own permissions");
 	g_signal_connect(context, "download-started", G_CALLBACK(on_download_started), NULL);
 
 	g_autofree char *cookies = g_build_filename(data_dir, "cookies.sqlite", NULL);
