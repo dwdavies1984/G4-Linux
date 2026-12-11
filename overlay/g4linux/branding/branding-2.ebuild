@@ -21,7 +21,7 @@ pkg_nofetch() {
 
 src_install() {
 	insinto /usr/share/g4linux
-	doins fetch/g4-logo.txt fetch/g4-logo-narrow.txt desktop/Xresources system/models.txt art/menu-g4.png art/welcome-g4.png
+	doins fetch/g4-logo.txt fetch/g4-logo-narrow.txt desktop/Xresources system/models.txt art/welcome-g4.png
 	# Software Update trusts G4 Linux's release key (forge/release-key.sh).
 	if [[ -f system/g4linux-release.gpg ]]; then
 		insinto /usr/share/g4linux/keys
@@ -30,7 +30,7 @@ src_install() {
 	insinto /usr/share/g4linux/sounds
 	doins sounds/welcome.wav
 	insinto /usr/share/g4linux/icons
-	doins art/icons/*.png
+	doins art/icons/*.png art/menu-g4.png
 	# The Dock's pictures, and G4 Linux's own wallpapers (a personal build
 	# adds the Mac's).
 	insinto /usr/share/g4linux/icons/apps
@@ -93,6 +93,10 @@ src_install() {
 	doins desktop/thunar-volman.xml desktop/thunar.xml desktop/xfce4-terminal.xml
 	insinto /etc/X11/xorg.conf.d
 	doins desktop/20-g4-input.conf
+	# Text drawn as Mac OS X drew it on an LCD, and the desktop's fonts for any
+	# program that asks for sans-serif or monospace.
+	insinto /etc/fonts/conf.d
+	doins desktop/fonts/11-g4-rendering.conf
 	insinto /etc/bash/bashrc.d
 	newins desktop/bashrc-fetch.sh 90-g4-fetch.sh
 	insinto /etc/xdg

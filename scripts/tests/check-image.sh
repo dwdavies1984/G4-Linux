@@ -27,14 +27,21 @@ for s in apps media web; do has_set "$s" || missing_sets="$missing_sets $s"; don
 
 # A command's program, found the way a shell in the image would find it.
 have_program() {
-  local p="$1"
+  local p="$1" f="" t d i
   case "$p" in
-    /*) [ -x "$IMG$p" ] && return 0 ;;
+    /*) f="$IMG$p" ;;
     *)  for d in /usr/local/bin /usr/bin /bin /usr/sbin /sbin; do
-          [ -x "$IMG$d/$p" ] && return 0
+          if [ -e "$IMG$d/$p" ] || [ -L "$IMG$d/$p" ]; then f="$IMG$d/$p"; break; fi
         done ;;
   esac
-  return 1
+  [ -n "$f" ] || return 1
+  # Follow links as the image would: an absolute target is inside the image.
+  for i in 1 2 3 4 5 6 7 8; do
+    [ -L "$f" ] || break
+    t=$(readlink "$f")
+    case "$t" in /*) f="$IMG$t" ;; *) f="$(dirname "$f")/$t" ;; esac
+  done
+  [ -x "$f" ]
 }
 
 # Every program in a command line that something will start: the first word,
