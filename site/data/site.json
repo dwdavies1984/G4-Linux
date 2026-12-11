@@ -54,7 +54,7 @@
     "headline": "It looks like it belongs on a PowerBook.",
     "intro": "A menu bar and Dock, Mac-style windows on Window Maker {mm:x11-wm/windowmaker}, a login screen and a first-login welcome. The menu bar, Dock, login and welcome are G4 Linux’s own small C programs, light enough for a 1 GHz G4.",
     "look_note": "The pictures show the look with Apple’s wallpapers, icons and San Francisco, which G4 Linux downloads for your own use; the CD itself ships G4 Linux’s own artwork.",
-    "honest_note": "These are real G4 Linux PowerPC programs, running under emulation on a Mac at the 12-inch PowerBook’s 1024 × 768. In emulation, the About window’s hardware details, the battery and the Wi-Fi are sample values, and the terminal’s system summary shows the emulating Mac’s CPU and kernel."
+    "honest_note": "These are real G4 Linux PowerPC programs, running under emulation on a Mac at the 12-inch PowerBook’s 1024 × 768. The terminal’s summary comes from an emulated G4; elsewhere the About window’s hardware details, the battery and the Wi-Fi are sample values."
   },
 
   "engineering": {

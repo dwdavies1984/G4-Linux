@@ -50,6 +50,12 @@
       "text": "Safari’s engine on a G4: today’s web, with tabs, an ad and tracker blocker, and sound and video."
     },
     {
+      "id": "terminal",
+      "src": "out/screens/shot/fetch-4.png",
+      "title": "Terminal",
+      "text": "The system at a glance, on an emulated G4: Linux 7.3, GCC 16, OpenSSL 4.1 and post-quantum TLS, on a PowerPC with AltiVec."
+    },
+    {
       "id": "vlc",
       "src": "out/screens/apps/vlc.png",
       "title": "VLC",
