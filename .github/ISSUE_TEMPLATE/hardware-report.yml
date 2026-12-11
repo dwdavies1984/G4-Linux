@@ -1,0 +1,51 @@
+name: Hardware report
+description: Tell us how G4 Linux runs on your PowerBook or iBook.
+title: "Hardware report: "
+labels: ["hardware report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you! Every report helps G4 Linux run its best on every G4 laptop.
+        The fetch in Terminal and **About This PowerBook** (or iBook) in the G4 menu show most of what's asked here.
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      description: As About This Mac or the fetch shows it, with Open Firmware's name if you know it.
+      placeholder: "PowerBook G4, 15-inch, Early 2005 (PowerBook5,6)"
+    validations:
+      required: true
+  - type: input
+    id: release
+    attributes:
+      label: G4 Linux release
+      placeholder: "2026.12.0"
+    validations:
+      required: true
+  - type: input
+    id: graphics
+    attributes:
+      label: Graphics and screen
+      placeholder: "ATI Mobility Radeon 9700, 1280x854"
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What works
+      options:
+        - label: Starts from the CD (hold C)
+        - label: Installs, and starts from the disk
+        - label: Graphics at the screen's full size
+        - label: Wi-Fi (AirPort Extreme)
+        - label: Ethernet
+        - label: Sound and the volume keys
+        - label: Brightness keys
+        - label: Battery shown in the menu bar
+        - label: Sleep when the lid closes
+        - label: USB drives
+        - label: DVD playback
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: What didn't work, how fast it feels, your favourite programs.

@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Questions, ideas and show your setup
+    url: https://github.com/dwdavies1984/G4-Linux/discussions
+    about: The G4 Linux community's message board.
