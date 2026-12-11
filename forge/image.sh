@@ -57,7 +57,9 @@ log "Edition: $EDITION"
 # replace it), rebuilt from the sources and the kernel build as they are now:
 # a newer source tarball under the same version would not make Portage do it.
 own="sys-kernel/g4linux-kernel"
-for p in g4linux/branding g4linux/shell g4linux/installer g4linux/splash g4linux/claude-g4 g4linux/browser; do
+# The last three are lists of programs: rebuilt so that a change to a list is one to the image.
+for p in g4linux/branding g4linux/shell g4linux/installer g4linux/splash g4linux/claude-g4 g4linux/browser \
+         g4linux/desktop g4linux/apps g4linux/system; do
   installed_pvr "$BR" "$p" >/dev/null && own="$own $p"
 done
 # Gentoo packages we patch (forge/portage/patches): rebuilt when a patch is
