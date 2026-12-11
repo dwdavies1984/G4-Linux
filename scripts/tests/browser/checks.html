@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang=en-NZ>
+<meta charset=utf-8>
+<title>G4 browser checks: running</title>
+<style>
+  body { font: 15px/1.4 sans-serif; margin: 12px; background: #fff; color: #222; }
+  #stage { width: 600px; height: 160px; border: 1px solid #ccc; overflow: hidden; position: relative; }
+  ol { columns: 3; font-size: 12px; }
+  .right { color: #1a7f37; } .wrong { color: #cf222e; font-weight: bold; } .skipped { color: #777; }
+  @keyframes slide { to { transform: translateX(50%); } }
+</style>
+<p id=now>Starting…</p>
+<div id=stage></div>
+<ol id=rows></ol>
+<script src=checks.js></script>

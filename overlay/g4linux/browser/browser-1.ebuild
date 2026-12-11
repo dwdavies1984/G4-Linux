@@ -15,7 +15,10 @@ DEPEND="
 	net-libs/webkit-gtk:4.1
 	x11-libs/gtk+:3
 "
+# The plug-ins play the web's sound and video: MP3, AAC, H.264, VP9 and the rest.
 RDEPEND="${DEPEND}
+	media-libs/gst-plugins-good:1.0
+	media-plugins/gst-plugins-libav:1.0
 	x11-libs/libnotify
 "
 BDEPEND="virtual/pkgconfig"

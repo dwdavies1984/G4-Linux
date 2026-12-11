@@ -104,7 +104,10 @@ static void on_view_changed(WebKitWebView *v, GParamSpec *pspec, Browser *b)
 
 static void on_load_changed(WebKitWebView *v, WebKitLoadEvent ev, Browser *b)
 {
-	(void)ev;
+	/* Kept for on_crashed(): a page that crashes early leaves the view without an address. */
+	const char *uri = webkit_web_view_get_uri(v);
+	if (ev != WEBKIT_LOAD_FINISHED && uri && *uri)
+		g_object_set_data_full(G_OBJECT(v), "wanted", g_strdup(uri), g_free);
 	if (v == current_view(b))
 		update_chrome(b);
 }
@@ -153,6 +156,23 @@ static gboolean on_tls_error(WebKitWebView *v, char *uri, GTlsCertificate *cert,
 		host, why);
 	webkit_web_view_load_alternate_html(v, html, uri, NULL);
 	return TRUE;
+}
+
+/* The page's own process died: say so, rather than leave a blank window. */
+static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, Browser *b)
+{
+	(void)b;
+	const char *now = webkit_web_view_get_uri(v), *wanted = g_object_get_data(G_OBJECT(v), "wanted");
+	g_autofree char *uri = g_strdup(now && *now ? now : wanted ? wanted : START_PAGE);
+	g_autofree char *html = g_markup_printf_escaped(
+		"<!DOCTYPE html><meta charset=utf-8><title>This page stopped working</title>"
+		"<style>body{font:15px DejaVu Sans,sans-serif;background:#1b1d23;color:#e4e6ea;"
+		"max-width:36em;margin:4em auto}h1{font-size:1.4em}a{color:#6cb2ff}</style>"
+		"<h1>This page stopped working</h1><p>%s</p><p><a href=\"%s\">Load it again</a></p>",
+		why == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT ?
+		"It needed more memory than this computer could spare." :
+		"Something on it crashed. The rest of the browser is fine.", uri);
+	webkit_web_view_load_alternate_html(v, html, uri, NULL);
 }
 
 static void on_download_finished(WebKitDownload *d, gpointer data)
@@ -221,6 +241,7 @@ static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *relate
 	g_signal_connect(v, "create", G_CALLBACK(on_create), b);
 	g_signal_connect(v, "close", G_CALLBACK(on_close_request), b);
 	g_signal_connect(v, "load-failed-with-tls-errors", G_CALLBACK(on_tls_error), b);
+	g_signal_connect(v, "web-process-terminated", G_CALLBACK(on_crashed), b);
 	g_signal_connect(v, "decide-policy", G_CALLBACK(on_decide_policy), b);
 
 	gtk_widget_show(GTK_WIDGET(v));

@@ -1,0 +1,33 @@
+diff -ruN a/Source/WebCore/platform/graphics/PixelBufferConversion.cpp b/Source/WebCore/platform/graphics/PixelBufferConversion.cpp
+--- a/Source/WebCore/platform/graphics/PixelBufferConversion.cpp	2026-12-11 23:05:05.976594592 +1300
++++ b/Source/WebCore/platform/graphics/PixelBufferConversion.cpp	2026-12-11 23:05:06.012983137 +1300
+@@ -307,11 +307,28 @@
+ static void convertImagePixelsUnaccelerated(const ConstPixelBufferConversionView& source, const PixelBufferConversionView& destination, const IntSize& destinationSize)
+ {
+     size_t bytesPerRow = destinationSize.width() * 4;
++#if USE(CAIRO) && CPU(BIG_ENDIAN)
++    // What this file calls BGRA8 is Cairo's ARGB32, a native-endian word for each pixel. Its
++    // bytes are in that order only on little-endian machines; here they come the other way.
++    bool reverseSource = source.format.pixelFormat != PixelFormat::RGBA8;
++    bool reverseDestination = destination.format.pixelFormat != PixelFormat::RGBA8;
++#endif
+     for (int y = 0; y < destinationSize.height(); ++y) {
+         auto sourceRow = source.rows.subspan(source.bytesPerRow * y);
+         auto destinationRow = destination.rows.subspan(destination.bytesPerRow * y);
+-        for (size_t x = 0; x < bytesPerRow; x += 4)
++        for (size_t x = 0; x < bytesPerRow; x += 4) {
++#if USE(CAIRO) && CPU(BIG_ENDIAN)
++            alignas(uint32_t) std::array<uint8_t, 4> sourcePixel;
++            alignas(uint32_t) std::array<uint8_t, 4> destinationPixel;
++            for (size_t i = 0; i < 4; ++i)
++                sourcePixel[i] = sourceRow[x + (reverseSource ? 3 - i : i)];
++            convertFunctor(sourcePixel, destinationPixel);
++            for (size_t i = 0; i < 4; ++i)
++                destinationRow[x + (reverseDestination ? 3 - i : i)] = destinationPixel[i];
++#else
+             convertFunctor(sourceRow.subspan(x).subspan<0, 4>(), destinationRow.subspan(x).subspan<0, 4>());
++#endif
++        }
+     }
+ }
+ 
