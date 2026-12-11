@@ -14,6 +14,8 @@
 #   --from-disk      boot the hard disk instead of the CD (after installing)
 #   --minutes N      how long --check waits (default 12)
 #   --iso FILE       another CD image (default out/g4linux.iso)
+#   --login PASSWORD with --check, after start-up: type PASSWORD into the login
+#                    window, then photograph the desktop that follows
 #
 # The emulated machine has the PowerBook's 1.25 GB of memory and its
 # 1024x768 screen.
@@ -25,12 +27,13 @@ ISO="$ROOT/out/g4linux.iso"
 KERNEL="$ROOT/out/kernel/current/vmlinux"
 INITRD="$WORK/live/initramfs.xz"
 
-check=0; direct=0; append=""; disk=""; from_disk=0; minutes=12
+check=0; direct=0; append=""; disk=""; from_disk=0; minutes=12; login_pw=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) check=1 ;;
     --direct) direct=1 ;;
     --append) append="$2"; shift ;;
+    --login) login_pw="$2"; shift ;;
     --disk) disk="$2"; shift ;;
     --from-disk) from_disk=1 ;;
     --minutes) minutes="$2"; shift ;;
@@ -94,6 +97,22 @@ shot() {   # shot NAME: save the emulated screen as out/screens/NAME.png
     "$ppm" "$SHOTS/$1.png" && echo "   screenshot: out/screens/$1.png"
 }
 
+# type_text TEXT: key by key through QEMU's monitor (letters, digits, - . _ and spaces)
+type_text() {
+  local s="$1" i c k
+  for ((i = 0; i < ${#s}; i++)); do
+    c="${s:i:1}"
+    case "$c" in
+      [a-z0-9]) k="$c" ;;
+      [A-Z]) k="shift-$(printf '%s' "$c" | tr 'A-Z' 'a-z')" ;;
+      ' ') k=spc ;; '-') k=minus ;; '.') k=dot ;; '_') k=shift-minus ;;
+      *) continue ;;
+    esac
+    echo "sendkey $k" | socat - "UNIX-CONNECT:$SOCK" >/dev/null 2>&1
+    sleep 0.3
+  done
+}
+
 start=$(date +%s); n=0; verdict=TIMEOUT
 while :; do
   sleep 30; n=$((n + 1))
@@ -104,6 +123,14 @@ while :; do
   if grep -q "login:" "$LOG"; then verdict=PASS; shot "cd-$(printf %02d $n)-login"; break; fi
   [ "$elapsed" -ge $((minutes * 60)) ] && break
 done
+if [ "$verdict" = PASS ] && [ -n "$login_pw" ]; then
+  # The login window comes up a little after the console's login prompt.
+  sleep 150; shot "cd-login-window"
+  type_text "$login_pw"; sleep 1
+  echo "sendkey ret" | socat - "UNIX-CONNECT:$SOCK" >/dev/null 2>&1
+  for t in 1 2 3 4; do sleep 60; shot "cd-desktop-$t"; done
+  echo "== logged in: look at out/screens/cd-desktop-*.png =="
+fi
 echo "== $verdict after $(( $(date +%s) - start ))s (emulated) =="
 grep -E "^g4linux|g4-live|g4-install|Welcome to|login:" "$LOG" | tail -20 || true
 [ "$verdict" = EXITED ] && { echo "--- QEMU's errors ---"; cat "$ROOT/out/logs/qemu-cd-stderr.log"; }

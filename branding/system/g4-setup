@@ -144,6 +144,10 @@ settings() {
 		wdmres wdmReboot "/sbin/reboot"
 		wdmres wdmHalt "/sbin/poweroff"
 		wdmres wdmAnimations "false"
+		# Restart and Shut Down at the login screen, without a password, as on
+		# the Mac (the power button does the same anyway).
+		wdmres wdmVerify "false"
+		wdmres wdmRoot "false"
 		[ -f "$wdm/Xclients" ] && sed -i 's|^\([[:space:]]*\)WMAKER_PATH=.*|\1WMAKER_PATH=/usr/bin/g4-session|' "$wdm/Xclients"
 	else
 		say "(WDM is not installed: login screen not set up)"

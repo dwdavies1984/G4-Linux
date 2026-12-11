@@ -88,7 +88,8 @@ if step install; then
 fi
 
 if step disk; then
-  "$ROOT/scripts/qemu-cd.sh" --check --from-disk --disk "$disk" --minutes 15 > "$logs/full-run-$edition-disk.log" 2>&1
+  # The installed disk on its own, then logging in as the test account.
+  "$ROOT/scripts/qemu-cd.sh" --check --from-disk --disk "$disk" --minutes 15 --login g4linux > "$logs/full-run-$edition-disk.log" 2>&1
   grep -E "^== |login:" "$logs/full-run-$edition-disk.log" | tail -n 4 | sed 's/^/   /'
   keep_screens disk
   grep -qE "^== (FAILED|EXITED)" "$logs/full-run-$edition-disk.log" && fail disk "out/logs/full-run-$edition-disk.log"
@@ -109,7 +110,7 @@ if step upgrade; then
   else ok=0; fi
   sudo umount "$mnt"; rmdir "$mnt"; sudo losetup -d "$lo"
   [ "$ok" = 1 ] || fail upgrade "the upgraded disk has no account \"test\""
-  "$ROOT/scripts/qemu-cd.sh" --check --from-disk --disk "$disk" --minutes 15 > "$logs/full-run-$edition-upgraded.log" 2>&1
+  "$ROOT/scripts/qemu-cd.sh" --check --from-disk --disk "$disk" --minutes 15 --login g4linux > "$logs/full-run-$edition-upgraded.log" 2>&1
   grep -E "^== |login:" "$logs/full-run-$edition-upgraded.log" | tail -n 3 | sed 's/^/   /'
   grep -qE "^== (FAILED|EXITED)" "$logs/full-run-$edition-upgraded.log" && fail "the upgraded disk" "out/logs/full-run-$edition-upgraded.log"
 fi
