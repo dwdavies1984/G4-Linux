@@ -1,6 +1,6 @@
 # G4 Linux
 
-[![Check](https://github.com/dwdavies1984/G4-Linux/actions/workflows/check.yml/badge.svg)](https://github.com/dwdavies1984/G4-Linux/actions/workflows/check.yml) · [Homepage](https://g4-linux.vercel.app) · [Discussions](https://github.com/dwdavies1984/G4-Linux/discussions)
+[![Check](https://github.com/dwdavies1984/G4-Linux/actions/workflows/check.yml/badge.svg)](https://github.com/dwdavies1984/G4-Linux/actions/workflows/check.yml) · [Homepage](https://g4-linux.vercel.app) · [Using G4 Linux](docs/USING.md) · [Discussions](https://github.com/dwdavies1984/G4-Linux/discussions)
 
 A modern Linux for Apple's G4 laptops, the PowerBook G4 and iBook G4: the
 latest kernel, accelerated graphics, Wi-Fi, modern TLS and networking, and a
