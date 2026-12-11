@@ -34,6 +34,8 @@ signed() { gpgv --keyring "$KEYRING" "$1.sig" "$1" >/dev/null 2>&1; }
 
 # The newest release's description: version, where its packages are, notes.
 describe() {
+	# Only root keeps a cache; a check by anyone else uses a temporary one.
+	if [ "$(id -u)" != 0 ]; then CACHE=$(mktemp -d); trap 'rm -rf "$CACHE"' EXIT; fi
 	mkdir -p "$CACHE" 2>/dev/null || CACHE=$(mktemp -d)
 	fetch "$BASE/latest/download/update.json" "$CACHE/update.json" &&
 		fetch "$BASE/latest/download/update.json.sig" "$CACHE/update.json.sig" ||
@@ -54,7 +56,9 @@ case "${1:-}" in
 	--check)
 		describe || exit $?
 		if newer "$U_VERSION" "$(current)"; then
-			say "G4 Linux $U_VERSION is available. (This is $(current).)"; exit 0
+			say "G4 Linux $U_VERSION is available. (This is $(current).)"
+			[ -n "$U_NOTES" ] && say "$U_NOTES"
+			exit 0
 		fi
 		say "G4 Linux is up to date ($(current))."; exit 1 ;;
 	-y|--yes) yes=1 ;;

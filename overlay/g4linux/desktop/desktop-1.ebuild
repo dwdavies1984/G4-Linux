@@ -30,6 +30,7 @@ RDEPEND="
 	x11-misc/wdm
 	g4linux/shell
 	x11-misc/picom
+	gnome-extra/polkit-gnome
 	x11-themes/apple-cursor
 	media-fonts/inter
 	media-fonts/jetbrains-mono

@@ -39,6 +39,9 @@ export NO_AT_BRIDGE=1
 # Qt programs (VLC, qBittorrent) take GTK's colours, fonts and file dialogs.
 export QT_QPA_PLATFORMTHEME=gtk3
 
+# The password dialog for administrators' tasks (Software Update).
+[ -x /usr/libexec/polkit-gnome-authentication-agent-1 ] && /usr/libexec/polkit-gnome-authentication-agent-1 &
+
 # The menu bar, the Dock and the wallpaper; started again if it ever stops.
 (
 	tries=0

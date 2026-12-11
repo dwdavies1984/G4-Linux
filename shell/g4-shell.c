@@ -8,6 +8,7 @@
  *   g4-shell                  run the desktop
  *   g4-shell --wallpaper FILE change the wallpaper of the one that is running
  *   g4-shell --about          show "About This PowerBook"
+ *   g4-shell --open WINDOW    open update, about or wallpaper in the one that is running
  *
  * Settings: ~/.config/g4linux/{wallpaper,dock.conf,menu.conf}; the defaults
  * are in /usr/share/g4linux/shell.
@@ -1425,6 +1426,273 @@ static gboolean check_updates(gpointer u)
 	return TRUE;
 }
 
+/* ---- Software Update: a window, as the Mac has ---- */
+
+/* What the window is showing. */
+enum { UPD_CHECKING, UPD_CURRENT, UPD_AVAILABLE, UPD_UPDATING, UPD_DONE, UPD_FAILED };
+static struct {
+	GtkWidget *win, *title, *detail, *notes, *bar, *button;
+	int state;
+	guint pulse;
+	gboolean restart;
+	char *last;              /* the update's last line, for when it fails */
+} upd;
+
+static void upd_show(int state, const char *title, const char *detail, const char *button)
+{
+	upd.state = state;
+	gtk_label_set_text(GTK_LABEL(upd.title), title);
+	gtk_label_set_text(GTK_LABEL(upd.detail), detail ? detail : "");
+	gtk_widget_set_visible(upd.button, button != NULL);
+	if (button)
+		gtk_button_set_label(GTK_BUTTON(upd.button), button);
+	gboolean busy = state == UPD_CHECKING || state == UPD_UPDATING;
+	gtk_widget_set_visible(upd.bar, busy);
+	if (!busy && upd.pulse) {
+		g_source_remove(upd.pulse);
+		upd.pulse = 0;
+	}
+}
+
+static gboolean upd_pulse(gpointer u)
+{
+	(void)u;
+	gtk_progress_bar_pulse(GTK_PROGRESS_BAR(upd.bar));
+	return TRUE;
+}
+
+static void upd_busy(void)
+{
+	if (!upd.pulse)
+		upd.pulse = g_timeout_add(120, upd_pulse, NULL);
+}
+
+static void upd_check(void);
+
+/* g4-update --check: exit 0 and "G4 Linux X is available. (This is Y.)" then
+ * the release's notes; 1 when up to date; 2 when offline; 3 when unsigned. */
+static void upd_checked(GObject *src, GAsyncResult *res, gpointer u)
+{
+	(void)u;
+	GSubprocess *p = G_SUBPROCESS(src);
+	g_autofree char *out = NULL, *err = NULL;
+	g_subprocess_communicate_utf8_finish(p, res, &out, &err, NULL);
+	if (!upd.win)
+		return;
+	int code = g_subprocess_get_if_exited(p) ? g_subprocess_get_exit_status(p) : 2;
+	g_autofree char *first = NULL;
+	const char *rest = "";
+	if (out) {
+		char *nl = strchr(out, '\n');
+		first = nl ? g_strndup(out, nl - out) : g_strdup(out);
+		rest = nl ? nl + 1 : "";
+	}
+	g_strstrip(first ? first : (first = g_strdup("")));
+	if (code == 0) {
+		g_auto(GStrv) w = g_strsplit(first, " ", 4);
+		g_free(update_ready);
+		update_ready = g_strdup(g_strv_length(w) >= 3 ? w[2] : "");
+		g_autofree char *title = g_strdup_printf("G4 Linux %s is available", update_ready);
+		g_autofree char *notes = g_strstrip(g_strdup(rest));
+		gtk_label_set_text(GTK_LABEL(upd.notes), notes);
+		gtk_widget_set_visible(upd.notes, *notes != 0);
+		upd_show(UPD_AVAILABLE, title, "It downloads only what has changed. Your files and settings stay as they are.", "Update Now");
+	} else if (code == 1) {
+		g_clear_pointer(&update_ready, g_free);
+		g_autofree char *os = command_output(". /etc/os-release; echo \"$PRETTY_NAME\"");
+		g_autofree char *detail = g_strdup_printf("%s is the newest release.", os);
+		gtk_widget_hide(upd.notes);
+		upd_show(UPD_CURRENT, "G4 Linux is up to date", detail, "Done");
+	} else if (code == 3) {
+		gtk_widget_hide(upd.notes);
+		upd_show(UPD_FAILED, "The newest release isn't signed by G4 Linux",
+			 "Software Update only installs releases signed with G4 Linux's key, so it left this one alone.", "Check Again");
+	} else {
+		gtk_widget_hide(upd.notes);
+		upd_show(UPD_FAILED, "Software Update couldn't reach G4 Linux's releases",
+			 "Connect to the internet (Wi-Fi, Ethernet, or a phone's USB tethering), then check again.", "Check Again");
+	}
+}
+
+static void upd_check(void)
+{
+	gtk_widget_hide(upd.notes);
+	upd_show(UPD_CHECKING, "Checking for updates…", NULL, NULL);
+	upd_busy();
+	GSubprocess *p = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE, NULL,
+					  "g4-update", "--check", NULL);
+	if (!p) {
+		upd_show(UPD_FAILED, "Software Update is missing", "g4-update was not found.", NULL);
+		return;
+	}
+	g_subprocess_communicate_utf8_async(p, NULL, NULL, upd_checked, NULL);
+	g_object_unref(p);
+}
+
+/* The update's output, a line at a time: emerge counts its packages. */
+static void upd_line(GObject *src, GAsyncResult *res, gpointer u)
+{
+	(void)u;
+	GDataInputStream *in = G_DATA_INPUT_STREAM(src);
+	g_autofree char *line = g_data_input_stream_read_line_finish_utf8(in, res, NULL, NULL);
+	if (!line) {
+		g_object_unref(in);
+		return;
+	}
+	if (upd.win) {
+		const char *p = strstr(line, ">>> Installing (");
+		int a, b;
+		if (p && sscanf(p, ">>> Installing (%d of %d)", &a, &b) == 2 && b > 0) {
+			if (upd.pulse) {
+				g_source_remove(upd.pulse);
+				upd.pulse = 0;
+			}
+			gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(upd.bar), (double)a / b);
+			const char *name = strchr(p, ')');
+			g_autofree char *pkg = name ? g_strdup(name + 2) : g_strdup("");
+			char *colons = strstr(pkg, "::");
+			if (colons)
+				*colons = 0;
+			g_autofree char *detail = g_strdup_printf("Installing %d of %d: %s", a, b, pkg);
+			gtk_label_set_text(GTK_LABEL(upd.detail), detail);
+		} else if (g_str_has_prefix(line, "Fetching") || g_str_has_prefix(line, "Updating") || g_str_has_prefix(line, "G4 Linux is now")) {
+			gtk_label_set_text(GTK_LABEL(upd.detail), line);
+		}
+		if (strstr(line, "A new kernel"))
+			upd.restart = TRUE;
+		if (*g_strstrip(line)) {
+			g_free(upd.last);
+			upd.last = g_strdup(line);
+		}
+	}
+	g_data_input_stream_read_line_async(in, G_PRIORITY_DEFAULT, NULL, upd_line, NULL);
+}
+
+static void upd_in_terminal(void)
+{
+	run("xfce4-terminal --title='Software Update' --geometry=90x26 --hold -x sudo g4-update");
+}
+
+static void upd_done(GObject *src, GAsyncResult *res, gpointer u)
+{
+	(void)u;
+	GSubprocess *p = G_SUBPROCESS(src);
+	g_subprocess_wait_finish(p, res, NULL);
+	int code = g_subprocess_get_if_exited(p) ? g_subprocess_get_exit_status(p) : 1;
+	if (!upd.win)
+		return;
+	if (code == 0) {
+		g_clear_pointer(&update_ready, g_free);
+		g_autofree char *os = command_output(". /etc/os-release; echo \"$PRETTY_NAME\"");
+		g_autofree char *detail = g_strdup_printf("This Mac now has %s.%s", os,
+							  upd.restart ? " Restart to start its new kernel." : "");
+		upd_show(UPD_DONE, "G4 Linux is up to date", detail, upd.restart ? "Restart…" : "Done");
+	} else if (code == 126) {      /* the password was not given */
+		upd_show(UPD_AVAILABLE, "The update needs an administrator's password",
+			 "Software Update asks for it before it changes the system.", "Update Now");
+	} else if (code == 127) {      /* no password dialog: do it in a terminal */
+		upd_show(UPD_AVAILABLE, "Software Update opened in a Terminal window", NULL, "Update Now");
+		upd_in_terminal();
+	} else {
+		upd_show(UPD_FAILED, "The update didn't finish", upd.last ? upd.last : NULL, "Try Again");
+	}
+}
+
+static void upd_start(void)
+{
+	upd.restart = FALSE;
+	g_clear_pointer(&upd.last, g_free);
+	g_autofree char *title = g_strdup_printf("Updating to G4 Linux %s…", update_ready ? update_ready : "");
+	upd_show(UPD_UPDATING, title, "Asking for an administrator's password…", NULL);
+	upd_busy();
+	g_autoptr(GError) err = NULL;
+	GSubprocess *p = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE, &err,
+					  "pkexec", "/usr/bin/g4-update", "--yes", NULL);
+	if (!p) {
+		upd_show(UPD_AVAILABLE, "Software Update opened in a Terminal window", NULL, "Update Now");
+		upd_in_terminal();
+		return;
+	}
+	GDataInputStream *in = g_data_input_stream_new(g_subprocess_get_stdout_pipe(p));
+	g_data_input_stream_read_line_async(in, G_PRIORITY_DEFAULT, NULL, upd_line, NULL);
+	g_subprocess_wait_async(p, NULL, upd_done, NULL);
+	g_object_unref(p);
+}
+
+static void on_upd_button(GtkButton *b, gpointer u)
+{
+	(void)b; (void)u;
+	switch (upd.state) {
+	case UPD_AVAILABLE: upd_start(); break;
+	case UPD_FAILED: upd_check(); break;
+	case UPD_DONE:
+		if (upd.restart) {
+			on_restart(NULL, NULL);
+			break;
+		}
+		/* fall through */
+	default: gtk_widget_destroy(upd.win);
+	}
+}
+
+static gboolean on_upd_close(GtkWidget *w, GdkEvent *e, gpointer u)
+{
+	(void)w; (void)e; (void)u;
+	return upd.state == UPD_UPDATING;    /* never close it mid-update */
+}
+
+static void software_update(GtkMenuItem *m, gpointer u)
+{
+	(void)m; (void)u;
+	if (upd.win) {
+		gtk_window_present(GTK_WINDOW(upd.win));
+		return;
+	}
+	upd.win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	gtk_window_set_title(GTK_WINDOW(upd.win), "Software Update");
+	gtk_window_set_resizable(GTK_WINDOW(upd.win), FALSE);
+	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(upd.win), TRUE);
+	gtk_window_set_position(GTK_WINDOW(upd.win), GTK_WIN_POS_CENTER);
+	gtk_window_set_default_size(GTK_WINDOW(upd.win), 460, -1);
+	gtk_style_context_add_class(gtk_widget_get_style_context(upd.win), "g4-about");
+	g_signal_connect(upd.win, "destroy", G_CALLBACK(gtk_widget_destroyed), &upd.win);
+	g_signal_connect(upd.win, "delete-event", G_CALLBACK(on_upd_close), NULL);
+
+	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16), *col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+	gtk_container_set_border_width(GTK_CONTAINER(row), 20);
+	gtk_container_add(GTK_CONTAINER(upd.win), row);
+	cairo_surface_t *pic = icon_named("update");
+	GtkWidget *img = pic ? gtk_image_new_from_surface(pic) : gtk_image_new();
+	if (pic)
+		cairo_surface_destroy(pic);
+	gtk_widget_set_valign(img, GTK_ALIGN_START);
+	gtk_box_pack_start(GTK_BOX(row), img, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(row), col, TRUE, TRUE, 0);
+
+	upd.title = gtk_label_new(NULL);
+	upd.detail = gtk_label_new(NULL);
+	upd.notes = gtk_label_new(NULL);
+	GtkWidget *labels[] = {upd.title, upd.detail, upd.notes};
+	for (int i = 0; i < 3; i++) {
+		gtk_label_set_xalign(GTK_LABEL(labels[i]), 0);
+		gtk_label_set_line_wrap(GTK_LABEL(labels[i]), TRUE);
+		gtk_label_set_max_width_chars(GTK_LABEL(labels[i]), 48);
+		gtk_box_pack_start(GTK_BOX(col), labels[i], FALSE, FALSE, 0);
+	}
+	gtk_style_context_add_class(gtk_widget_get_style_context(upd.title), "g4-update-title");
+	gtk_style_context_add_class(gtk_widget_get_style_context(upd.detail), "g4-key");
+	upd.bar = gtk_progress_bar_new();
+	gtk_widget_set_margin_top(upd.bar, 6);
+	gtk_box_pack_start(GTK_BOX(col), upd.bar, FALSE, FALSE, 0);
+	upd.button = gtk_button_new_with_label("Update Now");
+	gtk_widget_set_halign(upd.button, GTK_ALIGN_END);
+	gtk_widget_set_margin_top(upd.button, 10);
+	g_signal_connect(upd.button, "clicked", G_CALLBACK(on_upd_button), NULL);
+	gtk_box_pack_start(GTK_BOX(col), upd.button, FALSE, FALSE, 0);
+	gtk_widget_show_all(upd.win);
+	upd_check();
+}
+
 /* The Genie: Window Maker draws it unless this file exists. */
 static void on_genie(GtkMenuItem *m, gpointer want)
 {
@@ -1450,8 +1718,7 @@ static void on_g4_menu(GtkWidget *menu, gpointer u)
 	menu_add(menu, about_this, G_CALLBACK(about), NULL);
 	menu_line(menu);
 	g_autofree char *update = update_ready ? g_strdup_printf("Software Update… (G4 Linux %s)", update_ready) : g_strdup("Software Update…");
-	menu_add(menu, update, G_CALLBACK(on_run),
-		 "xfce4-terminal --title='Software Update' --geometry=90x26 --hold -x sudo g4-update");
+	menu_add(menu, update, G_CALLBACK(software_update), NULL);
 	menu_line(menu);
 	menu_add(menu, "Wallpaper…", G_CALLBACK(wallpapers), NULL);
 	g_autofree char *picom = g_find_program_in_path("picom");
@@ -2193,11 +2460,41 @@ static gboolean later(gpointer u)
 	return FALSE;
 }
 
+/* A string another g4-shell left on the root window, taken off it. */
+static char *take_root_string(Atom a)
+{
+	Atom type;
+	int format;
+	unsigned long n, left;
+	unsigned char *data = NULL;
+	char *s = NULL;
+	if (XGetWindowProperty(dpy, root, a, 0, 4096, True, XA_STRING, &type, &format, &n, &left, &data) == Success && data && n)
+		s = g_strndup((char *)data, n);
+	if (data)
+		XFree(data);
+	return s;
+}
+
 static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 {
 	(void)e; (void)u;
 	XEvent *ev = (XEvent *)x;
 	static gboolean waiting;
+	if (ev->type == PropertyNotify && ev->xproperty.state == PropertyNewValue) {
+		if (ev->xproperty.atom == atom("_G4_WALLPAPER")) {
+			g_autofree char *file = take_root_string(ev->xproperty.atom);
+			if (file && g_file_test(file, G_FILE_TEST_IS_REGULAR))
+				set_wallpaper(file, TRUE);
+		} else if (ev->xproperty.atom == atom("_G4_OPEN")) {
+			g_autofree char *what = take_root_string(ev->xproperty.atom);
+			if (!g_strcmp0(what, "update"))
+				software_update(NULL, NULL);
+			else if (!g_strcmp0(what, "about"))
+				about(NULL, NULL);
+			else if (!g_strcmp0(what, "wallpaper"))
+				wallpapers(NULL, NULL);
+		}
+	}
 	if (ev->type == PropertyNotify && !waiting
 	    && (ev->xproperty.atom == atom("_NET_CLIENT_LIST") || ev->xproperty.atom == atom("_NET_ACTIVE_WINDOW"))) {
 		waiting = TRUE;
@@ -2286,6 +2583,7 @@ static const char *CSS =
 	".g4-pop .g4-app { font-weight: 600; }"
 	".g4-about { background: #f6f6f8; color: #1d1d1f; font-family: Inter; }"
 	".g4-about .g4-key { color: #77777d; }"
+	".g4-about .g4-update-title { font-size: 15px; font-weight: 600; }"
 	".g4-walls scrolledwindow, .g4-walls viewport, .g4-walls flowbox { background: #ffffff; border: none; }"
 	".g4-walls flowbox { padding: 8px; }"
 	".g4-walls flowboxchild { padding: 6px 7px 5px; border-radius: 9px; }"
@@ -2299,13 +2597,14 @@ static const char *CSS =
 int main(int argc, char **argv)
 {
 	gdk_set_allowed_backends("x11");
-	if (argc > 2 && !strcmp(argv[1], "--wallpaper")) {
+	if (argc > 2 && (!strcmp(argv[1], "--wallpaper") || !strcmp(argv[1], "--open"))) {
 		/* Ask the one that is running, through a property of the root window. */
 		gtk_init(&argc, &argv);
 		Display *d = GDK_DISPLAY_XDISPLAY(gdk_display_get_default());
-		g_autofree char *full = g_canonicalize_filename(argv[2], NULL);
-		XChangeProperty(d, DefaultRootWindow(d), XInternAtom(d, "_G4_WALLPAPER", False), XA_STRING, 8,
-				PropModeReplace, (unsigned char *)full, strlen(full));
+		gboolean wp = !strcmp(argv[1], "--wallpaper");
+		g_autofree char *value = wp ? g_canonicalize_filename(argv[2], NULL) : g_strdup(argv[2]);
+		XChangeProperty(d, DefaultRootWindow(d), XInternAtom(d, wp ? "_G4_WALLPAPER" : "_G4_OPEN", False), XA_STRING, 8,
+				PropModeReplace, (unsigned char *)value, strlen(value));
 		XFlush(d);
 		return 0;
 	}
