@@ -29,6 +29,28 @@ sign() { GNUPGHOME="$KEYHOME" gpg --batch --yes --local-user "$fpr" --detach-sig
 rm -rf "$OUT"; mkdir -p "$OUT/packages"
 
 # ---- 1. The packages: those the public image has, as it has them ----
+# Some came ready-made in Gentoo's base system and were never built here
+# (accounts, virtual packages, GCC): pack those from the installed files,
+# with the configuration files as their packages installed them.
+missing=$(python3 - "$BR/var/cache/binpkgs" "$IMG/var/db/pkg" <<'PY'
+import os, sys
+pkgdir, vdb = sys.argv[1:]
+have = set()
+for line in open(os.path.join(pkgdir, "Packages")):
+    if line.startswith("CPV: "):
+        have.add(line[5:].strip())
+for cat in sorted(os.listdir(vdb)):
+    for pf in sorted(os.listdir(os.path.join(vdb, cat))):
+        if f"{cat}/{pf}" not in have and not (cat == "g4linux" and pf.startswith("personal-")) \
+           and not pf.startswith("b43-firmware-"):
+            print(f"={cat}/{pf}")
+PY
+)
+if [ -n "$missing" ]; then
+  log "Packing $(echo $missing | wc -w) packages from their installed files"
+  in_chroot "$BR" "quickpkg --include-unmodified-config=y $(echo $missing) >/dev/null && emaint binhost --fix >/dev/null" ||
+    { echo "quickpkg failed" >&2; exit 1; }
+fi
 log "Collecting the public image's packages"
 stage="$BR/tmp/release-$VERSION"
 sudo rm -rf "$stage"; sudo mkdir -p "$stage"
