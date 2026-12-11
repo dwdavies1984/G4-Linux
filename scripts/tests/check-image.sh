@@ -120,6 +120,8 @@ if [ "$EDITION" = personal ]; then
   [ -e "$IMG/lib/firmware/b43/ucode5.fw" ] || bad "the personal edition has no AirPort Extreme firmware"
 else
   [ -e "$IMG/lib/firmware/b43/ucode5.fw" ] && bad "the public edition holds Broadcom's firmware"
+  ls "$IMG"/var/cache/distfiles/g4-personal-* >/dev/null 2>&1 && bad "the public edition holds the personal extras' sources"
+  ls "$IMG"/usr/share/fonts/apple-sf >/dev/null 2>&1 && bad "the public edition holds Apple's fonts"
 fi
 
 # The kernel, its modules, and the programs that make G4 Linux what it is.

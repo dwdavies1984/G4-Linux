@@ -94,7 +94,9 @@ sudo rsync -aHAX --numeric-ids --one-file-system --delete --delete-excluded \
 # G4 Linux's own package repository, as plain files rather than a bind mount,
 # and the sources of its local packages so they can be rebuilt on the machine.
 sudo rsync -a --delete "$ROOT/overlay/" "$IMG/var/db/repos/g4linux/"
+# (Never the personal extras' sources: they are Apple's and Broadcom's.)
 for f in "$WORK"/distfiles/claude-g4-*.tar.gz "$WORK"/distfiles/g4-*.tar.gz; do
+  case "$(basename "$f")" in g4-personal-*) continue ;; esac
   [ -f "$f" ] && sudo cp "$f" "$IMG/var/cache/distfiles/"
 done
 
@@ -145,6 +147,9 @@ if [ "$EDITION" = public ]; then
   done
   for d in usr/share/fonts/apple-sf usr/share/icons/G4-Mac usr/share/g4linux/icons/mac lib/firmware/b43; do
     sudo test -e "$IMG/$d" && left="$left /$d"
+  done
+  for f in "$IMG"/var/cache/distfiles/g4-personal-* "$IMG"/var/cache/distfiles/broadcom-wl-*; do
+    [ -e "$f" ] && left="$left ${f#$IMG}"
   done
   grep -v '^#' "$ROOT/branding/art/wallpapers/mac-wallpapers.list" | cut -d'|' -f1 | while read -r w; do
     sudo test -e "$IMG/usr/share/g4linux/wallpapers/$w.jpg" && echo "/usr/share/g4linux/wallpapers/$w.jpg"
