@@ -2,6 +2,8 @@
 # g4-setup: apply G4 Linux's settings to this machine.
 #
 #   g4-setup --image             everything, when the system image is made
+#   g4-setup --update            after Software Update: the system's settings again,
+#                                keeping this machine's name, keyboard, time zone
 #   g4-setup --hostname NAME     the computer's name
 #   g4-setup --keyboard LAYOUT   keyboard: nz-mac, gb-mac, gb, us-mac, us, de-mac, fr-mac...
 #   g4-setup --timezone ZONE     e.g. Pacific/Auckland
@@ -97,20 +99,11 @@ wdmres() {
 	fi
 }
 
-image() {
-	echo "G4 Linux settings:"
-
-	# ---- Identity ----
+# What every G4 Linux has, whatever machine it is on: safe to apply again
+# after an update.
+settings() {
+	# ---- Which G4 Linux this is ----
 	rm -f "$R/etc/os-release"; put system/os-release /etc/os-release
-	set_hostname powerbook
-
-	# ---- Language, time, keyboard ----
-	printf '%s\n' "en_NZ.UTF-8 UTF-8" "en_GB.UTF-8 UTF-8" "en_US.UTF-8 UTF-8" "C.UTF-8 UTF-8" > "$R/etc/locale.gen"
-	in_root locale-gen --quiet >/dev/null 2>&1 || in_root locale-gen >/dev/null || say "(locale-gen failed)"
-	# Programs with no New Zealand English use the British (colour, not color).
-	printf 'LANG="en_NZ.UTF-8"\nLC_COLLATE="C.UTF-8"\nLANGUAGE="en_NZ:en_GB:en"\n' > "$R/etc/env.d/02locale"
-	set_timezone Pacific/Auckland
-	set_keyboard nz-mac
 
 	# ---- Services ----
 	for s in elogind zram-init alsasound; do service "$s" boot; done
@@ -158,23 +151,48 @@ image() {
 	# Software Update: Portage takes signed packages on G4 Linux's release
 	# key's word, and no other.
 	if [ -f "$R/usr/share/g4linux/keys/g4linux-release.gpg" ]; then
-		install -d -m 700 "$R/etc/portage/gnupg"
-		in_root sh -c 'gpg --homedir /etc/portage/gnupg --batch --quiet --import /usr/share/g4linux/keys/g4linux-release.gpg &&
-			gpg --homedir /etc/portage/gnupg --batch --with-colons --fingerprint |
-			awk -F: "/^fpr/ { print \$10 \":6:\"; exit }" | gpg --homedir /etc/portage/gnupg --batch --import-ownertrust' ||
+		install -d -m 700 "$R/etc/portage/g4linux-gnupg"
+		in_root sh -c 'G=/etc/portage/g4linux-gnupg
+			gpg --homedir $G --batch --quiet --import /usr/share/g4linux/keys/g4linux-release.gpg &&
+			gpg --homedir $G --batch --with-colons --fingerprint | awk -F: "/^fpr/ { print \$10 \":6:\"; exit }" |
+				gpg --homedir $G --batch --quiet --import-ownertrust &&
+			gpg --homedir $G --batch --quiet --check-trustdb' 2>/dev/null ||
 			say "(could not set up Software Update's key)"
 	fi
-	service g4-live boot
 	service g4-splash sysinit
+}
+
+image() {
+	echo "G4 Linux settings:"
+	settings
+
+	# ---- This machine: name, language, time, keyboard (the installer asks) ----
+	set_hostname powerbook
+	printf '%s\n' "en_NZ.UTF-8 UTF-8" "en_GB.UTF-8 UTF-8" "en_US.UTF-8 UTF-8" "C.UTF-8 UTF-8" > "$R/etc/locale.gen"
+	in_root locale-gen --quiet >/dev/null 2>&1 || in_root locale-gen >/dev/null || say "(locale-gen failed)"
+	# Programs with no New Zealand English use the British (colour, not color).
+	printf 'LANG="en_NZ.UTF-8"\nLC_COLLATE="C.UTF-8"\nLANGUAGE="en_NZ:en_GB:en"\n' > "$R/etc/env.d/02locale"
+	set_timezone Pacific/Auckland
+	set_keyboard nz-mac
+
+	# The live CD's start-up (the installer takes it off installed machines).
+	service g4-live boot
 	say "done"
 }
 
-[ $# -gt 0 ] || { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+update() {
+	echo "G4 Linux settings, after an update:"
+	settings
+	say "done"
+}
+
+[ $# -gt 0 ] || { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [ "$(id -u)" = 0 ] || die "run as root (sudo g4-setup ...)"
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--root) R="${2%/}"; [ -d "$R/etc" ] || die "no system at $2"; S="$R$S"; shift ;;
 		--image) image ;;
+		--update) update ;;
 		--hostname) set_hostname "${2:?}"; shift ;;
 		--keyboard) set_keyboard "${2:?}"; shift ;;
 		--timezone) set_timezone "${2:?}"; shift ;;

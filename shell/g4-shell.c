@@ -1446,8 +1446,6 @@ static void on_g4_menu(GtkWidget *menu, gpointer u)
 	g_autofree char *update = update_ready ? g_strdup_printf("Software Update… (G4 Linux %s)", update_ready) : g_strdup("Software Update…");
 	menu_add(menu, update, G_CALLBACK(on_run),
 		 "xfce4-terminal --title='Software Update' --geometry=90x26 --hold -x sudo g4-update");
-	menu_add(menu, "Get More Programs…", G_CALLBACK(on_run),
-		 "xfce4-terminal --title='Get More Programs' --geometry=90x26 --hold -x sudo g4-get");
 	menu_line(menu);
 	menu_add(menu, "Wallpaper…", G_CALLBACK(wallpapers), NULL);
 	g_autofree char *picom = g_find_program_in_path("picom");

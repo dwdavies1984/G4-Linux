@@ -42,6 +42,8 @@ if [ "$EDITION" = personal ]; then
     > "$ROOT/out/logs/personal.log" 2>&1 || { echo "g4linux/personal failed: see out/logs/personal.log" >&2; exit 1; }
   SETS="$SETS g4linux/personal"
 fi
+PERSONAL_LICENSES="g4linux/personal all-rights-reserved
+sys-firmware/b43-firmware Broadcom"
 log "Edition: $EDITION"
 
 # The kernel goes in as a package (so Software Update can replace it), built
@@ -139,6 +141,12 @@ if [ "$EDITION" = public ]; then
   log "Public edition: nothing personal in it"
 fi
 echo "$EDITION" | sudo tee "$IMG/etc/g4linux-edition" >/dev/null
+sudo mkdir -p "$IMG/etc/portage/package.license"
+if [ "$EDITION" = personal ]; then
+  echo "$PERSONAL_LICENSES" | sudo tee "$IMG/etc/portage/package.license/g4linux-personal" >/dev/null
+else
+  sudo rm -f "$IMG/etc/portage/package.license/g4linux-personal"
+fi
 # The compiler wrappers that sent jobs to the forge's helper.
 sudo rm -rf "$IMG/usr/lib/distcc" "$IMG/etc/distcc"
 # Documentation (Gentoo keeps it compressed, so it costs its full size on the

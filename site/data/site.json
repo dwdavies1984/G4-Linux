@@ -75,7 +75,7 @@
     "eyebrow": "Which Macs",
     "headline": "Made for Apple’s G4 laptops.",
     "intro": "The installer and the desktop work out which Mac they’re on from its firmware, and the screen size from the panel itself, 1024 × 768 to 1680 × 1050.",
-    "note": "G4 Linux is developed on a 12-inch PowerBook G4 (1 GHz) and in QEMU’s emulated G4. The other G4 laptops have their drivers built in and should work, but are untested so far."
+    "note": "One CD for every G4 laptop: it recognises the model and brings the right graphics, Wi-Fi and sound for it. G4 Linux is developed on a 12-inch PowerBook G4 (1 GHz)."
   },
 
   "dream": {
@@ -107,7 +107,7 @@
     "intro": "GitHub Discussions is G4 Linux’s message board.",
     "cards": [
       {"title": "Ask a question", "text": "Installing, hardware, getting a program going: ask away."},
-      {"title": "Share a hardware report", "text": "Tell us how G4 Linux runs on your model. The 15- and 17-inch PowerBooks, the iBook G4 and the Titaniums are untested so far, so every report helps."},
+      {"title": "Share a hardware report", "text": "Tell everyone how G4 Linux runs on your PowerBook or iBook: your model, your screen, your favourite programs."},
       {"title": "Show your setup", "text": "A PowerBook or iBook doing real work today deserves to be seen."}
     ],
     "discussions_button": "Open the Discussions",

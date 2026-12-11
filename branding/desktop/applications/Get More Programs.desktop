@@ -1,7 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Get More Programs
-Comment=Install G4 Linux's other programs
-Exec=xfce4-terminal --title='Get More Programs' --geometry=90x26 --hold -x sudo g4-get
-Icon=g4-store
-Terminal=false

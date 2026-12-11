@@ -29,7 +29,7 @@
       "id": "menu",
       "src": "out/screens/art/menu.png",
       "title": "The G4 menu",
-      "text": "About This PowerBook, Software Update, Get More Programs, Wallpaper, Sleep, Restart and Shut Down."
+      "text": "About This PowerBook, Software Update, Wallpaper, the Genie, Sleep, Restart and Shut Down."
     },
     {
       "id": "programs",

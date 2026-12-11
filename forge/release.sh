@@ -22,6 +22,8 @@ ISO="$ROOT/out/g4linux-public.iso"
   { echo "the image is not the public edition: bin/forge image --public" >&2; exit 1; }
 [ -f "$ISO" ] && [ "$ISO" -nt "$IMG/etc/g4linux-edition" ] || { echo "make its CD first: bin/forge iso" >&2; exit 1; }
 [ -d "$KEYHOME" ] || { echo "no release key: bin/forge run forge/release-key.sh" >&2; exit 1; }
+have="$(. "$IMG/etc/os-release"; echo "$VERSION_ID")"
+[ "$have" = "$VERSION" ] || { echo "the image is G4 Linux $have, not $VERSION: set VERSION_ID in branding/system/os-release" >&2; exit 1; }
 fpr="$(GNUPGHOME="$KEYHOME" gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr/ {print $10; exit}')"
 sign() { GNUPGHOME="$KEYHOME" gpg --batch --yes --local-user "$fpr" --detach-sign --output "$1.sig" "$1"; }
 rm -rf "$OUT"; mkdir -p "$OUT/packages"
@@ -77,7 +79,8 @@ PY
 log "Signing them"
 sudo cp -a "$KEYHOME" "$BR/tmp/release-gnupg"
 trap 'sudo rm -rf "$BR/tmp/release-gnupg"' EXIT
-in_chroot "$BR" "export FEATURES=binpkg-signing BINPKG_GPG_SIGNING_GPG_HOME=/tmp/release-gnupg BINPKG_GPG_SIGNING_KEY=$fpr;
+# (The signing command takes a lock in /run/lock, which the build root lacks.)
+in_chroot "$BR" "mkdir -p /run/lock; export FEATURES=binpkg-signing BINPKG_GPG_SIGNING_GPG_HOME=/tmp/release-gnupg BINPKG_GPG_SIGNING_KEY=$fpr;
   find /tmp/release-$VERSION -name '*.gpkg.tar' -print0 | xargs -0 -n 50 gpkg-sign --skip-signed >/dev/null &&
   PKGDIR=/tmp/release-$VERSION emaint binhost --fix >/dev/null"
 sudo rm -rf "$BR/tmp/release-gnupg"; trap - EXIT
@@ -108,7 +111,7 @@ python3 - "$OUT/update.json" "$VERSION" "$REPO" "$notes" <<'PY'
 import json, os, sys
 out, version, repo, notes = sys.argv[1:]
 text = open(notes).read().strip().split("\n\n")[0] if os.path.exists(notes) else ""
-base = f"https://github.com/{repo}/releases/download"
+base = os.environ.get("G4_RELEASE_BASE") or f"https://github.com/{repo}/releases/download"
 json.dump({"version": version, "binhost": f"{base}/packages-{version}",
            "repos": f"{base}/v{version}/repos-{version}.tar.xz", "notes": text}, open(out, "w"), indent=1)
 PY
