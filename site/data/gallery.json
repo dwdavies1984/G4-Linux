@@ -74,12 +74,6 @@
       "text": "qBittorrent, with its search engine ready in its own tab."
     },
     {
-      "id": "doom",
-      "src": "out/screens/apps/doom.png",
-      "title": "Freedoom",
-      "text": "Chocolate Doom with Freedoom's two games, in a window or full screen."
-    },
-    {
       "id": "claude",
       "src": "out/screens/apps/claude.png",
       "title": "Claude",

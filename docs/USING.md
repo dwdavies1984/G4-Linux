@@ -80,7 +80,7 @@ Everything is on the disc and in the Applications folder:
   DVDs, with their menus.
 - **Torrents**: qBittorrent. Its **Search** tab finds torrents once you add
   search plugins (Search plugins… ▸ Check for updates).
-- **Chat**: WeeChat for IRC. **Freedoom**: Doom, free. **MuPDF** for PDFs.
+- **Chat**: WeeChat for IRC. **MuPDF** for PDFs.
 
 ## Wallpapers
 

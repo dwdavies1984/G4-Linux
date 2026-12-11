@@ -1,7 +1,7 @@
 # G4 Linux: everyday apps.
 EAPI=8
 
-DESCRIPTION="G4 Linux's everyday apps: music, video, PDFs, chat, Doom and more"
+DESCRIPTION="G4 Linux's everyday apps: music, video, PDFs, chat and more"
 LICENSE="metapackage"
 SLOT="0"
 KEYWORDS="ppc"
@@ -16,8 +16,6 @@ RDEPEND="
 	media-libs/libdvdnav
 	app-text/mupdf
 	net-irc/weechat
-	games-fps/chocolate-doom
-	g4linux/freedoom
 	www-client/netsurf
 	dev-util/geany
 	sci-calculators/galculator

@@ -28,7 +28,7 @@ if [ "$(id -u)" != 0 ]; then
 fi
 [ ${#sets[@]} -gt 0 ] || sets=(apps media web)
 
-declare -A what=([apps]="music player, PDFs, IRC, Doom, NetSurf, JavaScript"
+declare -A what=([apps]="music player, PDFs, IRC, NetSurf, JavaScript"
                  [media]="VLC with DVD playback"
                  [web]="G4 Linux's web browser (WebKit)")
 want=()

@@ -26,7 +26,6 @@ pictures|ristretto /usr/share/g4linux/wallpapers/PowerBook-G4.jpg|ristretto|60
 pdf|mupdf /PDF_FILE|mupdf|60
 netsurf|netsurf-gtk3|netsurf-gtk3|120
 calculator|galculator|galculator|60
-doom|chocolate-doom -iwad /usr/share/doom/freedoom2.wad -window -geometry 640x480|chocolate-doom|90
 claude|xfce4-terminal --title=Claude --role=claude -x claude-g4|xfce4-terminal|60
 chat|xfce4-terminal --title=WeeChat --role=weechat -x weechat|xfce4-terminal|60
 geany|geany|geany|90'

@@ -47,7 +47,7 @@ if [ "$mode" = --install ]; then
   in_chroot "$T/root" "g4-get --from 127.0.0.1" > "$ROOT/out/logs/g4-get-e2e.log" 2>&1
   rc=$?
   echo "   exit $rc after $(( ($(date +%s) - start) / 60 )) min (log: out/logs/g4-get-e2e.log)"
-  for p in vlc g4-browser audacious mupdf weechat qjs netsurf-gtk3 chocolate-doom; do
+  for p in vlc g4-browser audacious mupdf weechat qjs netsurf-gtk3; do
     if [ -e "$T/root/usr/bin/$p" ]; then echo "   ok      /usr/bin/$p"; else echo "   MISSING /usr/bin/$p"; fi
   done
   echo "   the sets: $(ls "$T/root/var/db/pkg/g4linux/" | tr '\n' ' ')"

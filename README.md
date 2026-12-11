@@ -56,7 +56,6 @@ iMac (macOS) ── Lima VM "velocity-forge" (Debian 13)
 | Downloads | qBittorrent with its search engine; curl with HTTP/3 and Encrypted Client Hello; yt-dlp |
 | Chat | WeeChat (IRC) |
 | Documents | MuPDF, Mousepad, Geany, a calculator |
-| Games | Chocolate Doom with Freedoom 1 and 2 |
 | System | Linux 7.3, GCC 16, OpenSSL 4.1 with post-quantum TLS 1.3, iwd Wi-Fi, an nftables firewall, zram swap, Software Update with signed packages, fastfetch |
 
 ## Getting started

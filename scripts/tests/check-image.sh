@@ -142,8 +142,7 @@ programs="g4-session g4-install g4-splash g4-get g4-run g4-update g4-wifi-firmwa
           b43-fwcutter aplay curl"
 files="/etc/skel/.config/audacious/plugin-registry /etc/skel/.config/gtk-3.0/bookmarks"
 if has_set apps; then
-  programs="$programs audacious mpv cmus weechat mupdf netsurf-gtk3 chocolate-doom qjs qbittorrent"
-  files="$files /usr/share/doom/freedoom1.wad /usr/share/doom/freedoom2.wad"
+  programs="$programs audacious mpv cmus weechat mupdf netsurf-gtk3 qjs qbittorrent"
 fi
 has_set media && programs="$programs vlc"
 if has_set web; then

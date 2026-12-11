@@ -27,7 +27,6 @@ media-sound/audacious gtk -qt6
 media-video/mpv X xv alsa dvd cdda lua egl libmpv -vulkan -pipewire -pulseaudio -javascript lua_single_target_lua5-1
 media-libs/libsdl2 X alsa opengl -gles2 -kms -vulkan -wayland -pipewire -pulseaudio
 media-libs/gst-plugins-base alsa ogg vorbis theora pango orc egl opengl -gles2 -gbm
-games-fps/chocolate-doom png vorbis libsamplerate midi -fluidsynth
 
 # Apps.
 # neon (Audacious's web streams) reads OpenSSL 4's hidden fields: GnuTLS instead.

@@ -184,7 +184,7 @@ sudo rm -rf "$IMG/usr/lib/distcc" "$IMG/etc/distcc"
 # Documentation (Gentoo keeps it compressed, so it costs its full size on the
 # disc) and translations other than English. G4 Linux's own documents stay.
 log "Removing documentation and translations other than English"
-sudo find "$IMG/usr/share/doc" -mindepth 1 -maxdepth 1 ! -name 'claude-g4-*' ! -name 'freedoom-*' -exec rm -rf {} +
+sudo find "$IMG/usr/share/doc" -mindepth 1 -maxdepth 1 ! -name 'claude-g4-*' -exec rm -rf {} +
 sudo rm -rf "$IMG"/usr/share/info/* "$IMG"/usr/share/gtk-doc/*
 sudo find "$IMG/usr/share/locale" -mindepth 1 -maxdepth 1 -type d ! -name en ! -name 'en_*' -exec rm -rf {} +
 

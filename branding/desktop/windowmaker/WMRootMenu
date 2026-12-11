@@ -27,11 +27,6 @@
     ("Calculator", EXEC, "g4-run apps galculator")
   ),
   (
-    "Games",
-    ("Freedoom: Phase 1", EXEC, "g4-run apps chocolate-doom -iwad /usr/share/doom/freedoom1.wad"),
-    ("Freedoom: Phase 2", EXEC, "g4-run apps chocolate-doom -iwad /usr/share/doom/freedoom2.wad")
-  ),
-  (
     "System",
     ("About this PowerBook", EXEC, "xterm -name fetch -title 'About this PowerBook' -geometry 100x30 -hold -e fastfetch"),
     ("Processes (htop)", EXEC, "xterm -name htop -title htop -e htop"),

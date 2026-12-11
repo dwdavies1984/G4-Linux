@@ -59,14 +59,6 @@
       ]
     },
     {
-      "id": "games",
-      "title": "Games",
-      "items": [
-        {"name": "Chocolate Doom", "atom": "games-fps/chocolate-doom", "text": "Doom, faithfully."},
-        {"name": "Freedoom", "atom": "g4linux/freedoom", "text": "Phase 1 and 2: free game data for Doom engines."}
-      ]
-    },
-    {
       "id": "programming",
       "title": "Programming",
       "items": [

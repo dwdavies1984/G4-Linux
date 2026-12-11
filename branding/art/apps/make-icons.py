@@ -115,17 +115,6 @@ ICONS["vlc"] = tile("#ffffff", "#d9dde5",
     '<linearGradient id="base" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff9a26"/><stop offset="1" stop-color="#e06400"/></linearGradient>'
     '<linearGradient id="w"><stop offset="0" stop-color="#fff"/><stop offset=".6" stop-color="#f5f5f5"/><stop offset="1" stop-color="#c9c9cf"/></linearGradient>', rim=.9)
 
-# ---- Freedoom: the game's own marine face (STFST01, from the WAD G4 Linux
-# ships, BSD licence; doom-face.py), pixel for pixel, over a hellish glow ----
-face = open(os.path.join(HERE, "doom-face.svg-part")).read()
-ICONS["doom"] = tile("#5a0d08", "#0d0201",
-    '<ellipse cx="64" cy="128" rx="80" ry="46" fill="url(#fire)"/>'
-    '<g transform="translate(64 66) scale(3.1) translate(-12 -14.5)" shape-rendering="crispEdges">'
-    '<g transform="translate(0.6 0.9)" opacity=".55" filter="url(#gs)"><rect width="24" height="29" fill="#000"/></g>'
-    + face + '</g>',
-    '<radialGradient id="fire"><stop offset="0" stop-color="#ff7a1a" stop-opacity=".85"/><stop offset=".6" stop-color="#d81e00" stop-opacity=".35"/><stop offset="1" stop-color="#ff2a00" stop-opacity="0"/></radialGradient>',
-    middle="#320604", rim=.5)
-
 # ---- Install: a drive and an arrow ----
 arrow = '<path d="M58 24h12v26h13L64 71 45 50h13z"/>'
 ICONS["install"] = tile("#f7f8fa", "#b4bac5",

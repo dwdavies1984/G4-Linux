@@ -94,7 +94,6 @@ fi
 if [ -d "$ROOT/personal" ]; then
   pack g4linux/personal "g4-personal-@PV@.tar.gz" "$ROOT" personal
 fi
-remote g4linux/freedoom https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0.13.0.zip
 remote media-fonts/inter https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip
 remote x11-themes/apple-cursor https://github.com/ful1e5/apple_cursor/releases/download/v2.0.1/macOS.tar.xz apple-cursor-2.0.1-macOS.tar.xz
 for chip in R100 R200 R300; do
