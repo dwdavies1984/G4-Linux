@@ -1,0 +1,54 @@
+diff -ruN a/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewConstructor.cpp b/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewConstructor.cpp
+--- a/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewConstructor.cpp	2026-12-11 21:05:54.162876207 +1300
++++ b/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewConstructor.cpp	2026-12-11 21:05:54.183059402 +1300
+@@ -171,11 +171,11 @@
+                 };
+ 
+                 for (; cursor + stride <= end; cursor += stride, output += halfStride) {
+-                    if (!vectorDecode16(simde_vld2q_u8(std::bit_cast<const uint8_t*>(cursor)), output))
++                    if (!vectorDecode16(SIMD::loadInterleavedCharacters(std::bit_cast<const uint8_t*>(cursor)), output))
+                         return false;
+                 }
+                 if (cursor < end) {
+-                    if (!vectorDecode16(simde_vld2q_u8(std::bit_cast<const uint8_t*>(end - stride)), outputEnd - halfStride))
++                    if (!vectorDecode16(SIMD::loadInterleavedCharacters(std::bit_cast<const uint8_t*>(end - stride)), outputEnd - halfStride))
+                         return false;
+                 }
+                 return true;
+diff -ruN a/Source/WTF/wtf/SIMDHelpers.h b/Source/WTF/wtf/SIMDHelpers.h
+--- a/Source/WTF/wtf/SIMDHelpers.h	2026-12-11 21:05:54.162876207 +1300
++++ b/Source/WTF/wtf/SIMDHelpers.h	2026-12-11 21:05:54.183059402 +1300
+@@ -615,6 +615,19 @@
+     return end;
+ }
+ 
++// simde_vld2q_u8 splits 16-bit characters into their first and second bytes in
++// memory, and callers expect val[0] to hold each character's low byte and val[1]
++// its high byte. That is the memory order only on little-endian machines: on
++// big-endian ones (PowerPC) the halves come the other way round.
++ALWAYS_INLINE simde_uint8x16x2_t loadInterleavedCharacters(const uint8_t* pointer)
++{
++    auto input = simde_vld2q_u8(pointer);
++#if CPU(BIG_ENDIAN)
++    std::swap(input.val[0], input.val[1]);
++#endif
++    return input;
++}
++
+ template<typename CharacterType, size_t threshold = SIMD::stride<CharacterType> * 2>
+ requires(sizeof(CharacterType) == 2)
+ ALWAYS_INLINE const CharacterType* findInterleaved(std::span<const CharacterType> span, const auto& vectorMatch, const auto& scalarMatch)
+@@ -625,11 +638,11 @@
+     const auto* end = span.data() + span.size();
+     if (span.size() >= threshold) {
+         for (; cursor + stride <= end; cursor += stride) {
+-            if (auto index = vectorMatch(simde_vld2q_u8(std::bit_cast<const uint8_t*>(cursor))))
++            if (auto index = vectorMatch(loadInterleavedCharacters(std::bit_cast<const uint8_t*>(cursor))))
+                 return cursor + index.value();
+         }
+         if (cursor < end) {
+-            if (auto index = vectorMatch(simde_vld2q_u8(std::bit_cast<const uint8_t*>(end - stride))))
++            if (auto index = vectorMatch(loadInterleavedCharacters(std::bit_cast<const uint8_t*>(end - stride))))
+                 return end - stride + index.value();
+         }
+         return end;
