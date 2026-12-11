@@ -118,6 +118,14 @@ BINPKG_FORMAT="gpkg"
 ACCEPT_LICENSE="-* @FREE @BINARY-REDISTRIBUTABLE"
 LC_MESSAGES=C.UTF-8
 EOF
+# A personal edition's extras are not free software: this machine accepts their
+# licences (before depclean, which would otherwise call them masked).
+sudo mkdir -p "$IMG/etc/portage/package.license"
+if [ "$EDITION" = personal ]; then
+  echo "$PERSONAL_LICENSES" | sudo tee "$IMG/etc/portage/package.license/g4linux-personal" >/dev/null
+else
+  sudo rm -f "$IMG/etc/portage/package.license/g4linux-personal"
+fi
 printf '%s\n' $world | sudo tee "$IMG/var/lib/portage/world" >/dev/null
 sudo truncate -s 0 "$IMG/var/lib/portage/world_sets" 2>/dev/null || true
 
@@ -146,12 +154,6 @@ if [ "$EDITION" = public ]; then
   log "Public edition: nothing personal in it"
 fi
 echo "$EDITION" | sudo tee "$IMG/etc/g4linux-edition" >/dev/null
-sudo mkdir -p "$IMG/etc/portage/package.license"
-if [ "$EDITION" = personal ]; then
-  echo "$PERSONAL_LICENSES" | sudo tee "$IMG/etc/portage/package.license/g4linux-personal" >/dev/null
-else
-  sudo rm -f "$IMG/etc/portage/package.license/g4linux-personal"
-fi
 # The compiler wrappers that sent jobs to the forge's helper.
 sudo rm -rf "$IMG/usr/lib/distcc" "$IMG/etc/distcc"
 # Documentation (Gentoo keeps it compressed, so it costs its full size on the
