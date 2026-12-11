@@ -1,4 +1,15 @@
 {
  "checked": "2026-12-12",
- "latest": null
+ "latest": {
+  "tag": "v2026.12.0",
+  "name": "G4 Linux 2026.12.0",
+  "published": "2026-12-11",
+  "url": "https://github.com/dwdavies1984/G4-Linux/releases/tag/v2026.12.0",
+  "prerelease": false,
+  "iso": {
+   "name": "g4linux-2026.12.0.iso",
+   "size": 724523008,
+   "url": "https://github.com/dwdavies1984/G4-Linux/releases/download/v2026.12.0/g4linux-2026.12.0.iso"
+  }
+ }
 }
