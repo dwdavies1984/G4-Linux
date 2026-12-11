@@ -155,12 +155,15 @@ settings() {
 	# Software Update: Portage takes signed packages on G4 Linux's release
 	# key's word, and no other.
 	if [ -f "$R/usr/share/g4linux/keys/g4linux-release.gpg" ]; then
-		install -d -m 700 "$R/etc/portage/g4linux-gnupg"
+		# Readable by all, as getuto makes Portage's own: Portage checks
+		# signatures as an unprivileged user, and public keys are no secret.
+		install -d -m 755 "$R/etc/portage/g4linux-gnupg"
 		in_root sh -c 'G=/etc/portage/g4linux-gnupg
 			gpg --homedir $G --batch --quiet --import /usr/share/g4linux/keys/g4linux-release.gpg &&
 			gpg --homedir $G --batch --with-colons --fingerprint | awk -F: "/^fpr/ { print \$10 \":6:\"; exit }" |
 				gpg --homedir $G --batch --quiet --import-ownertrust &&
-			gpg --homedir $G --batch --quiet --check-trustdb' 2>/dev/null ||
+			gpg --homedir $G --batch --quiet --check-trustdb &&
+			chmod 755 $G && chmod go+r $G/pubring.kbx $G/trustdb.gpg' 2>/dev/null ||
 			say "(could not set up Software Update's key)"
 	fi
 	service g4-splash sysinit
