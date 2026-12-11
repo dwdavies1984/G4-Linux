@@ -43,16 +43,17 @@ iMac (macOS) ── Lima VM "velocity-forge" (Debian 13)
 
 | Area | Programs |
 | --- | --- |
-| Desktop | A Mac-style menu bar and Dock (`g4-shell`), Window Maker 0.96 with Mac-style windows, a Mac-style login screen (`g4-login`), a light GTK theme, the Mac pointer, and a boot splash that fills the G4 logo with the rainbow |
-| Files and USB | Thunar; USB drives mount by themselves, including NTFS (ntfs-3g), HFS+, exFAT and, read-only, APFS (modern Macs) |
-| Web | g4-browser (WebKitGTK 2.52.6, tabs, tracker blocker), NetSurf for light pages |
-| Claude | `claude-g4`, our own Claude client in C, with tools that ask before they act |
-| JavaScript | QuickJS-ng (`qjs`), modern JavaScript; Node.js has no 32-bit PowerPC port |
-| Music and video | Audacious (MP3, FLAC, Ogg, Opus and more), cmus, VLC with DVD playback, mpv |
+| Desktop | A Mac-style menu bar and Dock (`g4-shell`) with an Applications folder, Window Maker 0.96 patched for Mac-style windows and a Genie minimise, a Mac-style login screen (`g4-login`), a welcome at the first login (`g4-welcome`), a light GTK theme, the Mac pointer, and a boot splash that fills the G4 logo with the rainbow |
+| Files and USB | Thunar; USB drives mount by themselves, including NTFS (ntfs-3g), HFS+, exFAT and APFS (modern Macs, read-only) |
+| Web | G4 Linux's browser (WebKitGTK 2.52, Safari's engine: tabs, a tracker blocker, post-quantum TLS), NetSurf for light pages |
+| Claude | `claude-g4`, G4 Linux's own Claude client in C, with tools that ask before they act |
+| JavaScript | QuickJS-ng (`qjs`), modern JavaScript |
+| Music and video | Audacious (MP3, AAC, FLAC, Ogg, Opus, tracker and game music), VLC with DVD playback, mpv, cmus; FFmpeg 8 with AV1 (dav1d); AVIF and HEIC pictures |
+| Downloads | qBittorrent with its search engine; curl with HTTP/3 and Encrypted Client Hello; yt-dlp |
 | Chat | WeeChat (IRC) |
-| Documents | MuPDF, Mousepad, Geany |
+| Documents | MuPDF, Mousepad, Geany, a calculator |
 | Games | Chocolate Doom with Freedoom 1 and 2 |
-| System | GCC 16, OpenSSL with TLS 1.3, iwd Wi-Fi, nftables firewall, zram swap, fastfetch |
+| System | Linux 7.3, GCC 16, OpenSSL 4.1 with post-quantum TLS 1.3, iwd Wi-Fi, an nftables firewall, zram swap, Software Update with signed packages, fastfetch |
 
 ## Getting started
 
