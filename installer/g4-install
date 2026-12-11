@@ -418,15 +418,79 @@ bootloader() {
 	# The disk's name in the Mac's startup picker (hold Option at the chime):
 	# "G4 Linux 2026.12" rather than GRUB's distributor name and version.
 	local label=(--bootloader-id="G4 Linux" --product-version="$(. "$T/etc/os-release" && echo "$VERSION_ID")")
-	if ! chroot "$T" grub-install "${label[@]}" --macppc-directory=/boot/NWBB "$BOOTPART" >&3 2>&1; then
-		# Usually only the Open Firmware boot-device setting failed (the emulator
-		# has none); GRUB itself is in place.
-		chroot "$T" grub-install "${label[@]}" --no-nvram --macppc-directory=/boot/NWBB "$BOOTPART" >&3 2>&1 ||
-			fail "Could not install GRUB."
-		NVRAM_NOTE="\n\nThe $MAC was not told to start from this disk by itself. Hold Option (alt) as it chimes and choose the disk, or set Open Firmware's boot-device to the boot partition."
-	fi
+	# GRUB does not set the firmware's boot-device itself: its name for the disk is
+	# wrong on these Macs (".../ata-6@d/@0:2,\\BootX"). That is done below.
+	chroot "$T" grub-install "${label[@]}" --no-nvram --macppc-directory=/boot/NWBB "$BOOTPART" >&3 2>&1 ||
+		fail "Could not install GRUB."
 	chroot "$T" grub-mkconfig -o /boot/grub/grub.cfg >&3 2>&1 || fail "Could not write GRUB's menu."
 	umount "$T/boot/NWBB"
+	bless_boot || note "(could not bless the boot partition's folder)"
+	if ! set_boot_device; then
+		local how="${BOOT_DEVICE:-hd:${BOOTPART##*[!0-9]},\\System\\Library\\CoreServices\\grub.elf}"
+		NVRAM_NOTE="\n\nThe $MAC could not be set to start from this disk by itself. If it shows a flashing folder, hold Cmd-Option-O-F as it chimes, then type:\n\n  setenv boot-device $how\n  reset-all"
+	fi
+}
+
+# The boot partition as a Mac's firmware looks for it: GRUB's BootX script, of
+# type "tbxi", in a blessed folder, so the Option-key picker shows it too. GRUB
+# blesses it itself, but the kernel's copy of the partition's header, written
+# back as it is unmounted, undoes that: hfsutils does it with nothing mounted.
+bless_boot() {
+	local ok
+	HOME=/root hmount "$BOOTPART" >&3 2>&1 || return 1
+	HOME=/root hattrib -t tbxi -c chrp :System:Library:CoreServices:BootX >&3 2>&1 &&
+		HOME=/root hattrib -b :System:Library:CoreServices >&3 2>&1
+	ok=$?
+	HOME=/root humount >&3 2>&1
+	# The blessed folder's number, from the volume's header (0: none).
+	note "blessed folder: $(od -An -tu4 --endian=big -j 1116 -N 4 "$BOOTPART" 2>/dev/null | tr -d ' ')"
+	return $ok
+}
+
+# Open Firmware's name for the controller DISK is on (e.g. /pci@f4000000/ata-6@d),
+# from the kernel's record of the device tree.
+of_controller() {
+	local d
+	d=$(readlink -f "/sys/block/${1#/dev/}/device" 2>/dev/null) || return 1
+	while [ -n "$d" ] && [ "$d" != /sys ] && [ "$d" != / ]; do
+		if [ -r "$d/devspec" ]; then tr -d '\0' < "$d/devspec"; return 0; fi
+		d=${d%/*}
+	done
+	return 1
+}
+
+# The firmware's boot-device for GRUB: "hd", the firmware's own name for the
+# internal disk, when that is where it is going, and GRUB by its path, which
+# needs nothing of the partition but its files. (Typed by hand on a PowerBook
+# G4 12-inch, it starts G4 Linux.)
+boot_device() {
+	local n="${BOOTPART##*[!0-9]}" ctl hd dev=""
+	ctl=$(of_controller "$DISK")
+	hd=$(tr -d '\0' < /proc/device-tree/aliases/hd 2>/dev/null)
+	note "firmware: controller ${ctl:-?}, hd ${hd:-?}, ofpathname $(ofpathname "$DISK" 2>/dev/null || echo ?)"
+	if [ -n "$ctl" ] && [ -n "$hd" ] && [ "${hd#"$ctl"/}" != "$hd" ]; then
+		dev=hd
+	else
+		dev=$(ofpathname "$DISK" 2>/dev/null)
+		case "$dev" in */disk@*|*/sd@*) ;; *) dev="" ;; esac
+	fi
+	[ -n "$dev" ] || return 1
+	printf '%s:%s,\\System\\Library\\CoreServices\\grub.elf\n' "$dev" "$n"
+}
+
+# Tell the firmware, check it took, and put it in the firmware's flash at once:
+# the kernel would only do that at a clean shutdown, not if the power is cut.
+set_boot_device() {
+	local got
+	BOOT_DEVICE=$(boot_device) || { note "no firmware name for $DISK"; return 1; }
+	note "boot-device: $BOOT_DEVICE"
+	nvsetenv boot-device "$BOOT_DEVICE" >&3 2>&1 || return 1
+	got=$(nvsetenv boot-device 2>/dev/null)
+	note "the firmware has: $got"
+	[ "${got#boot-device=}" = "$BOOT_DEVICE" ] || return 1
+	python3 -c 'import fcntl, os; fcntl.ioctl(os.open("/dev/nvram", os.O_RDWR), 0x20007043)' >&3 2>&1 ||
+		note "(could not save the firmware's settings now; the kernel saves them as it shuts down)"
+	return 0
 }
 
 finish() {

@@ -60,9 +60,10 @@ if [ "$direct" = 1 ]; then
          -append "g4linux.live console=tty0 console=ttyS0 $append")
 elif [ "$from_disk" = 1 ]; then
   # The installer puts GRUB on the disk's HFS bootstrap partition as
-  # System/Library/CoreServices/grub.elf, started on the PowerBook by the
-  # BootX script beside it. OpenBIOS doesn't run that script at power-on, so it
-  # is pointed at grub.elf on that partition.
+  # System/Library/CoreServices/grub.elf, and sets a real Mac's boot-device to
+  # it the same way ("hd:2,\\System\\...\\grub.elf"). OpenBIOS has no NVRAM for
+  # it to set, so it is given it here. (The blessed folder and BootX, for the
+  # Option-key picker, are checked by scripts/tests/check-bootstrap.sh.)
   bootpart=$(parted -sm "$disk" print 2>/dev/null | awk -F: '$6 == "bootstrap" { print $1 }' | tail -n 1)
   QEMU+=(-boot c -prom-env "boot-device=hd:${bootpart:-2},\\System\\Library\\CoreServices\\grub.elf")
 else

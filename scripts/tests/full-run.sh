@@ -92,6 +92,9 @@ if step install; then
   keep_screens install
   grep -q "g4-install: finished" "$logs/full-run-$edition-install.log" ||
     fail install "out/logs/full-run-$edition-install.log"
+  # What a real Mac's firmware needs, which the emulator's doesn't check.
+  "$ROOT/scripts/tests/check-bootstrap.sh" "$disk" | sed 's/^/   /'
+  [ "${PIPESTATUS[0]}" = 0 ] || fail install "the boot partition is not as a Mac's firmware needs it"
 fi
 
 if step disk; then

@@ -40,6 +40,17 @@ start() {
 	install -m 0644 /usr/share/g4linux/live/xinitrc /home/live/.xinitrc
 	install -m 0644 /usr/share/g4linux/live/bash_profile /home/live/.bash_profile
 	chown -R live: /home/live
+	# ...and Applications has it too.
+	cat > "/Applications/Install G4 Linux.desktop" <<-EOF
+		[Desktop Entry]
+		Type=Application
+		Name=Install G4 Linux
+		Comment=Install G4 Linux on this Mac's disk
+		Exec=xfce4-terminal --title='Install G4 Linux' --role=g4-install --geometry=96x30 -x sudo g4-install
+		Icon=g4-install
+		Terminal=false
+	EOF
+	chmod 0755 "/Applications/Install G4 Linux.desktop"
 	rm -f /etc/runlevels/default/display-manager
 
 	local who=live
