@@ -1,0 +1,50 @@
+diff -ruN a/gst-libs/gst/video/video-converter.c b/gst-libs/gst/video/video-converter.c
+--- a/gst-libs/gst/video/video-converter.c	2026-12-12 00:25:58.255129072 +1300
++++ b/gst-libs/gst/video/video-converter.c	2026-12-12 00:25:58.267222515 +1300
+@@ -6772,7 +6772,9 @@
+     sv = FRAME_GET_V_LINE (task->src, (i + task->in_y) >> 1);
+     sv += (task->in_x >> 1);
+ 
+-#if G_BYTE_ORDER == G_LITTLE_ENDIAN
++    /* ORC's own code writes these the other way round on a big-endian machine. Its C
++     * versions, used without ORC, write them in the same order on every machine. */
++#if G_BYTE_ORDER == G_LITTLE_ENDIAN || defined (DISABLE_ORC)
+     video_orc_convert_I420_BGRA (d, sy, su, sv,
+         task->data->im[0][0], task->data->im[0][2],
+         task->data->im[2][1], task->data->im[1][1], task->data->im[1][2],
+@@ -6848,7 +6850,7 @@
+     sv = FRAME_GET_V_LINE (task->src, (i + task->in_y) >> 1);
+     sv += (task->in_x >> 1);
+ 
+-#if G_BYTE_ORDER == G_LITTLE_ENDIAN
++#if G_BYTE_ORDER == G_LITTLE_ENDIAN || defined (DISABLE_ORC)
+     video_orc_convert_I420_ARGB (d, sy, su, sv,
+         task->data->im[0][0], task->data->im[0][2],
+         task->data->im[2][1], task->data->im[1][1], task->data->im[1][2],
+@@ -6928,7 +6930,7 @@
+     sv = FRAME_GET_V_LINE (task->src, (i + task->in_y) >> 1);
+     sv += (task->in_x >> 1);
+ 
+-#if G_BYTE_ORDER == G_LITTLE_ENDIAN
++#if G_BYTE_ORDER == G_LITTLE_ENDIAN || defined (DISABLE_ORC)
+     video_orc_convert_I420_ARGB (task->tmpline, sy, su, sv,
+         task->data->im[0][0], task->data->im[0][2],
+         task->data->im[2][1], task->data->im[1][1], task->data->im[1][2],
+@@ -7018,7 +7020,7 @@
+     sa = FRAME_GET_A_LINE (task->src, i + task->in_y);
+     sa += task->in_x;
+ 
+-#if G_BYTE_ORDER == G_LITTLE_ENDIAN
++#if G_BYTE_ORDER == G_LITTLE_ENDIAN || defined (DISABLE_ORC)
+     video_orc_convert_A420_ARGB (task->tmpline, sy, su, sv, sa,
+         task->data->im[0][0], task->data->im[0][2],
+         task->data->im[2][1], task->data->im[1][1], task->data->im[1][2],
+@@ -7105,7 +7107,7 @@
+     sa = FRAME_GET_A_LINE (task->src, i + task->in_y);
+     sa += task->in_x;
+ 
+-#if G_BYTE_ORDER == G_LITTLE_ENDIAN
++#if G_BYTE_ORDER == G_LITTLE_ENDIAN || defined (DISABLE_ORC)
+     video_orc_convert_A420_BGRA (d, sy, su, sv, sa,
+         task->data->im[0][0], task->data->im[0][2],
+         task->data->im[2][1], task->data->im[1][1], task->data->im[1][2],

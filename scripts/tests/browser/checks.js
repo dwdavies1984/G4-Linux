@@ -2,7 +2,8 @@
 // before and after it runs, so one that crashes the page is known by name.
 'use strict';
 
-const skip = new Set((new URLSearchParams(location.search).get('skip') || '').split('|'));
+const named = key => new Set((new URLSearchParams(location.search).get(key) || '').split('|').filter(Boolean));
+const skip = named('skip'), only = named('only');
 const stage = document.getElementById('stage');
 const checks = [];
 class Skipped extends Error {}
@@ -272,18 +273,32 @@ check('files and streams', async () => {
 });
 
 // ---- Sound and video ----
+// Not AV1: it is too much for a G4, and a site that hears so offers H.264 or VP9 instead.
 check('sound and video types', async () => {
-  const v = document.createElement('video'), no = Object.entries({ MP3: 'audio/mpeg', AAC: 'audio/mp4; codecs="mp4a.40.2"', Opus: 'audio/ogg; codecs="opus"', Vorbis: 'audio/ogg; codecs="vorbis"', FLAC: 'audio/flac', 'H.264': 'video/mp4; codecs="avc1.42E01E"', VP9: 'video/webm; codecs="vp9"', AV1: 'video/mp4; codecs="av01.0.04M.08"' })
+  const v = document.createElement('video'), no = Object.entries({ MP3: 'audio/mpeg', AAC: 'audio/mp4; codecs="mp4a.40.2"', Opus: 'audio/ogg; codecs="opus"', Vorbis: 'audio/ogg; codecs="vorbis"', FLAC: 'audio/flac', 'H.264': 'video/mp4; codecs="avc1.42E01E"', VP9: 'video/webm; codecs="vp9"' })
     .filter(([, type]) => !v.canPlayType(type)).map(([name]) => name);
   must(!no.length, 'cannot play ' + no.join(', '));
 });
 check('a sound file', async () => { const a = new Audio('sample.wav'); await once(a, 'loadedmetadata'); must(a.duration > .5, 'no length'); return `${a.duration.toFixed(1)} s`; });
+for (const file of ['sample.mp4', 'sample.webm', 'sample.mp3', 'sample.ogg'])
+  check('plays ' + file, async () => {
+    if (!(await fetch(file, { method: 'HEAD' })).ok) throw new Skipped('no sample');
+    const film = /mp4|webm/.test(file), m = document.createElement(film ? 'video' : 'audio');
+    m.preload = 'auto'; m.muted = true; m.src = file;
+    stage.replaceChildren(m);
+    await once(m, film ? 'loadeddata' : 'loadedmetadata');
+    must(m.duration > 1, `its length is ${m.duration}`);
+    if (!film) return;
+    const g = canvas();
+    g.drawImage(m, 0, 0, 40, 40);
+    near(g.getImageData(10, 10, 1, 1).data, ORANGE);
+  });
 check('WebGL', async () => { if (!document.createElement('canvas').getContext('webgl')) throw new Skipped('off'); });
 
 (async () => {
   let right = 0, wrong = 0;
   for (const [name, run] of checks) {
-    if (skip.has(name)) continue;
+    if (skip.has(name) || (only.size && !only.has(name))) continue;
     document.getElementById('now').textContent = name;
     await report({ name, state: 'start' });
     let state = 'right', detail = '';

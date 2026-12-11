@@ -52,6 +52,7 @@ RDEPEND="
 	media-fonts/terminus-font
 	media-fonts/noto-emoji
 	media-fonts/droid
+	media-fonts/lohit-devanagari
 	x11-themes/adwaita-icon-theme
 	x11-themes/hicolor-icon-theme
 	app-editors/mousepad

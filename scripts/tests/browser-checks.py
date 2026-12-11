@@ -2,7 +2,8 @@
 """Check what G4 Linux's browser can do: opens scripts/tests/browser/checks.html in it, in the
 preview (PowerPC code under emulation), and prints what the checks reported. One that crashes
 the page is recorded, and the page reopened to carry on after it.
-Run in the VM, from the source tree, with the preview mounted. Exit 0 when nothing is wrong."""
+Run in the VM, from the source tree, with the preview mounted. Exit 0 when nothing is wrong.
+usage: browser-checks.py [CHECK...]"""
 import sys, time
 from urllib.parse import quote
 sys.dont_write_bytecode = True
@@ -13,7 +14,7 @@ done, false_starts = {}, 0
 try:
     while True:
         reports.clear()
-        browser(f"start_browser '{SITE}checks.html?skip={quote('|'.join(done), safe='')}'")
+        browser(f"start_browser '{SITE}checks.html?only={quote('|'.join(sys.argv[1:]), safe='')}&skip={quote('|'.join(done), safe='')}'")
         seen, changed, ending = 0, time.time(), ""
         while not ending:
             time.sleep(3)

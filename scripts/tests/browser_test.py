@@ -92,6 +92,15 @@ def serve():
     font = next((PREVIEW / "usr/share/fonts/dejavu").glob("DejaVuSerif.ttf"), None)
     if font:
         shutil.copy(font, www / "font.ttf")
+    kept = TREE / "out/test-samples"        # two seconds of orange, and a tone (made once)
+    kept.mkdir(parents=True, exist_ok=True)
+    for name, how in {"sample.mp4": "-c:v libx264 -pix_fmt yuv420p -c:a aac -movflags +faststart", "sample.webm": "-c:v libvpx-vp9 -c:a libopus",
+                      "sample.mp3": "-vn", "sample.ogg": "-vn -c:a libvorbis"}.items():
+        if not (kept / name).exists():
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=0xC83C14:s=160x90:r=10:d=2",
+                            "-f", "lavfi", "-i", "sine=d=2", *how.split(), str(kept / name)])
+        if (kept / name).exists():
+            shutil.copy(kept / name, www)
     threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever, daemon=True).start()
 
 
