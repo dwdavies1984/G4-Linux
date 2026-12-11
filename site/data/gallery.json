@@ -44,6 +44,12 @@
       "text": "An Applications folder, as you’d expect on a Mac."
     },
     {
+      "id": "browser",
+      "src": "out/screens/apps/browser.png",
+      "title": "The web",
+      "text": "Safari’s engine on a G4: today’s web, with tabs, an ad and tracker blocker, and sound and video."
+    },
+    {
       "id": "vlc",
       "src": "out/screens/apps/vlc.png",
       "title": "VLC",
