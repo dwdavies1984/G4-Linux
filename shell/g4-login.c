@@ -88,6 +88,10 @@ static void log_in(void)
 	}
 	put_string(who());
 	put_string(password);
+	/* The session: WDM hands "WindowMaker" to Xsession, which keeps it in
+	 * ~/.wm_style, and Xclients starts G4 Linux's session (g4-session) for it. */
+	put_byte(1);
+	put_string("WindowMaker");
 	put_byte(0);
 }
 

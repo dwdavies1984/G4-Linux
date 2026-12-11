@@ -149,6 +149,8 @@ settings() {
 		wdmres wdmVerify "false"
 		wdmres wdmRoot "false"
 		[ -f "$wdm/Xclients" ] && sed -i 's|^\([[:space:]]*\)WMAKER_PATH=.*|\1WMAKER_PATH=/usr/bin/g4-session|' "$wdm/Xclients"
+		# Its last resort, when no session was named, is G4 Linux's, not twm.
+		[ -f "$wdm/Xclients" ] && sed -i -e 's|^exec twm$|exec /usr/bin/g4-session|' -e '/^xterm &$/d' "$wdm/Xclients"
 	else
 		say "(WDM is not installed: login screen not set up)"
 	fi
