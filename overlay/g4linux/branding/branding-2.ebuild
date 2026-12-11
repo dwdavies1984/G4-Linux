@@ -108,6 +108,11 @@ src_install() {
 	doins desktop/qBittorrent.conf
 	insinto /etc/skel/.config/vlc
 	doins desktop/vlc/vlcrc
+	# The screen saver blanks the screen and then turns it off, as a Mac's
+	# does, rather than running animations a G4 pays for in battery; it asks
+	# for the password to come back.
+	insinto /etc/skel
+	newins desktop/xscreensaver .xscreensaver
 }
 
 pkg_postinst() {
