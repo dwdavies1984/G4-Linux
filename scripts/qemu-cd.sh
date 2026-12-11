@@ -123,9 +123,12 @@ while :; do
   if grep -q "login:" "$LOG"; then verdict=PASS; shot "cd-$(printf %02d $n)-login"; break; fi
   [ "$elapsed" -ge $((minutes * 60)) ] && break
 done
-if [ "$verdict" = PASS ] && [ -n "$login_pw" ]; then
+# A quiet start-up shows no login prompt on the serial console: try the login
+# window anyway once the time is up, unless the machine stopped.
+if { [ "$verdict" = PASS ] || [ "$verdict" = TIMEOUT ]; } && [ -n "$login_pw" ]; then
   # The login window comes up a little after the console's login prompt.
-  sleep 150; shot "cd-login-window"
+  [ "$verdict" = PASS ] && sleep 150
+  shot "cd-login-window"
   type_text "$login_pw"; sleep 1
   echo "sendkey ret" | socat - "UNIX-CONNECT:$SOCK" >/dev/null 2>&1
   for t in 1 2 3 4; do sleep 60; shot "cd-desktop-$t"; done
