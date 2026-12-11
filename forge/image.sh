@@ -38,6 +38,10 @@ for a in "$@"; do case "$a" in --public) EDITION=public ;; --personal) EDITION=p
 if [ "$EDITION" = personal ]; then
   [ -d "$ROOT/personal" ] || { echo "a personal edition needs the personal/ folder" >&2; exit 1; }
   # Built fresh from personal/ each time, and never kept as a ready-built package.
+  # The build root accepts its licences too (Apple's, Broadcom's), for this.
+  sudo mkdir -p "$BR/etc/portage/package.license"
+  printf '%s\n' "g4linux/personal all-rights-reserved" "sys-firmware/b43-firmware Broadcom" |
+    sudo tee "$BR/etc/portage/package.license/g4linux-personal" >/dev/null
   log "Personal edition: building g4linux/personal"
   in_chroot "$BR" "emerge --oneshot --usepkg=n --buildpkg=n --quiet-build=y --color=n g4linux/personal" \
     > "$ROOT/out/logs/personal.log" 2>&1 || { echo "g4linux/personal failed: see out/logs/personal.log" >&2; exit 1; }
