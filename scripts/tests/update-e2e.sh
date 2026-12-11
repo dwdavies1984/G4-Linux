@@ -89,7 +89,8 @@ for kind in unsigned other-key; do
     in_chroot "$BR" "mkdir -p /run/lock; FEATURES=binpkg-signing BINPKG_GPG_SIGNING_GPG_HOME=/tmp/other-gnupg \
       BINPKG_GPG_SIGNING_KEY=$fpr gpkg-sign /tmp/update-test-binhosts/$kind/$PKG/$(basename "$pkgfile")" >> "$LOG" 2>&1
   fi
-  in_chroot "$BR" "PKGDIR=/tmp/update-test-binhosts/$kind emaint binhost --fix" >> "$LOG" 2>&1
+  # (Into the index even so: it is the machine that must refuse it.)
+  in_chroot "$BR" "PKGDIR=/tmp/update-test-binhosts/$kind FEATURES=binpkg-ignore-signature emaint binhost --fix" >> "$LOG" 2>&1
   ln -sfn "$TB/$kind" "$SRV/$kind"
   sudo tee "$T/etc/portage/binrepos.conf/g4linux.conf" >/dev/null <<CONF
 [g4linux]
@@ -98,10 +99,12 @@ sync-uri = http://127.0.0.1:$PORT/$kind
 verify-signature = true
 CONF
   run "emerge --unmerge --quiet $PKG"
-  sudo rm -rf "$T/var/cache/binpkgs/"*
+  sudo rm -rf "$T/var/cache/binpkgs/"* "$T/var/cache/binhost/"*; mark=$(wc -l < "$LOG")
   run "BINPKG_GPG_VERIFY_GPG_HOME=/etc/portage/g4linux-gnupg PORTAGE_TRUST_HELPER= FEATURES=binpkg-request-signature \
     emerge --oneshot --getbinpkgonly --ask=n --color=n $PKG"
-  installed && bad "a package $kind was installed" || ok "a package $kind is refused"
+  if installed; then bad "a package $kind was installed"
+  elif tail -n +$((mark + 1)) "$LOG" | grep -q "not usable (verification failed)"; then ok "a package $kind is refused"
+  else bad "a package $kind was never offered, so never refused (see $LOG)"; fi
 done
 
 log "Software Update: $pass passed, $fail failed (log: out/logs/update-e2e.log)"

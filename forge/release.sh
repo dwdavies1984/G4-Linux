@@ -109,16 +109,40 @@ PY
 # ---- 2. Signed, indexed, and flattened (GitHub's release files have no folders) ----
 log "Signing them"
 sudo cp -a "$KEYHOME" "$BR/tmp/release-gnupg"
-trap 'sudo rm -rf "$BR/tmp/release-gnupg"' EXIT
-# (The signing command takes a lock in /run/lock, which the build root lacks.)
-in_chroot "$BR" "mkdir -p /run/lock; export FEATURES=binpkg-signing BINPKG_GPG_SIGNING_GPG_HOME=/tmp/release-gnupg BINPKG_GPG_SIGNING_KEY=$fpr;
-  find /tmp/release-$VERSION -name '*.gpkg.tar' -print0 | xargs -0 -n 50 gpkg-sign --skip-signed >/dev/null &&
-  PKGDIR=/tmp/release-$VERSION emaint binhost --fix >/dev/null"
-sudo rm -rf "$BR/tmp/release-gnupg"; trap - EXIT
+trap 'sudo rm -rf "$BR/tmp/release-gnupg" "$BR/tmp/release-sign.py"' EXIT
+# (gpkg-sign signs the first package it is given and passes over the others without a
+# word. This does what it does, for them all.)
+sudo tee "$BR/tmp/release-sign.py" >/dev/null <<'PY'
+import multiprocessing, os, sys
+import portage
+portage._internal_caller = True
+from portage import gpkg
+def sign(path):
+    package = gpkg.gpkg(settings=portage.settings, gpkg_file=path)
+    package._verify_binpkg()
+    package.update_signature(keep_current_signature=False)
+    return 1
+if __name__ == "__main__":
+    files = sorted(os.path.join(d, f) for d, _, fs in os.walk(sys.argv[1]) for f in fs if f.endswith(".gpkg.tar"))
+    with multiprocessing.get_context("fork").Pool(int(sys.argv[2])) as pool:
+        print(f"   {sum(pool.imap_unordered(sign, files))} signed")
+PY
+in_chroot "$BR" "export FEATURES=binpkg-signing BINPKG_GPG_SIGNING_GPG_HOME=/tmp/release-gnupg BINPKG_GPG_SIGNING_KEY=$fpr \
+  BINPKG_GPG_SIGNING_BASE_COMMAND='/usr/bin/gpg --sign --armor [PORTAGE_CONFIG]'; python3 /tmp/release-sign.py /tmp/release-$VERSION $(nproc)"
+sudo rm -rf "$BR/tmp/release-gnupg" "$BR/tmp/release-sign.py"; trap - EXIT
+# The index. (The build root has no reason to know the release key, and would leave out
+# each package it cannot check: what is signed is checked below, and by the update test.)
+in_chroot "$BR" "PKGDIR=/tmp/release-$VERSION FEATURES=binpkg-ignore-signature emaint binhost --fix >/dev/null"
 sudo python3 - "$stage" "$OUT/packages" <<'PY'
-import os, re, shutil, sys
+import os, re, shutil, sys, tarfile
 stage, out = sys.argv[1:]
 lines = open(os.path.join(stage, "Packages")).read().split("\n")
+files = [os.path.join(d, f) for d, _, fs in os.walk(stage) for f in fs if f.endswith(".gpkg.tar")]
+unsigned = [f for f in files if not any(n.endswith(".sig") for n in tarfile.open(f).getnames())]
+listed = sum(line.startswith("PATH: ") for line in lines)
+if unsigned or listed != len(files):
+    sys.exit(f"of {len(files)} packages, {len(unsigned)} are not signed and {listed} are in the index")
+print(f"   all {len(files)} packages are signed and in the index")
 for i, line in enumerate(lines):
     if line.startswith("PATH: "):
         path = line[6:]
