@@ -5,19 +5,21 @@
 A modern Linux for Apple's G4 laptops, the PowerBook G4 and iBook G4: the
 latest kernel, accelerated graphics, Wi-Fi, modern TLS and networking, and a
 Mac-style desktop (menu bar, Dock, Mac-style windows and login screen, built
-on Window Maker), with every package compiled for the G4 and its AltiVec unit.
+on Window Maker), compiled for the G4 and its AltiVec unit.
 It is built from Gentoo. (Its early codename was Velocity, Apple's name for
 AltiVec; the build VM is still called velocity-forge.)
 
-**Status: work in progress, no release yet.** It is developed on a 12-inch
-PowerBook G4 (1 GHz) and in QEMU's emulated G4. The other G4 laptops have
-their drivers built in and should work, but are untested.
+**The first release is out:
+[G4 Linux 2026.12.0](https://github.com/dwdavies1984/G4-Linux/releases/latest).**
+It is made for the 12-inch PowerBook G4 first, and tested from disc to desktop
+in QEMU's emulated G4. The other G4 laptops have their drivers built in:
+[tell us how yours runs](https://github.com/dwdavies1984/G4-Linux/discussions).
 
 ## Which Macs
 
 | Machine | Graphics | Notes |
 | --- | --- | --- |
-| PowerBook G4 12-inch (2003-2005) | NVIDIA GeForce4 420 Go / FX Go5200 (nouveau) | The development machine |
+| PowerBook G4 12-inch (2003-2005) | NVIDIA GeForce4 420 Go / FX Go5200 (nouveau) | The machine it is made for |
 | PowerBook G4 15- and 17-inch aluminium (2003-2005) | ATI Mobility Radeon 9600/9700 (radeon) | Up to 2 GB of memory |
 | iBook G4 (2003-2005) | ATI Radeon 9200/9550 (radeon) | |
 | PowerBook G4 Titanium (2001-2002) | ATI Rage 128 (framebuffer) or Radeon 7500/9000 (radeon) | The first models' original AirPort card has no Linux driver any more: use Ethernet or a USB Wi-Fi stick |
@@ -105,7 +107,7 @@ and pick the disk. The installer says so when it couldn't set this up for you.
 
 ### If the disc is too big for a CD
 
-The full system needs a DVD-R. For a CD-R, make the smaller edition (the system
+An image over 700 MB needs a DVD-R. For a CD-R, make the smaller edition (the system
 and desktop) and fetch the rest from the iMac after installing:
 
 ```sh
