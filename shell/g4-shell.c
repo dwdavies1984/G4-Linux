@@ -905,6 +905,20 @@ static void find_machine(void)
 		machine.name = g_strdup("G4 Linux");
 		machine.detail = g_strdup(machine.id);
 	}
+	/* The 12- and 14-inch iBook G4 share their model names: the panel's own
+	 * size tells them apart (about 246 mm across, or 285). */
+	if (g_str_has_prefix(machine.name, "iBook")) {
+		GdkMonitor *mon = gdk_display_get_monitor(gdk_display_get_default(), 0);
+		int mm = mon ? gdk_monitor_get_width_mm(mon) : 0;
+		if (mm > 0) {
+			gboolean big = mm > 265;
+			char *detail = g_strdup_printf("%s, %s", big ? "14-inch" : "12-inch", machine.detail);
+			g_free(machine.detail);
+			machine.detail = detail;
+			g_free(machine.icon);
+			machine.icon = g_strdup(big ? "ibook-g4-14" : "ibook-g4-12");
+		}
+	}
 }
 
 /* "About This PowerBook", "About This iBook" */

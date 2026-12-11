@@ -14,9 +14,24 @@ static const char *default_wallpaper(void)
 
 static cairo_surface_t *wall;
 
+/* A wallpaper at the size this screen wants: the large copy (large/NAME,
+ * 1680x1260) beside it for screens bigger than the 12-inch's 1024x768. */
+static char *picture_for_screen(const char *file)
+{
+	if (SW <= 1024 && SH <= 768)
+		return g_strdup(file);
+	g_autofree char *dir = g_path_get_dirname(file), *base = g_path_get_basename(file);
+	char *large = g_build_filename(dir, "large", base, NULL);
+	if (g_file_test(large, G_FILE_TEST_EXISTS))
+		return large;
+	g_free(large);
+	return g_strdup(file);
+}
+
 static cairo_surface_t *picture(const char *file)
 {
-	g_autoptr(GdkPixbuf) p = gdk_pixbuf_new_from_file(file, NULL);
+	g_autofree char *best = picture_for_screen(file);
+	g_autoptr(GdkPixbuf) p = gdk_pixbuf_new_from_file(best, NULL);
 	if (!p)
 		return NULL;
 	cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_RGB24, SW, SH);

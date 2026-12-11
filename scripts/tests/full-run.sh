@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Everything after the package build, in order, stopping at the first failure:
 # the system image, its check, the CD image, then three runs of the emulated
-# G4: the live desktop, an unattended install onto a blank disk, and the
-# installed disk starting by itself (Open Firmware, GRUB, the login screen).
+# G4: the live desktop, an unattended install onto a blank disk, the
+# installed disk starting by itself (Open Firmware, GRUB, the login screen),
+# and the CD upgrading that installed disk in place, keeping its account.
 # Runs inside the forge VM:
 #
 #   bin/forge run scripts/tests/full-run.sh          the full edition (out/g4linux.iso)
 #   bin/forge run scripts/tests/full-run.sh --cd     the CD edition (out/g4linux-cd.iso)
-#   ... --from iso|live|install|disk                 start at that step
+#   ... --from iso|live|install|disk|upgrade         start at that step
 #
 # Screenshots go to out/screens/EDITION-STEP/, logs to out/logs/full-run-*.
 set -uo pipefail
@@ -33,7 +34,7 @@ fi
 export VELOCITY_ISO="$ROOT/$iso"
 disk="$WORK/test-disk-$edition.img"
 logs="$ROOT/out/logs"; mkdir -p "$logs"
-case "$from" in image|iso|live|install|disk) ;; *) echo "--from: one of image iso live install disk" >&2; exit 2 ;; esac
+case "$from" in image|iso|live|install|disk|upgrade) ;; *) echo "--from: one of image iso live install disk upgrade" >&2; exit 2 ;; esac
 started=0
 
 step() {   # step NAME: true when NAME is to run (from --from on)
@@ -85,5 +86,25 @@ if step disk; then
   grep -E "^== |login:" "$logs/full-run-$edition-disk.log" | tail -n 4 | sed 's/^/   /'
   keep_screens disk
   grep -qE "^== (FAILED|EXITED)" "$logs/full-run-$edition-disk.log" && fail disk "out/logs/full-run-$edition-disk.log"
+fi
+if step upgrade; then
+  # The CD again, upgrading the disk it installed: the account must survive.
+  "$ROOT/scripts/qemu-cd.sh" --check --iso "$iso" --direct --append "velocity.install=upgrade" \
+    --disk "$disk" --minutes 120 > "$logs/full-run-$edition-upgrade.log" 2>&1
+  grep -E "^== |velocity-install" "$logs/full-run-$edition-upgrade.log" | tail -n 6 | sed 's/^/   /'
+  keep_screens upgrade
+  grep -q "velocity-install: upgraded to" "$logs/full-run-$edition-upgrade.log" ||
+    fail upgrade "out/logs/full-run-$edition-upgrade.log"
+  lo=$(sudo losetup -fP --show "$disk")
+  part=$(lsblk -rno PATH,LABEL "$lo" | awk '$2 == "velocity" || $2 == "g4linux" { print $1 }' | head -n 1)
+  mnt=$(mktemp -d); sudo mount -o ro "$part" "$mnt"
+  if sudo grep -q '^test:' "$mnt/etc/passwd" && sudo test -d "$mnt/home/test"; then
+    echo "   the account \"test\" and its home survived the upgrade"; ok=1
+  else ok=0; fi
+  sudo umount "$mnt"; rmdir "$mnt"; sudo losetup -d "$lo"
+  [ "$ok" = 1 ] || fail upgrade "the upgraded disk has no account \"test\""
+  "$ROOT/scripts/qemu-cd.sh" --check --from-disk --disk "$disk" --minutes 15 > "$logs/full-run-$edition-upgraded.log" 2>&1
+  grep -E "^== |login:" "$logs/full-run-$edition-upgraded.log" | tail -n 3 | sed 's/^/   /'
+  grep -qE "^== (FAILED|EXITED)" "$logs/full-run-$edition-upgraded.log" && fail "the upgraded disk" "out/logs/full-run-$edition-upgraded.log"
 fi
 echo "== done ($(date +%H:%M)): look at the last screenshots of each step"

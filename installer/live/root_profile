@@ -3,6 +3,7 @@
 if [ "$(tty)" = /dev/tty1 ]; then
 	case " $(cat /proc/cmdline) " in
 		*" velocity.install=auto "*) velocity-install --auto ;;
+		*" velocity.install=upgrade "*) velocity-install --auto --upgrade ;;
 		*) velocity-install; echo "Type 'velocity-install' to run the installer again, or 'reboot'." ;;
 	esac
 fi

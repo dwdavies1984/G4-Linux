@@ -9,16 +9,23 @@
 #   - creates your account, which administers the machine through sudo,
 #   - and installs GRUB, so the PowerBook starts at G4 Linux's login screen.
 #
-#   velocity-install           ask, then install
-#   velocity-install --auto    for tests in the emulator: no questions, user
-#                              "test" (password "velocity"); only onto a blank disk
+# Run from a newer CD on a machine that has G4 Linux, it can upgrade that
+# instead: the new system replaces the old one, keeping the people's files,
+# accounts and passwords, Wi-Fi networks, computer name, keyboard, time zone
+# and the extra programs they installed.
+#
+#   velocity-install                   ask, then install (or upgrade)
+#   velocity-install --auto            for tests in the emulator: no questions, user
+#                                      "test" (password "velocity"); only onto a blank disk
+#   velocity-install --auto --upgrade  the same, upgrading the first G4 Linux found
 set -uo pipefail
 
 LIVE=/mnt/live/lower        # the system on the CD, as it was built
 T=/mnt/target               # where the new system is assembled
 LOG=/var/log/velocity-install.log
 TITLE="G4 Linux installer"
-auto=0; [ "${1:-}" = "--auto" ] && auto=1
+auto=0; upgrade_only=0
+for a in "$@"; do case "$a" in --auto) auto=1 ;; --upgrade) upgrade_only=1 ;; esac; done
 
 die() { echo "velocity-install: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
@@ -182,6 +189,129 @@ confirm() {
 		--yesno "G4 Linux will:\n\n  - $what\n  - create the account \"$USERNAME\" ($FULLNAME)\n  - name this computer \"$HOST\"\n  - use the $KEYBOARD keyboard and the $TZONE time zone\n\nInstall now?" 0 0 >/dev/tty || exit 0
 }
 
+# ---- Upgrading a G4 Linux already on this machine ----
+# Installed systems: "PARTITION<TAB>VERSION" for each G4 Linux partition found.
+installs() {
+	local part fstype label mnt=/mnt/peek
+	mkdir -p "$mnt"
+	lsblk -rno PATH,FSTYPE,LABEL 2>/dev/null | while read -r part fstype label; do
+		[ "$fstype" = ext4 ] || continue
+		case "$label" in velocity|g4linux) ;; *) continue ;; esac
+		mount -o ro "$part" "$mnt" 2>/dev/null || continue
+		if grep -qs '^ID=g4linux' "$mnt/etc/os-release"; then
+			printf '%s\t%s\n' "$part" "$(. "$mnt/etc/os-release"; echo "$VERSION_ID")"
+		fi
+		umount "$mnt"
+	done
+}
+
+choose_upgrade() {   # sets UPGRADE to a partition, or leaves it empty
+	UPGRADE=""
+	local found=() part ver new
+	new=$(. "$LIVE/etc/os-release"; echo "$VERSION_ID")
+	while IFS=$'\t' read -r part ver; do
+		found+=("$part" "Upgrade G4 Linux $ver to $new (keeps files, accounts and settings)")
+	done < <(installs)
+	if [ ${#found[@]} -eq 0 ]; then
+		[ "$upgrade_only" = 1 ] && fail "No installed G4 Linux was found to upgrade."
+		return
+	fi
+	if [ "$auto" = 1 ]; then
+		[ "$upgrade_only" = 1 ] && UPGRADE="${found[0]}"
+		return
+	fi
+	UPGRADE=$(D --title "G4 Linux is already here" --menu \
+		"This machine has G4 Linux. Upgrade it, keeping everyone's files and settings, or install afresh?" \
+		0 0 0 "${found[@]}" fresh "Install afresh (erases a disk you choose)") || { quit_check; choose_upgrade; return; }
+	[ "$UPGRADE" = fresh ] && UPGRADE=""
+}
+
+# What an upgrade keeps besides the people's homes: the machine's own settings.
+KEEP_FILES="etc/hostname etc/hosts etc/timezone etc/localtime etc/fstab etc/machine-id etc/conf.d/hostname
+etc/conf.d/keymaps etc/X11/xorg.conf.d/00-keyboard.conf"
+
+upgrade_all() {
+	local part="$UPGRADE" keep="$T/.g4-upgrade" f
+	ROOTPART="$part"
+	DISK="/dev/$(lsblk -no PKNAME "$part" | head -n 1)"
+	BOOTPART=$(part_of "$DISK" "$(parted -sm "$DISK" print | awk -F: '$6 == "bootstrap" { print $1 }' | tail -n 1)")
+	[ -b "$BOOTPART" ] || fail "The boot partition beside $part was not found."
+	note "upgrade $part (boot $BOOTPART)"
+
+	progress 3 "Keeping your settings"
+	mkdir -p "$T"; mount -o noatime "$part" "$T" || fail "Could not mount $part."
+	rm -rf "$keep"; mkdir -p "$keep"
+	for f in $KEEP_FILES etc/passwd etc/shadow etc/group etc/gshadow var/lib/portage/world; do
+		if [ -e "$T/$f" ]; then mkdir -p "$keep/$(dirname "$f")" && cp -a "$T/$f" "$keep/$f"; fi
+	done
+
+	# The new system over the old, except what is the people's: their homes,
+	# Wi-Fi networks, the machine's SSH keys, its swap file and logs.
+	progress 8 "Copying the new system from the CD"
+	local pct last=0
+	rsync -aHAXx --numeric-ids --delete --no-inc-recursive --info=progress2 \
+		--exclude=/home/ --exclude=/root/ --exclude=/swapfile --exclude=/lost+found/ --exclude=/.g4-upgrade/ \
+		--exclude=/boot/NWBB/ --exclude=/var/lib/iwd/ --exclude='/etc/ssh/ssh_host_*' --exclude=/var/log/ \
+		"$LIVE/" "$T/" 2>&3 |
+		tr '\r' '\n' | while read -r _ pct _; do
+			pct=${pct%\%}; [[ "$pct" =~ ^[0-9]+$ ]] || continue
+			[ "$pct" -gt "$last" ] || continue; last=$pct
+			progress $((8 + pct * 74 / 100)) "Copying the new system from the CD ($pct%)"
+		done
+	[ "${PIPESTATUS[0]}" = 0 ] || fail "Copying the new system failed."
+
+	progress 84 "Putting your settings back"
+	for f in $KEEP_FILES; do
+		if [ -e "$keep/$f" ]; then mkdir -p "$T/$(dirname "$f")" && cp -a "$keep/$f" "$T/$f"; fi
+	done
+	# Accounts: the new system's (its packages may have added some), and the
+	# people's from before, with their groups and passwords.
+	python3 - "$keep/etc" "$T/etc" <<'PY' >&3 2>&1 || fail "Could not carry the accounts over."
+import os, sys
+old, new = sys.argv[1:]
+def rows(path):
+    return [l.rstrip("\n").split(":") for l in open(path) if l.strip()] if os.path.exists(path) else []
+def write(path, rs, mode):
+    with open(path + ".new", "w") as f:
+        f.write("".join(":".join(r) + "\n" for r in rs))
+    os.chmod(path + ".new", mode)
+    os.replace(path + ".new", path)
+people = [r for r in rows(f"{old}/passwd") if len(r) > 2 and r[2].isdigit() and 1000 <= int(r[2]) < 60000]
+names = {r[0] for r in people}
+for name, mode in (("passwd", 0o644), ("shadow", 0o600)):
+    cur = rows(f"{new}/{name}")
+    have = {r[0] for r in cur}
+    cur += [r for r in rows(f"{old}/{name}") if r[0] in names and r[0] not in have]
+    write(f"{new}/{name}", cur, mode)
+for name, mode in (("group", 0o644), ("gshadow", 0o600)):
+    cur = rows(f"{new}/{name}")
+    oldg = {r[0]: r for r in rows(f"{old}/{name}")}
+    have = {r[0] for r in cur}
+    for r in cur:                       # their memberships of the system's groups
+        if r[0] in oldg and len(r) > 3 and len(oldg[r[0]]) > 3:
+            keep = [m for m in oldg[r[0]][3].split(",") if m in names]
+            r[3] = ",".join(sorted(set(filter(None, r[3].split(","))) | set(keep)))
+    for g, r in oldg.items():           # their own groups
+        own = g in names or (name == "group" and len(r) > 2 and r[2].isdigit() and int(r[2]) >= 1000)
+        if g not in have and own:
+            cur.append(r)
+    write(f"{new}/{name}", cur, mode)
+print("accounts kept:", ", ".join(sorted(names)))
+PY
+	# The programs they added stay wanted: Software Update brings them back.
+	if [ -f "$keep/var/lib/portage/world" ]; then
+		sort -u "$keep/var/lib/portage/world" "$T/var/lib/portage/world" > "$T/var/lib/portage/world.new" &&
+			mv "$T/var/lib/portage/world.new" "$T/var/lib/portage/world"
+	fi
+	rm -f "$T/etc/runlevels/boot/velocity-live"
+	rm -rf "$keep"
+	for f in dev proc sys run; do mount --rbind "/$f" "$T/$f"; mount --make-rslave "$T/$f"; done
+
+	progress 92 "Installing the boot loader (GRUB)"; bootloader
+	progress 98 "Finishing"; finish
+	progress 100 "Done"
+}
+
 # ---- Doing it ----
 progress() {   # progress PERCENT TEXT
 	note "$1% $2"
@@ -314,6 +444,23 @@ note "---- velocity-install $(date)"
 NVRAM_NOTE=""
 if [ "$auto" = 0 ]; then
 	D --title "Welcome" --msgbox "This puts G4 Linux on this PowerBook's disk.\n\nYou'll choose a disk, make your account and pick a keyboard. Nothing is changed until you confirm at the end." 0 0 >/dev/null || exit 0
+fi
+choose_upgrade
+if [ -n "$UPGRADE" ]; then
+	new=$(. "$LIVE/etc/os-release"; echo "$VERSION_ID")
+	if [ "$auto" = 0 ]; then
+		dialog --backtitle "$TITLE" --title "Ready to upgrade" --defaultno --yes-label "Upgrade" --no-label "Stop" \
+			--yesno "G4 Linux on $UPGRADE becomes $new.\n\nEveryone's files, accounts, passwords and settings stay. Programs that came with G4 Linux are replaced by the new ones." 0 0 >/dev/tty || exit 0
+		exec 4> >(dialog --backtitle "$TITLE" --title "Upgrading" --gauge "Starting" 8 70 0 >/dev/tty)
+	fi
+	upgrade_all
+	[ "$auto" = 0 ] && { exec 4>&-; sleep 1; }
+	if [ "$auto" = 1 ]; then echo "velocity-install: upgraded to $new"; poweroff; exit 0; fi
+	if D --title "G4 Linux is upgraded" --yes-label "Restart" --no-label "Not yet" --yesno \
+		"G4 Linux $new is on $UPGRADE.$NVRAM_NOTE\n\nRestart now? Hold the trackpad button as the PowerBook chimes and the CD comes out." 0 0 >/dev/null; then
+		reboot
+	fi
+	exit 0
 fi
 choose_disk; choose_layout; ask_account; ask_keyboard; ask_timezone; ask_dvd; confirm
 note "disk $DISK layout $LAYOUT user $USERNAME host $HOST keyboard $KEYBOARD tz $TZONE dvdcss $DVDCSS"

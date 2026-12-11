@@ -124,6 +124,35 @@ of doing nothing. Later, after the iMac has rebuilt with newer versions,
 `velocity-get --update` brings the PowerBook up to date the same way
 (`--pretend` shows what it would do).
 
+## Software Update
+
+Each release on GitHub carries the CD and every package in it, ready-built for
+the G4 and signed with G4 Linux's release key (fingerprint
+`791F FE9B CB8C 8890 542A A352 8A4F BFA9 62F6 DEBC`), plus the package
+settings they were built with. On an installed machine, **Software Update**
+in the G4 menu (`velocity-update`) installs a newer release's packages: it
+checks the signatures, never compiles anything, and keeps the running kernel
+beside a new one. A CD from a newer release can also upgrade an installed
+machine in place, keeping files, accounts and settings.
+
+## Editions and releases
+
+`bin/forge image` makes the **personal** edition when the untracked
+`personal/` folder exists: it adds Apple's wallpapers, icons and San
+Francisco, and Broadcom's Wi-Fi firmware, none of which may be passed on.
+`bin/forge image --public` makes the edition releases carry, and refuses an
+image that still holds any of them. A release:
+
+```sh
+bin/forge image --public && bin/forge iso    # out/g4linux-public.iso
+bin/forge run forge/release.sh 2026.12.0     # out/release/2026.12.0: signed packages, CD, update.json
+scripts/publish-release.sh 2026.12.0         # on the Mac: puts it on GitHub
+```
+
+Public CDs get the AirPort Extreme's firmware by downloading it (as other
+distributions do) as soon as the Mac is online by Ethernet or a phone's USB
+tethering; common USB Wi-Fi sticks work at once.
+
 ## Layout
 
 | Path | What |
@@ -132,14 +161,16 @@ of doing nothing. Later, after the iMac has rebuilt with newer versions,
 | `forge/lima.yaml` | The build VM: Debian 13, 12 CPUs, 24 GB, Apple Virtualization |
 | `forge/buildroot.sh`, `forge/portage/` | The Gentoo PowerPC build root and its Portage settings |
 | `forge/build.sh` | Builds the package sets in stages, logging to `out/logs/build-*.log` |
-| `forge/image.sh`, `forge/initramfs.sh`, `forge/iso.sh` | System image, CD start-up program, boot CD |
+| `forge/image.sh`, `forge/initramfs.sh`, `forge/iso.sh` | System image (personal or public edition), CD start-up program, boot CD |
+| `forge/release.sh`, `forge/release-key.sh`, `scripts/publish-release.sh` | Releases: signed packages, the CD, update.json, and putting them on GitHub |
+| `site/` | The homepage, https://g4-linux.vercel.app (`site/update.sh`) |
 | `overlay/` | G4 Linux's Gentoo profile and packages (`velocity/*` sets, our programs, QuickJS-ng) |
 | `kernel/kernel.env` | Pinned kernel and compiler versions |
 | `kernel/config/*.config` | Kernel config layers on top of upstream `pmac32_defconfig` |
 | `kernel/build.sh` | Fetch, verify, configure, check, build, collect |
 | `kernel/check-config.sh` | Fails the build if Kconfig silently dropped any setting we asked for |
 | `live/` | The CD's start-up program and GRUB menu |
-| `installer/` | The text installer and the live session |
+| `installer/` | The installer (install or upgrade), the live session, Software Update, the Wi-Fi firmware fetcher |
 | `branding/` | Artwork and wallpapers, the GTK theme, system settings, Window Maker defaults |
 | `shell/` | The menu bar and Dock (`g4-shell`) and the login screen (`g4-login`) |
 | `splash/` | The boot splash |

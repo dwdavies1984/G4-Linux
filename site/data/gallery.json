@@ -1,17 +1,65 @@
 {
   "_help": "The screenshot gallery, in order. \"src\" is the picture in the repository (1024x768); site/update.sh --images turns it into site/assets/img/shot-ID-*.webp and .jpg. Add a slide here, then run it.",
-
   "slides": [
-    {"id": "login", "src": "out/screens/art/login.png", "title": "The login screen", "text": "The time, your picture and your wallpaper, frosted."},
-    {"id": "welcome", "src": "out/screens/ui/welcome-2.png", "title": "Welcome", "text": "The first time you log in, “Welcome” drifts by in eighteen languages…"},
-    {"id": "welcome-g4", "src": "out/screens/ui/wel-27.png", "title": "…and the rainbow G4", "text": "…ending on “Kia ora” and the rainbow G4, before melting into the desktop."},
-    {"id": "desktop", "src": "out/screens/art/desktop.png", "title": "The desktop", "text": "The menu bar along the top and the Dock along the bottom."},
-    {"id": "menu", "src": "out/screens/art/menu.png", "title": "The G4 menu", "text": "About This PowerBook, Software Update, Get More Programs, Wallpaper, Sleep, Restart and Shut Down."},
-    {"id": "programs", "src": "out/screens/art/programs.png", "title": "Programs", "text": "Every program, grouped, one click away in the menu bar."},
-    {"id": "applications", "src": "out/screens/art/applications.png", "title": "Applications", "text": "An Applications folder, as you’d expect on a Mac."},
-    {"id": "files", "src": "out/screens/art/appmenu.png", "title": "Files", "text": "Each program’s own menu sits in the menu bar."},
-    {"id": "terminal", "src": "out/screens/art/terminal.png", "title": "Terminal", "text": "The rainbow G4 system summary: GCC 16.2, OpenSSL 4.1 and post-quantum TLS."},
-    {"id": "about", "src": "out/screens/art/about.png", "title": "About This PowerBook", "text": "Your Mac and its software at a glance."},
-    {"id": "wallpaper", "src": "out/screens/art/wallpaper.png", "title": "Wallpaper", "text": "Pick a wallpaper; the glass of the menu bar and Dock follows it."}
+    {
+      "id": "login",
+      "src": "out/screens/art/login.png",
+      "title": "The login screen",
+      "text": "The time, your picture and your wallpaper, frosted."
+    },
+    {
+      "id": "welcome",
+      "src": "out/screens/ui/welcome-2.png",
+      "title": "Welcome",
+      "text": "The first time you log in, “Welcome” drifts by in eighteen languages…"
+    },
+    {
+      "id": "welcome-g4",
+      "src": "out/screens/ui/wel-27.png",
+      "title": "…and the rainbow G4",
+      "text": "…ending on “Kia ora” and the rainbow G4, before melting into the desktop."
+    },
+    {
+      "id": "desktop",
+      "src": "out/screens/art/desktop.png",
+      "title": "The desktop",
+      "text": "The menu bar along the top and the Dock along the bottom."
+    },
+    {
+      "id": "menu",
+      "src": "out/screens/art/menu.png",
+      "title": "The G4 menu",
+      "text": "About This PowerBook, Software Update, Get More Programs, Wallpaper, Sleep, Restart and Shut Down."
+    },
+    {
+      "id": "programs",
+      "src": "out/screens/art/programs.png",
+      "title": "Programs",
+      "text": "Every program, grouped, one click away in the menu bar."
+    },
+    {
+      "id": "applications",
+      "src": "out/screens/art/applications.png",
+      "title": "Applications",
+      "text": "An Applications folder, as you’d expect on a Mac."
+    },
+    {
+      "id": "files",
+      "src": "out/screens/art/appmenu.png",
+      "title": "Files",
+      "text": "Each program’s own menu sits in the menu bar."
+    },
+    {
+      "id": "about",
+      "src": "out/screens/art/about.png",
+      "title": "About This PowerBook",
+      "text": "Your Mac and its software at a glance."
+    },
+    {
+      "id": "wallpaper",
+      "src": "out/screens/art/wallpaper.png",
+      "title": "Wallpaper",
+      "text": "Pick a wallpaper; the glass of the menu bar and Dock follows it."
+    }
   ]
 }

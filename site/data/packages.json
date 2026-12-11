@@ -9,8 +9,8 @@
  },
  "cflags": "-O2 -pipe -mcpu=7450 -maltivec -mabi=altivec",
  "counts": {
-  "installed": 768,
-  "g4_tuned": 517
+  "installed": 773,
+  "g4_tuned": 522
  },
  "sets": [
   {
@@ -20,6 +20,7 @@
    "version": "2",
    "description": "G4 Linux: the base system for the PowerBook G4",
    "packages": [
+    "sys-kernel/g4linux-kernel",
     "app-admin/sudo",
     "app-admin/sysklogd",
     "sys-process/cronie",
@@ -72,6 +73,7 @@
     "x11-drivers/xf86-video-r128",
     "x11-drivers/xf86-video-fbdev",
     "sys-firmware/radeon-microcode",
+    "sys-firmware/usb-wifi-firmware",
     "x11-drivers/xf86-input-libinput",
     "x11-apps/setxkbmap",
     "x11-apps/xrandr",
@@ -344,7 +346,7 @@
   },
   "media-video/vlc": {
    "version": "3.0.24",
-   "status": "coming"
+   "status": "built"
   },
   "net-firewall/nftables": {
    "version": "1.1.7",
@@ -434,6 +436,10 @@
    "version": "20240909",
    "status": "built"
   },
+  "sys-firmware/usb-wifi-firmware": {
+   "version": "20240909",
+   "status": "coming"
+  },
   "sys-fs/dosfstools": {
    "version": "4.2",
    "status": "built"
@@ -457,6 +463,10 @@
   "sys-fs/udisks": {
    "version": "2.11.2",
    "status": "built"
+  },
+  "sys-kernel/g4linux-kernel": {
+   "version": "7.3.8",
+   "status": "coming"
   },
   "sys-libs/glibc": {
    "version": "2.43-r4",

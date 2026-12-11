@@ -40,6 +40,10 @@ src_install() {
 	doins art/wallpapers/mac-wallpapers.list
 	insinto /usr/share/velocity/wallpapers/thumbs
 	doins art/wallpapers/g4/thumbs/*.jpg
+	if [[ -d art/wallpapers/g4/large ]]; then
+		insinto /usr/share/velocity/wallpapers/large
+		doins art/wallpapers/g4/large/*.jpg
+	fi
 	insinto /usr/share/velocity/system
 	doins system/{os-release,nftables.rules,sudoers,zram-init.conf,dhcpcd.conf,iwd.conf}
 	insinto /usr/share/velocity/windowmaker

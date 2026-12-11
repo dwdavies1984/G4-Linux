@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Open each of G4 Linux's programs in the live preview (scripts/preview.sh),
+# wait for its window, photograph it, and close it. A program whose window
+# never appears is a failure. Runs inside the forge VM, with the preview up:
+#
+#   bin/forge run scripts/tests/apps-smoke.sh [NAME...]     default: all of them
+#
+# Screenshots go to out/screens/apps/NAME.png, a summary to out/logs/apps-smoke.log.
+set -uo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT"
+P=scripts/preview.sh
+X() { DISPLAY=:1 xdotool "$@"; }
+
+# NAME|COMMAND|WINDOW CLASS to wait for|seconds to allow (emulation is slow)
+APPS='browser|velocity-browser https://www.gentoo.org|velocity-browser|240
+vlc|vlc|vlc|180
+music|audacious|audacious|120
+torrents|qbittorrent|qbittorrent|180
+files|thunar|thunar|60
+terminal|xfce4-terminal|xfce4-terminal|60
+editor|mousepad|mousepad|60
+pictures|ristretto /usr/share/velocity/wallpapers/PowerBook-G4.jpg|ristretto|60
+pdf|mupdf /usr/share/doc/freedoom-0.13.0/README.pdf|mupdf|60
+netsurf|netsurf-gtk3|netsurf-gtk3|120
+calculator|galculator|galculator|60
+doom|chocolate-doom -iwad /usr/share/doom/freedoom2.wad -window -geometry 640x480|chocolate-doom|90
+claude|xfce4-terminal --title=Claude --role=claude -x claude-g4|xfce4-terminal|60
+chat|xfce4-terminal --title=WeeChat --role=weechat -x weechat|xfce4-terminal|60
+geany|geany|geany|90'
+
+mkdir -p out/screens/apps out/logs
+: > out/logs/apps-smoke.log
+pass=0; fail=0
+while IFS='|' read -r name cmd class wait; do
+  [ $# -gt 0 ] && ! printf '%s\n' "$@" | grep -qx "$name" && continue
+  before=$(DISPLAY=:1 xdotool search --onlyvisible --class "$class" 2>/dev/null | sort)
+  $P run $cmd
+  win=""
+  for ((i = 0; i < wait; i += 3)); do
+    sleep 3
+    win=$(comm -13 <(echo "$before") <(DISPLAY=:1 xdotool search --onlyvisible --class "$class" 2>/dev/null | sort) | head -n 1)
+    [ -n "$win" ] && break
+  done
+  if [ -n "$win" ]; then
+    sleep 6     # let it finish drawing
+    $P shot "apps/$name" >/dev/null
+    echo "PASS $name (window after ${i}s)" | tee -a out/logs/apps-smoke.log
+    pass=$((pass + 1))
+    X windowclose "$win" 2>/dev/null || X windowkill "$win" 2>/dev/null
+    sleep 3
+  else
+    $P shot "apps/$name-FAILED" >/dev/null
+    echo "FAIL $name: no $class window in ${wait}s ($cmd)" | tee -a out/logs/apps-smoke.log
+    fail=$((fail + 1))
+  fi
+done <<< "$APPS"
+echo "apps: $pass passed, $fail failed" | tee -a out/logs/apps-smoke.log
+[ "$fail" -eq 0 ]

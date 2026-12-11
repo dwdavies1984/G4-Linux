@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Check the assembled system image (forge/image.sh's output) before it goes on
 # a CD: every program the dock and menus start, every icon they name, every
-# service in a runlevel, the kernel and its modules, and G4 Linux's own
-# programs. Runs inside the forge VM:
+# service in a runlevel, the kernel and its modules, G4 Linux's own programs
+# and look, and that a public edition holds nothing it may not. Runs inside the forge VM:
 #
 #   scripts/tests/check-image.sh [IMAGE_ROOT]     default: $WORK/image-root
 #
@@ -62,32 +62,34 @@ check_command() {
 WM="$IMG/etc/X11/WindowMaker"
 for f in WindowMaker WMState WMRootMenu WMWindowAttributes; do
   [ -f "$WM/$f" ] || bad "missing $WM/$f"
+  # Window Maker rejects a whole settings file over one comment.
+  grep -qE '^[[:space:]]*(//|/\*)|[^:]//[^/]' "$WM/$f" 2>/dev/null && bad "$WM/$f has a comment: Window Maker would ignore the whole file"
 done
-LIVE="$IMG/usr/share/velocity/live/WMState"
+DATA="$IMG/usr/share/velocity"
+EDITION="$(cat "$IMG/etc/g4linux-edition" 2>/dev/null || echo personal)"
 
-# Dock tiles.
-for state in "$WM/WMState" "$LIVE"; do
-  [ -f "$state" ] || continue
-  while IFS= read -r cmd; do
-    [ "$cmd" = "-" ] && continue   # Window Maker's own tile: no command
-    check_command "dock ($(basename "$(dirname "$state")")/WMState)" "$cmd"
-  done < <(sed -n 's/^ *Command = "\(.*\)";$/\1/p' "$state")
+# The Dock (the system's and the live CD's), the Programs menu and the
+# Applications folder: every command they start, and every icon they name.
+for dock in "$DATA/shell/dock.conf" "$DATA/live/dock.conf"; do
+  [ -f "$dock" ] || { bad "missing ${dock#$IMG}"; continue; }
+  while IFS= read -r cmd; do check_command "the Dock (${dock#$IMG})" "$cmd"; done < <(sed -n 's/^Exec=//p' "$dock")
+  while IFS= read -r icon; do
+    [ -f "$DATA/icons/apps/$icon.png" ] || [ -f "$DATA/icons/mac/$icon.png" ] || bad "the Dock's icon $icon has no picture"
+  done < <(sed -n 's/^Icon=//p' "$dock")
+done
+[ -f "$DATA/shell/menu.conf" ] || bad "missing /usr/share/velocity/shell/menu.conf"
+while IFS= read -r cmd; do check_command "the Programs menu" "$cmd"; done < <(grep -E '^[^#[].*=' "$DATA/shell/menu.conf" | cut -d= -f2-)
+ls "$IMG"/Applications/*.desktop >/dev/null 2>&1 || bad "the Applications folder is empty"
+for f in "$IMG"/Applications/*.desktop "$IMG"/Applications/Utilities/*.desktop; do
+  [ -f "$f" ] || continue
+  [ -x "$f" ] || bad "${f#$IMG} is not executable (the file browser would not run it)"
+  check_command "${f#$IMG}" "$(sed -n 's/^Exec=//p' "$f" | sed 's/ %[UFuf]//')"
 done
 
-# Menu entries: ("Label", EXEC, "command").
+# Menu entries in Window Maker's own menu: ("Label", EXEC, "command").
 while IFS= read -r cmd; do
-  check_command "menu" "$cmd"
+  check_command "Window Maker's menu" "$cmd"
 done < <(sed -n 's/.*EXEC, "\([^"]*\)".*/\1/p' "$WM/WMRootMenu")
-
-# Icons named anywhere in Window Maker's settings, and the desktop picture.
-# (Without a set, its programs' icons are missing too: Window Maker then
-# shows its default icon.)
-icon_set() { case "$(basename "$1")" in audacious.png|weechat.png) echo apps ;; vlc.png) echo media ;; esac; }
-while IFS= read -r icon; do
-  [ -f "$IMG$icon" ] && continue
-  s="$(icon_set "$icon")"
-  if [ -n "$s" ] && ! has_set "$s"; then note "icon $icon is missing (no $s set)"; else bad "icon $icon is missing"; fi
-done < <(grep -ohE '"?/usr/share/[^";)]+\.(png|xpm|tiff|jpg)' "$WM"/* "$LIVE" 2>/dev/null | tr -d '"' | sort -u)
 
 # Services in runlevels point at real init scripts.
 for link in "$IMG"/etc/runlevels/*/*; do
@@ -101,21 +103,36 @@ done
 
 # The login screen and session.
 grep -q 'velocity-session' "$IMG/etc/X11/wdm/Xclients" 2>/dev/null || bad "WDM's Xclients doesn't start velocity-session"
+grep -q 'wdmLogin:.*g4-login' "$IMG/etc/X11/wdm/wdm-config" 2>/dev/null || bad "WDM doesn't use g4-login as its login window"
 grep -q 'DISPLAYMANAGER="wdm"' "$IMG/etc/conf.d/display-manager" 2>/dev/null || bad "display-manager isn't set to wdm"
-for f in /usr/share/velocity/wallpaper.png /usr/share/velocity/login-logo.png; do
-  [ -f "$IMG$f" ] || bad "missing $f"
+
+# The look, Software Update's key, the browser's post-quantum TLS.
+for f in /usr/share/velocity/icons/menu-g4.png /usr/share/velocity/welcome-g4.png /usr/share/velocity/sounds/welcome.wav \
+         /usr/share/velocity/wallpapers/mac-wallpapers.list /usr/share/themes/G4/gtk-3.0/gtk.css /usr/share/icons/G4/index.theme \
+         /usr/share/icons/G4-Own/index.theme /usr/share/icons/macOS/index.theme /usr/share/icons/default/index.theme \
+         /etc/fonts/conf.d/11-g4-rendering.conf /etc/gnutls/config /usr/share/velocity/keys/g4linux-release.gpg \
+         /lib/firmware/radeon/R300_cp.bin /lib/firmware/rt2870.bin /usr/share/velocity/models.txt; do
+  [ -e "$IMG$f" ] || bad "missing $f"
 done
+ls "$IMG"/usr/share/velocity/wallpapers/*.jpg >/dev/null 2>&1 || bad "there are no wallpapers"
+sudo test -d "$IMG/etc/portage/gnupg" || bad "Portage has no keyring for Software Update's signed packages"
+if [ "$EDITION" = personal ]; then
+  [ -e "$IMG/lib/firmware/b43/ucode5.fw" ] || bad "the personal edition has no AirPort Extreme firmware"
+else
+  [ -e "$IMG/lib/firmware/b43/ucode5.fw" ] && bad "the public edition holds Broadcom's firmware"
+fi
 
 # The kernel, its modules, and the programs that make G4 Linux what it is.
 release="$(cat "$ROOT/out/kernel/current/release" 2>/dev/null)"
 [ -f "$IMG/boot/vmlinux-$release" ] || bad "no kernel /boot/vmlinux-$release"
 [ -d "$IMG/lib/modules/$release" ] || [ -d "$IMG/usr/lib/modules/$release" ] || bad "no modules for $release"
-programs="velocity-session velocity-install velocity-splash velocity-get velocity-run claude-g4 fastfetch
-          wmaker wdm startx xterm xfce4-terminal thunar iwctl dhcpcd nft sudo grub-install grub-mkconfig
-          parted hformat rsync dialog ntfs-3g udisksctl gcc openssl"
-files="/lib/firmware/b43/ucode5.fw /etc/skel/.config/audacious/plugin-registry"
+programs="velocity-session velocity-install velocity-splash velocity-get velocity-run velocity-update velocity-wifi-firmware
+          g4-shell g4-login g4-welcome claude-g4 fastfetch wmaker wdm startx xterm xfce4-terminal thunar iwctl dhcpcd
+          nft sudo grub-install grub-mkconfig parted hformat rsync dialog ntfs-3g udisksctl gcc openssl gpgv
+          b43-fwcutter aplay curl"
+files="/etc/skel/.config/audacious/plugin-registry /etc/skel/.config/gtk-3.0/bookmarks"
 if has_set apps; then
-  programs="$programs audacious mpv cmus weechat mupdf netsurf-gtk3 chocolate-doom qjs"
+  programs="$programs audacious mpv cmus weechat mupdf netsurf-gtk3 chocolate-doom qjs qbittorrent"
   files="$files /usr/share/doom/freedoom1.wad /usr/share/doom/freedoom2.wad"
 fi
 has_set media && programs="$programs vlc"
