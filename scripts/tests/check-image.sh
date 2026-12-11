@@ -109,9 +109,9 @@ for svc in g4-splash g4-live display-manager iwd dhcpcd nftables zram-init dbus 
 done
 
 # The login screen and session.
-grep -q 'g4-session' "$IMG/etc/X11/wdm/Xclients" 2>/dev/null || bad "WDM's Xclients doesn't start g4-session"
-grep -q 'wdmLogin:.*g4-login' "$IMG/etc/X11/wdm/wdm-config" 2>/dev/null || bad "WDM doesn't use g4-login as its login window"
-grep -q 'DISPLAYMANAGER="wdm"' "$IMG/etc/conf.d/display-manager" 2>/dev/null || bad "display-manager isn't set to wdm"
+sudo grep -q 'g4-session' "$IMG/etc/X11/wdm/Xclients" 2>/dev/null || bad "WDM's Xclients doesn't start g4-session"
+sudo grep -q 'wdmLogin:.*g4-login' "$IMG/etc/X11/wdm/wdm-config" 2>/dev/null || bad "WDM doesn't use g4-login as its login window"
+sudo grep -q 'DISPLAYMANAGER="wdm"' "$IMG/etc/conf.d/display-manager" 2>/dev/null || bad "display-manager isn't set to wdm"
 
 # The look, Software Update's key, the browser's post-quantum TLS.
 for f in /usr/share/g4linux/icons/menu-g4.png /usr/share/g4linux/welcome-g4.png /usr/share/g4linux/sounds/welcome.wav \
@@ -122,7 +122,8 @@ for f in /usr/share/g4linux/icons/menu-g4.png /usr/share/g4linux/welcome-g4.png 
   [ -e "$IMG$f" ] || bad "missing $f"
 done
 ls "$IMG"/usr/share/g4linux/wallpapers/*.jpg >/dev/null 2>&1 || bad "there are no wallpapers"
-sudo test -d "$IMG/etc/portage/gnupg" || bad "Portage has no keyring for Software Update's signed packages"
+sudo test -r "$IMG/etc/portage/g4linux-gnupg/pubring.kbx" || bad "Software Update has no keyring for G4 Linux's signed packages"
+ls "$IMG"/etc/portage/g4linux-gnupg/S.* >/dev/null 2>&1 && bad "a gpg-agent's sockets were left in Software Update's keyring"
 if [ "$EDITION" = personal ]; then
   [ -e "$IMG/lib/firmware/b43/ucode5.fw" ] || bad "the personal edition has no AirPort Extreme firmware"
 else
