@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang=en-NZ>
+<meta charset=utf-8>
+<title>Page</title>
+<!-- A page for scripts/tests/browser-drive.py to use: it tells the test server what happens to it. -->
+<style>
+  body { margin: 0; font: 16px sans-serif; height: 4000px; position: relative; }
+  [id] { position: absolute; left: 20px; width: 220px; height: 30px; margin: 0; }
+</style>
+<a id=link href="?p=linked" style="top:20px">a link</a>
+<a id=tablink href="?p=tabbed" target=_blank style="top:70px">a link to a new tab</a>
+<a id=download href="/download.bin" style="top:120px">a download</a>
+<p id=text style="top:220px">copythisword</p>
+<template id=controls>
+<form action="drive.html"><input type=hidden name=p value=form><input id=box name=q autocomplete=off style="top:170px"></form>
+<input id=file type=file style="top:270px">
+<button id=alert style="top:320px">a message</button>
+<button id=confirm style="top:370px">a question</button>
+<button id=prompt style="top:420px">an answer</button>
+</template>
+<p id=far style="top:3600px">the needle</p>
+<script>
+const params = new URLSearchParams(location.search), page = params.get('p'), cookie = document.cookie;
+const get = id => document.getElementById(id);
+const report = what => fetch('/report', { method: 'POST', body: JSON.stringify({ page, ...what }) });
+if (params.has('plain'))      // no form controls, and none on the pages this one links to
+  document.querySelectorAll('a[href^="?"]').forEach(a => { a.href += '&plain=1'; });
+else {
+  document.body.append(get('controls').content.cloneNode(true));
+  get('box').oninput = e => report({ event: 'typed', text: e.target.value });
+  get('file').onchange = async e => report({ event: 'chose', name: e.target.files[0].name, text: await e.target.files[0].text() });
+  get('alert').onclick = () => { alert('Kia ora'); report({ event: 'alert' }); };
+  get('confirm').onclick = () => report({ event: 'confirm', answer: confirm('Sure?') });
+  get('prompt').onclick = () => report({ event: 'prompt', answer: prompt('Your name?', '') });
+}
+document.title = 'Page ' + page;
+document.cookie = 'drive=yes; max-age=86400; path=/';
+addEventListener('pageshow', () => report({ event: 'shown', q: params.get('q'), cookie, inner: [innerWidth, innerHeight],
+  spots: Object.fromEntries([...document.querySelectorAll('[id]')].map(el => { const r = el.getBoundingClientRect(); return [el.id, [Math.round(r.x + 50), Math.round(r.y + r.height / 2)]]; })) }));
+let soon = 0;
+addEventListener('scroll', () => { clearTimeout(soon); soon = setTimeout(() => report({ event: 'scrolled', y: Math.round(scrollY) }), 200); });
+addEventListener('resize', () => report({ event: 'resized', width: innerWidth }));
+if (params.has('ads')) (async () => {
+  const reaches = url => fetch(url, { mode: 'no-cors' }).then(() => true, () => false);
+  report({ event: 'ads', ad: await reaches('https://s0.2mdn.net/'), site: await reaches('https://example.com/') });
+})();
+</script>

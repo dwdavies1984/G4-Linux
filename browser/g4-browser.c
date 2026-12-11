@@ -51,15 +51,18 @@ static char *to_uri(const char *text)
 	g_autofree char *t = g_strstrip(g_strdup(text));
 	if (!*t)
 		return g_strdup(START_PAGE);
-	if (g_uri_peek_scheme(t) && !strchr(t, ' '))
+	/* "https://..." or "about:...", but not "example.com:8080": a host and its port. */
+	const char *scheme = g_uri_peek_scheme(t), *rest = scheme ? t + strlen(scheme) + 1 : NULL;
+	if (rest && !strchr(t, ' ') && (g_str_has_prefix(rest, "//") || !g_ascii_isdigit(*rest)))
 		return g_strdup(t);
 	if (t[0] == '/' || t[0] == '~') {
 		g_autofree char *path = t[0] == '~' ? g_build_filename(g_get_home_dir(), t + 1, NULL) : g_strdup(t);
 		return g_filename_to_uri(path, NULL, NULL);
 	}
 	/* A dot and no spaces: a web address. Secure unless it says otherwise. */
-	if (!strchr(t, ' ') && (strchr(t, '.') || g_str_has_prefix(t, "localhost")))
-		return g_strconcat("https://", t, NULL);
+	gboolean here = g_str_has_prefix(t, "localhost");
+	if (!strchr(t, ' ') && (strchr(t, '.') || here))
+		return g_strconcat(here ? "http://" : "https://", t, NULL);
 	g_autofree char *q = g_uri_escape_string(t, NULL, TRUE);
 	return g_strconcat(SEARCH, q, NULL);
 }
@@ -135,6 +138,20 @@ static void on_close_request(WebKitWebView *v, Browser *b)
 		gtk_widget_destroy(GTK_WIDGET(b->window));
 }
 
+/* A page of the browser's own, where one could not be shown. */
+static void notice(WebKitWebView *v, const char *uri, const char *title, const char *colour,
+		   const char *heading, const char *text, gboolean again)
+{
+	g_autofree char *page = g_markup_printf_escaped(
+		"<!DOCTYPE html><meta charset=utf-8><title>%s</title>"
+		"<style>body{font:15px DejaVu Sans,sans-serif;background:#1b1d23;color:#e4e6ea;"
+		"max-width:36em;margin:4em auto}h1{color:%s;font-size:1.4em}a{color:#6cb2ff}</style>"
+		"<h1>%s</h1><p>%s</p>", title, colour, heading, text);
+	g_autofree char *link = g_markup_printf_escaped("<p><a href=\"%s\">Try again</a></p>", uri);
+	g_autofree char *html = g_strconcat(page, again ? link : "", NULL);
+	webkit_web_view_load_alternate_html(v, html, uri, NULL);
+}
+
 static gboolean on_tls_error(WebKitWebView *v, char *uri, GTlsCertificate *cert,
 			     GTlsCertificateFlags errors, Browser *b)
 {
@@ -147,14 +164,24 @@ static gboolean on_tls_error(WebKitWebView *v, char *uri, GTlsCertificate *cert,
 		errors & G_TLS_CERTIFICATE_UNKNOWN_CA ? "Its certificate isn't from an authority this computer trusts." :
 		errors & G_TLS_CERTIFICATE_NOT_ACTIVATED ? "Its certificate isn't valid yet (is the clock right?)." :
 		"Its certificate didn't check out.";
-	g_autofree char *html = g_markup_printf_escaped(
-		"<!DOCTYPE html><meta charset=utf-8><title>Not a safe connection</title>"
-		"<style>body{font:15px DejaVu Sans,sans-serif;background:#1b1d23;color:#e4e6ea;"
-		"max-width:36em;margin:4em auto}h1{color:#e03a3e;font-size:1.4em}</style>"
-		"<h1>This connection to %s isn't safe</h1><p>%s</p>"
-		"<p>Someone could be pretending to be the site, so G4 Linux's browser stopped here.</p>",
-		host, why);
-	webkit_web_view_load_alternate_html(v, html, uri, NULL);
+	g_autofree char *heading = g_strdup_printf("This connection to %s isn't safe", host);
+	g_autofree char *text = g_strconcat(why, " Someone could be pretending to be the site, "
+					    "so G4 Linux's browser stopped here.", NULL);
+	notice(v, uri, "Not a safe connection", "#e03a3e", heading, text, FALSE);
+	return TRUE;
+}
+
+static gboolean on_load_failed(WebKitWebView *v, WebKitLoadEvent ev, char *uri, GError *err, Browser *b)
+{
+	(void)ev; (void)b;
+	/* Stopped, turned into a download, or a film or song: nothing went wrong. */
+	if (g_error_matches(err, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED) ||
+	    g_error_matches(err, WEBKIT_POLICY_ERROR, WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE) ||
+	    g_error_matches(err, WEBKIT_PLUGIN_ERROR, WEBKIT_PLUGIN_ERROR_WILL_HANDLE_LOAD))
+		return FALSE;
+	gboolean online = g_network_monitor_get_network_available(g_network_monitor_get_default());
+	notice(v, uri, "This page didn't open", "#e4e6ea", "This page didn't open", online ? err->message :
+	       "This computer isn't online. Choose a network from the Wi-Fi menu in the menu bar.", TRUE);
 	return TRUE;
 }
 
@@ -164,20 +191,17 @@ static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, 
 	(void)b;
 	const char *now = webkit_web_view_get_uri(v), *wanted = g_object_get_data(G_OBJECT(v), "wanted");
 	g_autofree char *uri = g_strdup(now && *now ? now : wanted ? wanted : START_PAGE);
-	g_autofree char *html = g_markup_printf_escaped(
-		"<!DOCTYPE html><meta charset=utf-8><title>This page stopped working</title>"
-		"<style>body{font:15px DejaVu Sans,sans-serif;background:#1b1d23;color:#e4e6ea;"
-		"max-width:36em;margin:4em auto}h1{font-size:1.4em}a{color:#6cb2ff}</style>"
-		"<h1>This page stopped working</h1><p>%s</p><p><a href=\"%s\">Load it again</a></p>",
-		why == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT ?
-		"It needed more memory than this computer could spare." :
-		"Something on it crashed. The rest of the browser is fine.", uri);
-	webkit_web_view_load_alternate_html(v, html, uri, NULL);
+	notice(v, uri, "This page stopped working", "#e4e6ea", "This page stopped working",
+	       why == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT ?
+	       "It needed more memory than this computer could spare." :
+	       "Something on it crashed. The rest of the browser is fine.", TRUE);
 }
 
 static void on_download_finished(WebKitDownload *d, gpointer data)
 {
 	(void)data;
+	if (g_object_get_data(G_OBJECT(d), "failed"))
+		return;   /* "finished" follows "failed" */
 	const char *dest = webkit_download_get_destination(d);
 	g_autofree char *path = dest ? g_filename_from_uri(dest, NULL, NULL) : NULL;
 	g_autofree char *name = g_path_get_basename(path ? path : dest ? dest : "the file");
@@ -185,17 +209,64 @@ static void on_download_finished(WebKitDownload *d, gpointer data)
 	g_spawn_async(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
 }
 
+static void on_download_failed(WebKitDownload *d, GError *err, gpointer data)
+{
+	(void)data;
+	g_object_set_data(G_OBJECT(d), "failed", GINT_TO_POINTER(1));
+	if (g_error_matches(err, WEBKIT_DOWNLOAD_ERROR, WEBKIT_DOWNLOAD_ERROR_CANCELLED_BY_USER))
+		return;
+	g_warning("download failed: %s", err->message);
+	const char *argv[] = {"notify-send", "-i", "dialog-error", "The download failed", err->message, NULL};
+	g_spawn_async(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
+}
+
+/* Into ~/Downloads: as "name 2.ext", and so on, where there is a "name.ext" already. */
+static gboolean on_decide_destination(WebKitDownload *d, const char *suggested, gpointer data)
+{
+	(void)data;
+	const char *dir = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);
+	if (!dir)
+		dir = g_get_home_dir();
+	g_mkdir_with_parents(dir, 0755);
+	g_autofree char *name = g_strdelimit(g_strdup(suggested && *suggested ? suggested : "download"),
+					     G_DIR_SEPARATOR_S, '_');
+	char *dot = strrchr(name, '.');
+	int stem = dot && dot > name ? dot - name : (int)strlen(name);
+	g_autofree char *path = g_build_filename(dir, name, NULL);
+	for (int n = 2; g_file_test(path, G_FILE_TEST_EXISTS); n++) {
+		g_autofree char *other = g_strdup_printf("%.*s %d%s", stem, name, n, name + stem);
+		g_free(path);
+		path = g_build_filename(dir, other, NULL);
+	}
+	g_autofree char *uri = g_filename_to_uri(path, NULL, NULL);
+	webkit_download_set_destination(d, uri);
+	return TRUE;
+}
+
 static void on_download_started(WebKitWebContext *ctx, WebKitDownload *d, gpointer data)
 {
 	(void)ctx; (void)data;
-	/* No destination chosen: WebKit saves it in ~/Downloads, under its own name. */
+	g_signal_connect(d, "decide-destination", G_CALLBACK(on_decide_destination), NULL);
+	g_signal_connect(d, "failed", G_CALLBACK(on_download_failed), NULL);
 	g_signal_connect(d, "finished", G_CALLBACK(on_download_finished), NULL);
 }
 
 static gboolean on_decide_policy(WebKitWebView *v, WebKitPolicyDecision *dec,
 				 WebKitPolicyDecisionType type, Browser *b)
 {
-	(void)v; (void)b;
+	(void)v;
+	if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) {
+		/* A middle click, or one with Ctrl or Command held: the link opens in a new tab. */
+		WebKitNavigationAction *act = webkit_navigation_policy_decision_get_navigation_action(
+			WEBKIT_NAVIGATION_POLICY_DECISION(dec));
+		if (webkit_navigation_action_get_navigation_type(act) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED &&
+		    (webkit_navigation_action_get_mouse_button(act) == 2 ||
+		     webkit_navigation_action_get_modifiers(act) & (GDK_CONTROL_MASK | GDK_SUPER_MASK | GDK_MOD4_MASK))) {
+			new_tab(b, webkit_uri_request_get_uri(webkit_navigation_action_get_request(act)), NULL, FALSE);
+			webkit_policy_decision_ignore(dec);
+			return TRUE;
+		}
+	}
 	if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE &&
 	    !webkit_response_policy_decision_is_mime_type_supported(WEBKIT_RESPONSE_POLICY_DECISION(dec))) {
 		webkit_policy_decision_download(dec);
@@ -240,6 +311,7 @@ static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *relate
 	g_signal_connect(v, "load-changed", G_CALLBACK(on_load_changed), b);
 	g_signal_connect(v, "create", G_CALLBACK(on_create), b);
 	g_signal_connect(v, "close", G_CALLBACK(on_close_request), b);
+	g_signal_connect(v, "load-failed", G_CALLBACK(on_load_failed), b);
 	g_signal_connect(v, "load-failed-with-tls-errors", G_CALLBACK(on_tls_error), b);
 	g_signal_connect(v, "web-process-terminated", G_CALLBACK(on_crashed), b);
 	g_signal_connect(v, "decide-policy", G_CALLBACK(on_decide_policy), b);
@@ -375,7 +447,8 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *ev, Browser *b)
 {
 	(void)w;
 	guint mods = ev->state & gtk_accelerator_get_default_mod_mask();
-	gboolean cmd = mods == GDK_CONTROL_MASK || mods == GDK_SUPER_MASK || mods == GDK_MOD4_MASK;
+	guint held = mods & ~GDK_SHIFT_MASK;   /* Shift makes the "+", and turns Tab round */
+	gboolean cmd = held == GDK_CONTROL_MASK || held == GDK_SUPER_MASK || held == GDK_MOD4_MASK;
 	WebKitWebView *v = current_view(b);
 	if (cmd) {
 		switch (gdk_keyval_to_lower(ev->keyval)) {

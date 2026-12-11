@@ -19,8 +19,14 @@ stop_browser() {
 start_browser() {           # start_browser URL
   stop_browser
   pgrep -f "Xvfb :$SCREEN " >/dev/null || { Xvfb ":$SCREEN" -screen 0 1024x768x24 -nolisten tcp >/dev/null 2>&1 & sleep 2; }
-  scripts/preview.sh user "mkdir -p $T; DISPLAY=:$SCREEN XDG_DATA_HOME=$T/data XDG_CACHE_HOME=$T/cache XDG_CONFIG_HOME=$T/config nohup dbus-run-session -- g4-browser '$1' >$T/log 2>&1 &"
+  scripts/preview.sh user "mkdir -p $T/config; cp ~/.config/user-dirs.dirs $T/config/ 2>/dev/null; DISPLAY=:$SCREEN XDG_DATA_HOME=$T/data XDG_CACHE_HOME=$T/cache XDG_CONFIG_HOME=$T/config nohup dbus-run-session -- g4-browser '$1' >$T/log 2>&1 &"
 }
 crashes() { local n; n=$(sudo grep -c "uncaught target signal" "$M$T/log" 2>/dev/null); echo "${n:-0}"; }
-title() { DISPLAY=:$SCREEN xdotool search --onlyvisible --name . getwindowname %@ 2>/dev/null | tail -n 1; }
+title() {                   # the browser window's; tooltips and menus are windows too
+  local w
+  for w in $(DISPLAY=:$SCREEN xdotool search --onlyvisible --name . 2>/dev/null); do
+    DISPLAY=:$SCREEN xwininfo -id "$w" 2>/dev/null | grep -q "Override Redirect State: no" || continue
+    DISPLAY=:$SCREEN xdotool getwindowname "$w"; return
+  done
+}
 shot() { mkdir -p "out/screens/$(dirname "$1")"; DISPLAY=:$SCREEN import -window root "out/screens/$1.png"; }
