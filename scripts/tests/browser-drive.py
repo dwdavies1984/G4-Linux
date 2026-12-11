@@ -253,6 +253,29 @@ def _():
         raise Failed("the cookie was gone")
 
 
+@test("suggestions from history")
+def _():
+    go("historic"); go("elsewhere"); mark = len(reports)
+    keys("ctrl+l"); write("Page histor"); time.sleep(4)
+    keys("Down", "Return")
+    until(lambda: heard("shown", mark, page="historic"), "choosing the suggestion did not open the page")
+
+
+@test("bookmarks")
+def _():
+    saved = PREVIEW / "tmp/g4-browser-test/data/g4-browser/bookmarks.tsv"
+    marked = lambda: "p=marked" in subprocess.run(["sudo", "cat", saved], capture_output=True, text=True).stdout
+    go("marked"); keys("ctrl+d"); until(marked, "Ctrl D made no bookmark", 15)
+    go("away"); mark = len(reports)
+    # The menu: New tab, Zoom in, Zoom out, Actual size, Downloads folder, Bookmark this page, then the bookmark.
+    x("mousemove", 938, 16); x("click", 1); time.sleep(2)
+    for _ in range(7):
+        x("key", "Down"); time.sleep(.3)
+    x("key", "Return")
+    until(lambda: heard("shown", mark, page="marked"), "the bookmark in the menu did not open the page")
+    keys("ctrl+d"); until(lambda: not marked(), "Ctrl D did not take the bookmark away", 15)
+
+
 @test("ads and trackers blocked")
 def _():
     mark = len(reports)

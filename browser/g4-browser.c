@@ -1,20 +1,22 @@
 /*
  * g4-browser: G4 Linux's web browser, WebKitGTK in a small GTK 3 window.
  *
- * Tabs, one box for addresses and searches, find in page, zoom, an ad and
+ * Tabs, one box for addresses and searches (with the pages you've been to),
+ * bookmarks, find in page, zoom, an ad and
  * tracker blocker, and a switch for JavaScript. Tuned for a 1 GHz G4 with
  * 1.25 GB: pages draw in software (no GPU compositing), no WebGL, no
  * autoplaying video, and each page's process is asked to stay under 400 MB.
  *
  *   g4-browser [URL...]     open the URLs (or the start page) in tabs
  *
- * Keys (Ctrl, or the Command key): T new tab, W close tab, L address box,
+ * Keys (Ctrl, or the Command key): T new tab, W close tab, L address box, D bookmark,
  * R reload, F find, +/-/0 zoom, Tab next tab, Q quit; Alt+Left/Right back
  * and forward; Esc stops loading or closes the find bar.
  */
 #include <gtk/gtk.h>
 #include <webkit2/webkit2.h>
 #include <string.h>
+#include <glib/gstdio.h>
 
 #define APP_ID "org.g4linux.Browser"
 #define DEFAULT_START "file:///usr/share/g4-browser/start.html"
@@ -67,6 +69,154 @@ static char *to_uri(const char *text)
 	return g_strconcat(SEARCH, q, NULL);
 }
 
+/* ---- History and bookmarks: two small text files beside the browser's other data ---- */
+
+enum { COL_TITLE, COL_URI, N_COLS };
+static GtkListStore *visited;     /* the address box's suggestions, newest first */
+static GPtrArray *marks;          /* bookmarks, "address<TAB>title", in the order made */
+#define HISTORY_KEEP 2000
+
+static char *data_path(const char *name)
+{
+	return g_build_filename(g_get_user_data_dir(), "g4-browser", name, NULL);
+}
+
+static gboolean worth_keeping(const char *uri)
+{
+	return uri && (g_str_has_prefix(uri, "http://") || g_str_has_prefix(uri, "https://"));
+}
+
+static char *one_line(const char *s)
+{
+	char *t = g_strdup(s ? s : "");
+	for (char *c = t; *c; c++)
+		if (*c == '\t' || *c == '\n' || *c == '\r')
+			*c = ' ';
+	return t;
+}
+
+/* A page that opened: to the top of the suggestions, once, and onto the end of the file. */
+static void remember(const char *uri, const char *title)
+{
+	if (!worth_keeping(uri))
+		return;
+	g_autofree char *t = one_line(title && *title ? title : uri);
+	GtkTreeIter it;
+	int row = 0;
+	for (gboolean ok = gtk_tree_model_get_iter_first(GTK_TREE_MODEL(visited), &it); ok;
+	     ok = gtk_tree_model_iter_next(GTK_TREE_MODEL(visited), &it), row++) {
+		g_autofree char *u = NULL, *was = NULL;
+		gtk_tree_model_get(GTK_TREE_MODEL(visited), &it, COL_URI, &u, COL_TITLE, &was, -1);
+		if (!g_strcmp0(u, uri)) {
+			if (row == 0 && !g_strcmp0(was, t))
+				return;           /* nothing new: the same page, its title unchanged */
+			/* A title the page gave itself beats its address. */
+			if (!strcmp(t, uri) && was && strcmp(was, uri)) {
+				g_free(t);
+				t = g_strdup(was);
+			}
+			gtk_list_store_remove(visited, &it);
+			break;
+		}
+	}
+	gtk_list_store_insert_with_values(visited, NULL, 0, COL_TITLE, t, COL_URI, uri, -1);
+	g_autofree char *path = data_path("history.tsv");
+	FILE *f = fopen(path, "a");
+	if (f) {
+		fprintf(f, "%s\t%s\n", uri, t);
+		fclose(f);
+	}
+}
+
+static void load_history(void)
+{
+	visited = gtk_list_store_new(N_COLS, G_TYPE_STRING, G_TYPE_STRING);
+	g_autofree char *dir = g_build_filename(g_get_user_data_dir(), "g4-browser", NULL);
+	g_mkdir_with_parents(dir, 0700);
+	g_autofree char *path = data_path("history.tsv"), *text = NULL;
+	if (!g_file_get_contents(path, &text, NULL, NULL))
+		return;
+	g_auto(GStrv) lines = g_strsplit(text, "\n", -1);
+	g_autoptr(GHashTable) seen = g_hash_table_new(g_str_hash, g_str_equal);
+	g_autoptr(GPtrArray) kept = g_ptr_array_new();
+	/* The file is oldest first: take the newest visit to each address, up to the limit. */
+	for (int i = (int)g_strv_length(lines) - 1; i >= 0 && kept->len < HISTORY_KEEP; i--) {
+		char *tab = strchr(lines[i], '\t');
+		if (!tab)
+			continue;
+		*tab = 0;
+		if (!worth_keeping(lines[i]) || g_hash_table_contains(seen, lines[i]))
+			continue;
+		g_hash_table_add(seen, lines[i]);
+		gtk_list_store_insert_with_values(visited, NULL, -1, COL_TITLE, tab + 1, COL_URI, lines[i], -1);
+		g_ptr_array_add(kept, lines[i]);
+	}
+	/* Written back without the repeats, oldest first, so the file stays small. */
+	GString *out = g_string_new(NULL);
+	for (int i = (int)kept->len - 1; i >= 0; i--) {
+		const char *u = kept->pdata[i];
+		g_string_append_printf(out, "%s\t%s\n", u, u + strlen(u) + 1);
+	}
+	g_file_set_contents(path, out->str, out->len, NULL);
+	g_string_free(out, TRUE);
+}
+
+static gboolean suggestion_matches(GtkEntryCompletion *c, const char *key, GtkTreeIter *it, gpointer data)
+{
+	(void)data;
+	g_autofree char *title = NULL, *uri = NULL;
+	gtk_tree_model_get(gtk_entry_completion_get_model(c), it, COL_TITLE, &title, COL_URI, &uri, -1);
+	g_autofree char *t = g_utf8_casefold(title ? title : "", -1), *u = g_utf8_casefold(uri ? uri : "", -1);
+	return strstr(t, key) || strstr(u, key);
+}
+
+static void load_marks(void)
+{
+	marks = g_ptr_array_new_with_free_func(g_free);
+	g_autofree char *path = data_path("bookmarks.tsv"), *text = NULL;
+	if (!g_file_get_contents(path, &text, NULL, NULL))
+		return;
+	g_auto(GStrv) lines = g_strsplit(text, "\n", -1);
+	for (int i = 0; lines[i]; i++)
+		if (strchr(lines[i], '\t') && worth_keeping(lines[i]))
+			g_ptr_array_add(marks, g_strdup(lines[i]));
+}
+
+static int mark_index(const char *uri)
+{
+	if (!uri)
+		return -1;
+	size_t n = strlen(uri);
+	for (guint i = 0; i < marks->len; i++) {
+		const char *line = marks->pdata[i];
+		if (!strncmp(line, uri, n) && line[n] == '\t')
+			return i;
+	}
+	return -1;
+}
+
+/* The page in front: bookmarked if it wasn't, and not if it was. */
+static void toggle_mark(Browser *b)
+{
+	WebKitWebView *v = current_view(b);
+	const char *uri = v ? webkit_web_view_get_uri(v) : NULL;
+	if (!worth_keeping(uri))
+		return;
+	int i = mark_index(uri);
+	if (i >= 0) {
+		g_ptr_array_remove_index(marks, i);
+	} else {
+		g_autofree char *title = one_line(webkit_web_view_get_title(v));
+		g_ptr_array_add(marks, g_strdup_printf("%s\t%s", uri, *title ? title : uri));
+	}
+	GString *out = g_string_new(NULL);
+	for (guint k = 0; k < marks->len; k++)
+		g_string_append_printf(out, "%s\n", (char *)marks->pdata[k]);
+	g_autofree char *path = data_path("bookmarks.tsv");
+	g_file_set_contents(path, out->str, out->len, NULL);
+	g_string_free(out, TRUE);
+}
+
 /* ---- Keeping the window in step with the current tab ---- */
 
 static void update_chrome(Browser *b)
@@ -99,7 +249,12 @@ static void tab_title(WebKitWebView *v)
 
 static void on_view_changed(WebKitWebView *v, GParamSpec *pspec, Browser *b)
 {
-	(void)pspec;
+	/* The title comes after the page has loaded, as often as not. */
+	if (pspec && !strcmp(g_param_spec_get_name(pspec), "title")) {
+		const char *t = webkit_web_view_get_title(v);
+		if (t && *t)
+			remember(webkit_web_view_get_uri(v), t);
+	}
 	tab_title(v);
 	if (v == current_view(b))
 		update_chrome(b);
@@ -111,6 +266,8 @@ static void on_load_changed(WebKitWebView *v, WebKitLoadEvent ev, Browser *b)
 	const char *uri = webkit_web_view_get_uri(v);
 	if (ev != WEBKIT_LOAD_FINISHED && uri && *uri)
 		g_object_set_data_full(G_OBJECT(v), "wanted", g_strdup(uri), g_free);
+	if (ev == WEBKIT_LOAD_FINISHED)
+		remember(uri, webkit_web_view_get_title(v));
 	if (v == current_view(b))
 		update_chrome(b);
 }
@@ -347,6 +504,65 @@ static void go(GtkEntry *e, Browser *b)
 	gtk_widget_grab_focus(GTK_WIDGET(v));
 }
 
+static gboolean on_suggestion(GtkEntryCompletion *c, GtkTreeModel *m, GtkTreeIter *it, Browser *b)
+{
+	(void)c;
+	g_autofree char *uri = NULL;
+	gtk_tree_model_get(m, it, COL_URI, &uri, -1);
+	gtk_entry_set_text(b->address, uri);
+	go(b->address, b);
+	return TRUE;
+}
+
+static void on_mark(GtkMenuItem *i, Browser *b) { (void)i; toggle_mark(b); }
+
+static void on_open_mark(GtkMenuItem *item, Browser *b)
+{
+	const char *uri = g_object_get_data(G_OBJECT(item), "uri");
+	WebKitWebView *v = current_view(b);
+	if (!v)
+		v = new_tab(b, NULL, NULL, TRUE);
+	webkit_web_view_load_uri(v, uri);
+}
+
+static void on_clear_history(GtkMenuItem *i, Browser *b)
+{
+	(void)i; (void)b;
+	gtk_list_store_clear(visited);
+	g_autofree char *path = data_path("history.tsv");
+	g_unlink(path);
+}
+
+/* The menu as it opens: the bookmarks as they are now, and whether this page is one. */
+static void on_menu_show(GtkWidget *menu, Browser *b)
+{
+	GList *kids = gtk_container_get_children(GTK_CONTAINER(menu));
+	for (GList *l = kids; l; l = l->next)
+		if (g_object_get_data(G_OBJECT(l->data), "bookmark"))
+			gtk_widget_destroy(GTK_WIDGET(l->data));
+	g_list_free(kids);
+	GtkWidget *mark = g_object_get_data(G_OBJECT(menu), "mark-item");
+	WebKitWebView *v = current_view(b);
+	const char *uri = v ? webkit_web_view_get_uri(v) : NULL;
+	gtk_menu_item_set_label(GTK_MENU_ITEM(mark), mark_index(uri) >= 0 ? "Remove this bookmark" : "Bookmark this page");
+	gtk_widget_set_sensitive(mark, worth_keeping(uri));
+	kids = gtk_container_get_children(GTK_CONTAINER(menu));
+	int pos = g_list_index(kids, mark) + 1;
+	g_list_free(kids);
+	for (guint i = 0; i < marks->len; i++) {
+		const char *line = marks->pdata[i], *tab = strchr(line, '\t');
+		GtkWidget *it = gtk_menu_item_new_with_label(tab + 1);
+		GtkWidget *label = gtk_bin_get_child(GTK_BIN(it));
+		gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+		gtk_label_set_max_width_chars(GTK_LABEL(label), 40);
+		g_object_set_data(G_OBJECT(it), "bookmark", GINT_TO_POINTER(1));
+		g_object_set_data_full(G_OBJECT(it), "uri", g_strndup(line, tab - line), g_free);
+		g_signal_connect(it, "activate", G_CALLBACK(on_open_mark), b);
+		gtk_menu_shell_insert(GTK_MENU_SHELL(menu), it, pos++);
+		gtk_widget_show(it);
+	}
+}
+
 static void on_back(GtkButton *x, Browser *b) { (void)x; if (current_view(b)) webkit_web_view_go_back(current_view(b)); }
 static void on_forward(GtkButton *x, Browser *b) { (void)x; if (current_view(b)) webkit_web_view_go_forward(current_view(b)); }
 
@@ -403,11 +619,20 @@ static GtkWidget *build_menu(Browser *b)
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
 	}
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+	GtkWidget *mark = gtk_menu_item_new_with_label("Bookmark this page");
+	g_signal_connect(mark, "activate", G_CALLBACK(on_mark), b);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mark);
+	g_object_set_data(G_OBJECT(menu), "mark-item", mark);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 	GtkWidget *js = gtk_check_menu_item_new_with_label("JavaScript (off: faster, simpler pages)");
 	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(js), javascript);
 	g_signal_connect(js, "toggled", G_CALLBACK(on_javascript), b);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), js);
 	b->js_item = GTK_CHECK_MENU_ITEM(js);
+	GtkWidget *clear = gtk_menu_item_new_with_label("Clear history");
+	g_signal_connect(clear, "activate", G_CALLBACK(on_clear_history), b);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), clear);
+	g_signal_connect(menu, "show", G_CALLBACK(on_menu_show), b);
 	gtk_widget_show_all(menu);
 	return menu;
 }
@@ -453,6 +678,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *ev, Browser *b)
 	if (cmd) {
 		switch (gdk_keyval_to_lower(ev->keyval)) {
 		case GDK_KEY_t: new_tab(b, NULL, NULL, TRUE); return TRUE;
+		case GDK_KEY_d: toggle_mark(b); return TRUE;
 		case GDK_KEY_w: if (v) webkit_web_view_try_close(v); return TRUE;
 		case GDK_KEY_l: gtk_widget_grab_focus(GTK_WIDGET(b->address)); return TRUE;
 		case GDK_KEY_r: if (v) webkit_web_view_reload(v); return TRUE;
@@ -504,6 +730,21 @@ static Browser *new_window(GtkApplication *app)
 	b->address = GTK_ENTRY(gtk_entry_new());
 	gtk_entry_set_placeholder_text(b->address, "Search, or type a web address");
 	gtk_entry_set_input_purpose(b->address, GTK_INPUT_PURPOSE_URL);
+	/* Suggestions from the pages you've been to: their titles, and their addresses in grey. */
+	GtkEntryCompletion *c = gtk_entry_completion_new();
+	gtk_entry_completion_set_model(c, GTK_TREE_MODEL(visited));
+	gtk_entry_completion_set_match_func(c, suggestion_matches, NULL, NULL);
+	gtk_entry_completion_set_minimum_key_length(c, 2);
+	GtkCellRenderer *title = gtk_cell_renderer_text_new(), *where = gtk_cell_renderer_text_new();
+	g_object_set(title, "ellipsize", PANGO_ELLIPSIZE_END, "width-chars", 30, NULL);
+	g_object_set(where, "ellipsize", PANGO_ELLIPSIZE_MIDDLE, "width-chars", 30, "foreground", "#8a8f98", NULL);
+	gtk_cell_layout_pack_start(GTK_CELL_LAYOUT(c), title, TRUE);
+	gtk_cell_layout_add_attribute(GTK_CELL_LAYOUT(c), title, "text", COL_TITLE);
+	gtk_cell_layout_pack_start(GTK_CELL_LAYOUT(c), where, TRUE);
+	gtk_cell_layout_add_attribute(GTK_CELL_LAYOUT(c), where, "text", COL_URI);
+	g_signal_connect(c, "match-selected", G_CALLBACK(on_suggestion), b);
+	gtk_entry_set_completion(b->address, c);
+	g_object_unref(c);
 	GtkWidget *menubutton = gtk_menu_button_new();
 	gtk_button_set_image(GTK_BUTTON(menubutton), gtk_image_new_from_icon_name("open-menu-symbolic", GTK_ICON_SIZE_BUTTON));
 	gtk_menu_button_set_popup(GTK_MENU_BUTTON(menubutton), build_menu(b));
@@ -632,6 +873,8 @@ static void setup(GApplication *app, gpointer data)
 	webkit_settings_set_monospace_font_family(settings, "DejaVu Sans Mono");
 
 	content = webkit_user_content_manager_new();
+	load_history();
+	load_marks();
 	load_blocker();
 }
 
