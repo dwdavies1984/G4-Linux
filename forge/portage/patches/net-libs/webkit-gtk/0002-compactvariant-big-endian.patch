@@ -1,0 +1,68 @@
+diff -ruN a/Source/WTF/wtf/CompactVariantOperations.h b/Source/WTF/wtf/CompactVariantOperations.h
+--- a/Source/WTF/wtf/CompactVariantOperations.h	2026-12-11 22:50:23.674707116 +1300
++++ b/Source/WTF/wtf/CompactVariantOperations.h	2026-12-11 22:50:23.695054863 +1300
+@@ -79,6 +79,19 @@
+     static constexpr Storage topByteShift = 64 - 8;
+     static constexpr Storage topByteMask = 0xFFULL << topByteShift;
+ 
++    // An alternative kept as an object lives in the low-order bytes of the storage, clear of
++    // the index and the top byte: the first bytes in memory on little-endian machines, the
++    // last ones on big-endian machines (PowerPC).
++    template<typename T> static T* objectIn(Storage& storage)
++    {
++#if CPU(BIG_ENDIAN)
++        constexpr size_t offset = sizeof(Storage) - sizeof(T);
++#else
++        constexpr size_t offset = 0;
++#endif
++        return reinterpret_cast<T*>(reinterpret_cast<std::byte*>(&storage) + offset);
++    }
++
+     static constexpr Storage encodedIndex(Index index)
+     {
+         return static_cast<Storage>(index) << indexShift;
+@@ -96,7 +109,7 @@
+         if constexpr (CompactVariantTraits<T>::hasAlternativeRepresentation)
+             data = CompactVariantTraits<T>::encode(std::forward<U>(payload));
+         else
+-            new (NotNull, &data) T(std::forward<U>(payload));
++            new (NotNull, objectIn<T>(data)) T(std::forward<U>(payload));
+ 
+         // For data other than pointers, ensure the data doesn't overwrite the top byte.
+         // (i.e top byte should be zero)
+@@ -119,7 +132,7 @@
+         if constexpr (CompactVariantTraits<T>::hasAlternativeRepresentation)
+             data = CompactVariantTraits<T>::encodeFromArguments(std::forward<Args>(arguments)...);
+         else
+-            new (NotNull, &data) T(std::forward<Args>(arguments)...);
++            new (NotNull, objectIn<T>(data)) T(std::forward<Args>(arguments)...);
+ 
+         // For data other than pointers, ensure the data doesn't overwrite the top byte.
+         // (i.e top byte should be zero)
+@@ -143,7 +156,7 @@
+             T decodedData = CompactVariantTraits<T>::decode(maskedData);
+             return f(decodedData);
+         } else {
+-            T& decodedData = *std::launder(reinterpret_cast<T*>(&maskedData));
++            T& decodedData = *std::launder(objectIn<T>(maskedData));
+             return f(decodedData);
+         }
+     }
+@@ -156,7 +169,7 @@
+             T decodedData = CompactVariantTraits<T>::decode(maskedData);
+             return f(std::as_const(decodedData));
+         } else {
+-            T& decodedData = *std::launder(reinterpret_cast<T*>(&maskedData));
++            T& decodedData = *std::launder(objectIn<T>(maskedData));
+             return f(std::as_const(decodedData));
+         }
+     }
+@@ -230,7 +243,7 @@
+         if constexpr (CompactVariantTraits<T>::hasAlternativeRepresentation)
+             return CompactVariantTraits<T>::decode(maskedA) == CompactVariantTraits<T>::decode(maskedB);
+         else
+-            return *std::launder(reinterpret_cast<T*>(&maskedA)) == *std::launder(reinterpret_cast<T*>(&maskedB));
++            return *std::launder(objectIn<T>(maskedA)) == *std::launder(objectIn<T>(maskedB));
+     }
+ };
+ 
