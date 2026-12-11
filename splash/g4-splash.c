@@ -197,12 +197,22 @@ static int take_console(void)
 {
 	char path[32];
 	tty0 = open("/dev/tty0", O_RDWR | O_CLOEXEC);
-	if (tty0 < 0 || ioctl(tty0, VT_OPENQRY, &vt) < 0 || vt < 1)
+	if (tty0 < 0)
 		return -1;
+	/* A console of its own, never the first: the live CD's desktop and the
+	 * logins start there, and X starting on the splash's own console would
+	 * go unnoticed, then be switched back to text under it. */
+	vt = 8;
 	snprintf(path, sizeof path, "/dev/tty%d", vt);
 	tty = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
-	if (tty < 0)
-		return -1;
+	if (tty < 0) {
+		if (ioctl(tty0, VT_OPENQRY, &vt) < 0 || vt < 2)
+			return -1;
+		snprintf(path, sizeof path, "/dev/tty%d", vt);
+		tty = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+		if (tty < 0)
+			return -1;
+	}
 	ioctl(tty0, VT_ACTIVATE, vt);
 	ioctl(tty0, VT_WAITACTIVE, vt);
 	ioctl(tty, KDSETMODE, KD_GRAPHICS);
