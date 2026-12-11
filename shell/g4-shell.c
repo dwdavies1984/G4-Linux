@@ -1358,7 +1358,261 @@ static void wallpapers(GtkMenuItem *m, gpointer u)
 	}
 }
 
-/* The Wi-Fi menu, and "Get Wi-Fi Firmware" while the AirPort has none. */
+/* ---- Wi-Fi: the networks iwd sees, joined from the menu bar ----
+ * iwd's D-Bus API (net.connman.iwd): the station's networks, strongest first;
+ * Network.Connect to join; and an agent of ours that iwd asks for passwords.
+ * G4_IWD_BUS=session talks to a stand-in iwd on the session bus (tests). */
+#define IWD "net.connman.iwd"
+#define AGENT_PATH "/org/g4linux/WifiAgent"
+static GDBusConnection *iwd_bus;
+
+static GDBusConnection *iwd_connection(void)
+{
+	if (!iwd_bus)
+		iwd_bus = g_bus_get_sync(g_strcmp0(g_getenv("G4_IWD_BUS"), "session") ? G_BUS_TYPE_SYSTEM : G_BUS_TYPE_SESSION, NULL, NULL);
+	return iwd_bus;
+}
+
+static void notice(const char *title, const char *detail)
+{
+	GtkWidget *d = gtk_message_dialog_new(NULL, 0, GTK_MESSAGE_INFO, GTK_BUTTONS_OK, "%s", title);
+	if (detail)
+		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", detail);
+	gtk_window_set_position(GTK_WINDOW(d), GTK_WIN_POS_CENTER);
+	gtk_window_set_keep_above(GTK_WINDOW(d), TRUE);
+	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(d), TRUE);
+	g_signal_connect(d, "response", G_CALLBACK(gtk_widget_destroy), NULL);
+	gtk_widget_show_all(d);
+}
+
+typedef struct { char *path, *name, *type; gboolean connected; int signal; } Net;
+static void net_free(Net *n)
+{
+	g_free(n->path);
+	g_free(n->name);
+	g_free(n->type);
+	g_free(n);
+}
+
+/* The station (the Wi-Fi card iwd drives) and the networks it sees, strongest first. */
+static GPtrArray *wifi_networks(char **station_out)
+{
+	GPtrArray *nets = g_ptr_array_new_with_free_func((GDestroyNotify)net_free);
+	GDBusConnection *c = iwd_connection();
+	if (!c)
+		return nets;
+	g_autoptr(GVariant) objs = g_dbus_connection_call_sync(c, IWD, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects",
+							       NULL, G_VARIANT_TYPE("(a{oa{sa{sv}}})"), G_DBUS_CALL_FLAGS_NONE, 1500, NULL, NULL);
+	if (!objs)
+		return nets;
+	g_autoptr(GVariant) dict = g_variant_get_child_value(objs, 0);
+	g_autofree char *station = NULL;
+	GVariantIter it;
+	const char *path;
+	GVariant *ifaces;
+	g_variant_iter_init(&it, dict);
+	while (g_variant_iter_next(&it, "{&o@a{sa{sv}}}", &path, &ifaces)) {
+		g_autoptr(GVariant) st = g_variant_lookup_value(ifaces, "net.connman.iwd.Station", G_VARIANT_TYPE("a{sv}"));
+		if (st && !station)
+			station = g_strdup(path);
+		g_variant_unref(ifaces);
+	}
+	if (!station)
+		return nets;
+	g_autoptr(GVariant) ordered = g_dbus_connection_call_sync(c, IWD, station, "net.connman.iwd.Station", "GetOrderedNetworks",
+								  NULL, G_VARIANT_TYPE("(a(on))"), G_DBUS_CALL_FLAGS_NONE, 1500, NULL, NULL);
+	if (ordered) {
+		g_autoptr(GVariant) list = g_variant_get_child_value(ordered, 0);
+		GVariantIter li;
+		const char *np;
+		gint16 signal;
+		g_variant_iter_init(&li, list);
+		while (g_variant_iter_next(&li, "(&on)", &np, &signal)) {
+			g_autoptr(GVariant) ifs = g_variant_lookup_value(dict, np, G_VARIANT_TYPE("a{sa{sv}}"));
+			g_autoptr(GVariant) props = ifs ? g_variant_lookup_value(ifs, "net.connman.iwd.Network", G_VARIANT_TYPE("a{sv}")) : NULL;
+			if (!props)
+				continue;
+			Net *n = g_new0(Net, 1);
+			n->path = g_strdup(np);
+			n->signal = signal;
+			if (!g_variant_lookup(props, "Name", "s", &n->name))
+				n->name = g_strdup("(no name)");
+			if (!g_variant_lookup(props, "Type", "s", &n->type))
+				n->type = g_strdup("psk");
+			g_variant_lookup(props, "Connected", "b", &n->connected);
+			g_ptr_array_add(nets, n);
+		}
+	}
+	if (station_out)
+		*station_out = g_steal_pointer(&station);
+	return nets;
+}
+
+static void on_joined(GObject *src, GAsyncResult *res, gpointer name)
+{
+	g_autoptr(GError) err = NULL;
+	g_autoptr(GVariant) r = g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, &err);
+	if (err) {
+		g_autofree char *remote = g_dbus_error_get_remote_error(err);
+		/* Cancelled at the password, or replaced by another join: nothing to say. */
+		if (g_strcmp0(remote, "net.connman.iwd.Aborted") && g_strcmp0(remote, "net.connman.iwd.Agent.Error.Canceled")
+		    && g_strcmp0(remote, "net.connman.iwd.InProgress")) {
+			g_autofree char *title = g_strdup_printf("Couldn't join “%s”", (char *)name);
+			notice(title, !g_strcmp0(remote, "net.connman.iwd.Failed") || !g_strcmp0(remote, "net.connman.iwd.InvalidFormat")
+				? "Check the password and try again." : "The network didn't answer. Move closer to it, or try again.");
+		}
+	}
+	g_free(name);
+}
+
+static void on_join(GtkMenuItem *m, gpointer u)
+{
+	(void)u;
+	const char *path = g_object_get_data(G_OBJECT(m), "path");
+	const char *name = g_object_get_data(G_OBJECT(m), "name");
+	if (!path || !iwd_connection())
+		return;
+	g_dbus_connection_call(iwd_connection(), IWD, path, "net.connman.iwd.Network", "Connect", NULL, NULL,
+			       G_DBUS_CALL_FLAGS_NONE, 120000, NULL, on_joined, g_strdup(name));
+}
+
+/* ---- The agent: iwd asks it for a network's password ---- */
+static GDBusMethodInvocation *asking;
+static GtkWidget *ask_win, *ask_entry;
+
+static void ask_answer(gboolean join)
+{
+	GDBusMethodInvocation *inv = g_steal_pointer(&asking);
+	if (inv) {
+		if (join)
+			g_dbus_method_invocation_return_value(inv, g_variant_new("(s)", gtk_entry_get_text(GTK_ENTRY(ask_entry))));
+		else
+			g_dbus_method_invocation_return_dbus_error(inv, "net.connman.iwd.Agent.Error.Canceled", "Cancelled");
+	}
+	if (ask_win)
+		gtk_widget_destroy(ask_win);
+}
+static void on_ask_join(GtkWidget *w, gpointer u) { (void)w; (void)u; ask_answer(TRUE); }
+static void on_ask_cancel(GtkWidget *w, gpointer u) { (void)w; (void)u; ask_answer(FALSE); }
+static void on_ask_closed(GtkWidget *w, gpointer u) { (void)w; (void)u; ask_win = NULL; ask_answer(FALSE); }
+static void on_ask_show(GtkToggleButton *b, gpointer u) { (void)u; gtk_entry_set_visibility(GTK_ENTRY(ask_entry), gtk_toggle_button_get_active(b)); }
+
+static void ask_password(GDBusMethodInvocation *inv, const char *network)
+{
+	if (asking)
+		ask_answer(FALSE);        /* one question at a time */
+	asking = inv;
+	g_autoptr(GVariant) v = g_dbus_connection_call_sync(iwd_connection(), IWD, network, "org.freedesktop.DBus.Properties", "Get",
+							    g_variant_new("(ss)", "net.connman.iwd.Network", "Name"),
+							    G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NONE, 1500, NULL, NULL);
+	g_autoptr(GVariant) inner = v ? g_variant_get_child_value(v, 0) : NULL;
+	g_autoptr(GVariant) name = inner ? g_variant_get_variant(inner) : NULL;
+
+	ask_win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	gtk_window_set_title(GTK_WINDOW(ask_win), "Wi-Fi");
+	gtk_window_set_resizable(GTK_WINDOW(ask_win), FALSE);
+	gtk_window_set_position(GTK_WINDOW(ask_win), GTK_WIN_POS_CENTER);
+	gtk_window_set_keep_above(GTK_WINDOW(ask_win), TRUE);
+	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(ask_win), TRUE);
+	gtk_style_context_add_class(gtk_widget_get_style_context(ask_win), "g4-about");
+	g_signal_connect(ask_win, "destroy", G_CALLBACK(on_ask_closed), NULL);
+
+	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16), *col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+	gtk_container_set_border_width(GTK_CONTAINER(row), 20);
+	gtk_container_add(GTK_CONTAINER(ask_win), row);
+	GtkWidget *img = gtk_image_new_from_icon_name("network-wireless", GTK_ICON_SIZE_DIALOG);
+	gtk_widget_set_valign(img, GTK_ALIGN_START);
+	gtk_box_pack_start(GTK_BOX(row), img, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(row), col, TRUE, TRUE, 0);
+	g_autofree char *title = g_strdup_printf("The Wi-Fi network “%s” needs a password.",
+						 name && g_variant_is_of_type(name, G_VARIANT_TYPE_STRING) ? g_variant_get_string(name, NULL) : "");
+	GtkWidget *t = gtk_label_new(title);
+	gtk_label_set_xalign(GTK_LABEL(t), 0);
+	gtk_label_set_line_wrap(GTK_LABEL(t), TRUE);
+	gtk_label_set_max_width_chars(GTK_LABEL(t), 40);
+	gtk_style_context_add_class(gtk_widget_get_style_context(t), "g4-update-title");
+	gtk_box_pack_start(GTK_BOX(col), t, FALSE, FALSE, 0);
+	ask_entry = gtk_entry_new();
+	gtk_entry_set_visibility(GTK_ENTRY(ask_entry), FALSE);
+	gtk_entry_set_input_purpose(GTK_ENTRY(ask_entry), GTK_INPUT_PURPOSE_PASSWORD);
+	gtk_entry_set_placeholder_text(GTK_ENTRY(ask_entry), "Password");
+	gtk_entry_set_width_chars(GTK_ENTRY(ask_entry), 32);
+	g_signal_connect(ask_entry, "activate", G_CALLBACK(on_ask_join), NULL);
+	gtk_box_pack_start(GTK_BOX(col), ask_entry, FALSE, FALSE, 0);
+	GtkWidget *show = gtk_check_button_new_with_label("Show password");
+	g_signal_connect(show, "toggled", G_CALLBACK(on_ask_show), NULL);
+	gtk_box_pack_start(GTK_BOX(col), show, FALSE, FALSE, 0);
+	GtkWidget *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_widget_set_halign(buttons, GTK_ALIGN_END);
+	gtk_widget_set_margin_top(buttons, 8);
+	GtkWidget *cancel = gtk_button_new_with_label("Cancel"), *join = gtk_button_new_with_label("Join");
+	gtk_style_context_add_class(gtk_widget_get_style_context(join), "suggested-action");
+	g_signal_connect(cancel, "clicked", G_CALLBACK(on_ask_cancel), NULL);
+	g_signal_connect(join, "clicked", G_CALLBACK(on_ask_join), NULL);
+	gtk_box_pack_start(GTK_BOX(buttons), cancel, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(buttons), join, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(col), buttons, FALSE, FALSE, 0);
+	gtk_widget_show_all(ask_win);
+	gtk_window_present(GTK_WINDOW(ask_win));
+	gtk_widget_grab_focus(ask_entry);
+}
+
+static void on_agent_call(GDBusConnection *c, const char *sender, const char *path, const char *iface, const char *method,
+			  GVariant *args, GDBusMethodInvocation *inv, gpointer u)
+{
+	(void)c; (void)sender; (void)path; (void)iface; (void)u;
+	if (!strcmp(method, "RequestPassphrase")) {
+		const char *network;
+		g_variant_get(args, "(&o)", &network);
+		ask_password(inv, network);
+	} else if (!strcmp(method, "Cancel")) {
+		if (ask_win)
+			gtk_widget_destroy(ask_win);       /* iwd gave up waiting */
+		g_dbus_method_invocation_return_value(inv, NULL);
+	} else if (!strcmp(method, "Release")) {
+		g_dbus_method_invocation_return_value(inv, NULL);
+	} else {
+		/* Enterprise (802.1X) networks: iwctl in Terminal handles those. */
+		g_dbus_method_invocation_return_dbus_error(inv, "net.connman.iwd.Agent.Error.Canceled", "Not supported here");
+	}
+}
+
+static const char agent_xml[] =
+	"<node><interface name='net.connman.iwd.Agent'>"
+	"<method name='Release'/>"
+	"<method name='RequestPassphrase'><arg type='o' direction='in'/><arg type='s' direction='out'/></method>"
+	"<method name='RequestPrivateKeyPassphrase'><arg type='o' direction='in'/><arg type='s' direction='out'/></method>"
+	"<method name='RequestUserNameAndPassword'><arg type='o' direction='in'/><arg type='s' direction='out'/><arg type='s' direction='out'/></method>"
+	"<method name='RequestUserPassword'><arg type='o' direction='in'/><arg type='s' direction='in'/><arg type='s' direction='out'/></method>"
+	"<method name='Cancel'><arg type='s' direction='in'/></method>"
+	"</interface></node>";
+
+/* Whenever iwd starts (or is there already), hand it our agent. */
+static void on_iwd_appeared(GDBusConnection *c, const char *name, const char *owner, gpointer u)
+{
+	(void)name; (void)owner; (void)u;
+	static guint registered;
+	if (!registered) {
+		static const GDBusInterfaceVTable vtable = {on_agent_call, NULL, NULL, {0}};
+		GDBusNodeInfo *info = g_dbus_node_info_new_for_xml(agent_xml, NULL);
+		if (info) {
+			registered = g_dbus_connection_register_object(c, AGENT_PATH, info->interfaces[0], &vtable, NULL, NULL, NULL);
+			g_dbus_node_info_unref(info);
+		}
+	}
+	g_dbus_connection_call(c, IWD, "/net/connman/iwd", "net.connman.iwd.AgentManager", "RegisterAgent",
+			       g_variant_new("(o)", AGENT_PATH), NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
+}
+
+static void wifi_start(void)
+{
+	GDBusConnection *c = iwd_connection();
+	if (c)
+		g_bus_watch_name_on_connection(c, IWD, G_BUS_NAME_WATCHER_FLAGS_NONE, on_iwd_appeared, NULL, NULL, NULL);
+}
+
+/* The Wi-Fi menu: "Get Wi-Fi Firmware" while the AirPort has none, then the
+ * networks in reach, strongest first. */
 static void on_wifi_menu(GtkWidget *menu, gpointer u)
 {
 	(void)u;
@@ -1374,7 +1628,30 @@ static void on_wifi_menu(GtkWidget *menu, gpointer u)
 			 "xfce4-terminal --title='Wi-Fi Firmware' --hold -x g4-wifi-firmware");
 		menu_line(menu);
 	}
-	menu_add(menu, "Wi-Fi Networks…", G_CALLBACK(on_run), "xfce4-terminal --title='Wi-Fi' -x iwctl");
+	g_autofree char *station = NULL;
+	g_autoptr(GPtrArray) nets = wifi_networks(&station);
+	if (station) {
+		/* A fresh look around, for the next time the menu opens. */
+		g_dbus_connection_call(iwd_connection(), IWD, station, "net.connman.iwd.Station", "Scan", NULL, NULL,
+				       G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
+		GtkWidget *head = menu_add(menu, nets->len ? "Wi-Fi Networks" : "Looking for networks…", NULL, NULL);
+		gtk_widget_set_sensitive(head, FALSE);
+		for (guint i = 0; i < nets->len && i < 14; i++) {
+			Net *n = nets->pdata[i];
+			g_autofree char *esc = g_markup_escape_text(n->name, -1);
+			/* -60 dBm and up is a strong signal; iwd counts in hundredths. */
+			const char *bars = n->signal >= -6000 ? "▂▄▆█" : n->signal >= -7000 ? "▂▄▆" : n->signal >= -8000 ? "▂▄" : "▂";
+			g_autofree char *markup = g_strdup_printf("%s%s%s   <span alpha='45%%' font_family='JetBrains Mono' size='small'>%s</span>",
+								  n->connected ? "✓ " : "", esc,
+								  !strcmp(n->type, "open") ? " <span alpha='55%'>(open)</span>" : "", bars);
+			GtkWidget *item = menu_add(menu, "", n->connected ? NULL : G_CALLBACK(on_join), NULL);
+			gtk_label_set_markup(GTK_LABEL(gtk_bin_get_child(GTK_BIN(item))), markup);
+			g_object_set_data_full(G_OBJECT(item), "path", g_strdup(n->path), g_free);
+			g_object_set_data_full(G_OBJECT(item), "name", g_strdup(n->name), g_free);
+		}
+		menu_line(menu);
+	}
+	menu_add(menu, "Wi-Fi Settings…", G_CALLBACK(on_run), "xfce4-terminal --title='Wi-Fi' -x iwctl");
 	gtk_widget_show_all(menu);
 }
 
@@ -2662,6 +2939,7 @@ int main(int argc, char **argv)
 	g_timeout_add_seconds(5, tick, NULL);
 	g_timeout_add_seconds(2, trust_applications, GINT_TO_POINTER(0));
 	g_timeout_add(1500, welcome_once, NULL);
+	wifi_start();
 	/* Software Update: look two minutes in, then every six hours. */
 	g_timeout_add_seconds(120, check_updates_once, NULL);
 	g_timeout_add_seconds(6 * 3600, check_updates, NULL);
