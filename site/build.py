@@ -217,7 +217,8 @@ class Page:
 
     def header_html(self):
         s = self.site
-        links = "".join('<a href="#%s">%s</a>' % (esc(i), esc(t)) for i, t in s["nav"])
+        # An anchor on this page, or a full address elsewhere (the guide).
+        links = "".join('<a href="%s">%s</a>' % (esc(i if "://" in i else "#" + i), esc(t)) for i, t in s["nav"])
         return """<a class="skip" href="#main">Skip to the content</a>
 <header class="site-header">
   <div class="wrap bar">
