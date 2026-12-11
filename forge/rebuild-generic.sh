@@ -15,6 +15,10 @@ for d in "$BR"/var/db/pkg/*/*/; do
   grep -q -- '-mcpu=7450' "$d/CFLAGS" && continue
   pf=$(basename "$d"); cat=$(basename "$(dirname "$d")")
   [ "$cat" = virtual ] || [ "$cat" = acct-user ] || [ "$cat" = acct-group ] && continue
+  # GCC rebuilds itself in three stages, with nothing for distcc to share:
+  # more than ten hours under emulation, and only the compiler's own speed
+  # would change. Everything it compiles is already built for the G4.
+  [ "$cat/${pf%%-[0-9]*}" = sys-devel/gcc ] && continue
   generic+=("=$cat/$pf")
 done
 log "${#generic[@]} packages carry generic flags"

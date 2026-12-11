@@ -8,6 +8,7 @@
 #
 #   bin/forge run scripts/tests/full-run.sh          the full edition (out/g4linux.iso)
 #   bin/forge run scripts/tests/full-run.sh --cd     the CD edition (out/g4linux-cd.iso)
+#   bin/forge run scripts/tests/full-run.sh --public the public edition a release carries (out/g4linux-public.iso)
 #   ... --from iso|live|install|disk|upgrade         start at that step
 #
 # Screenshots go to out/screens/EDITION-STEP/, logs to out/logs/full-run-*.
@@ -20,6 +21,7 @@ edition=full; from=image
 while [ $# -gt 0 ]; do
   case "$1" in
     --cd) edition=cd ;;
+    --public) edition=public ;;
     --from) from="$2"; shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
@@ -28,6 +30,10 @@ done
 if [ "$edition" = cd ]; then
   export G4_SETS="g4linux/system g4linux/desktop"
   iso="out/g4linux-cd.iso"
+elif [ "$edition" = public ]; then
+  # What a release carries: nothing that is not G4 Linux's to give away.
+  export G4_EDITION=public
+  iso="out/g4linux-public.iso"
 else
   iso="out/g4linux.iso"
 fi
