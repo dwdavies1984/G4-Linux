@@ -186,6 +186,9 @@ static void draw_all(void)
 
 static int tty0 = -1, tty = -1, vt = 0;
 static struct termios saved;
+/* Set when the kernel asks for the console (X or a login wants it). */
+static volatile sig_atomic_t release_asked;
+static void on_release(int sig) { (void)sig; release_asked = 1; }
 
 static int active_vt(void)
 {
@@ -215,6 +218,14 @@ static int take_console(void)
 	}
 	ioctl(tty0, VT_ACTIVATE, vt);
 	ioctl(tty0, VT_WAITACTIVE, vt);
+	/* Process control of the console: the kernel will not switch away from
+	 * a console in graphics mode on its own, so it must ask us (SIGUSR1),
+	 * and we let go at once. Without this, X starting on another console
+	 * waits until the splash gives up, and the login screen never comes. */
+	signal(SIGUSR1, on_release);
+	signal(SIGUSR2, SIG_IGN);
+	struct vt_mode vm = {.mode = VT_PROCESS, .relsig = SIGUSR1, .acqsig = SIGUSR2};
+	ioctl(tty, VT_SETMODE, &vm);
 	ioctl(tty, KDSETMODE, KD_GRAPHICS);
 	struct termios t;
 	if (tcgetattr(tty, &saved) == 0) {
@@ -229,6 +240,8 @@ static int take_console(void)
 static void release_console(int show_text)
 {
 	if (tty >= 0) {
+		struct vt_mode vm = {.mode = VT_AUTO};
+		ioctl(tty, VT_SETMODE, &vm);
 		ioctl(tty, KDSETMODE, KD_TEXT);
 		tcsetattr(tty, TCSANOW, &saved);
 		if (show_text && active_vt() == vt)
@@ -356,7 +369,13 @@ int main(int argc, char **argv)
 		if (done && shown >= 0.999 && !finished_at)
 			finished_at = now();
 
-		/* Someone else took the screen (X): our work is done. */
+		/* Someone wants the screen (X, a login): let the switch happen, and
+		 * our work is done. */
+		if (release_asked) {
+			ioctl(tty, VT_RELDISP, 1);
+			break;
+		}
+		/* Someone else took the screen: our work is done. */
 		int act = active_vt();
 		if (act > 0 && act != vt)
 			break;

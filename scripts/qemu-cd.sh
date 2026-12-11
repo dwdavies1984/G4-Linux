@@ -129,7 +129,13 @@ if { [ "$verdict" = PASS ] || [ "$verdict" = TIMEOUT ]; } && [ -n "$login_pw" ];
   # The login window comes up a little after the console's login prompt.
   [ "$verdict" = PASS ] && sleep 150
   shot "cd-login-window"
-  type_text "$login_pw"; sleep 1
+  # Into the password box first (the login window sits in the middle; the
+  # pointer starts there too), so the keys go to it.
+  for m in "mouse_move 0 60" "mouse_move 0 60" "mouse_move 0 40" "mouse_button 1" "mouse_button 0"; do
+    echo "$m" | socat - "UNIX-CONNECT:$SOCK" >/dev/null 2>&1; sleep 0.5
+  done
+  sleep 1; shot "cd-login-clicked"
+  type_text "$login_pw"; sleep 1; shot "cd-login-typed"
   echo "sendkey ret" | socat - "UNIX-CONNECT:$SOCK" >/dev/null 2>&1
   for t in 1 2 3 4; do sleep 60; shot "cd-desktop-$t"; done
   echo "== logged in: look at out/screens/cd-desktop-*.png =="
