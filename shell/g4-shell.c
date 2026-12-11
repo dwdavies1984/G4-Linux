@@ -149,6 +149,14 @@ static gboolean ordinary(Window w)
 		&& !has_atom(w, "_NET_WM_STATE", "_NET_WM_STATE_SKIP_TASKBAR");
 }
 
+/* A window the menu bar names its program for: any but the Dock and the
+ * desktop, panels and helper windows included, as on the Mac. */
+static gboolean nameable(Window w)
+{
+	return !has_atom(w, "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DOCK")
+		&& !has_atom(w, "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DESKTOP");
+}
+
 /* Is the window still open? */
 static gboolean still_open(Window w)
 {
@@ -2717,9 +2725,9 @@ static void update_active(void)
 	Window a = active_window();
 	if (a && !still_open(a))
 		a = None;
-	if ((!a || !ordinary(a)) && last_active && still_open(last_active) && gtk_grab_get_current())
+	if ((!a || !nameable(a)) && last_active && still_open(last_active) && gtk_grab_get_current())
 		return;              /* only a menu: the same program is still in front */
-	if (a && ordinary(a)) {
+	if (a && nameable(a)) {
 		last_active = a;
 		Item *it = item_for(a);
 		g_autofree char *rname = NULL, *class = NULL;
