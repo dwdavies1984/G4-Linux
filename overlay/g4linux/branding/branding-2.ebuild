@@ -103,6 +103,11 @@ src_install() {
 	# on/off choices from it and rescans its plugins.
 	insinto /etc/skel/.config/audacious
 	doins desktop/audacious/config desktop/audacious/plugin-registry
+	# qBittorrent with its search tab, and no tray icon (the menu bar has none).
+	insinto /etc/skel/.config/qBittorrent
+	doins desktop/qBittorrent.conf
+	insinto /etc/skel/.config/vlc
+	doins desktop/vlc/vlcrc
 }
 
 pkg_postinst() {

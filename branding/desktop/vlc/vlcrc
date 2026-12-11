@@ -1,0 +1,6 @@
+[qt]
+# G4 Linux: no first-run question; VLC looks nothing up online unless asked.
+qt-privacy-ask=0
+
+[core]
+metadata-network-access=0

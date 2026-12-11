@@ -19,6 +19,7 @@
 #include <sys/select.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -609,6 +610,59 @@ static char *load_key(void)
 		key = NULL;
 	}
 	return key;
+}
+
+/* The first run in a terminal: ask for the key, without showing it, and keep
+ * it where load_key looks, readable only by its owner. */
+static char *ask_key(void)
+{
+	if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))
+		return NULL;
+	printf("\nWelcome to Claude on G4 Linux.\n\n"
+	       "Claude needs a Claude Console API key: make one at https://console.anthropic.com\n"
+	       "(Settings, API keys), then paste it here. It is kept in ~/.config/claude-g4/api-key,\n"
+	       "readable only by you.\n\nAPI key: ");
+	fflush(stdout);
+	struct termios was, quiet;
+	int tty = tcgetattr(STDIN_FILENO, &was) == 0;
+	if (tty) {
+		quiet = was;
+		quiet.c_lflag &= ~(tcflag_t)ECHO;
+		tcsetattr(STDIN_FILENO, TCSAFLUSH, &quiet);
+	}
+	char line[1024] = "";
+	char *got = fgets(line, sizeof line, stdin);
+	if (tty)
+		tcsetattr(STDIN_FILENO, TCSAFLUSH, &was);
+	printf("\n");
+	if (!got)
+		return NULL;
+	trim(line);
+	if (!*line)
+		return NULL;
+
+	char dir[PATH_MAX], path[PATH_MAX + 16];
+	const char *xdg = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
+	if (xdg && *xdg) {
+		mkdir(xdg, 0700);
+		snprintf(dir, sizeof dir, "%s/claude-g4", xdg);
+	} else {
+		snprintf(dir, sizeof dir, "%s/.config", home ? home : ".");
+		mkdir(dir, 0700);
+		snprintf(dir, sizeof dir, "%s/.config/claude-g4", home ? home : ".");
+	}
+	mkdir(dir, 0700);
+	snprintf(path, sizeof path, "%s/api-key", dir);
+	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	if (fd >= 0 && write(fd, line, strlen(line)) == (ssize_t)strlen(line) && write(fd, "\n", 1) == 1) {
+		printf("Saved. Starting Claude...\n\n");
+	} else {
+		fprintf(stderr, "claude-g4: could not save the key in %s (%s): it is used for this session only.\n",
+			path, strerror(errno));
+	}
+	if (fd >= 0)
+		close(fd);
+	return strdup(line);
 }
 
 /* ------------------------------------------------------------------ input */
@@ -1288,9 +1342,16 @@ int main(int argc, char **argv)
 
 	ui_init();
 	char *key = load_key();
+	if (!key)
+		key = ask_key();
 	if (!key) {
 		fprintf(stderr, "claude-g4: no API key. Put a Claude Console API key in ~/.config/claude-g4/api-key\n"
 				"(then chmod 600 it), or set ANTHROPIC_API_KEY.\n");
+		/* Opened from the Dock: keep the window up long enough to read this. */
+		if (isatty(STDIN_FILENO) && isatty(STDERR_FILENO)) {
+			fprintf(stderr, "\nPress Return to close.");
+			getchar();
+		}
 		return 1;
 	}
 	cfg.key = key;

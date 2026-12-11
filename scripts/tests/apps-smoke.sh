@@ -12,6 +12,8 @@ cd "$ROOT"
 P=scripts/preview.sh
 X() { DISPLAY=:1 xdotool "$@"; }
 
+# A PDF to open: any the system has.
+PDF=$(cd "$HOME/work/preview/root" 2>/dev/null && find usr/share/doc -name '*.pdf' 2>/dev/null | head -n 1)
 # NAME|COMMAND|WINDOW CLASS to wait for|seconds to allow (emulation is slow)
 APPS='browser|g4-browser https://www.gentoo.org|g4-browser|240
 vlc|vlc|vlc|180
@@ -21,13 +23,14 @@ files|thunar|thunar|60
 terminal|xfce4-terminal|xfce4-terminal|60
 editor|mousepad|mousepad|60
 pictures|ristretto /usr/share/g4linux/wallpapers/PowerBook-G4.jpg|ristretto|60
-pdf|mupdf /usr/share/doc/freedoom-0.13.0/README.pdf|mupdf|60
+pdf|mupdf /PDF_FILE|mupdf|60
 netsurf|netsurf-gtk3|netsurf-gtk3|120
 calculator|galculator|galculator|60
 doom|chocolate-doom -iwad /usr/share/doom/freedoom2.wad -window -geometry 640x480|chocolate-doom|90
 claude|xfce4-terminal --title=Claude --role=claude -x claude-g4|xfce4-terminal|60
 chat|xfce4-terminal --title=WeeChat --role=weechat -x weechat|xfce4-terminal|60
 geany|geany|geany|90'
+APPS=${APPS//\/PDF_FILE//$PDF}
 
 mkdir -p out/screens/apps out/logs
 : > out/logs/apps-smoke.log

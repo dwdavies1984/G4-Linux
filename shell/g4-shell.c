@@ -366,9 +366,20 @@ static Known *known_for(const char *name, const char *class)
 		known = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)known_free);
 		each_launcher(learn);
 	}
-	g_autofree char *a = name ? g_ascii_strdown(name, -1) : NULL, *b = class ? g_ascii_strdown(class, -1) : NULL;
-	Known *k = a ? g_hash_table_lookup(known, a) : NULL;
-	return k ? k : b ? g_hash_table_lookup(known, b) : NULL;
+	const char *by[] = {name, class};
+	for (guint i = 0; i < G_N_ELEMENTS(by); i++) {
+		if (!by[i])
+			continue;
+		/* "org.xfce.mousepad" is mousepad: programs named the reverse-DNS way. */
+		g_autofree char *low = g_ascii_strdown(by[i], -1);
+		const char *dot = strrchr(low, '.');
+		Known *k = g_hash_table_lookup(known, low);
+		if (!k && dot && dot[1])
+			k = g_hash_table_lookup(known, dot + 1);
+		if (k)
+			return k;
+	}
+	return NULL;
 }
 
 /* The file browser shows a launcher's name, and runs it without asking, once
