@@ -37,13 +37,20 @@ rm -rf "$OUT"; mkdir -p "$OUT/packages"
 missing=$(python3 - "$BR/var/cache/binpkgs" "$IMG/var/db/pkg" <<'PY'
 import os, sys
 pkgdir, vdb = sys.argv[1:]
-have = set()
-for line in open(os.path.join(pkgdir, "Packages")):
-    if line.startswith("CPV: "):
-        have.add(line[5:].strip())
+# A ready-built package counts only if it is this very build: the same version may
+# have been built before, without a fix.
+have, cpv, built = set(), "", ""
+for line in list(open(os.path.join(pkgdir, "Packages"))) + ["\n"]:
+    key, _, value = line.strip().partition(": ")
+    if key == "CPV": cpv = value
+    elif key == "BUILD_TIME": built = value
+    elif not line.strip():
+        have.add((cpv, built)); cpv = built = ""
+def time_of(path):
+    return open(path).read().strip() if os.path.exists(path) else ""
 for cat in sorted(os.listdir(vdb)):
     for pf in sorted(os.listdir(os.path.join(vdb, cat))):
-        if f"{cat}/{pf}" not in have and not (cat == "g4linux" and pf.startswith("personal-")) \
+        if (f"{cat}/{pf}", time_of(os.path.join(vdb, cat, pf, "BUILD_TIME"))) not in have and not (cat == "g4linux" and pf.startswith("personal-")) \
            and not pf.startswith("b43-firmware-"):
             print(f"={cat}/{pf}")
 PY
@@ -84,7 +91,7 @@ for cat in sorted(os.listdir(vdb)):
             continue
         built = open(os.path.join(vdb, cat, pf, "BUILD_TIME")).read().strip() if os.path.exists(os.path.join(vdb, cat, pf, "BUILD_TIME")) else ""
         cands = [b for b in by_cpv.get(cpv, []) if "bindist" not in b.get("RESTRICT", "")]
-        exact = [b for b in cands if b.get("BUILD_TIME") == built] or cands
+        exact = [b for b in cands if b.get("BUILD_TIME", "") == built]
         if not exact:
             missing.append(cpv); continue
         b = max(exact, key=lambda b: int(b.get("BUILD_ID", "0")))
