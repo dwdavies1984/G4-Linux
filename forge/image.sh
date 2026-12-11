@@ -151,8 +151,10 @@ if [ "$EDITION" = public ]; then
   for f in "$IMG"/var/cache/distfiles/g4-personal-* "$IMG"/var/cache/distfiles/broadcom-wl-*; do
     [ -e "$f" ] && left="$left ${f#$IMG}"
   done
+  # (An "if", not "&&": under set -e and pipefail a last name rightly absent
+  # would otherwise end the script without a word.)
   grep -v '^#' "$ROOT/branding/art/wallpapers/mac-wallpapers.list" | cut -d'|' -f1 | while read -r w; do
-    sudo test -e "$IMG/usr/share/g4linux/wallpapers/$w.jpg" && echo "/usr/share/g4linux/wallpapers/$w.jpg"
+    if sudo test -e "$IMG/usr/share/g4linux/wallpapers/$w.jpg"; then echo "/usr/share/g4linux/wallpapers/$w.jpg"; fi
   done > "$ROOT/out/logs/public-check.txt"
   [ -s "$ROOT/out/logs/public-check.txt" ] && left="$left (Apple's wallpapers: out/logs/public-check.txt)"
   [ -z "$left" ] || { echo "the public image still holds:$left" >&2; exit 1; }
