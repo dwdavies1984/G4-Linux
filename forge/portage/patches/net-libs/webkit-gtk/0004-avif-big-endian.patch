@@ -1,0 +1,17 @@
+diff -ruN a/Source/WebCore/platform/image-decoders/avif/AVIFImageReader.cpp b/Source/WebCore/platform/image-decoders/avif/AVIFImageReader.cpp
+--- a/Source/WebCore/platform/image-decoders/avif/AVIFImageReader.cpp	2026-12-12 09:18:10.140452505 +1300
++++ b/Source/WebCore/platform/image-decoders/avif/AVIFImageReader.cpp	2026-12-12 09:18:10.160489564 +1300
+@@ -106,7 +106,13 @@
+ 
+     decodedRGBImage.depth = 8;
+     decodedRGBImage.alphaPremultiplied = m_decoder->premultiplyAlpha();
++#if CPU(BIG_ENDIAN)
++    // The frame holds native-endian ARGB words, whose bytes come A, R, G, B on a big-endian
++    // machine (BGRA is their order on a little-endian one).
++    decodedRGBImage.format = AVIF_RGB_FORMAT_ARGB;
++#else
+     decodedRGBImage.format = AVIF_RGB_FORMAT_BGRA;
++#endif
+     decodedRGBImage.rowBytes = imageSize.width() * sizeof(uint32_t);
+     decodedRGBImage.pixels = reinterpret_cast<uint8_t*>(buffer.backingStore()->pixelsStartingAt(0, 0).data());
+ 

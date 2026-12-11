@@ -3,3 +3,7 @@
 # HTTP/3 is masked on ppc32 only because the QUIC libraries lack the keyword;
 # they build and run on the G4.
 net-misc/curl -http3 -quic -curl_quic_openssl -curl_quic_ngtcp2
+
+# Gentoo's PowerPC profile masks AVIF in WebKit for want of libavif's keyword; G4 Linux
+# accepts libavif, and patches WebKit's AVIF decoder for big-endian.
+net-libs/webkit-gtk -avif

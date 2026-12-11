@@ -57,8 +57,9 @@ dev-qt/qtbase gui widgets X opengl dbus libinput sql sqlite -wayland -vulkan -li
 dev-qt/qtdeclarative -jit
 
 # WebKitGTK for the GTK 3 browser: CPU rendering, no JIT (none exists for
-# 32-bit PowerPC), modern image formats.
-net-libs/webkit-gtk avif jpegxl spell gstreamer X -wayland -systemd -keyring -gamepad -introspection -seccomp -pdf
+# 32-bit PowerPC), AVIF pictures (JPEG XL's library is broken on big-endian). Its sandbox
+# needs seccomp, which the PowerPC profile turns on in any case.
+net-libs/webkit-gtk avif spell gstreamer X -wayland -systemd -keyring -gamepad -introspection -pdf
 
 # Build tools: distcc's monitor window would pull in GTK.
 sys-devel/distcc -gui -gtk -zeroconf
