@@ -2,6 +2,6 @@
 Type=Application
 Name=Geany
 Comment=Write code
-Exec=velocity-run apps geany %F
+Exec=g4-run apps geany %F
 Icon=geany
 Terminal=false

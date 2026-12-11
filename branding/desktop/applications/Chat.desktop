@@ -2,6 +2,6 @@
 Type=Application
 Name=Chat
 Comment=Chat on IRC with WeeChat
-Exec=velocity-run apps xfce4-terminal --title=WeeChat --role=weechat -x weechat
+Exec=g4-run apps xfce4-terminal --title=WeeChat --role=weechat -x weechat
 Icon=g4-chat
 Terminal=false

@@ -48,7 +48,7 @@ Versions are never typed into the text. Text in the data files can say
 
 ### When packages are added
 
-- A package added to a set (`overlay/velocity/{system,desktop,apps,media,web}`,
+- A package added to a set (`overlay/g4linux/{system,desktop,apps,media,web}`,
   highest-numbered ebuild) shows up by itself in "Every package in G4 Linux's
   sets" after the next `site/update.sh`.
 - To feature it in "Key packages", add one line to a group in

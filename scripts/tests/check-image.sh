@@ -19,8 +19,8 @@ bad() { echo "PROBLEM: $*"; problems=$((problems + 1)); }
 note() { echo "note: $*"; }
 
 # Which of G4 Linux's larger sets this image has (the CD edition lacks some;
-# their programs start through velocity-run, which offers to fetch them).
-has_set() { compgen -G "$IMG/var/db/pkg/velocity/$1-[0-9]*" >/dev/null; }
+# their programs start through g4-run, which offers to fetch them).
+has_set() { compgen -G "$IMG/var/db/pkg/g4linux/$1-[0-9]*" >/dev/null; }
 missing_sets=""
 for s in apps media web; do has_set "$s" || missing_sets="$missing_sets $s"; done
 [ -z "$missing_sets" ] || note "this image is without:$missing_sets (their programs are not checked)"
@@ -38,13 +38,13 @@ have_program() {
 }
 
 # Every program in a command line that something will start: the first word,
-# and the program after "-e" for terminals and after "sudo". "velocity-run SET
+# and the program after "-e" for terminals and after "sudo". "g4-run SET
 # COMMAND" is checked as COMMAND when the image has SET.
 check_command() {
   local where="$1" cmd="$2" words w next=first
   read -r -a words <<< "$cmd"
-  if [ "${words[0]}" = velocity-run ]; then
-    have_program velocity-run || bad "$where runs velocity-run, which the image doesn't have"
+  if [ "${words[0]}" = g4-run ]; then
+    have_program g4-run || bad "$where runs g4-run, which the image doesn't have"
     has_set "${words[1]}" || return 0
     words=("${words[@]:2}")
   fi
@@ -65,7 +65,7 @@ for f in WindowMaker WMState WMRootMenu WMWindowAttributes; do
   # Window Maker rejects a whole settings file over one comment.
   grep -qE '^[[:space:]]*(//|/\*)|[^:]//[^/]' "$WM/$f" 2>/dev/null && bad "$WM/$f has a comment: Window Maker would ignore the whole file"
 done
-DATA="$IMG/usr/share/velocity"
+DATA="$IMG/usr/share/g4linux"
 EDITION="$(cat "$IMG/etc/g4linux-edition" 2>/dev/null || echo personal)"
 
 # The Dock (the system's and the live CD's), the Programs menu and the
@@ -77,7 +77,7 @@ for dock in "$DATA/shell/dock.conf" "$DATA/live/dock.conf"; do
     [ -f "$DATA/icons/apps/$icon.png" ] || [ -f "$DATA/icons/mac/$icon.png" ] || bad "the Dock's icon $icon has no picture"
   done < <(sed -n 's/^Icon=//p' "$dock")
 done
-[ -f "$DATA/shell/menu.conf" ] || bad "missing /usr/share/velocity/shell/menu.conf"
+[ -f "$DATA/shell/menu.conf" ] || bad "missing /usr/share/g4linux/shell/menu.conf"
 while IFS= read -r cmd; do check_command "the Programs menu" "$cmd"; done < <(grep -E '^[^#[].*=' "$DATA/shell/menu.conf" | cut -d= -f2-)
 ls "$IMG"/Applications/*.desktop >/dev/null 2>&1 || bad "the Applications folder is empty"
 for f in "$IMG"/Applications/*.desktop "$IMG"/Applications/Utilities/*.desktop; do
@@ -97,24 +97,24 @@ for link in "$IMG"/etc/runlevels/*/*; do
   t="$(readlink "$link")"
   [ -x "$IMG$t" ] || bad "runlevel $(basename "$(dirname "$link")") has $(basename "$link"), but $t is missing"
 done
-for svc in velocity-splash velocity-live display-manager iwd dhcpcd nftables zram-init dbus elogind; do
+for svc in g4-splash g4-live display-manager iwd dhcpcd nftables zram-init dbus elogind; do
   ls "$IMG"/etc/runlevels/*/"$svc" >/dev/null 2>&1 || bad "service $svc is in no runlevel"
 done
 
 # The login screen and session.
-grep -q 'velocity-session' "$IMG/etc/X11/wdm/Xclients" 2>/dev/null || bad "WDM's Xclients doesn't start velocity-session"
+grep -q 'g4-session' "$IMG/etc/X11/wdm/Xclients" 2>/dev/null || bad "WDM's Xclients doesn't start g4-session"
 grep -q 'wdmLogin:.*g4-login' "$IMG/etc/X11/wdm/wdm-config" 2>/dev/null || bad "WDM doesn't use g4-login as its login window"
 grep -q 'DISPLAYMANAGER="wdm"' "$IMG/etc/conf.d/display-manager" 2>/dev/null || bad "display-manager isn't set to wdm"
 
 # The look, Software Update's key, the browser's post-quantum TLS.
-for f in /usr/share/velocity/icons/menu-g4.png /usr/share/velocity/welcome-g4.png /usr/share/velocity/sounds/welcome.wav \
-         /usr/share/velocity/wallpapers/mac-wallpapers.list /usr/share/themes/G4/gtk-3.0/gtk.css /usr/share/icons/G4/index.theme \
+for f in /usr/share/g4linux/icons/menu-g4.png /usr/share/g4linux/welcome-g4.png /usr/share/g4linux/sounds/welcome.wav \
+         /usr/share/g4linux/wallpapers/mac-wallpapers.list /usr/share/themes/G4/gtk-3.0/gtk.css /usr/share/icons/G4/index.theme \
          /usr/share/icons/G4-Own/index.theme /usr/share/icons/macOS/index.theme /usr/share/icons/default/index.theme \
-         /etc/fonts/conf.d/11-g4-rendering.conf /etc/gnutls/config /usr/share/velocity/keys/g4linux-release.gpg \
-         /lib/firmware/radeon/R300_cp.bin /lib/firmware/rt2870.bin /usr/share/velocity/models.txt; do
+         /etc/fonts/conf.d/11-g4-rendering.conf /etc/gnutls/config /usr/share/g4linux/keys/g4linux-release.gpg \
+         /lib/firmware/radeon/R300_cp.bin /lib/firmware/rt2870.bin /usr/share/g4linux/models.txt; do
   [ -e "$IMG$f" ] || bad "missing $f"
 done
-ls "$IMG"/usr/share/velocity/wallpapers/*.jpg >/dev/null 2>&1 || bad "there are no wallpapers"
+ls "$IMG"/usr/share/g4linux/wallpapers/*.jpg >/dev/null 2>&1 || bad "there are no wallpapers"
 sudo test -d "$IMG/etc/portage/gnupg" || bad "Portage has no keyring for Software Update's signed packages"
 if [ "$EDITION" = personal ]; then
   [ -e "$IMG/lib/firmware/b43/ucode5.fw" ] || bad "the personal edition has no AirPort Extreme firmware"
@@ -126,7 +126,7 @@ fi
 release="$(cat "$ROOT/out/kernel/current/release" 2>/dev/null)"
 [ -f "$IMG/boot/vmlinux-$release" ] || bad "no kernel /boot/vmlinux-$release"
 [ -d "$IMG/lib/modules/$release" ] || [ -d "$IMG/usr/lib/modules/$release" ] || bad "no modules for $release"
-programs="velocity-session velocity-install velocity-splash velocity-get velocity-run velocity-update velocity-wifi-firmware
+programs="g4-session g4-install g4-splash g4-get g4-run g4-update g4-wifi-firmware
           g4-shell g4-login g4-welcome claude-g4 fastfetch wmaker wdm startx xterm xfce4-terminal thunar iwctl dhcpcd
           nft sudo grub-install grub-mkconfig parted hformat rsync dialog ntfs-3g udisksctl gcc openssl gpgv
           b43-fwcutter aplay curl"
@@ -137,8 +137,8 @@ if has_set apps; then
 fi
 has_set media && programs="$programs vlc"
 if has_set web; then
-  programs="$programs velocity-browser"
-  files="$files /usr/share/velocity-browser/start.html /usr/share/velocity-browser/blocklist.json"
+  programs="$programs g4-browser"
+  files="$files /usr/share/g4-browser/start.html /usr/share/g4-browser/blocklist.json"
 fi
 for p in $programs; do
   have_program "$p" || bad "program $p is missing"

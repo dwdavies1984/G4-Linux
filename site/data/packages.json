@@ -15,8 +15,8 @@
  "sets": [
   {
    "id": "system",
-   "set": "velocity/system",
-   "ebuild": "overlay/velocity/system/system-2.ebuild",
+   "set": "g4linux/system",
+   "ebuild": "overlay/g4linux/system/system-2.ebuild",
    "version": "2",
    "description": "G4 Linux: the base system for the PowerBook G4",
    "packages": [
@@ -53,16 +53,16 @@
     "app-arch/7zip",
     "media-sound/alsa-utils",
     "dev-util/dialog",
-    "velocity/branding",
-    "velocity/claude-g4",
-    "velocity/installer",
-    "velocity/splash"
+    "g4linux/branding",
+    "g4linux/claude-g4",
+    "g4linux/installer",
+    "g4linux/splash"
    ]
   },
   {
    "id": "desktop",
-   "set": "velocity/desktop",
-   "ebuild": "overlay/velocity/desktop/desktop-1.ebuild",
+   "set": "g4linux/desktop",
+   "ebuild": "overlay/g4linux/desktop/desktop-1.ebuild",
    "version": "1",
    "description": "G4 Linux's Mac-style desktop: X.Org, Window Maker, the menu bar and Dock, WDM",
    "packages": [
@@ -86,7 +86,7 @@
     "media-libs/mesa",
     "x11-wm/windowmaker",
     "x11-misc/wdm",
-    "velocity/shell",
+    "g4linux/shell",
     "x11-misc/picom",
     "x11-themes/apple-cursor",
     "media-fonts/inter",
@@ -117,8 +117,8 @@
   },
   {
    "id": "apps",
-   "set": "velocity/apps",
-   "ebuild": "overlay/velocity/apps/apps-2.ebuild",
+   "set": "g4linux/apps",
+   "ebuild": "overlay/g4linux/apps/apps-2.ebuild",
    "version": "2",
    "description": "G4 Linux's everyday apps: music, video, PDFs, chat, Doom and more",
    "packages": [
@@ -131,7 +131,7 @@
     "app-text/mupdf",
     "net-irc/weechat",
     "games-fps/chocolate-doom",
-    "velocity/freedoom",
+    "g4linux/freedoom",
     "www-client/netsurf",
     "dev-util/geany",
     "sci-calculators/galculator",
@@ -145,8 +145,8 @@
   },
   {
    "id": "media",
-   "set": "velocity/media",
-   "ebuild": "overlay/velocity/media/media-1.ebuild",
+   "set": "g4linux/media",
+   "ebuild": "overlay/g4linux/media/media-1.ebuild",
    "version": "1",
    "description": "G4 Linux's VLC media player, with DVD menus and skins",
    "packages": [
@@ -156,14 +156,14 @@
   },
   {
    "id": "web",
-   "set": "velocity/web",
-   "ebuild": "overlay/velocity/web/web-2.ebuild",
+   "set": "g4linux/web",
+   "ebuild": "overlay/g4linux/web/web-2.ebuild",
    "version": "2",
    "description": "G4 Linux: the WebKit web browser",
    "packages": [
     "net-libs/webkit-gtk",
     "app-dicts/myspell-en",
-    "velocity/browser"
+    "g4linux/browser"
    ]
   }
  ],
@@ -480,31 +480,31 @@
    "version": "3.5.3",
    "status": "built"
   },
-  "velocity/branding": {
+  "g4linux/branding": {
    "version": "2",
    "status": "built"
   },
-  "velocity/browser": {
+  "g4linux/browser": {
    "version": "1",
    "status": "coming"
   },
-  "velocity/claude-g4": {
+  "g4linux/claude-g4": {
    "version": "0.1",
    "status": "built"
   },
-  "velocity/freedoom": {
+  "g4linux/freedoom": {
    "version": "0.13.0",
    "status": "built"
   },
-  "velocity/installer": {
+  "g4linux/installer": {
    "version": "1",
    "status": "built"
   },
-  "velocity/shell": {
+  "g4linux/shell": {
    "version": "1",
    "status": "built"
   },
-  "velocity/splash": {
+  "g4linux/splash": {
    "version": "1",
    "status": "built"
   },

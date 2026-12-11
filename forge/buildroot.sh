@@ -16,7 +16,7 @@ mount_all() {
   chroot_mount "$BR"
   bind_into "$BR" "$WORK/binpkgs"   /var/cache/binpkgs
   bind_into "$BR" "$WORK/distfiles" /var/cache/distfiles
-  bind_into "$BR" "$ROOT/overlay"   /var/db/repos/velocity
+  bind_into "$BR" "$ROOT/overlay"   /var/db/repos/g4linux
   distccd_up || true   # the cross-compiling helper, once bin/forge distcc has built it
 }
 
@@ -83,11 +83,11 @@ for d in "$ROOT"/forge/portage/package.*; do
 done
 # Our fixes to Gentoo's packages, applied as each one is built.
 sudo rsync -r --delete "$ROOT/forge/portage/patches/" "$BR/etc/portage/patches/"
-sudo mkdir -p "$BR/etc/portage/repos.conf" "$BR/var/db/repos/velocity"
-sudo tee "$BR/etc/portage/repos.conf/velocity.conf" >/dev/null <<'EOF'
+sudo mkdir -p "$BR/etc/portage/repos.conf" "$BR/var/db/repos/g4linux"
+sudo tee "$BR/etc/portage/repos.conf/g4linux.conf" >/dev/null <<'EOF'
 # G4 Linux's own packages and profile (overlay/ in the source tree).
-[velocity]
-location = /var/db/repos/velocity
+[g4linux]
+location = /var/db/repos/g4linux
 auto-sync = no
 priority = 100
 EOF
@@ -103,10 +103,10 @@ fi
 fix_gentoo_tree
 
 # G4 Linux's profile: Gentoo's 64-bit-time desktop profile plus our settings.
-profile="velocity:velocity/powerbook-g4"
-if [ "$(readlink "$BR/etc/portage/make.profile")" != "../../var/db/repos/velocity/profiles/velocity/powerbook-g4" ]; then
+profile="g4linux:g4linux/powerbook-g4"
+if [ "$(readlink "$BR/etc/portage/make.profile")" != "../../var/db/repos/g4linux/profiles/g4linux/powerbook-g4" ]; then
   log "Switching to the $profile profile"
-  sudo ln -sfn ../../var/db/repos/velocity/profiles/velocity/powerbook-g4 "$BR/etc/portage/make.profile"
+  sudo ln -sfn ../../var/db/repos/g4linux/profiles/g4linux/powerbook-g4 "$BR/etc/portage/make.profile"
 fi
 
 log "Build root ready"

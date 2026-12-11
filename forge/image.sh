@@ -7,20 +7,20 @@
 # The build root is a complete Gentoo system with every G4 Linux package
 # installed, so the image starts as a copy of it. Then:
 #   1. the tools only the build root needs are removed (emerge --depclean),
-#   2. the machine's settings are applied (velocity-setup, from velocity/branding),
+#   2. the machine's settings are applied (g4-setup, from g4linux/branding),
 #   3. the kernel and its modules go in,
 #   4. and the tree is squashed with xz and its PowerPC branch filter.
 #
 # Two editions: "personal" adds what is not G4 Linux's to publish (Apple's
-# wallpapers, icons and fonts, Broadcom's Wi-Fi firmware: velocity/personal,
+# wallpapers, icons and fonts, Broadcom's Wi-Fi firmware: g4linux/personal,
 # made from personal/); "public" is what a release carries, and is checked for
 # it. The default is personal where personal/ exists:
 #   bin/forge image [--public|--personal]
 #
-# VELOCITY_PARTIAL=1 makes a test image from whatever is built so far.
-# VELOCITY_SETS="velocity/system velocity/desktop" makes a smaller edition that
-# fits a CD; the rest then comes from the iMac with velocity-get. From macOS:
-#   bin/forge run env VELOCITY_SETS="velocity/system velocity/desktop" forge/image.sh
+# G4_PARTIAL=1 makes a test image from whatever is built so far.
+# G4_SETS="g4linux/system g4linux/desktop" makes a smaller edition that
+# fits a CD; the rest then comes from the iMac with g4-get. From macOS:
+#   bin/forge run env G4_SETS="g4linux/system g4linux/desktop" forge/image.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -28,7 +28,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMG="$WORK/image-root"
 KOUT="$ROOT/out/kernel/current"
 OUT="$WORK/live"   # on the VM's own disk: the CD is made from here
-SETS="${VELOCITY_SETS:-velocity/system velocity/desktop velocity/apps velocity/media velocity/web}"
+SETS="${G4_SETS:-g4linux/system g4linux/desktop g4linux/apps g4linux/media g4linux/web}"
 
 EDITION="${G4_EDITION:-}"
 for a in "$@"; do case "$a" in --public) EDITION=public ;; --personal) EDITION=personal ;; esac; done
@@ -36,11 +36,11 @@ for a in "$@"; do case "$a" in --public) EDITION=public ;; --personal) EDITION=p
 if [ "$EDITION" = personal ]; then
   [ -d "$ROOT/personal" ] || { echo "a personal edition needs the personal/ folder" >&2; exit 1; }
   # Built fresh from personal/ each time, and never kept as a ready-built package.
-  log "Personal edition: building velocity/personal"
+  log "Personal edition: building g4linux/personal"
   "$ROOT/forge/overlay.sh" >/dev/null
-  in_chroot "$BR" "emerge --oneshot --usepkg=n --buildpkg=n --quiet-build=y --color=n velocity/personal" \
-    > "$ROOT/out/logs/personal.log" 2>&1 || { echo "velocity/personal failed: see out/logs/personal.log" >&2; exit 1; }
-  SETS="$SETS velocity/personal"
+  in_chroot "$BR" "emerge --oneshot --usepkg=n --buildpkg=n --quiet-build=y --color=n g4linux/personal" \
+    > "$ROOT/out/logs/personal.log" 2>&1 || { echo "g4linux/personal failed: see out/logs/personal.log" >&2; exit 1; }
+  SETS="$SETS g4linux/personal"
 fi
 log "Edition: $EDITION"
 
@@ -59,8 +59,8 @@ for p in $SETS; do
   if installed_pvr "$BR" "$p" >/dev/null; then world="$world $p"; else missing="$missing $p"; fi
 done
 if [ -n "$missing" ]; then
-  [ "${VELOCITY_PARTIAL:-0}" = 1 ] ||
-    { echo "not built yet:$missing (bin/forge build, or VELOCITY_PARTIAL=1 for a test image)" >&2; exit 1; }
+  [ "${G4_PARTIAL:-0}" = 1 ] ||
+    { echo "not built yet:$missing (bin/forge build, or G4_PARTIAL=1 for a test image)" >&2; exit 1; }
   echo "   test image without:$missing"
 fi
 [ -n "$world" ] || { echo "nothing is built yet" >&2; exit 1; }
@@ -77,7 +77,7 @@ sudo rsync -aHAX --numeric-ids --one-file-system --delete --delete-excluded \
   --exclude='/proc/*' --exclude='/sys/*' --exclude='/dev/*' --exclude='/run/*' \
   --exclude='/tmp/*' --exclude='/var/tmp/*' \
   --exclude='/var/cache/binpkgs/*' --exclude='/var/cache/distfiles/*' \
-  --exclude='/var/cache/edb/*' --exclude='/var/db/repos/velocity/*' \
+  --exclude='/var/cache/edb/*' --exclude='/var/db/repos/g4linux/*' \
   --exclude='/var/log/portage/*' --exclude='/var/log/emerge.log' \
   --exclude='/var/log/emerge-fetch.log' --exclude='/var/log/distccd.log' \
   --exclude='/root/.bash_history' --exclude='/root/.cache' --exclude='/root/.lesshst' \
@@ -86,8 +86,8 @@ sudo rsync -aHAX --numeric-ids --one-file-system --delete --delete-excluded \
 
 # G4 Linux's own package repository, as plain files rather than a bind mount,
 # and the sources of its local packages so they can be rebuilt on the machine.
-sudo rsync -a --delete "$ROOT/overlay/" "$IMG/var/db/repos/velocity/"
-for f in "$WORK"/distfiles/claude-g4-*.tar.gz "$WORK"/distfiles/velocity-*.tar.gz; do
+sudo rsync -a --delete "$ROOT/overlay/" "$IMG/var/db/repos/g4linux/"
+for f in "$WORK"/distfiles/claude-g4-*.tar.gz "$WORK"/distfiles/g4-*.tar.gz; do
   [ -f "$f" ] && sudo cp "$f" "$IMG/var/cache/distfiles/"
 done
 
@@ -125,14 +125,14 @@ grep -E '^Number removed' "$ROOT/out/logs/image-depclean.log" | sed 's/^/   /' |
 # A public image must hold nothing that is not G4 Linux's to give away.
 if [ "$EDITION" = public ]; then
   left=""
-  for p in velocity/personal sys-firmware/b43-firmware; do
+  for p in g4linux/personal sys-firmware/b43-firmware; do
     installed_pvr "$IMG" "$p" >/dev/null && left="$left $p"
   done
-  for d in usr/share/fonts/apple-sf usr/share/icons/G4-Mac usr/share/velocity/icons/mac lib/firmware/b43; do
+  for d in usr/share/fonts/apple-sf usr/share/icons/G4-Mac usr/share/g4linux/icons/mac lib/firmware/b43; do
     sudo test -e "$IMG/$d" && left="$left /$d"
   done
   grep -v '^#' "$ROOT/branding/art/wallpapers/mac-wallpapers.list" | cut -d'|' -f1 | while read -r w; do
-    sudo test -e "$IMG/usr/share/velocity/wallpapers/$w.jpg" && echo "/usr/share/velocity/wallpapers/$w.jpg"
+    sudo test -e "$IMG/usr/share/g4linux/wallpapers/$w.jpg" && echo "/usr/share/g4linux/wallpapers/$w.jpg"
   done > "$ROOT/out/logs/public-check.txt"
   [ -s "$ROOT/out/logs/public-check.txt" ] && left="$left (Apple's wallpapers: out/logs/public-check.txt)"
   [ -z "$left" ] || { echo "the public image still holds:$left" >&2; exit 1; }
@@ -157,11 +157,11 @@ sudo test -s "$IMG/boot/vmlinux-$release" && sudo test -d "$moddir/$release" ||
 sudo rm -f "$moddir/$release/build" "$moddir/$release/source"
 
 # ---- 5. The machine's settings ----
-log "Applying G4 Linux's settings (velocity-setup)"
-if [ -x "$IMG/usr/libexec/velocity/velocity-setup" ]; then
-  in_chroot "$IMG" "/usr/libexec/velocity/velocity-setup --image"
+log "Applying G4 Linux's settings (g4-setup)"
+if [ -x "$IMG/usr/libexec/g4linux/g4-setup" ]; then
+  in_chroot "$IMG" "/usr/libexec/g4linux/g4-setup --image"
 else
-  echo "   (velocity/branding has no velocity-setup yet: skipped)"
+  echo "   (g4linux/branding has no g4-setup yet: skipped)"
 fi
 chroot_umount "$IMG"; trap - EXIT
 # Static nodes for the first moments of boot, before devtmpfs is mounted.

@@ -22,7 +22,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define DATA "/usr/share/velocity"
+#define DATA "/usr/share/g4linux"
 static int SW, SH;
 #include "glass.h"
 

@@ -5,16 +5,16 @@ CFLAGS ?= -O2 -pipe
 override CFLAGS += -std=gnu11 -Wall -Wextra -Wno-unused-parameter $(shell $(PKG_CONFIG) --cflags webkit2gtk-4.1 gtk+-3.0)
 override LDLIBS += $(shell $(PKG_CONFIG) --libs webkit2gtk-4.1 gtk+-3.0)
 
-velocity-browser: velocity-browser.c
+g4-browser: g4-browser.c
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)
 
-install: velocity-browser
-	install -Dm755 velocity-browser $(DESTDIR)$(PREFIX)/bin/velocity-browser
-	install -Dm644 start.html $(DESTDIR)$(PREFIX)/share/velocity-browser/start.html
-	install -Dm644 blocklist.json $(DESTDIR)$(PREFIX)/share/velocity-browser/blocklist.json
-	install -Dm644 velocity-browser.desktop $(DESTDIR)$(PREFIX)/share/applications/velocity-browser.desktop
+install: g4-browser
+	install -Dm755 g4-browser $(DESTDIR)$(PREFIX)/bin/g4-browser
+	install -Dm644 start.html $(DESTDIR)$(PREFIX)/share/g4-browser/start.html
+	install -Dm644 blocklist.json $(DESTDIR)$(PREFIX)/share/g4-browser/blocklist.json
+	install -Dm644 g4-browser.desktop $(DESTDIR)$(PREFIX)/share/applications/g4-browser.desktop
 
 clean:
-	rm -f velocity-browser
+	rm -f g4-browser
 
 .PHONY: install clean

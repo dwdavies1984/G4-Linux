@@ -4,8 +4,8 @@ A modern Linux for Apple's G4 laptops, the PowerBook G4 and iBook G4: the
 latest kernel, accelerated graphics, Wi-Fi, modern TLS and networking, and a
 Mac-style desktop (menu bar, Dock, Mac-style windows and login screen, built
 on Window Maker), with every package compiled for the G4 and its AltiVec unit.
-It is built from Gentoo. Its packages and commands still carry the earlier
-codename, Velocity (Apple's name for AltiVec), as in `velocity-get`.
+It is built from Gentoo. (Its early codename was Velocity, Apple's name for
+AltiVec; the build VM is still called velocity-forge.)
 
 **Status: work in progress, no release yet.** It is developed on a 12-inch
 PowerBook G4 (1 GHz) and in QEMU's emulated G4. The other G4 laptops have
@@ -45,7 +45,7 @@ iMac (macOS) ── Lima VM "velocity-forge" (Debian 13)
 | --- | --- |
 | Desktop | A Mac-style menu bar and Dock (`g4-shell`), Window Maker 0.96 with Mac-style windows, a Mac-style login screen (`g4-login`), a light GTK theme, the Mac pointer, and a boot splash that fills the G4 logo with the rainbow |
 | Files and USB | Thunar; USB drives mount by themselves, including NTFS (ntfs-3g), HFS+, exFAT and, read-only, APFS (modern Macs) |
-| Web | velocity-browser (WebKitGTK 2.52.6, tabs, tracker blocker), NetSurf for light pages |
+| Web | g4-browser (WebKitGTK 2.52.6, tabs, tracker blocker), NetSurf for light pages |
 | Claude | `claude-g4`, our own Claude client in C, with tools that ask before they act |
 | JavaScript | QuickJS-ng (`qjs`), modern JavaScript; Node.js has no 32-bit PowerPC port |
 | Music and video | Audacious (MP3, FLAC, Ogg, Opus and more), cmus, VLC with DVD playback, mpv |
@@ -106,22 +106,22 @@ The full system needs a DVD-R. For a CD-R, make the smaller edition (the system
 and desktop) and fetch the rest from the iMac after installing:
 
 ```sh
-bin/forge run env VELOCITY_SETS="velocity/system velocity/desktop" forge/image.sh
-bin/forge run env VELOCITY_ISO=out/g4linux-cd.iso forge/iso.sh
+bin/forge run env G4_SETS="g4linux/system g4linux/desktop" forge/image.sh
+bin/forge run env G4_ISO=out/g4linux-cd.iso forge/iso.sh
 ```
 
 Then, with the PowerBook installed and on the same network as the iMac:
 
 ```sh
 bin/forge serve           # on the iMac: shares the built packages on port 8080
-velocity-get              # on the PowerBook: finds the iMac, installs apps, media and web
+g4-get              # on the PowerBook: finds the iMac, installs apps, media and web
 ```
 
 It installs ready-built packages; nothing compiles on the G4. It is also in
 the root menu (System, Get more programs from the iMac), and the dock and menu
-entries for programs the CD left out offer it (through `velocity-run`) instead
+entries for programs the CD left out offer it (through `g4-run`) instead
 of doing nothing. Later, after the iMac has rebuilt with newer versions,
-`velocity-get --update` brings the PowerBook up to date the same way
+`g4-get --update` brings the PowerBook up to date the same way
 (`--pretend` shows what it would do).
 
 ## Software Update
@@ -130,7 +130,7 @@ Each release on GitHub carries the CD and every package in it, ready-built for
 the G4 and signed with G4 Linux's release key (fingerprint
 `791F FE9B CB8C 8890 542A A352 8A4F BFA9 62F6 DEBC`), plus the package
 settings they were built with. On an installed machine, **Software Update**
-in the G4 menu (`velocity-update`) installs a newer release's packages: it
+in the G4 menu (`g4-update`) installs a newer release's packages: it
 checks the signatures, never compiles anything, and keeps the running kernel
 beside a new one. A CD from a newer release can also upgrade an installed
 machine in place, keeping files, accounts and settings.
@@ -164,7 +164,7 @@ tethering; common USB Wi-Fi sticks work at once.
 | `forge/image.sh`, `forge/initramfs.sh`, `forge/iso.sh` | System image (personal or public edition), CD start-up program, boot CD |
 | `forge/release.sh`, `forge/release-key.sh`, `scripts/publish-release.sh` | Releases: signed packages, the CD, update.json, and putting them on GitHub |
 | `site/` | The homepage, https://g4-linux.vercel.app (`site/update.sh`) |
-| `overlay/` | G4 Linux's Gentoo profile and packages (`velocity/*` sets, our programs, QuickJS-ng) |
+| `overlay/` | G4 Linux's Gentoo profile and packages (`g4linux/*` sets, our programs, QuickJS-ng) |
 | `kernel/kernel.env` | Pinned kernel and compiler versions |
 | `kernel/config/*.config` | Kernel config layers on top of upstream `pmac32_defconfig` |
 | `kernel/build.sh` | Fetch, verify, configure, check, build, collect |
@@ -174,7 +174,7 @@ tethering; common USB Wi-Fi sticks work at once.
 | `branding/` | Artwork and wallpapers, the GTK theme, system settings, Window Maker defaults |
 | `shell/` | The menu bar and Dock (`g4-shell`) and the login screen (`g4-login`) |
 | `splash/` | The boot splash |
-| `browser/` | velocity-browser |
+| `browser/` | g4-browser |
 | `apps/claude-g4/` | The Claude client |
 | `rootfs/make-test-image.sh` | Gentoo stage3 (signature-checked) -> ext4 test disk |
 | `scripts/qemu-g4.sh`, `scripts/qemu-cd.sh` | Boot the emulated G4 from the test disk or the CD |

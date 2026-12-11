@@ -8,13 +8,13 @@
 #      module from linux-apfs-rw, patched (kernel/patches/apfs)
 #   5. copy the results to out/kernel/<version>/
 #
-# Set VELOCITY_ALLOW_DRIFT=1 to build even if step 3 finds dropped settings.
+# Set G4_ALLOW_DRIFT=1 to build even if step 3 finds dropped settings.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/kernel/kernel.env"
 
-WORK="${VELOCITY_WORK:-$HOME/work}"   # VM-local disk: much faster than the shared repo mount
+WORK="${G4_WORK:-$HOME/work}"   # VM-local disk: much faster than the shared repo mount
 DL="$WORK/downloads"
 SRC="$WORK/src/linux-$KERNEL_VERSION"
 BUILD="$WORK/build/linux-$KERNEL_VERSION"
@@ -71,8 +71,8 @@ log "Configuring: pmac32_defconfig + kernel/config/*.config"
   "$ROOT"/kernel/config/*.config > "$BUILD/merge.log"
 "${KMAKE[@]}" -s olddefconfig
 if ! "$ROOT/kernel/check-config.sh" "$BUILD/.config" "$ROOT"/kernel/config/*.config; then
-  [ "${VELOCITY_ALLOW_DRIFT:-0}" = 1 ] || exit 1
-  echo "   continuing anyway (VELOCITY_ALLOW_DRIFT=1)"
+  [ "${G4_ALLOW_DRIFT:-0}" = 1 ] || exit 1
+  echo "   continuing anyway (G4_ALLOW_DRIFT=1)"
 fi
 
 # ---- 4. Build ----

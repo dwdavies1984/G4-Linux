@@ -1,7 +1,7 @@
 /* Render the splash to PPM files instead of a screen, to see it anywhere:
  *   make test   ->  splash-000.ppm, splash-050.ppm, splash-100.ppm */
 #define SPLASH_TEST
-#include "velocity-splash.c"
+#include "g4-splash.c"
 
 static void save(const char *name)
 {

@@ -9,7 +9,7 @@ It runs inside the forge VM, where the build root lives:
 (site/update.sh does this for you.) Standard library only.
 
 What it reads:
-  overlay/velocity/{system,desktop,apps,media,web}/*.ebuild
+  overlay/g4linux/{system,desktop,apps,media,web}/*.ebuild
       the package sets: the RDEPEND list of the highest-numbered ebuild of each
   site/data/catalog.json, site/data/tech.json, site/data/site.json
       any further packages the page names (every "atom" key, and every
@@ -33,12 +33,12 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 SITE = os.path.join(REPO, "site")
-WORK = os.environ.get("VELOCITY_WORK", os.path.expanduser("~/work"))
-ROOT = os.environ.get("VELOCITY_BUILDROOT", os.path.join(WORK, "buildroot-ppc"))
+WORK = os.environ.get("G4_WORK", os.path.expanduser("~/work"))
+ROOT = os.environ.get("G4_BUILDROOT", os.path.join(WORK, "buildroot-ppc"))
 VDB = os.path.join(ROOT, "var/db/pkg")
 TREE = os.path.join(ROOT, "var/db/repos/gentoo")
 OVERLAY = os.path.join(REPO, "overlay")
-PROFILE = os.path.join(OVERLAY, "profiles/velocity/powerbook-g4")
+PROFILE = os.path.join(OVERLAY, "profiles/g4linux/powerbook-g4")
 SETS = ["system", "desktop", "apps", "media", "web"]
 ARCH = "ppc"
 
@@ -163,7 +163,7 @@ def highest_ebuild(directory):
 def read_sets():
     sets = []
     for name in SETS:
-        found = highest_ebuild(os.path.join(OVERLAY, "velocity", name))
+        found = highest_ebuild(os.path.join(OVERLAY, "g4linux", name))
         if not found:
             continue
         path, ver = found
@@ -174,14 +174,14 @@ def read_sets():
             if not a:
                 continue
             cp = a["cp"]
-            if cp in ("velocity/" + s for s in SETS):
+            if cp in ("g4linux/" + s for s in SETS):
                 continue  # another set: listed on its own
             if cp not in seen:
                 seen.add(cp)
                 atoms.append({"atom": cp, "slot": a.get("slot")})
         sets.append({
             "id": name,
-            "set": "velocity/" + name,
+            "set": "g4linux/" + name,
             "ebuild": os.path.relpath(path, REPO),
             "version": ver,
             "description": ebuild_var(text, "DESCRIPTION"),
@@ -298,7 +298,7 @@ def build_flags():
 
 def main():
     if not os.path.isdir(VDB):
-        sys.exit("scan: no build root at %s (set VELOCITY_BUILDROOT)" % ROOT)
+        sys.exit("scan: no build root at %s (set G4_BUILDROOT)" % ROOT)
     sets = read_sets()
     wanted = []
     for s in sets:

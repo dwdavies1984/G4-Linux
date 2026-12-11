@@ -1,0 +1,27 @@
+#!/sbin/openrc-run
+# G4 Linux's boot screen: starts with the first services, when the kernel
+# command line says "splash", and steps aside when the login screen appears.
+
+description="G4 Linux boot screen"
+pidfile="/run/g4-splash.pid"
+
+depend() {
+	need devfs
+	before udev
+	keyword -prefix -timeout
+}
+
+start() {
+	grep -qw splash /proc/cmdline || return 0
+	[ -e /dev/fb0 ] || return 0
+	start-stop-daemon --start --background --make-pidfile --pidfile "$pidfile" \
+		--exec /usr/bin/g4-splash
+	return 0
+}
+
+stop() {
+	[ -f "$pidfile" ] || return 0
+	start-stop-daemon --stop --quiet --pidfile "$pidfile" --exec /usr/bin/g4-splash
+	rm -f "$pidfile"
+	return 0
+}

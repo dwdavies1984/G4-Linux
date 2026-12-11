@@ -19,19 +19,19 @@ T="$WORK/test"
 IMGF="$T/disk-boot.img"
 release="$(cat "$ROOT/out/kernel/current/release")"
 G="$BR/usr/lib/grub/powerpc-ieee1275"
-[ -f "$T/cd/velocity/root.sfs" ] || { echo "no test system: run scripts/tests/live-boot-chain.sh first" >&2; exit 2; }
+[ -f "$T/cd/g4linux/root.sfs" ] || { echo "no test system: run scripts/tests/live-boot-chain.sh first" >&2; exit 2; }
 [ -f "$G/grub.chrp" ] && [ -x "$BR/usr/bin/hformat" ] || { echo "the build root needs GRUB and hfsutils" >&2; exit 2; }
 
 log "Partitioning a disk image as the installer does (erase the disk)"
 rm -f "$IMGF"; truncate -s 8G "$IMGF"
 parted -s "$IMGF" mklabel mac &&
   parted -s -a optimal "$IMGF" unit MiB mkpart bootstrap hfs 1 9 &&
-  parted -s -a optimal "$IMGF" unit MiB mkpart velocity ext4 9 8191 || exit 1
+  parted -s -a optimal "$IMGF" unit MiB mkpart g4linux ext4 9 8191 || exit 1
 n=$(parted -sm "$IMGF" print | awk -F: '$6 == "bootstrap" { print $1 }')
 parted -s "$IMGF" set "$n" boot on || exit 1
 span() { parted -sm "$IMGF" unit B print | awk -F: -v name="$1" '$6 == name { sub("B", "", $2); sub("B", "", $4); print $1, $2, $4 }'; }
 read -r bn bstart bsize <<<"$(span bootstrap)"
-read -r rn rstart rsize <<<"$(span velocity)"
+read -r rn rstart rsize <<<"$(span g4linux)"
 echo "   bootstrap: partition $bn; system: partition $rn"
 parted -s "$IMGF" print | sed -n '/^Number/,$p' | sed 's/^/   /'
 
@@ -42,10 +42,10 @@ cleanup() { sudo umount "$M" 2>/dev/null; sudo losetup -d "$LB" "$LR" 2>/dev/nul
 trap cleanup EXIT
 
 log "The system partition: ext4, the test system, kernel $release, GRUB's modules"
-sudo mkfs.ext4 -q -F -L velocity "$LR" || exit 1
+sudo mkfs.ext4 -q -F -L g4linux "$LR" || exit 1
 uuid=$(sudo blkid -s UUID -o value "$LR")
 sudo mkdir -p "$M"; sudo mount "$LR" "$M" || exit 1
-sudo unsquashfs -q -f -d "$M" "$T/cd/velocity/root.sfs" >/dev/null || exit 1
+sudo unsquashfs -q -f -d "$M" "$T/cd/g4linux/root.sfs" >/dev/null || exit 1
 rootdev="/dev/sda$rn"   # the emulated G4 sees the image as sda
 echo "$rootdev / ext4 noatime 0 1" | sudo tee "$M/etc/fstab" >/dev/null
 sudo install -D -m 0644 "$ROOT/out/kernel/current/vmlinux" "$M/boot/vmlinux-$release"

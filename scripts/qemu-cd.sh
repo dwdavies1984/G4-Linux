@@ -20,7 +20,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-WORK="${VELOCITY_WORK:-$HOME/work}"
+WORK="${G4_WORK:-$HOME/work}"
 ISO="$ROOT/out/g4linux.iso"
 KERNEL="$ROOT/out/kernel/current/vmlinux"
 INITRD="$WORK/live/initramfs.xz"
@@ -52,7 +52,7 @@ if [ -n "$disk" ]; then
 fi
 if [ "$direct" = 1 ]; then
   QEMU+=(-kernel "$KERNEL" -initrd "$INITRD"
-         -append "velocity.live console=tty0 console=ttyS0 $append")
+         -append "g4linux.live console=tty0 console=ttyS0 $append")
 elif [ "$from_disk" = 1 ]; then
   # The installer puts GRUB on the disk's HFS bootstrap partition as
   # System/Library/CoreServices/grub.elf, started on the PowerBook by the
@@ -77,7 +77,7 @@ fi
 # ---- Unattended check ----
 LOG="$ROOT/out/logs/qemu-cd.log"
 SHOTS="$ROOT/out/screens"
-SOCK="$(mktemp -u /tmp/velocity-qemu.XXXXXX)"
+SOCK="$(mktemp -u /tmp/g4-qemu.XXXXXX)"
 mkdir -p "$(dirname "$LOG")" "$SHOTS"; : > "$LOG"
 rm -f "$SHOTS"/cd-*.png
 "${QEMU[@]}" -display none -serial "file:$LOG" -monitor "unix:$SOCK,server,nowait" \
@@ -105,6 +105,6 @@ while :; do
   [ "$elapsed" -ge $((minutes * 60)) ] && break
 done
 echo "== $verdict after $(( $(date +%s) - start ))s (emulated) =="
-grep -E "^velocity|velocity-live|velocity-install|Welcome to|login:" "$LOG" | tail -20 || true
+grep -E "^g4linux|g4-live|g4-install|Welcome to|login:" "$LOG" | tail -20 || true
 [ "$verdict" = EXITED ] && { echo "--- QEMU's errors ---"; cat "$ROOT/out/logs/qemu-cd-stderr.log"; }
 echo "--- last 15 lines of out/logs/qemu-cd.log ---"; tail -15 "$LOG"

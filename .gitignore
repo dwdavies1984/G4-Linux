@@ -15,9 +15,9 @@ __pycache__/
 /apps/claude-g4/claude-g4
 /shell/g4-shell
 /shell/g4-login
-/splash/velocity-splash
+/splash/g4-splash
 /splash/test-render
-/browser/velocity-browser
+/browser/g4-browser
 
 # The website's link to its Vercel project (site/update.sh makes it)
 site/.vercel/

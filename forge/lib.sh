@@ -1,7 +1,7 @@
 # Shared helpers for the scripts that run inside the forge VM.
 # Source this file; don't run it.
 
-WORK="${VELOCITY_WORK:-$HOME/work}"
+WORK="${G4_WORK:-$HOME/work}"
 DL="$WORK/downloads"
 GENTOO_MIRROR="https://distfiles.gentoo.org/releases"
 # QEMU emulates a G3 by default; our packages use the G4's AltiVec unit, so

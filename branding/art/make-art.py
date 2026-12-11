@@ -8,7 +8,7 @@ building the packages doesn't need it.
 
   wallpaper.png         1024x768, the 12-inch PowerBook's screen
   login-logo.png        the G4 for the login panel
-  icons/velocity.png    the dock's top tile
+  icons/g4linux.png    the dock's top tile
   icons/install.png     the live CD's "Install" tile
   icons/claude.png      the Claude client's tile
 """
@@ -79,7 +79,7 @@ def icon_tile(draw_fn, name):
     img.save(os.path.join(HERE, "icons", name), optimize=True)
 
 
-def velocity_icon(img):
+def g4linux_icon(img):
     logo = g4(26)
     img.alpha_composite(logo, ((64 - logo.width) // 2, (64 - logo.height) // 2))
 
@@ -110,7 +110,7 @@ def claude_icon(img):
 if __name__ == "__main__":
     wallpaper()
     g4(108).save(os.path.join(HERE, "login-logo.png"), optimize=True)   # fits WDM's 206x136 frame
-    icon_tile(velocity_icon, "velocity.png")
+    icon_tile(g4linux_icon, "g4linux.png")
     icon_tile(install_icon, "install.png")
     icon_tile(claude_icon, "claude.png")
     print("artwork written to", HERE)

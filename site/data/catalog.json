@@ -6,7 +6,7 @@
       "id": "desktop",
       "title": "Desktop",
       "items": [
-        {"name": "G4 Linux shell", "atom": "velocity/shell", "own": true, "text": "g4-shell (the menu bar and Dock), g4-login (the login screen) and g4-welcome."},
+        {"name": "G4 Linux shell", "atom": "g4linux/shell", "own": true, "text": "g4-shell (the menu bar and Dock), g4-login (the login screen) and g4-welcome."},
         {"name": "Window Maker", "atom": "x11-wm/windowmaker", "text": "The window manager, patched for Mac-style windows."},
         {"name": "X.Org Server", "atom": "x11-base/xorg-server", "text": "The display server."},
         {"name": "Mesa", "atom": "media-libs/mesa", "text": "Graphics drivers for the GeForce and Radeon chips."},
@@ -25,7 +25,7 @@
         {"name": "NetSurf", "atom": "www-client/netsurf", "text": "A light browser with its own engine."},
         {"name": "qBittorrent", "atom": "net-p2p/qbittorrent", "text": "Torrents, with its search tab."},
         {"name": "WeeChat", "atom": "net-irc/weechat", "text": "IRC chat."},
-        {"name": "claude-g4", "atom": "velocity/claude-g4", "own": true, "text": "Talk to Claude from a terminal: a client written in C whose tools ask before they act."},
+        {"name": "claude-g4", "atom": "g4linux/claude-g4", "own": true, "text": "Talk to Claude from a terminal: a client written in C whose tools ask before they act."},
         {"name": "curl", "atom": "net-misc/curl", "text": "HTTP/2, DNS HTTPS records, HSTS."},
         {"name": "OpenSSH", "atom": "net-misc/openssh", "text": "Post-quantum key exchange by default."},
         {"name": "yt-dlp", "atom": "net-misc/yt-dlp", "text": "Save videos to watch offline."}
@@ -63,7 +63,7 @@
       "title": "Games",
       "items": [
         {"name": "Chocolate Doom", "atom": "games-fps/chocolate-doom", "text": "Doom, faithfully."},
-        {"name": "Freedoom", "atom": "velocity/freedoom", "text": "Phase 1 and 2: free game data for Doom engines."}
+        {"name": "Freedoom", "atom": "g4linux/freedoom", "text": "Phase 1 and 2: free game data for Doom engines."}
       ]
     },
     {

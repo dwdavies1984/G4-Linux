@@ -2,6 +2,6 @@
 Type=Application
 Name=VLC
 Comment=Play videos and DVDs
-Exec=velocity-run media vlc %U
+Exec=g4-run media vlc %U
 Icon=g4-vlc
 Terminal=false

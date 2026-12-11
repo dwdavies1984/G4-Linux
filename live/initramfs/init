@@ -1,7 +1,7 @@
 #!/bin/busybox sh
 # G4 Linux live CD: the first program the kernel runs.
 #
-# Finds the CD, mounts its compressed system (velocity/root.sfs) read-only,
+# Finds the CD, mounts its compressed system (g4linux/root.sfs) read-only,
 # lays a writable layer in RAM over it, and starts the real system. The CD,
 # the pristine system and the RAM layer stay reachable under /mnt/live for
 # the installer.
@@ -15,14 +15,14 @@ mount -t devtmpfs devtmpfs /dev 2>/dev/null
 
 rescue() {
 	echo
-	echo "velocity: $*"
-	echo "velocity: starting a rescue shell (type 'exit' to try booting anyway)"
+	echo "g4linux: $*"
+	echo "g4linux: starting a rescue shell (type 'exit' to try booting anyway)"
 	setsid cttyhack sh
 }
 
 quiet=0
 grep -qw quiet /proc/cmdline && quiet=1
-say() { [ "$quiet" = 1 ] || echo "velocity: $*"; }
+say() { [ "$quiet" = 1 ] || echo "g4linux: $*"; }
 
 say "looking for the G4 Linux CD"
 found=
@@ -30,7 +30,7 @@ for try in $(seq 1 30); do
 	for dev in /dev/sr* /dev/sd* /dev/hd* /dev/vd*; do
 		[ -b "$dev" ] || continue
 		mount -t iso9660 -o ro "$dev" /mnt/cdrom 2>/dev/null || continue
-		if [ -f /mnt/cdrom/velocity/root.sfs ]; then
+		if [ -f /mnt/cdrom/g4linux/root.sfs ]; then
 			found="$dev"
 			break 2
 		fi
@@ -41,7 +41,7 @@ done
 [ -n "$found" ] || rescue "no G4 Linux CD found"
 say "found it on $found"
 
-mount -t squashfs -o loop,ro /mnt/cdrom/velocity/root.sfs /mnt/lower ||
+mount -t squashfs -o loop,ro /mnt/cdrom/g4linux/root.sfs /mnt/lower ||
 	rescue "could not mount the system image"
 mount -t tmpfs -o mode=0755,size=60% tmpfs /mnt/rw
 mkdir -p /mnt/rw/upper /mnt/rw/work

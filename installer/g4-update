@@ -1,0 +1,113 @@
+#!/bin/bash
+# g4-update: Software Update for G4 Linux. Each release on GitHub
+# carries the system's packages ready-built for the G4 and signed with G4
+# Linux's release key, and the package settings they were built with. This
+# brings the machine up to the newest release with them: nothing is compiled
+# on the G4, and nothing unsigned is installed.
+#
+#   g4-update            update to the newest release (asks first)
+#   g4-update --check    say whether there is a newer release (exit 0: there is)
+#   g4-update --yes      update without asking
+#
+# /etc/g4linux/update.conf may set REPO=owner/name, or BASE= another server
+# laid out as GitHub's releases are (for testing).
+set -uo pipefail
+
+REPO=dwdavies1984/G4-Linux
+BASE=""
+[ -r /etc/g4linux/update.conf ] && . /etc/g4linux/update.conf
+BASE="${G4_UPDATE_BASE:-${BASE:-https://github.com/$REPO/releases}}"
+KEYRING=/usr/share/g4linux/keys/g4linux-release.gpg
+CACHE=/var/cache/g4linux/update
+
+say() { printf '%s\n' "$*"; }
+fail() { printf 'Software Update: %s\n' "$*" >&2; exit 1; }
+current() { ( . /etc/os-release 2>/dev/null; echo "${VERSION_ID:-0}" ); }
+newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; }
+fetch() { curl -fsSL --retry 2 --max-time 1800 -o "$2" "$1"; }
+signed() { gpgv --keyring "$KEYRING" "$1.sig" "$1" >/dev/null 2>&1; }
+
+# The newest release's description: version, where its packages are, notes.
+describe() {
+	mkdir -p "$CACHE" 2>/dev/null || CACHE=$(mktemp -d)
+	fetch "$BASE/latest/download/update.json" "$CACHE/update.json" &&
+		fetch "$BASE/latest/download/update.json.sig" "$CACHE/update.json.sig" ||
+		{ say "Could not reach G4 Linux's releases. Is this machine online?" >&2; return 2; }
+	signed "$CACHE/update.json" || { say "The newest release is not signed with G4 Linux's key: not using it." >&2; return 3; }
+	eval "$(python3 - "$CACHE/update.json" <<'PY'
+import json, shlex, sys
+d = json.load(open(sys.argv[1]))
+for k in ("version", "binhost", "repos", "notes"):
+    print("U_%s=%s" % (k.upper(), shlex.quote(str(d.get(k, "")))))
+PY
+	)"
+}
+
+yes=0
+case "${1:-}" in
+	-h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	--check)
+		describe || exit $?
+		if newer "$U_VERSION" "$(current)"; then
+			say "G4 Linux $U_VERSION is available. (This is $(current).)"; exit 0
+		fi
+		say "G4 Linux is up to date ($(current))."; exit 1 ;;
+	-y|--yes) yes=1 ;;
+	"") ;;
+	*) fail "unknown option $1 (try --help)" ;;
+esac
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+exec 9>/run/g4-update.lock
+flock -n 9 || fail "it is already running."
+
+describe || exit $?
+newer "$U_VERSION" "$(current)" || { say "G4 Linux is up to date ($(current))."; exit 0; }
+say "G4 Linux $U_VERSION is available (this is $(current))."
+[ -n "$U_NOTES" ] && say "" "$U_NOTES" ""
+if [ "$yes" != 1 ]; then
+	read -r -p "Update now? [Y/n] " answer
+	case "$answer" in [nN]*) say "Not updating."; exit 0 ;; esac
+fi
+
+# 1. The package settings this release was built with, so its packages match.
+say "Fetching the package settings..."
+fetch "$U_REPOS" "$CACHE/repos.tar.xz" && fetch "$U_REPOS.sig" "$CACHE/repos.tar.xz.sig" || fail "could not fetch them."
+signed "$CACHE/repos.tar.xz" || fail "they are not signed with G4 Linux's key."
+rm -rf "$CACHE/repos" && mkdir -p "$CACHE/repos" && tar -xJf "$CACHE/repos.tar.xz" -C "$CACHE/repos" || fail "could not unpack them."
+for r in gentoo g4linux; do
+	[ -d "$CACHE/repos/$r" ] || fail "the settings have no $r repository."
+done
+for r in gentoo g4linux; do
+	rm -rf "/var/db/repos/$r.old"
+	[ -d "/var/db/repos/$r" ] && mv "/var/db/repos/$r" "/var/db/repos/$r.old"
+	mv "$CACHE/repos/$r" "/var/db/repos/$r"
+done
+
+# 2. Where the packages are, and that each must carry G4 Linux's signature.
+mkdir -p /etc/portage/binrepos.conf
+cat > /etc/portage/binrepos.conf/g4linux.conf <<EOF
+# Written by g4-update: G4 Linux $U_VERSION's ready-built packages.
+[g4linux]
+priority = 10
+sync-uri = $U_BINHOST
+verify-signature = true
+EOF
+
+# 3. Keep the kernel that is running, besides the newest, until next time.
+running="$(uname -r)"; slot="${running%%-*}"
+emerge --deselect sys-kernel/g4linux-kernel >/dev/null 2>&1
+[ -d "/var/db/pkg/sys-kernel/g4linux-kernel-$slot" ] && emerge --noreplace --quiet "sys-kernel/g4linux-kernel:$slot" >/dev/null 2>&1
+
+# 4. Everything up to date: ready-built packages only.
+say "Updating (this downloads only what changed)..."
+emerge --update --deep --newuse --with-bdeps=n --getbinpkgonly --ask=n --quiet-build=y --color=n @world ||
+	fail "the update did not finish; run it again (what was done is kept)."
+emerge --depclean --with-bdeps=n --ask=n --quiet --color=n >/dev/null 2>&1
+emerge --getbinpkgonly --ask=n --quiet --color=n @preserved-rebuild >/dev/null 2>&1
+rm -rf /var/db/repos/gentoo.old /var/db/repos/g4linux.old
+
+now="$(current)"
+say "" "G4 Linux is now $now."
+newest="$(ls -d /var/db/pkg/sys-kernel/g4linux-kernel-* 2>/dev/null | sed 's|.*/g4linux-kernel-||' | sort -V | tail -n 1)"
+[ -n "$newest" ] && [ "$newest" != "$slot" ] && say "A new kernel ($newest) is installed: restart to start it."
+exit 0

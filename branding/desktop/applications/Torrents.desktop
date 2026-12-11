@@ -2,6 +2,6 @@
 Type=Application
 Name=Torrents
 Comment=Find and download torrents
-Exec=velocity-run apps qbittorrent %U
+Exec=g4-run apps qbittorrent %U
 Icon=g4-torrents
 Terminal=false

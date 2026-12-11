@@ -1,0 +1,77 @@
+#!/bin/bash
+# g4-get: install G4 Linux's larger programs (the apps, media and web
+# sets) from the iMac, which serves the packages it built (bin/forge serve).
+# Nothing is compiled here: the packages arrive ready-built for the G4.
+#
+#   g4-get                  find the iMac on this network, then install what's missing
+#   g4-get --from ADDRESS   use this address (a name or an IP, with :PORT if not 8080)
+#   g4-get apps|media|web   only these sets
+#   g4-get --update         bring everything installed up to date from the iMac
+#   g4-get --pretend ...    only show what would be installed
+set -uo pipefail
+
+PORT=8080
+args=("$@"); from=""; sets=(); update=0; pretend=()
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--from) from="${2:-}"; shift 2 ;;
+		--from=*) from="${1#--from=}"; shift ;;
+		apps|media|web) sets+=("$1"); shift ;;
+		-u|--update) update=1; shift ;;
+		-p|--pretend) pretend=(--pretend --verbose); shift ;;
+		-h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+		*) echo "g4-get: unknown argument: $1 (try --help)" >&2; exit 2 ;;
+	esac
+done
+if [ "$(id -u)" != 0 ]; then
+	exec sudo "$0" "${args[@]}"
+fi
+[ ${#sets[@]} -gt 0 ] || sets=(apps media web)
+
+declare -A what=([apps]="music player, PDFs, IRC, Doom, NetSurf, JavaScript"
+                 [media]="VLC with DVD playback"
+                 [web]="G4 Linux's web browser (WebKit)")
+want=()
+if [ "$update" = 1 ]; then
+	want=(--update --deep --newuse @world)
+else
+	for s in "${sets[@]}"; do
+		if compgen -G "/var/db/pkg/g4linux/$s-[0-9]*" >/dev/null; then
+			echo "  have    $s (${what[$s]})"
+		else
+			echo "  missing $s (${what[$s]})"; want+=("g4linux/$s")
+		fi
+	done
+	[ ${#want[@]} -gt 0 ] || { echo "Everything is already installed. (Updates: g4-get --update)"; exit 0; }
+fi
+
+# The iMac's package server answers /g4-server. Without --from, ask
+# every address on this machine's local networks at once.
+server_at() { curl -fs --max-time 3 "http://$1/g4-server" 2>/dev/null | grep -q '^g4linux'; }
+find_server() {
+	ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | sed 's/\.[0-9]*$//' | sort -u |
+	while read -r net; do seq 1 254 | sed "s|^|$net.|"; done |
+	xargs -P 64 -I{} sh -c 'curl -fs --max-time 2 "http://{}:'"$PORT"'/g4-server" 2>/dev/null | grep -q "^g4linux" && echo "{}"' 2>/dev/null |
+	head -n 1   # (xargs complains when head stops reading early: hence its 2>/dev/null)
+}
+if [ -n "$from" ]; then
+	case "$from" in *:*) ;; *) from="$from:$PORT" ;; esac
+	server_at "$from" || { echo "No G4 Linux package server at $from. On the iMac, run: bin/forge serve" >&2; exit 1; }
+else
+	echo "Looking for the iMac's package server on this network..."
+	ip=$(find_server)
+	[ -n "$ip" ] || { echo "Found none. On the iMac, run: bin/forge serve   (then try again, or use --from ADDRESS)" >&2; exit 1; }
+	from="$ip:$PORT"
+fi
+echo "Using the package server at $from"
+
+mkdir -p /etc/portage/binrepos.conf
+cat > /etc/portage/binrepos.conf/g4linux.conf <<EOF
+# Written by g4-get: G4 Linux's ready-built packages, from the iMac.
+[g4-imac]
+priority = 100
+sync-uri = http://$from
+EOF
+
+# Ready-built packages only: building any of this on a G4 would take days.
+emerge --getbinpkgonly --noreplace --ask=n --quiet-build=y "${pretend[@]}" "${want[@]}"

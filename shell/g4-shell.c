@@ -10,7 +10,7 @@
  *   g4-shell --about          show "About This PowerBook"
  *
  * Settings: ~/.config/g4linux/{wallpaper,dock.conf,menu.conf}; the defaults
- * are in /usr/share/velocity/shell.
+ * are in /usr/share/g4linux/shell.
  */
 #define _GNU_SOURCE
 #include <gtk/gtk.h>
@@ -24,7 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define DATA "/usr/share/velocity"
+#define DATA "/usr/share/g4linux"
 #define BAR 24                /* height of the menu bar */
 #define ICON 52               /* a Dock icon, with the margins the Mac's own have */
 #define GAP 1                 /* between icons */
@@ -311,8 +311,8 @@ static char *program_of(const char *exec)
 	if (!exec || !g_shell_parse_argv(exec, NULL, &argv, NULL))
 		return NULL;
 	int i = 0;
-	if (argv[i] && g_str_has_suffix(argv[i], "velocity-run"))
-		i += 2;                               /* velocity-run SET PROGRAM ... */
+	if (argv[i] && g_str_has_suffix(argv[i], "g4-run"))
+		i += 2;                               /* g4-run SET PROGRAM ... */
 	while (argv[i] && strchr(argv[i], '=') && argv[i][0] != '-')
 		i++;                                  /* VAR=value PROGRAM */
 	return argv[i] ? g_path_get_basename(argv[i]) : NULL;
@@ -978,7 +978,7 @@ static void about(GtkMenuItem *m, gpointer u)
 	gtk_widget_set_halign(grid, GTK_ALIGN_CENTER);
 	/* In the preview (emulation on the iMac) the hardware's are sample values. */
 	g_autofree char *cpu = hardware_test ? g_strdup("PowerPC G4, 1 GHz + AltiVec")
-		: command_output("/usr/libexec/velocity/fetch-info cpu");
+		: command_output("/usr/libexec/g4linux/fetch-info cpu");
 	g_autofree char *mem = hardware_test ? g_strdup("1.25 GB")
 		: command_output("awk '/^MemTotal/ { g = $2 / 1048576; printf \"%.2f GB\", int(g * 4 + .9) / 4 }' /proc/meminfo");
 	g_autofree char *gpu = hardware_test ? g_strdup("NVIDIA GeForce FX Go5200, 64 MB")
@@ -1360,11 +1360,11 @@ static void on_wifi_menu(GtkWidget *menu, gpointer u)
 		gtk_widget_destroy(k->data);
 	g_list_free(kids);
 	int needed = 1;
-	char *check[] = {"velocity-wifi-firmware", "--check", NULL};
+	char *check[] = {"g4-wifi-firmware", "--check", NULL};
 	if (g_spawn_sync(NULL, check, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
 			 NULL, NULL, NULL, NULL, &needed, NULL) && g_spawn_check_wait_status(needed, NULL)) {
 		menu_add(menu, "Get Wi-Fi Firmware…", G_CALLBACK(on_run),
-			 "xfce4-terminal --title='Wi-Fi Firmware' --hold -x velocity-wifi-firmware");
+			 "xfce4-terminal --title='Wi-Fi Firmware' --hold -x g4-wifi-firmware");
 		menu_line(menu);
 	}
 	menu_add(menu, "Wi-Fi Networks…", G_CALLBACK(on_run), "xfce4-terminal --title='Wi-Fi' -x iwctl");
@@ -1384,7 +1384,7 @@ static void on_shadows(GtkMenuItem *m, gpointer want)
 	}
 }
 
-/* A newer release, found by velocity-update --check: its version, or NULL. */
+/* A newer release, found by g4-update --check: its version, or NULL. */
 static char *update_ready;
 static void on_update_checked(GObject *src, GAsyncResult *res, gpointer u)
 {
@@ -1411,7 +1411,7 @@ static gboolean check_updates(gpointer u)
 {
 	(void)u;
 	GSubprocess *p = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE, NULL,
-					  "velocity-update", "--check", NULL);
+					  "g4-update", "--check", NULL);
 	if (p) {
 		g_subprocess_communicate_utf8_async(p, NULL, NULL, on_update_checked, NULL);
 		g_object_unref(p);
@@ -1445,9 +1445,9 @@ static void on_g4_menu(GtkWidget *menu, gpointer u)
 	menu_line(menu);
 	g_autofree char *update = update_ready ? g_strdup_printf("Software Update… (G4 Linux %s)", update_ready) : g_strdup("Software Update…");
 	menu_add(menu, update, G_CALLBACK(on_run),
-		 "xfce4-terminal --title='Software Update' --geometry=90x26 --hold -x sudo velocity-update");
+		 "xfce4-terminal --title='Software Update' --geometry=90x26 --hold -x sudo g4-update");
 	menu_add(menu, "Get More Programs…", G_CALLBACK(on_run),
-		 "xfce4-terminal --title='Get More Programs' --geometry=90x26 --hold -x sudo velocity-get");
+		 "xfce4-terminal --title='Get More Programs' --geometry=90x26 --hold -x sudo g4-get");
 	menu_line(menu);
 	menu_add(menu, "Wallpaper…", G_CALLBACK(wallpapers), NULL);
 	g_autofree char *picom = g_find_program_in_path("picom");

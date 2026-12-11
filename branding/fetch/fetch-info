@@ -1,6 +1,6 @@
 #!/bin/sh
 # One line about the system's modern parts, for fastfetch's custom rows.
-# Installed as /usr/libexec/velocity/fetch-info; prints nothing if a part is missing.
+# Installed as /usr/libexec/g4linux/fetch-info; prints nothing if a part is missing.
 case "$1" in
 machine)
 	# Open Firmware's model name, made readable by models.txt. (The errors go
@@ -8,7 +8,7 @@ machine)
 	m=$(tr -d '\0' 2>/dev/null < /proc/device-tree/model)
 	if [ -n "$m" ]; then
 		awk -F'|' -v m="$m" '$1 == m { print $3 " (" $4 ")"; found = 1 } END { if (!found) print m }' \
-			/usr/share/velocity/models.txt 2>/dev/null || echo "$m"
+			/usr/share/g4linux/models.txt 2>/dev/null || echo "$m"
 	else
 		cat /sys/devices/virtual/dmi/id/product_name 2>/dev/null
 	fi

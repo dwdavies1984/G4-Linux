@@ -14,7 +14,7 @@
 #   bin/forge image         assemble the system from the build root -> root.sfs
 #   bin/forge iso           make the bootable CD                    -> out/g4linux.iso
 #   bin/forge qemu-cd [opt] boot the CD in the emulated G4 (see scripts/qemu-cd.sh)
-#   bin/forge serve [PORT]  serve the built packages to the PowerBook (velocity-get)
+#   bin/forge serve [PORT]  serve the built packages to the PowerBook (g4-get)
 #   bin/forge shell         open a shell in the VM at the repo root
 #   bin/forge run CMD...    run a command in the VM at the repo root
 #   bin/forge down          stop the VM (keeps everything)
@@ -72,11 +72,11 @@ case "$cmd" in
     # (the repo folder is shared), then serve them on the home network.
     port="${1:-8080}"
     in_vm bash -c 'mkdir -p out/binpkgs &&
-      rsync -a --delete --exclude=velocity-server "${VELOCITY_WORK:-$HOME/work}/binpkgs/" out/binpkgs/ &&
-      printf "velocity package server\n" > out/binpkgs/velocity-server'
+      rsync -a --delete --exclude=g4-server "${G4_WORK:-$HOME/work}/binpkgs/" out/binpkgs/ &&
+      printf "g4linux package server\n" > out/binpkgs/g4-server'
     addr="$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || echo "this Mac's address")"
     echo "forge: serving $(du -sh "$ROOT/out/binpkgs" | cut -f1) of packages at http://$addr:$port/"
-    echo "forge: on the PowerBook, run: velocity-get   (or: velocity-get --from $addr:$port)"
+    echo "forge: on the PowerBook, run: g4-get   (or: g4-get --from $addr:$port)"
     echo "forge: if macOS asks whether Python may accept incoming connections, allow it. Ctrl-C stops."
     exec python3 -m http.server "$port" --bind 0.0.0.0 --directory "$ROOT/out/binpkgs"
     ;;

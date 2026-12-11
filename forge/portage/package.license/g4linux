@@ -1,0 +1,4 @@
+# The AirPort Extreme (Broadcom BCM4306) needs Broadcom's firmware for the b43 driver.
+sys-firmware/b43-firmware Broadcom
+# G4 Linux's own packages.
+g4linux/* G4Linux

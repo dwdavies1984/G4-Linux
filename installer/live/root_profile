@@ -2,8 +2,8 @@
 [ -f ~/.bashrc ] && . ~/.bashrc
 if [ "$(tty)" = /dev/tty1 ]; then
 	case " $(cat /proc/cmdline) " in
-		*" velocity.install=auto "*) velocity-install --auto ;;
-		*" velocity.install=upgrade "*) velocity-install --auto --upgrade ;;
-		*) velocity-install; echo "Type 'velocity-install' to run the installer again, or 'reboot'." ;;
+		*" g4linux.install=auto "*) g4-install --auto ;;
+		*" g4linux.install=upgrade "*) g4-install --auto --upgrade ;;
+		*) g4-install; echo "Type 'g4-install' to run the installer again, or 'reboot'." ;;
 	esac
 fi

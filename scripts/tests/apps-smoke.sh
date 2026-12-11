@@ -13,14 +13,14 @@ P=scripts/preview.sh
 X() { DISPLAY=:1 xdotool "$@"; }
 
 # NAME|COMMAND|WINDOW CLASS to wait for|seconds to allow (emulation is slow)
-APPS='browser|velocity-browser https://www.gentoo.org|velocity-browser|240
+APPS='browser|g4-browser https://www.gentoo.org|g4-browser|240
 vlc|vlc|vlc|180
 music|audacious|audacious|120
 torrents|qbittorrent|qbittorrent|180
 files|thunar|thunar|60
 terminal|xfce4-terminal|xfce4-terminal|60
 editor|mousepad|mousepad|60
-pictures|ristretto /usr/share/velocity/wallpapers/PowerBook-G4.jpg|ristretto|60
+pictures|ristretto /usr/share/g4linux/wallpapers/PowerBook-G4.jpg|ristretto|60
 pdf|mupdf /usr/share/doc/freedoom-0.13.0/README.pdf|mupdf|60
 netsurf|netsurf-gtk3|netsurf-gtk3|120
 calculator|galculator|galculator|60

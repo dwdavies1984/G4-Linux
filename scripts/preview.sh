@@ -68,7 +68,7 @@ HTML
 setup() {
   [ -e "$M/etc/.preview-ready" ] && return 0
   log "First start: applying the system's settings and making an account"
-  in_chroot "$M" "/usr/libexec/velocity/velocity-setup --image; id $WHO >/dev/null 2>&1 || useradd -m -u 1000 -c 'G4 Linux' -G wheel,audio,video,users -s /bin/bash $WHO; dbus-uuidgen --ensure; install -d -m 700 -o 1000 -g 1000 /run/user/1000" || true
+  in_chroot "$M" "/usr/libexec/g4linux/g4-setup --image; id $WHO >/dev/null 2>&1 || useradd -m -u 1000 -c 'G4 Linux' -G wheel,audio,video,users -s /bin/bash $WHO; dbus-uuidgen --ensure; install -d -m 700 -o 1000 -g 1000 /run/user/1000" || true
   sudo touch "$M/etc/.preview-ready"
 }
 
@@ -77,7 +77,7 @@ session() {
   sudo pkill -u 1000 -f "$M|QEMU_CPU|qemu-binfmt" 2>/dev/null || true
   sleep 1
   sudo install -d -m 700 -o 1000 -g 1000 "$M/run/user/1000"
-  local start=/usr/bin/velocity-session
+  local start=/usr/bin/g4-session
   [ -x "$M/usr/bin/g4-session" ] && start=/usr/bin/g4-session
   # (The VM has no battery, Wi-Fi or sound: the menu bar shows samples of them.)
   detach "$P/session.log" "$0" user "exec env G4_SHELL_TEST=1 ${G4_SESSION_ENV:-} $start"

@@ -27,10 +27,10 @@ stages=("$@")
 
 for stage in "${stages[@]}"; do
   case "$stage" in
-    desktop) targets="@world velocity/system velocity/desktop" ;;
-    apps)    targets="velocity/apps" ;;
-    media)   targets="velocity/media" ;;
-    web)     targets="velocity/web" ;;
+    desktop) targets="@world g4linux/system g4linux/desktop" ;;
+    apps)    targets="g4linux/apps" ;;
+    media)   targets="g4linux/media" ;;
+    web)     targets="g4linux/web" ;;
     finish)  targets="finish" ;;
     *) echo "unknown stage: $stage" >&2; exit 2 ;;
   esac

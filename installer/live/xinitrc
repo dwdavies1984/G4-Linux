@@ -1,2 +1,2 @@
 # The live CD's desktop: the same session the login screen starts.
-exec /usr/bin/velocity-session
+exec /usr/bin/g4-session

@@ -48,7 +48,7 @@ by_cpv = {}
 for b in blocks[1:]:
     by_cpv.setdefault(b.get("CPV"), []).append(b)
 missing, taken = [], 0
-never = {"velocity/personal", "sys-firmware/b43-firmware"}     # not ours to give away
+never = {"g4linux/personal", "sys-firmware/b43-firmware"}     # not ours to give away
 for cat in sorted(os.listdir(vdb)):
     for pf in sorted(os.listdir(os.path.join(vdb, cat))):
         cpv = f"{cat}/{pf}"
@@ -99,7 +99,7 @@ n=$(ls "$OUT/packages" | wc -l)
 
 # ---- 3. The package settings they were built with ----
 log "Packing the package settings"
-sudo tar -C "$BR/var/db/repos" --exclude=.git --exclude=distfiles -cf - gentoo velocity | xz -T0 -6 > "$OUT/repos-$VERSION.tar.xz"
+sudo tar -C "$BR/var/db/repos" --exclude=.git --exclude=distfiles -cf - gentoo g4linux | xz -T0 -6 > "$OUT/repos-$VERSION.tar.xz"
 sign "$OUT/repos-$VERSION.tar.xz"
 
 # ---- 4. What Software Update reads ----

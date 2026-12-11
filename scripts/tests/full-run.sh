@@ -26,12 +26,12 @@ while [ $# -gt 0 ]; do
   shift
 done
 if [ "$edition" = cd ]; then
-  export VELOCITY_SETS="velocity/system velocity/desktop"
+  export G4_SETS="g4linux/system g4linux/desktop"
   iso="out/g4linux-cd.iso"
 else
   iso="out/g4linux.iso"
 fi
-export VELOCITY_ISO="$ROOT/$iso"
+export G4_ISO="$ROOT/$iso"
 disk="$WORK/test-disk-$edition.img"
 logs="$ROOT/out/logs"; mkdir -p "$logs"
 case "$from" in image|iso|live|install|disk|upgrade) ;; *) echo "--from: one of image iso live install disk upgrade" >&2; exit 2 ;; esac
@@ -73,11 +73,11 @@ fi
 
 if step install; then
   rm -f "$disk"
-  "$ROOT/scripts/qemu-cd.sh" --check --iso "$iso" --direct --append "velocity.install=auto" \
+  "$ROOT/scripts/qemu-cd.sh" --check --iso "$iso" --direct --append "g4linux.install=auto" \
     --disk "$disk" --minutes 120 > "$logs/full-run-$edition-install.log" 2>&1
-  grep -E "^== |velocity-install" "$logs/full-run-$edition-install.log" | tail -n 8 | sed 's/^/   /'
+  grep -E "^== |g4-install" "$logs/full-run-$edition-install.log" | tail -n 8 | sed 's/^/   /'
   keep_screens install
-  grep -q "velocity-install: finished" "$logs/full-run-$edition-install.log" ||
+  grep -q "g4-install: finished" "$logs/full-run-$edition-install.log" ||
     fail install "out/logs/full-run-$edition-install.log"
 fi
 
@@ -89,14 +89,14 @@ if step disk; then
 fi
 if step upgrade; then
   # The CD again, upgrading the disk it installed: the account must survive.
-  "$ROOT/scripts/qemu-cd.sh" --check --iso "$iso" --direct --append "velocity.install=upgrade" \
+  "$ROOT/scripts/qemu-cd.sh" --check --iso "$iso" --direct --append "g4linux.install=upgrade" \
     --disk "$disk" --minutes 120 > "$logs/full-run-$edition-upgrade.log" 2>&1
-  grep -E "^== |velocity-install" "$logs/full-run-$edition-upgrade.log" | tail -n 6 | sed 's/^/   /'
+  grep -E "^== |g4-install" "$logs/full-run-$edition-upgrade.log" | tail -n 6 | sed 's/^/   /'
   keep_screens upgrade
-  grep -q "velocity-install: upgraded to" "$logs/full-run-$edition-upgrade.log" ||
+  grep -q "g4-install: upgraded to" "$logs/full-run-$edition-upgrade.log" ||
     fail upgrade "out/logs/full-run-$edition-upgrade.log"
   lo=$(sudo losetup -fP --show "$disk")
-  part=$(lsblk -rno PATH,LABEL "$lo" | awk '$2 == "velocity" || $2 == "g4linux" { print $1 }' | head -n 1)
+  part=$(lsblk -rno PATH,LABEL "$lo" | awk '$2 == "g4linux" || $2 == "g4linux" { print $1 }' | head -n 1)
   mnt=$(mktemp -d); sudo mount -o ro "$part" "$mnt"
   if sudo grep -q '^test:' "$mnt/etc/passwd" && sudo test -d "$mnt/home/test"; then
     echo "   the account \"test\" and its home survived the upgrade"; ok=1

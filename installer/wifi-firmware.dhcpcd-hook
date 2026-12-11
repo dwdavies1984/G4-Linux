@@ -3,8 +3,8 @@
 # starts working without anyone having to ask.
 case "$reason" in
 BOUND|BOUND6|REBOOT|ROUTERADVERT)
-	if /usr/bin/velocity-wifi-firmware --check; then
-		( /usr/bin/velocity-wifi-firmware > /var/log/velocity-wifi-firmware.log 2>&1 & )
+	if /usr/bin/g4-wifi-firmware --check; then
+		( /usr/bin/g4-wifi-firmware > /var/log/g4-wifi-firmware.log 2>&1 & )
 	fi
 	;;
 esac

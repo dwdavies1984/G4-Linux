@@ -1,9 +1,9 @@
 # G4 Linux's default programs for links and files (per person: ~/.config/mimeapps.list).
 [Default Applications]
-x-scheme-handler/http=velocity-browser.desktop
-x-scheme-handler/https=velocity-browser.desktop
-text/html=velocity-browser.desktop
-application/xhtml+xml=velocity-browser.desktop
+x-scheme-handler/http=g4-browser.desktop
+x-scheme-handler/https=g4-browser.desktop
+text/html=g4-browser.desktop
+application/xhtml+xml=g4-browser.desktop
 application/pdf=mupdf.desktop
 audio/mpeg=audacious.desktop
 audio/flac=audacious.desktop

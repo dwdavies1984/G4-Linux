@@ -2,6 +2,6 @@
 Type=Application
 Name=Music
 Comment=Play music
-Exec=velocity-run apps audacious %U
+Exec=g4-run apps audacious %U
 Icon=g4-music
 Terminal=false

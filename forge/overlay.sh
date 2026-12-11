@@ -20,8 +20,8 @@ pack() {
   # Reproducible: the same sources always give the same tarball and Manifest.
   tar -C "$parent" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
       --exclude='*.o' --exclude='*.ppm' --exclude='__pycache__' \
-      --exclude="$dir/claude-g4" --exclude="$dir/velocity-splash" --exclude="$dir/test-render" \
-      --exclude="$dir/velocity-browser" --exclude="$dir/tools" \
+      --exclude="$dir/claude-g4" --exclude="$dir/g4-splash" --exclude="$dir/test-render" \
+      --exclude="$dir/g4-browser" --exclude="$dir/tools" \
       -cf - "$dir" | gzip -9n > "$out.part"
   mv "$out.part" "$out"
   python3 - "$out" "$ROOT/overlay/$pkg/Manifest" <<'PY'
@@ -59,12 +59,12 @@ open(manifest, "w").write("".join(keep) + "DIST {} {} BLAKE2B {} SHA512 {}\n".fo
 PY2
 }
 
-pack velocity/claude-g4 "claude-g4-@PV@.tar.gz" "$ROOT/apps" claude-g4
-pack velocity/branding "velocity-branding-@PV@.tar.gz" "$ROOT" branding
-pack velocity/installer "velocity-installer-@PV@.tar.gz" "$ROOT" installer
-pack velocity/splash "velocity-splash-@PV@.tar.gz" "$ROOT" splash
-pack velocity/browser "velocity-browser-@PV@.tar.gz" "$ROOT" browser
-pack velocity/shell "velocity-shell-@PV@.tar.gz" "$ROOT" shell
+pack g4linux/claude-g4 "claude-g4-@PV@.tar.gz" "$ROOT/apps" claude-g4
+pack g4linux/branding "g4-branding-@PV@.tar.gz" "$ROOT" branding
+pack g4linux/installer "g4-installer-@PV@.tar.gz" "$ROOT" installer
+pack g4linux/splash "g4-splash-@PV@.tar.gz" "$ROOT" splash
+pack g4linux/browser "g4-browser-@PV@.tar.gz" "$ROOT" browser
+pack g4linux/shell "g4-shell-@PV@.tar.gz" "$ROOT" shell
 # The kernel, as a package, from the last kernel build: a tarball of it, and
 # an ebuild for its version (copied from the newest one) if there is none yet.
 if [ -f "$ROOT/out/kernel/current/release" ]; then
@@ -92,9 +92,9 @@ fi
 
 # The personal extras, only where this tree has them (they are never published).
 if [ -d "$ROOT/personal" ]; then
-  pack velocity/personal "velocity-personal-@PV@.tar.gz" "$ROOT" personal
+  pack g4linux/personal "g4-personal-@PV@.tar.gz" "$ROOT" personal
 fi
-remote velocity/freedoom https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0.13.0.zip
+remote g4linux/freedoom https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0.13.0.zip
 remote media-fonts/inter https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip
 remote x11-themes/apple-cursor https://github.com/ful1e5/apple_cursor/releases/download/v2.0.1/macOS.tar.xz apple-cursor-2.0.1-macOS.tar.xz
 for chip in R100 R200 R300; do

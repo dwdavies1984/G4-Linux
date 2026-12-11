@@ -1,0 +1,480 @@
+#!/bin/bash
+# g4-install: put G4 Linux on this PowerBook's disk.
+#
+# Run it from the live CD: the Install icon in the dock, or the CD's "Install
+# G4 Linux" menu entry. It asks a few questions, then
+#   - partitions the disk (Apple Partition Map: a small HFS partition from
+#     which Open Firmware starts GRUB, and one Linux partition for the system),
+#   - copies the system from the CD,
+#   - creates your account, which administers the machine through sudo,
+#   - and installs GRUB, so the PowerBook starts at G4 Linux's login screen.
+#
+# Run from a newer CD on a machine that has G4 Linux, it can upgrade that
+# instead: the new system replaces the old one, keeping the people's files,
+# accounts and passwords, Wi-Fi networks, computer name, keyboard, time zone
+# and the extra programs they installed.
+#
+#   g4-install                   ask, then install (or upgrade)
+#   g4-install --auto            for tests in the emulator: no questions, user
+#                                      "test" (password "g4linux"); only onto a blank disk
+#   g4-install --auto --upgrade  the same, upgrading the first G4 Linux found
+set -uo pipefail
+
+LIVE=/mnt/live/lower        # the system on the CD, as it was built
+T=/mnt/target               # where the new system is assembled
+LOG=/var/log/g4-install.log
+TITLE="G4 Linux installer"
+auto=0; upgrade_only=0
+for a in "$@"; do case "$a" in --auto) auto=1 ;; --upgrade) upgrade_only=1 ;; esac; done
+
+die() { echo "g4-install: $*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+[ -d "$LIVE/etc" ] || die "this is not the live CD (no $LIVE)"
+command -v dialog >/dev/null || die "dialog is missing"
+exec 3>>"$LOG"
+note() { printf '%s %s\n' "$(date +%T)" "$*" >&3; }
+# Unattended runs are tests in the emulator, which reads the serial console:
+# a copy of everything goes there too.
+[ "$auto" = 1 ] && [ -w /dev/console ] && exec > >(tee -a /dev/console) 2>&1
+
+# ---- Talking to the person (dialog), or not (--auto) ----
+D() { dialog --backtitle "$TITLE" --colors "$@" 2>&1 >/dev/tty; }
+msg() { [ "$auto" = 1 ] && { echo "$2"; return; }; D --title "$1" --msgbox "$2" 0 0 >/dev/null; }
+fail() {
+	note "FAILED: $*"
+	msg "Something went wrong" "$*\n\nThe details are in $LOG. Nothing more has been changed."
+	exit 1
+}
+# ask TITLE TEXT: yes (0) or no (1).
+ask() { [ "$auto" = 1 ] && return 0; dialog --backtitle "$TITLE" --title "$1" --yesno "$2" 0 0 >/dev/tty; }
+quit_check() {
+	D --title "Stop?" --yesno "Stop the installer? Nothing has been changed yet." 7 50 >/dev/null && exit 0
+}
+
+# ---- The disks ----
+disks() {   # NAME SIZE MODEL lines for disks one could install to
+	lsblk -dnpo NAME,SIZE,TYPE,RO,MODEL | awk '$3 == "disk" && $4 == 0 {
+		m = ""; for (i = 5; i <= NF; i++) m = m (i > 5 ? " " : "") $i
+		print $1 "\t" $2 "\t" (m == "" ? "disk" : m) }' | grep -vE '^/dev/(zram|loop|sr)'
+}
+part_of() {   # part_of DISK NUMBER: the device of partition NUMBER
+	case "$1" in *[0-9]) echo "${1}p$2" ;; *) echo "$1$2" ;; esac
+}
+mib() { echo $(( $(blockdev --getsize64 "$1") / 1048576 )); }
+
+choose_disk() {
+	local list=() line
+	while IFS=$'\t' read -r name size model; do
+		list+=("$name" "$size  $model")
+	done < <(disks)
+	[ ${#list[@]} -gt 0 ] || fail "No disk was found to install to."
+	if [ "$auto" = 1 ]; then DISK="${list[0]}"; return; fi
+	DISK=$(D --title "Where to install" --menu \
+		"Choose the disk for G4 Linux. The PowerBook's own drive is usually /dev/sda." \
+		0 0 0 "${list[@]}") || { quit_check; choose_disk; }
+}
+
+# The largest run of free space on DISK, in MiB: "START END", or nothing.
+free_space() {
+	parted -sm "$1" unit MiB print free 2>/dev/null | awk -F: '$5 == "free;" {
+		s = $2; e = $3; sub(/MiB/, "", s); sub(/MiB/, "", e)
+		if (e - s > best) { best = e - s; bs = s; be = e } }
+		END { if (best > 0) printf "%d %d\n", bs + 1, be }'
+}
+
+choose_layout() {
+	local label fs opts=() free
+	label=$(parted -sm "$DISK" print 2>/dev/null | awk -F: 'NR == 2 { print $6 }')
+	if [ "$auto" = 1 ]; then
+		[ -z "$label" ] || [ "$label" = unknown ] || fail "--auto only installs onto a blank disk, and $DISK is not blank."
+		LAYOUT=erase; return
+	fi
+	opts+=(erase "Erase the whole disk and install G4 Linux")
+	if [ "$label" = mac ]; then
+		free=$(free_space "$DISK")
+		if [ -n "$free" ] && [ $(( ${free#* } - ${free% *} )) -ge 8192 ]; then
+			opts+=(free "Install into the free space ($(( (${free#* } - ${free% *}) / 1024 )) GB), keeping the rest")
+		fi
+		opts+=(manual "Use partitions I have made myself")
+	fi
+	LAYOUT=$(D --title "How to use $DISK" --menu \
+		"Erasing deletes everything on $DISK, Mac OS X included.\n\nTo keep Mac OS X, first make room with its Disk Utility, then choose the free space here." \
+		0 0 0 "${opts[@]}") || { quit_check; choose_layout; }
+	if [ "$LAYOUT" = manual ]; then choose_partitions; fi
+}
+
+choose_partitions() {
+	local list=()
+	while read -r num start end size fs name flags; do
+		list+=("$(part_of "$DISK" "$num")" "$size ${name:-} ${fs:-}")
+	done < <(parted -sm "$DISK" unit MiB print 2>/dev/null | awk -F: 'NR > 2 {
+		gsub(/;/, "", $7); print $1, $2, $3, $4, ($5 == "" ? "-" : $5), ($6 == "" ? "-" : $6), $7 }')
+	ROOTPART=$(D --title "The system partition" --menu \
+		"Choose the partition for the system (at least 8 GB). It will be erased." 0 0 0 "${list[@]}") || exit 0
+	BOOTPART=$(D --title "The boot partition" --menu \
+		"Choose a small partition (1 MB or more) for GRUB, which Open Firmware starts. It will be erased and formatted as HFS." \
+		0 0 0 "${list[@]}") || exit 0
+	[ "$ROOTPART" != "$BOOTPART" ] || fail "The system and the boot partition must be different."
+	[ "$(mib "$ROOTPART")" -ge 8192 ] || fail "$ROOTPART is smaller than 8 GB."
+}
+
+# ---- The person, the machine ----
+ask_account() {
+	if [ "$auto" = 1 ]; then
+		FULLNAME="Test User"; USERNAME=test; PASSWORD=g4linux; HOST=powerbook; return
+	fi
+	local out p2
+	while :; do
+		out=$(D --title "Your account" --form \
+			"You'll log in with this. It can administer the machine with sudo." 12 64 3 \
+			"Your name:"      1 1 "${FULLNAME:-}" 1 20 40 60 \
+			"Login name:"     2 1 "${USERNAME:-}" 2 20 20 32 \
+			"Computer name:"  3 1 "${HOST:-powerbook}" 3 20 30 63) || { quit_check; continue; }
+		FULLNAME=$(sed -n 1p <<<"$out"); USERNAME=$(sed -n 2p <<<"$out"); HOST=$(sed -n 3p <<<"$out")
+		[ -n "$USERNAME" ] || USERNAME=$(tr 'A-Z ' 'a-z\n' <<<"$FULLNAME" | head -n 1 | tr -cd 'a-z0-9_-')
+		if ! [[ "$USERNAME" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || [ "$USERNAME" = root ] || [ "$USERNAME" = live ]; then
+			msg "Login name" "Use lower-case letters and digits for the login name, starting with a letter (not \"root\")."; continue
+		fi
+		if ! [[ "$HOST" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]]; then
+			msg "Computer name" "Use letters, digits and dashes for the computer name."; continue
+		fi
+		PASSWORD=$(D --title "Password for $USERNAME" --insecure --passwordbox "Choose a password:" 8 50) || continue
+		p2=$(D --title "Password for $USERNAME" --insecure --passwordbox "Type it again:" 8 50) || continue
+		[ "$PASSWORD" = "$p2" ] || { msg "Password" "The two passwords were different."; continue; }
+		[ ${#PASSWORD} -ge 4 ] || { msg "Password" "Use at least 4 characters."; continue; }
+		break
+	done
+}
+
+ask_keyboard() {
+	KEYBOARD=nz-mac; [ "$auto" = 1 ] && return
+	KEYBOARD=$(D --title "Keyboard" --default-item nz-mac --menu "Which keyboard does this PowerBook have?" 0 0 0 \
+		nz-mac "New Zealand (Apple)" us-mac "American (Apple)" gb-mac "British (Apple)" \
+		de-mac "German (Apple)" fr-mac "French (Apple)" es-mac "Spanish (Apple)" it-mac "Italian (Apple)" \
+		gb "British (PC)" us "American (PC)") || KEYBOARD=nz-mac
+}
+
+ask_timezone() {
+	TZONE=Pacific/Auckland; [ "$auto" = 1 ] && return
+	local z
+	z=$(D --title "Time zone" --default-item Pacific/Auckland --menu "Where is this PowerBook?" 0 0 0 \
+		Pacific/Auckland "New Zealand" Pacific/Chatham "Chatham Islands" Australia/Sydney "Sydney, Melbourne" \
+		Australia/Brisbane "Brisbane" Australia/Adelaide "Adelaide" Australia/Perth "Perth" \
+		Europe/London "UK and Ireland" Europe/Paris "Central Europe" America/New_York "US Eastern" \
+		America/Los_Angeles "US Pacific" Asia/Tokyo "Tokyo" UTC "Universal time" \
+		other "Another (type its name)") || z=Pacific/Auckland
+	if [ "$z" = other ]; then
+		z=$(D --title "Time zone" --inputbox "A name from /usr/share/zoneinfo, such as Europe/Madrid:" 8 60 "Pacific/") || z=Pacific/Auckland
+		[ -f "/usr/share/zoneinfo/$z" ] || { msg "Time zone" "There is no time zone called $z; using Pacific/Auckland."; z=Pacific/Auckland; }
+	fi
+	TZONE="$z"
+}
+
+ask_dvd() {
+	DVDCSS=yes
+	[ -n "$(ls -d "$LIVE"/var/db/pkg/media-libs/libdvdcss-* 2>/dev/null)" ] || { DVDCSS=none; return; }
+	[ "$auto" = 1 ] && return
+	ask "Playing DVDs" "Most film DVDs are scrambled (CSS). libdvdcss lets VLC play them.\n\nIt is legal in most places but not everywhere. Keep it?" || DVDCSS=no
+}
+
+confirm() {
+	local what
+	case "$LAYOUT" in
+		erase)  what="ERASE ALL OF $DISK (everything on it is lost)" ;;
+		free)   what="use the free space on $DISK (the rest is kept)" ;;
+		manual) what="erase $ROOTPART (system) and $BOOTPART (boot)" ;;
+	esac
+	[ "$auto" = 1 ] && return
+	dialog --backtitle "$TITLE" --title "Ready to install" --defaultno --yes-label "Install" --no-label "Stop" \
+		--yesno "G4 Linux will:\n\n  - $what\n  - create the account \"$USERNAME\" ($FULLNAME)\n  - name this computer \"$HOST\"\n  - use the $KEYBOARD keyboard and the $TZONE time zone\n\nInstall now?" 0 0 >/dev/tty || exit 0
+}
+
+# ---- Upgrading a G4 Linux already on this machine ----
+# Installed systems: "PARTITION<TAB>VERSION" for each G4 Linux partition found.
+installs() {
+	local part fstype label mnt=/mnt/peek
+	mkdir -p "$mnt"
+	lsblk -rno PATH,FSTYPE,LABEL 2>/dev/null | while read -r part fstype label; do
+		[ "$fstype" = ext4 ] || continue
+		case "$label" in g4linux|g4linux) ;; *) continue ;; esac
+		mount -o ro "$part" "$mnt" 2>/dev/null || continue
+		if grep -qs '^ID=g4linux' "$mnt/etc/os-release"; then
+			printf '%s\t%s\n' "$part" "$(. "$mnt/etc/os-release"; echo "$VERSION_ID")"
+		fi
+		umount "$mnt"
+	done
+}
+
+choose_upgrade() {   # sets UPGRADE to a partition, or leaves it empty
+	UPGRADE=""
+	local found=() part ver new
+	new=$(. "$LIVE/etc/os-release"; echo "$VERSION_ID")
+	while IFS=$'\t' read -r part ver; do
+		found+=("$part" "Upgrade G4 Linux $ver to $new (keeps files, accounts and settings)")
+	done < <(installs)
+	if [ ${#found[@]} -eq 0 ]; then
+		[ "$upgrade_only" = 1 ] && fail "No installed G4 Linux was found to upgrade."
+		return
+	fi
+	if [ "$auto" = 1 ]; then
+		[ "$upgrade_only" = 1 ] && UPGRADE="${found[0]}"
+		return
+	fi
+	UPGRADE=$(D --title "G4 Linux is already here" --menu \
+		"This machine has G4 Linux. Upgrade it, keeping everyone's files and settings, or install afresh?" \
+		0 0 0 "${found[@]}" fresh "Install afresh (erases a disk you choose)") || { quit_check; choose_upgrade; return; }
+	[ "$UPGRADE" = fresh ] && UPGRADE=""
+}
+
+# What an upgrade keeps besides the people's homes: the machine's own settings.
+KEEP_FILES="etc/hostname etc/hosts etc/timezone etc/localtime etc/fstab etc/machine-id etc/conf.d/hostname
+etc/conf.d/keymaps etc/X11/xorg.conf.d/00-keyboard.conf"
+
+upgrade_all() {
+	local part="$UPGRADE" keep="$T/.g4-upgrade" f
+	ROOTPART="$part"
+	DISK="/dev/$(lsblk -no PKNAME "$part" | head -n 1)"
+	BOOTPART=$(part_of "$DISK" "$(parted -sm "$DISK" print | awk -F: '$6 == "bootstrap" { print $1 }' | tail -n 1)")
+	[ -b "$BOOTPART" ] || fail "The boot partition beside $part was not found."
+	note "upgrade $part (boot $BOOTPART)"
+
+	progress 3 "Keeping your settings"
+	mkdir -p "$T"; mount -o noatime "$part" "$T" || fail "Could not mount $part."
+	rm -rf "$keep"; mkdir -p "$keep"
+	for f in $KEEP_FILES etc/passwd etc/shadow etc/group etc/gshadow var/lib/portage/world; do
+		if [ -e "$T/$f" ]; then mkdir -p "$keep/$(dirname "$f")" && cp -a "$T/$f" "$keep/$f"; fi
+	done
+
+	# The new system over the old, except what is the people's: their homes,
+	# Wi-Fi networks, the machine's SSH keys, its swap file and logs.
+	progress 8 "Copying the new system from the CD"
+	local pct last=0
+	rsync -aHAXx --numeric-ids --delete --no-inc-recursive --info=progress2 \
+		--exclude=/home/ --exclude=/root/ --exclude=/swapfile --exclude=/lost+found/ --exclude=/.g4-upgrade/ \
+		--exclude=/boot/NWBB/ --exclude=/var/lib/iwd/ --exclude='/etc/ssh/ssh_host_*' --exclude=/var/log/ \
+		"$LIVE/" "$T/" 2>&3 |
+		tr '\r' '\n' | while read -r _ pct _; do
+			pct=${pct%\%}; [[ "$pct" =~ ^[0-9]+$ ]] || continue
+			[ "$pct" -gt "$last" ] || continue; last=$pct
+			progress $((8 + pct * 74 / 100)) "Copying the new system from the CD ($pct%)"
+		done
+	[ "${PIPESTATUS[0]}" = 0 ] || fail "Copying the new system failed."
+
+	progress 84 "Putting your settings back"
+	for f in $KEEP_FILES; do
+		if [ -e "$keep/$f" ]; then mkdir -p "$T/$(dirname "$f")" && cp -a "$keep/$f" "$T/$f"; fi
+	done
+	# Accounts: the new system's (its packages may have added some), and the
+	# people's from before, with their groups and passwords.
+	python3 - "$keep/etc" "$T/etc" <<'PY' >&3 2>&1 || fail "Could not carry the accounts over."
+import os, sys
+old, new = sys.argv[1:]
+def rows(path):
+    return [l.rstrip("\n").split(":") for l in open(path) if l.strip()] if os.path.exists(path) else []
+def write(path, rs, mode):
+    with open(path + ".new", "w") as f:
+        f.write("".join(":".join(r) + "\n" for r in rs))
+    os.chmod(path + ".new", mode)
+    os.replace(path + ".new", path)
+people = [r for r in rows(f"{old}/passwd") if len(r) > 2 and r[2].isdigit() and 1000 <= int(r[2]) < 60000]
+names = {r[0] for r in people}
+for name, mode in (("passwd", 0o644), ("shadow", 0o600)):
+    cur = rows(f"{new}/{name}")
+    have = {r[0] for r in cur}
+    cur += [r for r in rows(f"{old}/{name}") if r[0] in names and r[0] not in have]
+    write(f"{new}/{name}", cur, mode)
+for name, mode in (("group", 0o644), ("gshadow", 0o600)):
+    cur = rows(f"{new}/{name}")
+    oldg = {r[0]: r for r in rows(f"{old}/{name}")}
+    have = {r[0] for r in cur}
+    for r in cur:                       # their memberships of the system's groups
+        if r[0] in oldg and len(r) > 3 and len(oldg[r[0]]) > 3:
+            keep = [m for m in oldg[r[0]][3].split(",") if m in names]
+            r[3] = ",".join(sorted(set(filter(None, r[3].split(","))) | set(keep)))
+    for g, r in oldg.items():           # their own groups
+        own = g in names or (name == "group" and len(r) > 2 and r[2].isdigit() and int(r[2]) >= 1000)
+        if g not in have and own:
+            cur.append(r)
+    write(f"{new}/{name}", cur, mode)
+print("accounts kept:", ", ".join(sorted(names)))
+PY
+	# The programs they added stay wanted: Software Update brings them back.
+	if [ -f "$keep/var/lib/portage/world" ]; then
+		sort -u "$keep/var/lib/portage/world" "$T/var/lib/portage/world" > "$T/var/lib/portage/world.new" &&
+			mv "$T/var/lib/portage/world.new" "$T/var/lib/portage/world"
+	fi
+	rm -f "$T/etc/runlevels/boot/g4-live"
+	rm -rf "$keep"
+	for f in dev proc sys run; do mount --rbind "/$f" "$T/$f"; mount --make-rslave "$T/$f"; done
+
+	progress 92 "Installing the boot loader (GRUB)"; bootloader
+	progress 98 "Finishing"; finish
+	progress 100 "Done"
+}
+
+# ---- Doing it ----
+progress() {   # progress PERCENT TEXT
+	note "$1% $2"
+	if [ "$auto" = 1 ]; then echo "g4-install: $1% $2"; else printf 'XXX\n%s\n%s\nXXX\n' "$1" "$2" >&4; fi
+}
+
+partition() {
+	local start end n
+	case "$LAYOUT" in
+		erase)
+			wipefs -aq "$DISK" >&3 2>&1
+			parted -s "$DISK" mklabel mac >&3 2>&1 || fail "Could not write a partition map on $DISK."
+			start=1; end=$(( $(mib "$DISK") - 1 )) ;;
+		free)
+			read -r start end <<<"$(free_space "$DISK")" ;;
+	esac
+	if [ "$LAYOUT" != manual ]; then
+		parted -s -a optimal "$DISK" unit MiB mkpart bootstrap hfs "$start" $((start + 8)) >&3 2>&1 &&
+			parted -s -a optimal "$DISK" unit MiB mkpart g4linux ext4 $((start + 8)) "$end" >&3 2>&1 ||
+			fail "Could not make the partitions on $DISK."
+		n=$(parted -sm "$DISK" print | awk -F: '$6 == "bootstrap" { print $1 }' | tail -n 1)
+		parted -s "$DISK" set "$n" boot on >&3 2>&1   # Apple_Bootstrap: Open Firmware's boot partition
+		BOOTPART=$(part_of "$DISK" "$n")
+		ROOTPART=$(part_of "$DISK" "$(parted -sm "$DISK" print | awk -F: '$6 == "g4linux" { print $1 }' | tail -n 1)")
+		partprobe "$DISK" >&3 2>&1; udevadm settle 2>/dev/null; sleep 1
+	fi
+	note "boot: $BOOTPART system: $ROOTPART"
+	[ -b "$ROOTPART" ] && [ -b "$BOOTPART" ] || fail "The new partitions did not appear ($BOOTPART, $ROOTPART)."
+}
+
+format() {
+	mkfs.ext4 -q -F -L g4linux "$ROOTPART" >&3 2>&1 || fail "Could not format $ROOTPART."
+	hformat -l bootstrap "$BOOTPART" >&3 2>&1 || fail "Could not format $BOOTPART as HFS."
+}
+
+copy_system() {
+	mkdir -p "$T"
+	mount -o noatime "$ROOTPART" "$T" || fail "Could not mount $ROOTPART."
+	local pct last=0
+	rsync -aHAXx --numeric-ids --no-inc-recursive --info=progress2 "$LIVE/" "$T/" 2>&3 |
+		tr '\r' '\n' | while read -r _ pct _; do
+			pct=${pct%\%}; [[ "$pct" =~ ^[0-9]+$ ]] || continue
+			[ "$pct" -gt "$last" ] || continue; last=$pct
+			progress $((10 + pct * 70 / 100)) "Copying the system from the CD ($pct%)"
+		done
+	[ "${PIPESTATUS[0]}" = 0 ] || fail "Copying the system failed."
+}
+
+configure() {
+	local uuid groups g
+	uuid=$(blkid -s UUID -o value "$ROOTPART")
+	cat > "$T/etc/fstab" <<-EOF
+	# Written by g4-install.
+	# <device>                                <mount>     <type>  <options>          <dump> <pass>
+	UUID=$uuid  /           ext4    noatime,commit=60  0      1
+	$BOOTPART                                 /boot/NWBB  hfs     noauto             0      0
+	/swapfile                                 none        swap    sw,pri=10          0      0
+	tmpfs                                     /tmp        tmpfs   nosuid,nodev,mode=1777,size=25%  0  0
+	EOF
+	mkdir -p "$T/boot/NWBB"
+	# A second, slower tier of swap behind the compressed memory, for big compiles.
+	fallocate -l 2G "$T/swapfile" && chmod 600 "$T/swapfile" && mkswap -q "$T/swapfile" >&3 2>&1
+
+	for m in dev proc sys run; do mount --rbind "/$m" "$T/$m"; mount --make-rslave "$T/$m"; done
+	chroot "$T" /usr/libexec/g4linux/g4-setup --hostname "$HOST" --keyboard "$KEYBOARD" --timezone "$TZONE" >&3 2>&1 ||
+		fail "Could not apply the settings."
+
+	groups=""
+	for g in wheel users audio video cdrom usb input plugdev; do
+		chroot "$T" getent group "$g" >/dev/null && groups="${groups:+$groups,}$g"
+	done
+	chroot "$T" useradd -m -c "$FULLNAME" -G "$groups" -s /bin/bash "$USERNAME" >&3 2>&1 ||
+		fail "Could not create the account $USERNAME."
+	printf '%s:%s\n' "$USERNAME" "$PASSWORD" | chroot "$T" chpasswd >&3 2>&1 || fail "Could not set the password."
+	note "account: $USERNAME ($groups)"
+
+	# The live CD's own pieces don't belong on the installed machine.
+	rm -f "$T/etc/runlevels/boot/g4-live"
+	if [ "$DVDCSS" = no ]; then
+		chroot "$T" emerge --unmerge --quiet media-libs/libdvdcss >&3 2>&1 || note "(could not remove libdvdcss)"
+	fi
+}
+
+bootloader() {
+	modprobe hfs 2>/dev/null
+	mount -t hfs "$BOOTPART" "$T/boot/NWBB" || fail "Could not mount the boot partition $BOOTPART."
+	cat > "$T/etc/default/grub" <<-'EOF'
+	# Written by g4-install. After changing it: sudo grub-mkconfig -o /boot/grub/grub.cfg
+	# GRUB adds "GNU/Linux" to this: the menu says "G4 GNU/Linux".
+	GRUB_DISTRIBUTOR="G4"
+	GRUB_TIMEOUT=3
+	# The boot screen (g4-splash) instead of the penguin and the messages.
+	GRUB_CMDLINE_LINUX_DEFAULT="quiet splash logo.nologo radeon.agpmode=-1 vt.global_cursor_default=0"
+	# No initramfs here, so the kernel finds its root by device name, not UUID.
+	GRUB_DISABLE_LINUX_UUID=true
+	GRUB_DISABLE_RECOVERY=false
+	EOF
+	# The disk's name in the Mac's startup picker (hold Option at the chime):
+	# "G4 Linux 2026.12" rather than GRUB's distributor name and version.
+	local label=(--bootloader-id="G4 Linux" --product-version="$(. "$T/etc/os-release" && echo "$VERSION_ID")")
+	if ! chroot "$T" grub-install "${label[@]}" --macppc-directory=/boot/NWBB "$BOOTPART" >&3 2>&1; then
+		# Usually only the Open Firmware boot-device setting failed (the emulator
+		# has none); GRUB itself is in place.
+		chroot "$T" grub-install "${label[@]}" --no-nvram --macppc-directory=/boot/NWBB "$BOOTPART" >&3 2>&1 ||
+			fail "Could not install GRUB."
+		NVRAM_NOTE="\n\nThe PowerBook was not told to start from this disk by itself. Hold Option (alt) as it chimes and choose the disk, or set Open Firmware's boot-device to the boot partition."
+	fi
+	chroot "$T" grub-mkconfig -o /boot/grub/grub.cfg >&3 2>&1 || fail "Could not write GRUB's menu."
+	umount "$T/boot/NWBB"
+}
+
+finish() {
+	cp "$LOG" "$T/var/log/g4-install.log" 2>/dev/null
+	sync
+	umount -R "$T" 2>/dev/null || umount -lR "$T"
+}
+
+install_all() {
+	progress 2 "Partitioning $DISK"; partition
+	progress 6 "Formatting"; format
+	progress 10 "Copying the system from the CD"; copy_system
+	progress 82 "Creating your account and applying the settings"; configure
+	progress 92 "Installing the boot loader (GRUB)"; bootloader
+	progress 98 "Finishing"; finish
+	progress 100 "Done"
+}
+
+# ---- The questions, then the work ----
+note "---- g4-install $(date)"
+NVRAM_NOTE=""
+if [ "$auto" = 0 ]; then
+	D --title "Welcome" --msgbox "This puts G4 Linux on this PowerBook's disk.\n\nYou'll choose a disk, make your account and pick a keyboard. Nothing is changed until you confirm at the end." 0 0 >/dev/null || exit 0
+fi
+choose_upgrade
+if [ -n "$UPGRADE" ]; then
+	new=$(. "$LIVE/etc/os-release"; echo "$VERSION_ID")
+	if [ "$auto" = 0 ]; then
+		dialog --backtitle "$TITLE" --title "Ready to upgrade" --defaultno --yes-label "Upgrade" --no-label "Stop" \
+			--yesno "G4 Linux on $UPGRADE becomes $new.\n\nEveryone's files, accounts, passwords and settings stay. Programs that came with G4 Linux are replaced by the new ones." 0 0 >/dev/tty || exit 0
+		exec 4> >(dialog --backtitle "$TITLE" --title "Upgrading" --gauge "Starting" 8 70 0 >/dev/tty)
+	fi
+	upgrade_all
+	[ "$auto" = 0 ] && { exec 4>&-; sleep 1; }
+	if [ "$auto" = 1 ]; then echo "g4-install: upgraded to $new"; poweroff; exit 0; fi
+	if D --title "G4 Linux is upgraded" --yes-label "Restart" --no-label "Not yet" --yesno \
+		"G4 Linux $new is on $UPGRADE.$NVRAM_NOTE\n\nRestart now? Hold the trackpad button as the PowerBook chimes and the CD comes out." 0 0 >/dev/null; then
+		reboot
+	fi
+	exit 0
+fi
+choose_disk; choose_layout; ask_account; ask_keyboard; ask_timezone; ask_dvd; confirm
+note "disk $DISK layout $LAYOUT user $USERNAME host $HOST keyboard $KEYBOARD tz $TZONE dvdcss $DVDCSS"
+
+if [ "$auto" = 1 ]; then
+	install_all
+	echo "g4-install: finished${NVRAM_NOTE:+ (GRUB installed without setting the boot device)}"
+	poweroff
+	exit 0
+fi
+exec 4> >(dialog --backtitle "$TITLE" --title "Installing" --gauge "Starting" 8 70 0 >/dev/tty)
+install_all
+exec 4>&-; sleep 1
+if D --title "G4 Linux is installed" --yes-label "Restart" --no-label "Not yet" --yesno \
+	"G4 Linux is on $DISK. Your login is \"$USERNAME\".$NVRAM_NOTE\n\nRestart now? Hold the trackpad button as the PowerBook chimes and the CD comes out." 0 0 >/dev/null; then
+	reboot
+fi

@@ -2,6 +2,6 @@
 Type=Application
 Name=Freedoom
 Comment=Play Freedoom
-Exec=velocity-run apps chocolate-doom -iwad /usr/share/doom/freedoom2.wad
+Exec=g4-run apps chocolate-doom -iwad /usr/share/doom/freedoom2.wad
 Icon=g4-doom
 Terminal=false

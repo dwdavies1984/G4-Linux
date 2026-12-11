@@ -2,6 +2,6 @@
 Type=Application
 Name=Browser
 Comment=Browse the web
-Exec=velocity-run web velocity-browser %U
+Exec=g4-run web g4-browser %U
 Icon=g4-browser
 Terminal=false

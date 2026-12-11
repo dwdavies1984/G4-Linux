@@ -126,7 +126,7 @@
     {
       "title": "Post-quantum TLS on a 2003 laptop",
       "text": "OpenSSL {mm:dev-libs/openssl} offers X25519MLKEM768, a hybrid of classic X25519 and post-quantum ML-KEM-768, by default, and OpenSSH {mm:net-misc/openssh} does the same for SSH. OpenSSL 4 made its ASN.1 strings opaque, so neon, behind Audacious’s internet radio, is built against GnuTLS instead.",
-      "sources": ["overlay/profiles/velocity/powerbook-g4/package.use"]
+      "sources": ["overlay/profiles/g4linux/powerbook-g4/package.use"]
     },
     {
       "title": "Window Maker, Mac-style, with no compositor",
