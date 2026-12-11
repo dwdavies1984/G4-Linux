@@ -1,0 +1,30 @@
+# Quick checks on every push: G4 Linux's own C programs compile, its scripts
+# and Python parse, Window Maker's settings have no comments (it would ignore
+# such a file), and the homepage builds. (The system itself is built in the
+# forge: see README.md.)
+name: Check
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Headers for the desktop's programs
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libgtk-3-dev libasound2-dev
+      - name: The menu bar and Dock, the login window, the welcome
+        run: make -C shell
+      - name: Shell scripts parse
+        run: |
+          set -e
+          for f in $(git ls-files | grep -E '\.sh$|\.initd$|^bin/forge$|^installer/g4-[a-z-]+$|^branding/system/g4-setup$|^branding/desktop/g4-session$|^branding/fetch/fetch-info$'); do
+            # Plain sh only where the file says so (#!/bin/sh, OpenRC's scripts); bash otherwise.
+            if head -n 1 "$f" | grep -qE '^#!(/bin/sh|/sbin/openrc-run)'; then sh -n "$f"; else bash -n "$f"; fi
+          done
+      - name: Python parses
+        run: python3 -m py_compile $(git ls-files '*.py')
+      - name: Window Maker's settings have no comments
+        run: "! grep -lE '^[[:space:]]*(//|/[*])' branding/desktop/windowmaker/*"
+      - name: The homepage builds
+        run: python3 site/build.py
