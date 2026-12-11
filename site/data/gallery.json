@@ -44,6 +44,36 @@
       "text": "An Applications folder, as you’d expect on a Mac."
     },
     {
+      "id": "vlc",
+      "src": "out/screens/apps/vlc.png",
+      "title": "VLC",
+      "text": "Every video format FFmpeg 8 knows, AV1 included, and DVDs with their menus."
+    },
+    {
+      "id": "music",
+      "src": "out/screens/apps/music.png",
+      "title": "Music",
+      "text": "Audacious in its classic skinned look: MP3, AAC, FLAC, Ogg, Opus, tracker and game music."
+    },
+    {
+      "id": "torrents",
+      "src": "out/screens/apps/torrents-main.png",
+      "title": "Torrents",
+      "text": "qBittorrent, with its search engine ready in its own tab."
+    },
+    {
+      "id": "doom",
+      "src": "out/screens/apps/doom.png",
+      "title": "Freedoom",
+      "text": "Chocolate Doom with Freedoom's two games, in a window or full screen."
+    },
+    {
+      "id": "claude",
+      "src": "out/screens/apps/claude.png",
+      "title": "Claude",
+      "text": "G4 Linux's own Claude client, written in C. It asks for your API key the first time."
+    },
+    {
       "id": "files",
       "src": "out/screens/art/appmenu.png",
       "title": "Files",

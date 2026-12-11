@@ -9,8 +9,8 @@
  },
  "cflags": "-O2 -pipe -mcpu=7450 -maltivec -mabi=altivec",
  "counts": {
-  "installed": 773,
-  "g4_tuned": 522
+  "installed": 794,
+  "g4_tuned": 542
  },
  "sets": [
   {
@@ -88,6 +88,7 @@
     "x11-misc/wdm",
     "g4linux/shell",
     "x11-misc/picom",
+    "gnome-extra/polkit-gnome",
     "x11-themes/apple-cursor",
     "media-fonts/inter",
     "media-fonts/jetbrains-mono",
@@ -139,7 +140,6 @@
     "dev-lang/quickjs-ng",
     "net-p2p/qbittorrent",
     "media-libs/libavif",
-    "media-libs/libjxl",
     "media-libs/libheif"
    ]
   },
@@ -252,12 +252,44 @@
    "version": "2.56.1",
    "status": "built"
   },
+  "g4linux/branding": {
+   "version": "2",
+   "status": "built"
+  },
+  "g4linux/browser": {
+   "version": "1",
+   "status": "coming"
+  },
+  "g4linux/claude-g4": {
+   "version": "0.1",
+   "status": "built"
+  },
+  "g4linux/freedoom": {
+   "version": "0.13.0",
+   "status": "built"
+  },
+  "g4linux/installer": {
+   "version": "1",
+   "status": "built"
+  },
+  "g4linux/shell": {
+   "version": "1",
+   "status": "built"
+  },
+  "g4linux/splash": {
+   "version": "1",
+   "status": "built"
+  },
   "games-fps/chocolate-doom": {
    "version": "3.1.1-r1",
    "status": "built"
   },
   "gnome-base/gvfs": {
    "version": "1.60.3",
+   "status": "built"
+  },
+  "gnome-extra/polkit-gnome": {
+   "version": "0.105-r2",
    "status": "built"
   },
   "media-fonts/dejavu": {
@@ -298,7 +330,7 @@
   },
   "media-libs/libavif": {
    "version": "1.4.2",
-   "status": "coming"
+   "status": "built"
   },
   "media-libs/libdvdcss": {
    "version": "1.4.3",
@@ -310,7 +342,7 @@
   },
   "media-libs/libheif": {
    "version": "1.23.7",
-   "status": "coming"
+   "status": "built"
   },
   "media-libs/libjxl": {
    "version": "0.13.0",
@@ -322,7 +354,7 @@
   },
   "media-plugins/audacious-plugins": {
    "version": "4.6.2",
-   "status": "coming"
+   "status": "built"
   },
   "media-sound/alsa-utils": {
    "version": "1.2.16",
@@ -330,7 +362,7 @@
   },
   "media-sound/audacious": {
    "version": "4.6.2",
-   "status": "coming"
+   "status": "built"
   },
   "media-sound/cmus": {
    "version": "2.12.0",
@@ -386,7 +418,7 @@
   },
   "net-p2p/qbittorrent": {
    "version": "5.3.1",
-   "status": "coming"
+   "status": "built"
   },
   "net-vpn/wireguard-tools": {
    "version": "1.0.20260223",
@@ -438,7 +470,7 @@
   },
   "sys-firmware/usb-wifi-firmware": {
    "version": "20240909",
-   "status": "coming"
+   "status": "built"
   },
   "sys-fs/dosfstools": {
    "version": "4.2",
@@ -466,7 +498,7 @@
   },
   "sys-kernel/g4linux-kernel": {
    "version": "7.3.8",
-   "status": "coming"
+   "status": "built"
   },
   "sys-libs/glibc": {
    "version": "2.43-r4",
@@ -478,34 +510,6 @@
   },
   "sys-process/htop": {
    "version": "3.5.3",
-   "status": "built"
-  },
-  "g4linux/branding": {
-   "version": "2",
-   "status": "built"
-  },
-  "g4linux/browser": {
-   "version": "1",
-   "status": "coming"
-  },
-  "g4linux/claude-g4": {
-   "version": "0.1",
-   "status": "built"
-  },
-  "g4linux/freedoom": {
-   "version": "0.13.0",
-   "status": "built"
-  },
-  "g4linux/installer": {
-   "version": "1",
-   "status": "built"
-  },
-  "g4linux/shell": {
-   "version": "1",
-   "status": "built"
-  },
-  "g4linux/splash": {
-   "version": "1",
    "status": "built"
   },
   "www-client/netsurf": {
