@@ -215,8 +215,9 @@ def _():
 @test("JavaScript off and on")
 def _():
     def switch():
+        # The JavaScript switch is the menu's last item but one: "Clear history" is last.
         x("mousemove", 938, 16); x("click", 1); time.sleep(2)
-        x("key", "Up"); time.sleep(.5); x("key", "Return"); time.sleep(1)
+        x("key", "Up"); time.sleep(.5); x("key", "Up"); time.sleep(.5); x("key", "Return"); time.sleep(1)
     go("J"); switch(); mark = len(reports)
     keys("F5"); time.sleep(12)
     still = heard("shown", mark, page="J")
