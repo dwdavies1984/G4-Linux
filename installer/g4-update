@@ -92,8 +92,10 @@ for r in gentoo g4linux; do
 	mv "$CACHE/repos/$r" "/var/db/repos/$r"
 done
 
-# 2. Where the packages are, and that each must carry G4 Linux's signature.
+# 2. Where the packages are, and that each must carry G4 Linux's signature. (Not Gentoo's
+#    own server: it has them for any PowerPC, under a key that is refused here.)
 mkdir -p /etc/portage/binrepos.conf
+rm -f /etc/portage/binrepos.conf/gentoo.conf
 cat > /etc/portage/binrepos.conf/g4linux.conf <<EOF
 # Written by g4-update: G4 Linux $U_VERSION's ready-built packages.
 [g4linux]

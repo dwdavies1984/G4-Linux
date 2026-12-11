@@ -170,6 +170,9 @@ settings() {
 			rm -rf $G/S.* $G/pubring.kbx~ $G/private-keys-v1.d' 2>/dev/null ||
 			say "(could not set up Software Update's key)"
 	fi
+	# Packages come from G4 Linux's releases alone. Gentoo's server, which its base system
+	# points at, builds for any PowerPC, under a key Software Update rightly refuses.
+	rm -f "$R/etc/portage/binrepos.conf/gentoo.conf"
 	service g4-splash sysinit
 }
 
