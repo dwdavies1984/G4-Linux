@@ -50,6 +50,11 @@ export QT_QPA_PLATFORMTHEME=gtk3
 ) &
 shell=$!
 
+# Tests in the emulator: "g4linux.open=PROGRAM" on the kernel's command line
+# opens PROGRAM once the desktop is up (commas stand for spaces).
+open=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^g4linux\.open=//p' | head -n 1 | tr ',' ' ')
+[ -n "$open" ] && ( sleep 25; exec $open ) &
+
 # The desktop lasts as long as Window Maker does.
 wmaker
 kill "$shell" 2>/dev/null

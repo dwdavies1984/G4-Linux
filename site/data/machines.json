@@ -1,31 +1,30 @@
 {
-  "_help": "The supported Macs, as in the README's \"Which Macs\" table.",
-
-  "machines": [
-    {
-      "name": "PowerBook G4 12-inch",
-      "years": "2003–2005",
-      "graphics": "NVIDIA GeForce4 420 Go or GeForce FX Go5200 (nouveau)",
-      "notes": "The development machine.",
-      "lead": true
-    },
-    {
-      "name": "PowerBook G4 15- and 17-inch aluminium",
-      "years": "2003–2005",
-      "graphics": "ATI Mobility Radeon 9600 or 9700 (radeon)",
-      "notes": "Up to 2 GB of memory."
-    },
-    {
-      "name": "iBook G4",
-      "years": "2003–2005",
-      "graphics": "ATI Radeon 9200 or 9550 (radeon)",
-      "notes": ""
-    },
-    {
-      "name": "PowerBook G4 Titanium",
-      "years": "2001–2002",
-      "graphics": "ATI Rage 128 (framebuffer), or Radeon 7500 or 9000 (radeon)",
-      "notes": "The first models’ original AirPort card has no Linux driver any more: use Ethernet or a USB Wi-Fi stick."
-    }
-  ]
+ "_help": "The supported Macs, as in the README's \"Which Macs\" table.",
+ "machines": [
+  {
+   "name": "PowerBook G4 12-inch",
+   "years": "2003–2005",
+   "graphics": "NVIDIA GeForce4 420 Go or GeForce FX Go5200 (nouveau)",
+   "notes": "The development machine.",
+   "lead": true
+  },
+  {
+   "name": "PowerBook G4 15- and 17-inch aluminium",
+   "years": "2003–2005",
+   "graphics": "ATI Mobility Radeon 9600 or 9700 (radeon)",
+   "notes": "Up to 2 GB of memory; large wallpapers for the big screens."
+  },
+  {
+   "name": "iBook G4",
+   "years": "2003–2005",
+   "graphics": "ATI Radeon 9200 or 9550 (radeon)",
+   "notes": "12- and 14-inch, told apart by the screen itself."
+  },
+  {
+   "name": "PowerBook G4 Titanium",
+   "years": "2001–2002",
+   "graphics": "ATI Rage 128 (framebuffer), or Radeon 7500 or 9000 (radeon)",
+   "notes": "Online through Ethernet or a USB Wi-Fi stick (later models: AirPort Extreme)."
+  }
+ ]
 }

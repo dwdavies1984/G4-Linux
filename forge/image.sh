@@ -33,11 +33,12 @@ SETS="${G4_SETS:-g4linux/system g4linux/desktop g4linux/apps g4linux/media g4lin
 EDITION="${G4_EDITION:-}"
 for a in "$@"; do case "$a" in --public) EDITION=public ;; --personal) EDITION=personal ;; esac; done
 [ -n "$EDITION" ] || { [ -d "$ROOT/personal" ] && EDITION=personal || EDITION=public; }
+# G4 Linux's own sources as they are now, packed for Portage.
+"$ROOT/forge/overlay.sh" >/dev/null
 if [ "$EDITION" = personal ]; then
   [ -d "$ROOT/personal" ] || { echo "a personal edition needs the personal/ folder" >&2; exit 1; }
   # Built fresh from personal/ each time, and never kept as a ready-built package.
   log "Personal edition: building g4linux/personal"
-  "$ROOT/forge/overlay.sh" >/dev/null
   in_chroot "$BR" "emerge --oneshot --usepkg=n --buildpkg=n --quiet-build=y --color=n g4linux/personal" \
     > "$ROOT/out/logs/personal.log" 2>&1 || { echo "g4linux/personal failed: see out/logs/personal.log" >&2; exit 1; }
   SETS="$SETS g4linux/personal"
@@ -46,12 +47,16 @@ PERSONAL_LICENSES="g4linux/personal all-rights-reserved
 sys-firmware/b43-firmware Broadcom"
 log "Edition: $EDITION"
 
-# The kernel goes in as a package (so Software Update can replace it), built
-# fresh from the last kernel build.
-log "Packing and installing the kernel package"
-"$ROOT/forge/overlay.sh" >/dev/null
-in_chroot "$BR" "emerge --oneshot --usepkg=n --quiet-build=y --color=n sys-kernel/g4linux-kernel" \
-  > "$ROOT/out/logs/kernel-package.log" 2>&1 || { echo "the kernel package failed: see out/logs/kernel-package.log" >&2; exit 1; }
+# G4 Linux's own programs and the kernel (a package, so Software Update can
+# replace it), rebuilt from the sources and the kernel build as they are now:
+# a newer source tarball under the same version would not make Portage do it.
+own="sys-kernel/g4linux-kernel"
+for p in g4linux/branding g4linux/shell g4linux/installer g4linux/splash g4linux/claude-g4 g4linux/browser; do
+  installed_pvr "$BR" "$p" >/dev/null && own="$own $p"
+done
+log "Rebuilding from the current sources:$(printf ' %s' $own | sed 's|g4linux/||g; s|sys-kernel/||')"
+in_chroot "$BR" "emerge --oneshot --usepkg=n --quiet-build=y --color=n $own" \
+  > "$ROOT/out/logs/own-packages.log" 2>&1 || { echo "rebuilding them failed: see out/logs/own-packages.log" >&2; exit 1; }
 
 [ -f "$KOUT/release" ] || { echo "no kernel: run bin/forge kernel" >&2; exit 1; }
 release="$(cat "$KOUT/release")"
