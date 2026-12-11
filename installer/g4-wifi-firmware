@@ -11,13 +11,14 @@
 # dhcpcd runs it by itself whenever one comes up.
 set -uo pipefail
 
-ARCHIVE=broadcom-wl-6.30.163.46.tar.bz2
+# 5.100.138: the version for the BCM4306 and BCM4318 in every G4 laptop.
+ARCHIVE=broadcom-wl-5.100.138.tar.bz2
 URLS=(
 	"https://www.lwfinger.com/b43-firmware/$ARCHIVE"
 	"http://www.lwfinger.com/b43-firmware/$ARCHIVE"
 	"https://distfiles.gentoo.org/distfiles/$ARCHIVE"
 )
-SHA512=0144894fbbb5e8ebab6c423d9bd0f3249be94f2f468a50b8bf721a3b17f1f6e57467c79e87abc8d136bfc92e701ed046885fead892e9a73efa5217d710311ae9
+SHA512=02487e76e3eca7fe97ce2ad7dc9c5d39fac82b8d5f7786cce047f9c85e2426f5b7ea085d84c7d4aae43e0fe348d603e3229211bab601726794ef633441d37a8b
 FW=/lib/firmware
 
 needed() {
@@ -47,7 +48,7 @@ for url in "${URLS[@]}"; do
 done
 [ -n "$got" ] || { echo "Could not fetch it. Is this machine online (Ethernet, or a phone's USB tethering)?" >&2; exit 1; }
 tar -xjf "$tmp/$ARCHIVE" -C "$tmp" || exit 1
-b43-fwcutter -w "$FW" "$tmp/${ARCHIVE%.tar.bz2}.wl_apsta.o" >/dev/null || exit 1
+b43-fwcutter -w "$FW" "$tmp/${ARCHIVE%.tar.bz2}/linux/wl_apsta.o" >/dev/null || exit 1
 echo "Firmware installed. Starting Wi-Fi..."
 modprobe -r b43 2>/dev/null; modprobe b43
 rc-service -q iwd restart 2>/dev/null || true
