@@ -1059,13 +1059,19 @@ static GPtrArray *all_wallpapers(void)
 {
 	GPtrArray *files = g_ptr_array_new_with_free_func(g_free);
 	g_autofree char *own = g_build_filename(g_get_home_dir(), "Pictures", "Wallpapers", NULL);
+	/* Wallpapers the system keeps out of the chooser (a personal build shows
+	 * the Mac's instead of G4 Linux's abstract ones): one file name a line. */
+	g_autofree char *hide_text = NULL;
+	g_auto(GStrv) hidden = g_file_get_contents(DATA "/wallpapers/hidden.list", &hide_text, NULL, NULL)
+		? g_strsplit(hide_text, "\n", -1) : NULL;
 	const char *dirs[] = {DATA "/wallpapers", own};
 	for (int d = 0; d < 2; d++) {
 		GDir *dir = g_dir_open(dirs[d], 0, NULL);
 		const char *n;
 		guint from = files->len;
 		while (dir && (n = g_dir_read_name(dir)))
-			if (g_str_has_suffix(n, ".jpg") || g_str_has_suffix(n, ".png") || g_str_has_suffix(n, ".jpeg"))
+			if ((g_str_has_suffix(n, ".jpg") || g_str_has_suffix(n, ".png") || g_str_has_suffix(n, ".jpeg")) &&
+			    !(d == 0 && hidden && g_strv_contains((const char *const *)hidden, n)))
 				g_ptr_array_add(files, g_build_filename(dirs[d], n, NULL));
 		if (dir)
 			g_dir_close(dir);

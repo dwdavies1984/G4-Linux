@@ -73,8 +73,14 @@ media-fonts/jetbrains-mono **
 # The Radeon X driver has no PowerPC keyword, but builds and runs there.
 =x11-drivers/xf86-video-ati-22.0.0 **
 # qBittorrent has no PowerPC keyword; it and libtorrent build and run there.
-net-p2p/qbittorrent **
+<net-p2p/qbittorrent-9999 **
 net-libs/libtorrent-rasterbar ~ppc
 # HTTP/3 for curl: the QUIC libraries have no PowerPC keyword.
 <net-libs/nghttp3-9999 **
 <net-libs/ngtcp2-9999 **
+# Modern picture formats (HEIC, AVIF) for the picture viewer and thumbnails:
+# released versions only, which lack PowerPC keywords. (JPEG XL is masked on
+# big-endian machines: its library gives wrong results there.)
+media-libs/libavif ~ppc
+<media-libs/libheif-9999 **
+<media-libs/libde265-9999 **

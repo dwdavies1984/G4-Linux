@@ -1,5 +1,5 @@
 #!/bin/bash
-# g4-wifi-firmware: fetch the firmware the PowerBook's AirPort Extreme
+# g4-wifi-firmware: fetch the firmware the AirPort Extreme
 # (Broadcom b43) needs. G4 Linux may not include it: Broadcom never allowed
 # it to be passed on, so, as other distributions do, it is downloaded from
 # where Gentoo gets it and cut out of Broadcom's driver with b43-fwcutter.

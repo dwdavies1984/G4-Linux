@@ -28,6 +28,11 @@ src_install() {
 	doins wallpapers/*.jpg
 	insinto /usr/share/g4linux/wallpapers/thumbs
 	doins wallpapers/thumbs/*.jpg
+	insinto /usr/share/g4linux/wallpapers/large
+	doins wallpapers/large/*.jpg
+	# The chooser shows these instead of G4 Linux's abstract wallpapers.
+	insinto /usr/share/g4linux/wallpapers
+	doins wallpapers/hidden.list
 
 	# The Mac's icons: the G4-Mac theme (G4 Linux's icon theme prefers it),
 	# the Dock's pictures, and each G4 laptop for "About This PowerBook".

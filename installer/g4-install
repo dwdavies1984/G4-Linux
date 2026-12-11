@@ -1,5 +1,5 @@
 #!/bin/bash
-# g4-install: put G4 Linux on this PowerBook's disk.
+# g4-install: put G4 Linux on this Mac's disk (a PowerBook G4 or iBook G4).
 #
 # Run it from the live CD: the Install icon in the dock, or the CD's "Install
 # G4 Linux" menu entry. It asks a few questions, then
@@ -7,7 +7,7 @@
 #     which Open Firmware starts GRUB, and one Linux partition for the system),
 #   - copies the system from the CD,
 #   - creates your account, which administers the machine through sudo,
-#   - and installs GRUB, so the PowerBook starts at G4 Linux's login screen.
+#   - and installs GRUB, so the Mac starts at G4 Linux's login screen.
 #
 # Run from a newer CD on a machine that has G4 Linux, it can upgrade that
 # instead: the new system replaces the old one, keeping the people's files,
@@ -28,6 +28,12 @@ auto=0; upgrade_only=0
 for a in "$@"; do case "$a" in --auto) auto=1 ;; --upgrade) upgrade_only=1 ;; esac; done
 
 die() { echo "g4-install: $*" >&2; exit 1; }
+
+# Which Mac this is: "PowerBook" or "iBook" for the questions, and its full
+# name ("PowerBook G4, 12-inch, Late 2003") from Open Firmware's model.
+MODEL=$(tr -d '\0' 2>/dev/null < /proc/device-tree/model)
+MACHINE=$(awk -F'|' -v m="$MODEL" '$1 == m { print $3 ", " $4 }' /usr/share/g4linux/models.txt 2>/dev/null)
+case "$MACHINE" in iBook*) MAC=iBook ;; PowerBook*) MAC=PowerBook ;; *) MAC=Mac ;; esac
 [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
 [ -d "$LIVE/etc" ] || die "this is not the live CD (no $LIVE)"
 command -v dialog >/dev/null || die "dialog is missing"
@@ -70,7 +76,7 @@ choose_disk() {
 	[ ${#list[@]} -gt 0 ] || fail "No disk was found to install to."
 	if [ "$auto" = 1 ]; then DISK="${list[0]}"; return; fi
 	DISK=$(D --title "Where to install" --menu \
-		"Choose the disk for G4 Linux. The PowerBook's own drive is usually /dev/sda." \
+		"Choose the disk for G4 Linux. The $MAC's own drive is usually /dev/sda." \
 		0 0 0 "${list[@]}") || { quit_check; choose_disk; }
 }
 
@@ -148,7 +154,7 @@ ask_account() {
 
 ask_keyboard() {
 	KEYBOARD=nz-mac; [ "$auto" = 1 ] && return
-	KEYBOARD=$(D --title "Keyboard" --default-item nz-mac --menu "Which keyboard does this PowerBook have?" 0 0 0 \
+	KEYBOARD=$(D --title "Keyboard" --default-item nz-mac --menu "Which keyboard does this $MAC have?" 0 0 0 \
 		nz-mac "New Zealand (Apple)" us-mac "American (Apple)" gb-mac "British (Apple)" \
 		de-mac "German (Apple)" fr-mac "French (Apple)" es-mac "Spanish (Apple)" it-mac "Italian (Apple)" \
 		gb "British (PC)" us "American (PC)") || KEYBOARD=nz-mac
@@ -157,7 +163,7 @@ ask_keyboard() {
 ask_timezone() {
 	TZONE=Pacific/Auckland; [ "$auto" = 1 ] && return
 	local z
-	z=$(D --title "Time zone" --default-item Pacific/Auckland --menu "Where is this PowerBook?" 0 0 0 \
+	z=$(D --title "Time zone" --default-item Pacific/Auckland --menu "Where is this $MAC?" 0 0 0 \
 		Pacific/Auckland "New Zealand" Pacific/Chatham "Chatham Islands" Australia/Sydney "Sydney, Melbourne" \
 		Australia/Brisbane "Brisbane" Australia/Adelaide "Adelaide" Australia/Perth "Perth" \
 		Europe/London "UK and Ireland" Europe/Paris "Central Europe" America/New_York "US Eastern" \
@@ -417,7 +423,7 @@ bootloader() {
 		# has none); GRUB itself is in place.
 		chroot "$T" grub-install "${label[@]}" --no-nvram --macppc-directory=/boot/NWBB "$BOOTPART" >&3 2>&1 ||
 			fail "Could not install GRUB."
-		NVRAM_NOTE="\n\nThe PowerBook was not told to start from this disk by itself. Hold Option (alt) as it chimes and choose the disk, or set Open Firmware's boot-device to the boot partition."
+		NVRAM_NOTE="\n\nThe $MAC was not told to start from this disk by itself. Hold Option (alt) as it chimes and choose the disk, or set Open Firmware's boot-device to the boot partition."
 	fi
 	chroot "$T" grub-mkconfig -o /boot/grub/grub.cfg >&3 2>&1 || fail "Could not write GRUB's menu."
 	umount "$T/boot/NWBB"
@@ -443,7 +449,7 @@ install_all() {
 note "---- g4-install $(date)"
 NVRAM_NOTE=""
 if [ "$auto" = 0 ]; then
-	D --title "Welcome" --msgbox "This puts G4 Linux on this PowerBook's disk.\n\nYou'll choose a disk, make your account and pick a keyboard. Nothing is changed until you confirm at the end." 0 0 >/dev/null || exit 0
+	D --title "Welcome" --msgbox "This puts G4 Linux on this ${MACHINE:-Mac}.\n\nYou'll choose a disk, make your account and pick a keyboard. Nothing is changed until you confirm at the end." 0 0 >/dev/null || exit 0
 fi
 choose_upgrade
 if [ -n "$UPGRADE" ]; then
@@ -457,7 +463,7 @@ if [ -n "$UPGRADE" ]; then
 	[ "$auto" = 0 ] && { exec 4>&-; sleep 1; }
 	if [ "$auto" = 1 ]; then echo "g4-install: upgraded to $new"; poweroff; exit 0; fi
 	if D --title "G4 Linux is upgraded" --yes-label "Restart" --no-label "Not yet" --yesno \
-		"G4 Linux $new is on $UPGRADE.$NVRAM_NOTE\n\nRestart now? Hold the trackpad button as the PowerBook chimes and the CD comes out." 0 0 >/dev/null; then
+		"G4 Linux $new is on $UPGRADE.$NVRAM_NOTE\n\nRestart now? Hold the trackpad button as the $MAC chimes and the CD comes out." 0 0 >/dev/null; then
 		reboot
 	fi
 	exit 0
@@ -475,6 +481,6 @@ exec 4> >(dialog --backtitle "$TITLE" --title "Installing" --gauge "Starting" 8 
 install_all
 exec 4>&-; sleep 1
 if D --title "G4 Linux is installed" --yes-label "Restart" --no-label "Not yet" --yesno \
-	"G4 Linux is on $DISK. Your login is \"$USERNAME\".$NVRAM_NOTE\n\nRestart now? Hold the trackpad button as the PowerBook chimes and the CD comes out." 0 0 >/dev/null; then
+	"G4 Linux is on $DISK. Your login is \"$USERNAME\".$NVRAM_NOTE\n\nRestart now? Hold the trackpad button as the $MAC chimes and the CD comes out." 0 0 >/dev/null; then
 	reboot
 fi

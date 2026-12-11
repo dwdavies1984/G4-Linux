@@ -75,11 +75,10 @@ app-crypt/gcr:4 -gtk
 # Every format the G4 can play: FFmpeg's own decoders cover H.264, HEVC, VP8/9,
 # MPEG-2, AAC, ALAC, AC-3, DTS and Windows Media; these add the rest, and the
 # players (mpv, VLC) inherit them. Encoders stay out.
-media-video/ffmpeg speex soxr openmpt gme jpegxl dav1d opus vorbis theora webp libass
+media-video/ffmpeg speex soxr openmpt gme dav1d opus vorbis theora webp libass
 # Pictures in modern formats, for the picture viewer and the file browser's
-# thumbnails: AVIF, JPEG XL, and HEIC (iPhone photos). Decoders only.
+# thumbnails: AVIF and HEIC (iPhone photos). Decoders only.
 media-libs/libavif gdk-pixbuf dav1d -aom -rav1e -svt-av1
-media-libs/libjxl gdk-pixbuf
 media-libs/libheif gdk-pixbuf de265 dav1d -aom -kvazaar -x265 -rav1e -svt-av1 -openh264
 # Torrents: qBittorrent, with its search tab; no web interface.
 net-p2p/qbittorrent gui dbus -webui
