@@ -1,0 +1,52 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>WebKit big-endian checks: running</title>
+<!--
+  WebKit's SIMD text code on a big-endian CPU (the G4's PowerPC). Each check adds
+  a row; the title becomes "WebKit big-endian checks: PASS" or "...: FAIL n/m",
+  which scripts/tests/webkit-be.sh reads from the browser's window title.
+  The fix: forge/portage/patches/net-libs/webkit-gtk/0001-simd-big-endian.patch
+-->
+<style>
+  body { font: 18px sans-serif; margin: 24px; }
+  .ok { color: #1a7f37; }
+  .bad { color: #cf222e; font-weight: bold; }
+</style>
+<h1 id=summary>Running…</h1>
+<ol id=rows></ol>
+<script>
+var results = [];
+function row(name, ok, detail) {
+  results.push(ok);
+  var li = document.createElement('li');
+  li.className = ok ? 'ok' : 'bad';
+  li.textContent = (ok ? 'right: ' : 'WRONG: ') + name + (detail ? ' (' + detail + ')' : '');
+  document.getElementById('rows').appendChild(li);
+}
+// The HTML fragment parser's fast path, with 8-bit (Latin-1) and 16-bit text,
+// each longer than one 16-character vector.
+function markup(name, set) {
+  var el = document.createElement('p');
+  set(el);
+  var ok = !!el.querySelector('b') && el.textContent.indexOf('<') < 0;
+  row(name, ok, ok ? '' : 'tags shown as text: ' + el.textContent.slice(0, 40));
+}
+markup('innerHTML, plain ASCII', function (el) { el.innerHTML = 'plain <b>bold</b> text, long enough for a vector'; });
+markup('innerHTML, a curly apostrophe', function (el) { el.innerHTML = 'it’s <b>bold</b> text, long enough for a vector'; });
+markup('innerHTML, Cyrillic', function (el) { el.innerHTML = 'жирный <b>текст</b> достаточно длинный для вектора'; });
+markup('innerHTML, an emoji', function (el) { el.innerHTML = 'a smile 🙂 <b>bold</b> text, long enough for a vector'; });
+markup('insertAdjacentHTML, Greek', function (el) { el.insertAdjacentHTML('beforeend', 'έντονο <b>κείμενο</b> αρκετά μακρύ για διάνυσμα'); });
+// Uint8Array's hex methods: the decoder (16 digits at a time) and the encoder (8 bytes).
+if (typeof Uint8Array.fromHex === 'function') {
+  var want = [0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef];
+  var a = Uint8Array.fromHex('0123456789abcdef'.repeat(4));
+  var okFrom = a.length === 32 && Array.prototype.every.call(a, function (x, i) { return x === want[i % 8]; });
+  row('Uint8Array.fromHex', okFrom, okFrom ? '' : 'first bytes ' + Array.prototype.slice.call(a, 0, 4).map(function (x) { return x.toString(16); }).join(' '));
+  var h = new Uint8Array([0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32, 0x10]).toHex();
+  row('Uint8Array.prototype.toHex', h === '0123456789abcdeffedcba9876543210', h);
+}
+var bad = results.filter(function (x) { return !x; }).length;
+document.title = 'WebKit big-endian checks: ' + (bad ? 'FAIL ' + bad + '/' + results.length : 'PASS');
+document.getElementById('summary').textContent =
+  bad ? bad + ' of ' + results.length + ' checks wrong' : 'All ' + results.length + ' checks right';
+</script>
