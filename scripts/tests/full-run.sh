@@ -102,9 +102,10 @@ if step upgrade; then
   keep_screens upgrade
   grep -q "g4-install: upgraded to" "$logs/full-run-$edition-upgrade.log" ||
     fail upgrade "out/logs/full-run-$edition-upgrade.log"
-  lo=$(sudo losetup -fP --show "$disk")
-  part=$(lsblk -rno PATH,LABEL "$lo" | awk '$2 == "g4linux" || $2 == "g4linux" { print $1 }' | head -n 1)
-  mnt=$(mktemp -d); sudo mount -o ro "$part" "$mnt"
+  # (The forge's own kernel reads no Apple partition maps: find it ourselves.)
+  read -r off size < <(python3 "$ROOT/scripts/tests/apm-partition.py" "$disk" g4linux)
+  lo=$(sudo losetup -f --show -o "$off" --sizelimit "$size" "$disk")
+  mnt=$(mktemp -d); sudo mount -o ro "$lo" "$mnt"
   if sudo grep -q '^test:' "$mnt/etc/passwd" && sudo test -d "$mnt/home/test"; then
     echo "   the account \"test\" and its home survived the upgrade"; ok=1
   else ok=0; fi
