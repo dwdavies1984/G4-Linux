@@ -16,6 +16,7 @@
 #   --iso FILE       another CD image (default out/g4linux.iso)
 #   --login PASSWORD with --check, after start-up: type PASSWORD into the login
 #                    window, then photograph the desktop that follows
+#   --after N        ...for N minutes (default 4)
 #
 # The emulated machine has the PowerBook's 1.25 GB of memory and its
 # 1024x768 screen.
@@ -27,13 +28,14 @@ ISO="$ROOT/out/g4linux.iso"
 KERNEL="$ROOT/out/kernel/current/vmlinux"
 INITRD="$WORK/live/initramfs.xz"
 
-check=0; direct=0; append=""; disk=""; from_disk=0; minutes=12; login_pw=""
+check=0; direct=0; append=""; disk=""; from_disk=0; minutes=12; login_pw=""; after=4
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) check=1 ;;
     --direct) direct=1 ;;
     --append) append="$2"; shift ;;
     --login) login_pw="$2"; shift ;;
+    --after) after="$2"; shift ;;
     --disk) disk="$2"; shift ;;
     --from-disk) from_disk=1 ;;
     --minutes) minutes="$2"; shift ;;
@@ -137,7 +139,7 @@ if { [ "$verdict" = PASS ] || [ "$verdict" = TIMEOUT ]; } && [ -n "$login_pw" ];
   sleep 1; shot "cd-login-clicked"
   type_text "$login_pw"; sleep 1; shot "cd-login-typed"
   echo "sendkey ret" | socat - "UNIX-CONNECT:$SOCK" >/dev/null 2>&1
-  for t in 1 2 3 4; do sleep 60; shot "cd-desktop-$t"; done
+  for t in $(seq 1 "$after"); do sleep 60; shot "cd-desktop-$t"; done
   echo "== logged in: look at out/screens/cd-desktop-*.png =="
 fi
 echo "== $verdict after $(( $(date +%s) - start ))s (emulated) =="
