@@ -3,6 +3,10 @@
 # its packages as a pre-release named packages-VERSION, then the release
 # itself, vVERSION, which becomes "latest" for Software Update and the website.
 #   scripts/publish-release.sh VERSION
+#   scripts/publish-release.sh VERSION --hold    all of it, but vVERSION as a pre-release:
+#        its CD and packages are there (a Mac installed from it finds its own packages),
+#        while Software Update still offers the last release. Then, once it's been
+#        tried on a real Mac:  scripts/publish-release.sh VERSION --go
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 V="${1:?a version}"; D="out/release/$V"; REPO="${G4_REPO:-dwdavies1984/G4-Linux}"
@@ -22,13 +26,21 @@ if [ "${2:-}" = --update ]; then
   echo "Published: https://github.com/$REPO/releases/tag/$T (Software Update now offers it)"
   exit 0
 fi
+# A held release, tried and good: it becomes "latest", and Software Update offers it.
+if [ "${2:-}" = --go ]; then
+  gh release edit "v$V" -R "$REPO" --prerelease=false --latest
+  echo "Released: https://github.com/$REPO/releases/tag/v$V (Software Update now offers it)"
+  exit 0
+fi
+hold=""; [ "${2:-}" = --hold ] && hold=1
 [ -f "$D/update.json.sig" ] || { echo "no release in $D: bin/forge run forge/release.sh $V" >&2; exit 1; }
 gh release view "packages-$V" -R "$REPO" >/dev/null 2>&1 ||
   gh release create "packages-$V" -R "$REPO" --prerelease --title "G4 Linux $V: packages" \
     --notes "Ready-built packages for Software Update (g4-update), signed with G4 Linux's release key. Not for downloading by hand: get the CD from the G4 Linux $V release."
 (cd "$D/packages" && ls | xargs -n 40 gh release upload "packages-$V" -R "$REPO" --clobber)
 notes="release-notes/$V.md"; [ -f "$notes" ] || notes=/dev/null
-gh release create "v$V" -R "$REPO" --title "G4 Linux $V" --notes-file "$notes" --latest \
+gh release create "v$V" -R "$REPO" --title "G4 Linux $V" --notes-file "$notes" \
+  $([ -n "$hold" ] && echo --prerelease || echo --latest) \
   "$D/g4linux-$V.iso" "$D/SHA256SUMS" "$D/SHA256SUMS.sig" "$D/update.json" "$D/update.json.sig" \
   "$D/repos-$V.tar.xz" "$D/repos-$V.tar.xz.sig"
-echo "Published: https://github.com/$REPO/releases/tag/v$V"
+echo "Published: https://github.com/$REPO/releases/tag/v$V${hold:+ (held: a pre-release until --go)}"

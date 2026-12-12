@@ -213,6 +213,17 @@ chroot_umount "$IMG"; trap - EXIT
 # Static nodes for the first moments of boot, before devtmpfs is mounted.
 [ -e "$IMG/dev/console" ] || sudo mknod -m 600 "$IMG/dev/console" c 5 1
 [ -e "$IMG/dev/null" ]    || sudo mknod -m 666 "$IMG/dev/null" c 1 3
+# Where this release's ready-built packages are: g4 and the App Store use them from the
+# first start, before Software Update has run (which rewrites this for newer releases).
+ver=$(. "$IMG/etc/os-release"; echo "$VERSION_ID")
+sudo mkdir -p "$IMG/etc/portage/binrepos.conf"
+sudo tee "$IMG/etc/portage/binrepos.conf/g4linux.conf" >/dev/null <<EOF
+# G4 Linux $ver's ready-built packages (Software Update rewrites this for newer releases).
+[g4linux]
+priority = 10
+sync-uri = https://github.com/dwdavies1984/G4-Linux/releases/download/packages-$ver
+verify-signature = true
+EOF
 # Never ship the forge's address book or machine identity.
 sudo rm -f "$IMG/etc/resolv.conf" "$IMG/etc/machine-id" "$IMG/var/lib/dbus/machine-id"
 sudo find "$IMG/tmp" "$IMG/var/tmp" -mindepth 1 -delete
