@@ -37,7 +37,7 @@
   IconBack = (solid, "#e6e6e9");
   IconTitleColor = "#1d1d1f";
   IconTitleBack = "#f4f4f5";
-  WorkspaceBack = (solid, "#1c2440");
+  WorkspaceBack = ();
   WorkspaceMapBack = (solid, "#1c2440");
 
   DisableDock = YES;

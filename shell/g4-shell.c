@@ -18,6 +18,7 @@
 #include <gdk/gdkx.h>
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
+#include <X11/XF86keysym.h>
 #include <cairo-xlib.h>
 #include <alsa/asoundlib.h>
 #include <glib/gstdio.h>
@@ -205,26 +206,50 @@ static GKeyFile *settings(const char *name)
 
 static char *wall_file;
 
+/* The wallpaper as the root window's background too, for programs that draw
+ * on it. The picture is made on a connection of its own that the X server
+ * keeps after it closes, as wallpaper setters agree (Esetroot's convention):
+ * whoever changes the wallpaper next frees it by killing its owner, as
+ * Window Maker's wmsetbg does. Made on the shell's own connection, the owner
+ * killed would be the shell. (G4 Linux's Window Maker settings have
+ * WorkspaceBack = (), so it starts no wmsetbg of its own.) */
 static void put_on_root(void)
 {
-	static Pixmap shown;
-	Visual *vis = DefaultVisual(dpy, DefaultScreen(dpy));
-	Pixmap pm = XCreatePixmap(dpy, root, SW, SH, DefaultDepth(dpy, DefaultScreen(dpy)));
-	cairo_surface_t *xs = cairo_xlib_surface_create(dpy, pm, vis, SW, SH);
+	Display *own = XOpenDisplay(DisplayString(dpy));
+	if (!own)
+		return;
+	int scr = DefaultScreen(own);
+	Window r = DefaultRootWindow(own);
+	Atom xroot = XInternAtom(own, "_XROOTPMAP_ID", False), eroot = XInternAtom(own, "ESETROOT_PMAP_ID", False);
+	XSetCloseDownMode(own, RetainPermanent);
+	Pixmap pm = XCreatePixmap(own, r, SW, SH, DefaultDepth(own, scr));
+	cairo_surface_t *xs = cairo_xlib_surface_create(own, pm, DefaultVisual(own, scr), SW, SH);
 	cairo_t *cr = cairo_create(xs);
 	cairo_set_source_surface(cr, wall, 0, 0);
 	cairo_paint(cr);
 	cairo_destroy(cr);
 	cairo_surface_flush(xs);
 	cairo_surface_destroy(xs);
-	XSetWindowBackgroundPixmap(dpy, root, pm);
-	XChangeProperty(dpy, root, atom("_XROOTPMAP_ID"), XA_PIXMAP, 32, PropModeReplace, (unsigned char *)&pm, 1);
-	XChangeProperty(dpy, root, atom("ESETROOT_PMAP_ID"), XA_PIXMAP, 32, PropModeReplace, (unsigned char *)&pm, 1);
-	XClearWindow(dpy, root);
-	if (shown)
-		XFreePixmap(dpy, shown);
-	shown = pm;
-	XFlush(dpy);
+
+	/* The picture before, if it was left the same way (both properties name it), is freed. */
+	Atom type;
+	int format;
+	unsigned long n, after;
+	unsigned char *a = NULL, *b = NULL;
+	if (XGetWindowProperty(own, r, xroot, 0, 1, False, XA_PIXMAP, &type, &format, &n, &after, &a) == Success && a && n == 1 &&
+	    XGetWindowProperty(own, r, eroot, 0, 1, False, XA_PIXMAP, &type, &format, &n, &after, &b) == Success && b && n == 1 &&
+	    *(Pixmap *)a == *(Pixmap *)b && *(Pixmap *)a != pm)
+		XKillClient(own, *(Pixmap *)a);
+	if (a)
+		XFree(a);
+	if (b)
+		XFree(b);
+
+	XSetWindowBackgroundPixmap(own, r, pm);
+	XChangeProperty(own, r, xroot, XA_PIXMAP, 32, PropModeReplace, (unsigned char *)&pm, 1);
+	XChangeProperty(own, r, eroot, XA_PIXMAP, 32, PropModeReplace, (unsigned char *)&pm, 1);
+	XClearWindow(own, r);
+	XCloseDisplay(own);
 }
 
 /* ----------------------------------------------------------------- Dock -- */
@@ -393,16 +418,26 @@ static Known *known_for(const char *name, const char *class)
 /* The file browser shows a launcher's name, and runs it without asking, once
  * it has recorded the launcher's checksum. Those in /Applications are the
  * system's own, so record them for this person. */
-/* The first time someone logs in: g4-welcome. */
+/* Running from the disc (g4linux.live on the kernel's command line, or
+ * G4_LIVE in the environment, for tests)? */
+static gboolean live;
+static void live_welcome(void);
+
+/* The first time someone logs in: g4-welcome. From the disc, the window that
+ * offers to install instead: the greeting is for after installing, as the
+ * Mac's own was. */
 static gboolean welcome_once(gpointer u)
 {
 	(void)u;
-	g_autofree char *done = settings_file("welcomed"), *dir = g_path_get_dirname(done);
-	if (g_file_test(done, G_FILE_TEST_EXISTS) || !g_find_program_in_path("g4-welcome"))
+	g_autofree char *done = settings_file(live ? "live-welcomed" : "welcomed"), *dir = g_path_get_dirname(done);
+	if (g_file_test(done, G_FILE_TEST_EXISTS) || (!live && !g_find_program_in_path("g4-welcome")))
 		return FALSE;
 	g_mkdir_with_parents(dir, 0755);
 	g_file_set_contents(done, "", 0, NULL);
-	run("exec g4-welcome");
+	if (live)
+		live_welcome();
+	else
+		run("exec g4-welcome");
 	return FALSE;
 }
 
@@ -2002,6 +2037,92 @@ static void on_genie(GtkMenuItem *m, gpointer want)
 	}
 }
 
+/* ---- The live disc: trying G4 Linux, and installing it ---- */
+
+static Item *item_named(const char *name);
+static void click_item(Item *it);
+
+/* "PowerBook", "iBook", "Power Mac": what to call this Mac in a sentence. */
+static char *machine_kind(void)
+{
+	return g_str_has_suffix(machine.name, " G4") ? g_strndup(machine.name, strlen(machine.name) - 3) : g_strdup("Mac");
+}
+
+/* The installer: the Dock's, which also brings its window forward if it is open. */
+static void install_now(void)
+{
+	Item *it = item_named("Install G4 Linux");
+	if (it)
+		click_item(it);
+	else
+		run("xfce4-terminal --title='Install G4 Linux' --role=g4-install --geometry=96x30 -x sudo g4-install");
+}
+static void on_install(GtkMenuItem *m, gpointer u) { (void)m; (void)u; install_now(); }
+
+static GtkWidget *live_win;
+static void on_live_try(GtkButton *b, gpointer u) { (void)b; (void)u; gtk_widget_destroy(live_win); }
+static void on_live_install(GtkButton *b, gpointer u)
+{
+	(void)b; (void)u;
+	gtk_widget_destroy(live_win);
+	install_now();
+}
+
+static void live_welcome(void)
+{
+	if (live_win) {
+		gtk_window_present(GTK_WINDOW(live_win));
+		return;
+	}
+	g_autofree char *kind = machine_kind();
+	live_win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	gtk_window_set_title(GTK_WINDOW(live_win), "Welcome to G4 Linux");
+	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(live_win), TRUE);
+	gtk_window_set_resizable(GTK_WINDOW(live_win), FALSE);
+	gtk_window_set_position(GTK_WINDOW(live_win), GTK_WIN_POS_CENTER);
+	gtk_window_set_type_hint(GTK_WINDOW(live_win), GDK_WINDOW_TYPE_HINT_DIALOG);
+	gtk_style_context_add_class(gtk_widget_get_style_context(live_win), "g4-about");
+	g_signal_connect(live_win, "destroy", G_CALLBACK(gtk_widget_destroyed), &live_win);
+
+	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	gtk_container_set_border_width(GTK_CONTAINER(box), 26);
+	gtk_container_add(GTK_CONTAINER(live_win), box);
+	gtk_box_pack_start(GTK_BOX(box), machine_picture(), FALSE, FALSE, 0);
+
+	GtkWidget *title = gtk_label_new(NULL);
+	gtk_label_set_markup(GTK_LABEL(title), "<span size='21000' weight='600'>Welcome to G4 Linux</span>");
+	gtk_box_pack_start(GTK_BOX(box), title, FALSE, FALSE, 10);
+
+	g_autofree char *says = g_strdup_printf("G4 Linux is running from the disc, so nothing on this %s has changed. "
+						"Try it for as long as you like, and when you're ready, install it "
+						"on the %s's own disk.", kind, kind);
+	GtkWidget *body = gtk_label_new(says), *hint = gtk_label_new("The installer is also first in the Dock, and in the G4 menu.");
+	GtkWidget *labels[] = {body, hint};
+	for (int i = 0; i < 2; i++) {
+		gtk_label_set_line_wrap(GTK_LABEL(labels[i]), TRUE);
+		gtk_label_set_max_width_chars(GTK_LABEL(labels[i]), 46);
+		gtk_label_set_justify(GTK_LABEL(labels[i]), GTK_JUSTIFY_CENTER);
+		gtk_box_pack_start(GTK_BOX(box), labels[i], FALSE, FALSE, i ? 8 : 0);
+	}
+	gtk_style_context_add_class(gtk_widget_get_style_context(hint), "g4-key");
+
+	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+	gtk_widget_set_halign(row, GTK_ALIGN_CENTER);
+	gtk_widget_set_margin_top(row, 16);
+	GtkWidget *try = gtk_button_new_with_label("Try G4 Linux"), *install = gtk_button_new_with_label("Install G4 Linux…");
+	gtk_style_context_add_class(gtk_widget_get_style_context(install), "suggested-action");
+	g_signal_connect(try, "clicked", G_CALLBACK(on_live_try), NULL);
+	g_signal_connect(install, "clicked", G_CALLBACK(on_live_install), NULL);
+	gtk_box_pack_start(GTK_BOX(row), try, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(row), install, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+	gtk_widget_set_can_default(install, TRUE);
+	gtk_window_set_default(GTK_WINDOW(live_win), install);
+	gtk_widget_show_all(live_win);
+	gtk_widget_grab_focus(install);
+	gtk_window_present(GTK_WINDOW(live_win));
+}
+
 static void on_g4_menu(GtkWidget *menu, gpointer u)
 {
 	(void)u;
@@ -2011,11 +2132,18 @@ static void on_g4_menu(GtkWidget *menu, gpointer u)
 		gtk_widget_destroy(k->data);
 	g_list_free(kids);
 	g_autofree char *about_this = about_label();
+	if (live) {
+		menu_add(menu, "Install G4 Linux…", G_CALLBACK(on_install), NULL);
+		menu_line(menu);
+	}
 	menu_add(menu, about_this, G_CALLBACK(about), NULL);
 	menu_line(menu);
-	g_autofree char *update = update_ready ? g_strdup_printf("Software Update… (G4 Linux %s)", update_ready) : g_strdup("Software Update…");
-	menu_add(menu, update, G_CALLBACK(software_update), NULL);
-	menu_line(menu);
+	/* Updating a system that runs from the disc would be lost at the next start. */
+	if (!live) {
+		g_autofree char *update = update_ready ? g_strdup_printf("Software Update… (G4 Linux %s)", update_ready) : g_strdup("Software Update…");
+		menu_add(menu, update, G_CALLBACK(software_update), NULL);
+		menu_line(menu);
+	}
 	menu_add(menu, "Wallpaper…", G_CALLBACK(wallpapers), NULL);
 	g_autofree char *picom = g_find_program_in_path("picom");
 	if (picom) {
@@ -2251,7 +2379,20 @@ static void read_battery(void)
 
 static void read_wifi(void)
 {
+	/* A Wi-Fi card: a network interface the kernel's Wi-Fi layer drives. */
 	wifi = -1;
+	g_autoptr(GDir) d = g_dir_open("/sys/class/net", 0, NULL);
+	for (const char *n; d && (n = g_dir_read_name(d));) {
+		g_autofree char *phy = g_build_filename("/sys/class/net", n, "phy80211", NULL);
+		if (g_file_test(phy, G_FILE_TEST_EXISTS)) {
+			wifi = 0;
+			break;
+		}
+	}
+	if (wifi < 0)
+		return;
+	/* Its signal, once it has joined a network: the kernel lists a card in
+	 * /proc/net/wireless only then. */
 	g_autofree char *s = NULL;
 	if (!g_file_get_contents("/proc/net/wireless", &s, NULL, NULL))
 		return;
@@ -2259,10 +2400,7 @@ static void read_wifi(void)
 	for (int i = 2; lines[0] && lines[1] && lines[i]; i++) {
 		double status, link, level;
 		char *colon = strchr(lines[i], ':');
-		if (!colon)
-			continue;
-		wifi = 0;
-		if (sscanf(colon + 1, "%lf %lf %lf", &status, &link, &level) == 3 && link > 0)
+		if (colon && sscanf(colon + 1, "%lf %lf %lf", &status, &link, &level) == 3 && link > 0)
 			wifi = level > -60 || level > 0 ? 3 : level > -72 ? 2 : 1;
 	}
 }
@@ -2319,6 +2457,142 @@ static void set_sound(double v, int mute)
 	}
 	read_sound();
 	gtk_widget_queue_draw(sound_area);
+}
+
+/* ---- The volume keys, and the picture they bring up ---- */
+
+/* As on the Mac: a dark rounded square low in the middle of the screen, a
+ * speaker and sixteen blocks for the level, gone a moment after the last
+ * press. No compositor needed: what is under it is copied as it appears, and
+ * darkened. */
+#define BEZEL 200
+static GtkWidget *bezel;
+static cairo_surface_t *bezel_under;
+static guint bezel_timer;
+
+static gboolean bezel_hide(gpointer u)
+{
+	(void)u;
+	bezel_timer = 0;
+	gtk_widget_hide(bezel);
+	g_clear_pointer(&bezel_under, cairo_surface_destroy);
+	return G_SOURCE_REMOVE;
+}
+
+/* A speaker facing right, and as many sound waves as it is loud. */
+static void speaker(cairo_t *cr, double cx, double cy, int waves)
+{
+	cairo_move_to(cr, cx - 34, cy - 11);
+	cairo_line_to(cr, cx - 22, cy - 11);
+	cairo_line_to(cr, cx - 4, cy - 28);
+	cairo_line_to(cr, cx - 4, cy + 28);
+	cairo_line_to(cr, cx - 22, cy + 11);
+	cairo_line_to(cr, cx - 34, cy + 11);
+	cairo_close_path(cr);
+	cairo_fill(cr);
+	cairo_set_line_width(cr, 5);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	for (int i = 0; i < waves; i++) {
+		cairo_new_sub_path(cr);
+		cairo_arc(cr, cx - 2, cy, 13 + i * 11, -G_PI / 4, G_PI / 4);
+		cairo_stroke(cr);
+	}
+}
+
+static gboolean on_bezel_draw(GtkWidget *w, cairo_t *cr, gpointer u)
+{
+	(void)w; (void)u;
+	if (bezel_under) {
+		cairo_set_source_surface(cr, bezel_under, 0, 0);
+		cairo_paint(cr);
+	}
+	rounded(cr, 0, 0, BEZEL, BEZEL, 22);
+	cairo_set_source_rgba(cr, 0, 0, 0, .5);
+	cairo_fill(cr);
+	double level = muted ? 0 : CLAMP(volume, 0, 1);
+	int waves = level <= 0 ? 0 : level < .34 ? 1 : level < .67 ? 2 : 3;
+	cairo_set_source_rgba(cr, 1, 1, 1, .92);
+	speaker(cr, BEZEL / 2.0 - 2, 86, waves);
+	int lit = (int)lround(level * 16);
+	for (int i = 0; i < 16; i++) {
+		cairo_rectangle(cr, 21 + i * 10, 160, 8, 8);
+		cairo_set_source_rgba(cr, 1, 1, 1, i < lit ? .92 : .22);
+		cairo_fill(cr);
+	}
+	return TRUE;
+}
+
+static void show_bezel(void)
+{
+	int x = (SW - BEZEL) / 2, y = SH * 7 / 10 - BEZEL / 2;
+	if (!bezel) {
+		bezel = gtk_window_new(GTK_WINDOW_POPUP);
+		gtk_window_set_default_size(GTK_WINDOW(bezel), BEZEL, BEZEL);
+		gtk_widget_set_app_paintable(bezel, TRUE);
+		g_signal_connect(bezel, "draw", G_CALLBACK(on_bezel_draw), NULL);
+		gtk_window_move(GTK_WINDOW(bezel), x, y);
+		gtk_widget_realize(bezel);
+		cut(gtk_widget_get_window(bezel), BEZEL, BEZEL, 22);
+	}
+	if (!gtk_widget_get_visible(bezel)) {
+		GdkPixbuf *under = gdk_pixbuf_get_from_window(gdk_get_default_root_window(), x, y, BEZEL, BEZEL);
+		if (under) {
+			bezel_under = gdk_cairo_surface_create_from_pixbuf(under, 1, NULL);
+			g_object_unref(under);
+		}
+		gtk_window_move(GTK_WINDOW(bezel), x, y);
+		gtk_widget_show(bezel);
+	}
+	gtk_widget_queue_draw(bezel);
+	if (bezel_timer)
+		g_source_remove(bezel_timer);
+	bezel_timer = g_timeout_add(1500, bezel_hide, NULL);
+}
+
+/* The keys (on the PowerBook, F3 to F5): down and up in sixteenths, either
+ * bringing the sound back if it was off, and mute. */
+static KeyCode key_up, key_down, key_mute;
+static void volume_key(KeyCode k)
+{
+	static double before = .5;           /* for a control with no on/off switch */
+	if (hardware_test) {                 /* the preview: no sound card */
+		if (k == key_mute)
+			muted = !muted;
+		else {
+			volume = CLAMP(round(volume * 16 + (k == key_up ? 1 : -1)) / 16, 0, 1);
+			muted = FALSE;
+		}
+		gtk_widget_queue_draw(sound_area);
+		show_bezel();
+		return;
+	}
+	snd_mixer_elem_t *e = mixer_elem();
+	read_sound();
+	if (!e || volume < 0)
+		return;
+	if (k != key_mute)
+		set_sound(round(volume * 16 + (k == key_up ? 1 : -1)) / 16, FALSE);
+	else if (snd_mixer_selem_has_playback_switch(e))
+		set_sound(-1, !muted);
+	else if (volume > 0) {
+		before = volume;
+		set_sound(0, FALSE);
+	} else
+		set_sound(before, FALSE);
+	show_bezel();
+}
+
+static void grab_volume_keys(void)
+{
+	key_up = XKeysymToKeycode(dpy, XF86XK_AudioRaiseVolume);
+	key_down = XKeysymToKeycode(dpy, XF86XK_AudioLowerVolume);
+	key_mute = XKeysymToKeycode(dpy, XF86XK_AudioMute);
+	KeyCode keys[] = {key_up, key_down, key_mute};
+	gdk_x11_display_error_trap_push(gdk_display_get_default());
+	for (int i = 0; i < 3; i++)
+		if (keys[i])
+			XGrabKey(dpy, keys[i], AnyModifier, root, False, GrabModeAsync, GrabModeAsync);
+	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
 }
 
 static void read_hardware(void)
@@ -2776,6 +3050,11 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 	(void)e; (void)u;
 	XEvent *ev = (XEvent *)x;
 	static gboolean waiting;
+	if (ev->type == KeyPress && ev->xkey.keycode &&
+	    (ev->xkey.keycode == key_up || ev->xkey.keycode == key_down || ev->xkey.keycode == key_mute)) {
+		volume_key(ev->xkey.keycode);
+		return GDK_FILTER_REMOVE;
+	}
 	if (ev->type == PropertyNotify && ev->xproperty.state == PropertyNewValue) {
 		if (ev->xproperty.atom == atom("_G4_WALLPAPER")) {
 			g_autofree char *file = take_root_string(ev->xproperty.atom);
@@ -2907,6 +3186,15 @@ int main(int argc, char **argv)
 	gtk_init(&argc, &argv);
 	gdk_set_program_class("G4 Linux");
 	hardware_test = g_getenv("G4_SHELL_TEST") != NULL;
+	{
+		g_autofree char *cmdline = NULL;
+		g_auto(GStrv) words = NULL;
+		if (g_file_get_contents("/proc/cmdline", &cmdline, NULL, NULL))
+			words = g_strsplit_set(g_strstrip(cmdline), " \t\n", -1);
+		for (char **w = words; w && *w && !live; w++)
+			live = !strcmp(*w, "g4linux.live") || g_str_has_prefix(*w, "g4linux.live=");
+		live = live || g_getenv("G4_LIVE");
+	}
 	find_machine();
 	if (argc > 1 && !strcmp(argv[1], "--about")) {
 		GtkCssProvider *p = gtk_css_provider_new();
@@ -2953,15 +3241,18 @@ int main(int argc, char **argv)
 	GdkWindow *rw = gdk_screen_get_root_window(screen);
 	gdk_window_set_events(rw, gdk_window_get_events(rw) | GDK_PROPERTY_CHANGE_MASK);
 	gdk_window_add_filter(rw, on_root_event, NULL);
+	grab_volume_keys();
 	update_active();
 	tick(NULL);
 	g_timeout_add_seconds(5, tick, NULL);
 	g_timeout_add_seconds(2, trust_applications, GINT_TO_POINTER(0));
 	g_timeout_add(1500, welcome_once, NULL);
 	wifi_start();
-	/* Software Update: look two minutes in, then every six hours. */
-	g_timeout_add_seconds(120, check_updates_once, NULL);
-	g_timeout_add_seconds(6 * 3600, check_updates, NULL);
+	/* Software Update: look two minutes in, then every six hours (not from the disc). */
+	if (!live) {
+		g_timeout_add_seconds(120, check_updates_once, NULL);
+		g_timeout_add_seconds(6 * 3600, check_updates, NULL);
+	}
 	gtk_main();
 	return 0;
 }

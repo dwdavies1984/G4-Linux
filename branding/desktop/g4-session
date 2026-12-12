@@ -29,6 +29,18 @@ command -v xscreensaver >/dev/null && xscreensaver --no-splash &
 # Window Maker keeps a person's own settings here, not in ~/GNUstep.
 export WMAKER_USER_ROOT="$HOME/.config/windowmaker"
 mkdir -p "$WMAKER_USER_ROOT/Defaults"
+# The shell draws the wallpaper, so Window Maker must set none: its wmsetbg
+# would paint over it. Accounts made before 2026.12.1 have one set.
+[ -f "$WMAKER_USER_ROOT/Defaults/WindowMaker" ] && command -v wdwrite >/dev/null &&
+	wdwrite WindowMaker WorkspaceBack '()'
+
+# VLC's picture through XVideo, and no deinterlacing (G4 Linux's defaults since
+# 2026.12.1), in accounts whose own settings were made before.
+vlcrc="$HOME/.config/vlc/vlcrc"
+if [ -f "$vlcrc" ] && ! grep -q '^vout=' "$vlcrc"; then
+	grep -q '^\[core\]' "$vlcrc" || printf '\n[core]\n' >> "$vlcrc"
+	sed -i '/^\[core\]/a vout=xcb_xv,xcb_x11\ndeinterlace=0' "$vlcrc"
+fi
 
 # Text a touch fuller, as the Mac draws it (FreeType's stem darkening).
 export FREETYPE_PROPERTIES="autofitter:no-stem-darkening=0 cff:no-stem-darkening=0"
