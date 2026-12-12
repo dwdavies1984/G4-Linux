@@ -301,7 +301,7 @@ static gboolean refresh(gpointer u)
 	} else if (!strcmp(status, "error")) {
 		set_dot(.85, .22, .2);
 		markup(status_title, "<b>Couldn't connect</b>");
-		markup(status_detail, "%s. Is this Mac online?", *error ? error : "G4 Linux's website didn't answer");
+		markup(status_detail, "%s", *error ? error : "G4 Linux's website didn't answer. Is this Mac online?");
 	} else if (!strcmp(status, "ended")) {
 		set_dot(.6, .6, .6);
 		markup(status_title, "<b>Not connected</b>: the session has ended");

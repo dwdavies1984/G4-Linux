@@ -2438,17 +2438,16 @@ static void read_wifi(void)
 	}
 	if (wifi < 0)
 		return;
-	/* Its signal, once it has joined a network: the kernel lists a card in
-	 * /proc/net/wireless only then. */
-	g_autofree char *s = NULL;
-	if (!g_file_get_contents("/proc/net/wireless", &s, NULL, NULL))
-		return;
-	g_auto(GStrv) lines = g_strsplit(s, "\n", -1);
-	for (int i = 2; lines[0] && lines[1] && lines[i]; i++) {
-		double status, link, level;
-		char *colon = strchr(lines[i], ':');
-		if (colon && sscanf(colon + 1, "%lf %lf %lf", &status, &link, &level) == 3 && link > 0)
-			wifi = level > -60 || level > 0 ? 3 : level > -72 ? 2 : 1;
+	/* Its signal, once it has joined a network: from iwd, which drives it (the
+	 * kernel's older /proc/net/wireless is going, and warns whoever reads it). */
+	g_autoptr(GPtrArray) nets = wifi_networks(NULL);
+	for (guint i = 0; i < nets->len; i++) {
+		Net *n = nets->pdata[i];
+		if (n->connected) {
+			double level = n->signal / 100.0;      /* iwd counts in hundredths of a dBm */
+			wifi = level > -60 ? 3 : level > -72 ? 2 : 1;
+			break;
+		}
 	}
 }
 

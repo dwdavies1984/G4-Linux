@@ -368,9 +368,19 @@ def start():
     state(status="connecting", **m)
     try:
         r = request("POST", "/session", m)
+    except urllib.error.HTTPError as e:
+        # The website answered: say what it said (help sessions not open yet, busy...).
+        try:
+            said = json.loads(e.read() or b"{}").get("error", "")
+        except ValueError:
+            said = ""
+        why = (said[:1].upper() + said[1:] + ".") if said else f"G4 Linux's website said no ({e.code})."
+        state(status="error", error=why[:200])
+        sys.exit(f"g4-help-agent: {why}")
     except (urllib.error.URLError, OSError, ValueError) as e:
-        state(status="error", error=f"could not reach G4 Linux's website: {getattr(e, 'reason', e)}"[:200])
-        sys.exit(f"g4-help-agent: could not reach G4 Linux's website ({getattr(e, 'reason', e)})")
+        why = f"Couldn't reach G4 Linux's website ({getattr(e, 'reason', e)}). Is this Mac online?"
+        state(status="error", error=why[:200])
+        sys.exit(f"g4-help-agent: {why}")
     # Four hours by this Mac's own clock, whatever the website says.
     expires = min(r["expires"] / 1000, time.time() + HOURS * 3600)
     s = {"id": r["id"], "secret": r["secret"], "expires": expires, "after": 0, "done": []}
