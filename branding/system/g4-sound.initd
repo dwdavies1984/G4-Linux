@@ -1,0 +1,45 @@
+#!/sbin/openrc-run
+# G4 Linux: the sound driver this Mac needs, and levels to hear it by.
+#
+# Linux's Apple sound driver (snd-aoa) takes the Macs whose sound chip names a
+# layout-id, or one of the five device-ids it knows, and udev loads it for
+# them. The others need the older snd-powermac, which nothing loads by itself:
+# the 12-inch PowerBook G4 of 2003 (a TAS3004, "snapper", device-id 40), the
+# Titaniums, the emulator's Power Mac.
+
+description="Loads the sound driver this Mac needs"
+
+depend() {
+	need localmount
+	before alsasound
+}
+
+start() {
+	local d id driver=snd-powermac c
+	# /proc/device-tree is a link: find goes into the tree itself.
+	for d in $(find /sys/firmware/devicetree/base -type d -name sound 2>/dev/null); do
+		if [ -e "$d/layout-id" ]; then driver=""; break; fi
+		if [ -e "$d/device-id" ]; then
+			id=$(od -An -tu4 --endian=big "$d/device-id" | tr -d ' ')
+			case "$id" in 14|22|31|35|44) driver=""; break ;; esac
+		fi
+	done
+	if [ -n "$driver" ]; then
+		ebegin "Loading this Mac's sound driver ($driver)"
+		modprobe -q "$driver"
+		eend $?
+	fi
+
+	# The first start, before any levels were saved: the drivers begin with
+	# the PCM level at 0, which is silence.
+	[ -e /var/lib/alsa/asound.state ] && return 0
+	udevadm settle -t 10 2>/dev/null
+	for c in /proc/asound/card[0-9]*; do
+		[ -d "$c" ] || continue
+		c=${c##*card}
+		amixer -q -c "$c" sset Master 70% unmute 2>/dev/null
+		amixer -q -c "$c" sset PCM 100% unmute 2>/dev/null
+		amixer -q -c "$c" sset Speaker unmute 2>/dev/null
+	done
+	return 0
+}

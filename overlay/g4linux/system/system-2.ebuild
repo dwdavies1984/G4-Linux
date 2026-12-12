@@ -13,6 +13,8 @@ RDEPEND="
 	sys-process/cronie
 	net-misc/chrony
 	sys-apps/powerpc-utils
+	sys-apps/pciutils
+	sys-apps/usbutils
 	app-laptop/pbbuttonsd
 	sys-block/zram-init
 	sys-block/parted

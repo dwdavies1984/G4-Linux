@@ -75,6 +75,8 @@ src_install() {
 	insinto /etc/skel/.config/gtk-3.0
 	newins desktop/gtk-bookmarks bookmarks
 
+	# The sound driver each Mac needs (snd-powermac for those snd-aoa declines).
+	newinitd system/g4-sound.initd g4-sound
 	exeinto /usr/libexec/g4linux
 	doexe fetch/fetch-info system/g4-setup
 	dobin desktop/g4-session
@@ -112,6 +114,9 @@ src_install() {
 	doins desktop/qBittorrent.conf
 	insinto /etc/skel/.config/vlc
 	doins desktop/vlc/vlcrc
+	# mpv for a G4: XVideo, no frame dropping, web video as H.264 up to 480p.
+	insinto /etc/mpv
+	doins desktop/mpv.conf
 	# The screen saver blanks the screen and then turns it off, as a Mac's
 	# does, rather than running animations a G4 pays for in battery; it asks
 	# for the password to come back.

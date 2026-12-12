@@ -8,3 +8,9 @@ polkit.addRule(function(action, subject) {
 		return polkit.Result.YES;
 	}
 });
+
+// Anything else that needs an administrator asks for one of theirs: root has
+// no password on G4 Linux, as on the Mac.
+polkit.addAdminRule(function(action, subject) {
+	return ["unix-group:wheel"];
+});

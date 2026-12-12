@@ -106,7 +106,7 @@ settings() {
 	rm -f "$R/etc/os-release"; put system/os-release /etc/os-release
 
 	# ---- Services ----
-	for s in elogind zram-init alsasound; do service "$s" boot; done
+	for s in elogind zram-init g4-sound alsasound; do service "$s" boot; done
 	for s in dbus display-manager iwd dhcpcd chronyd sysklogd cronie pbbuttonsd nftables; do
 		service "$s" default
 	done
@@ -151,8 +151,28 @@ settings() {
 		[ -f "$wdm/Xclients" ] && sed -i 's|^\([[:space:]]*\)WMAKER_PATH=.*|\1WMAKER_PATH=/usr/bin/g4-session|' "$wdm/Xclients"
 		# Its last resort, when no session was named, is G4 Linux's, not twm.
 		[ -f "$wdm/Xclients" ] && sed -i -e 's|^exec twm$|exec /usr/bin/g4-session|' -e '/^xterm &$/d' "$wdm/Xclients"
+		# The person who logs in is "on the Mac's own screen" to elogind, so polkit
+		# lets them mount a disc or sleep without a password: WDM says nothing of
+		# its display's seat or terminal, and elogind then files the login under
+		# no seat, never active. X goes on the seventh terminal (the first free
+		# one: the boot splash draws on the eighth), and the session is told so.
+		[ -f "$wdm/Xservers" ] && sed -i 's|^\(:0 local /usr/bin/X\)$|\1 vt7 -nolisten tcp|' "$wdm/Xservers"
+		mkdir -p "$R/etc/security"
+		printf '%s\n' "# Written by g4-setup: WDM's display, for elogind (pam_env, in /etc/pam.d/wdm)." \
+			"XDG_SEAT DEFAULT=seat0" "XDG_VTNR DEFAULT=7" > "$R/etc/security/g4-wdm-env.conf"
+		if [ -f "$R/etc/pam.d/wdm" ] && ! grep -q g4-wdm-env "$R/etc/pam.d/wdm"; then
+			sed -i '0,/^session/s|^session|session\toptional\tpam_env.so conffile=/etc/security/g4-wdm-env.conf readenv=0\nsession|' "$R/etc/pam.d/wdm"
+		fi
 	else
 		say "(WDM is not installed: login screen not set up)"
+	fi
+	# The volume keys are the desktop's (g4-shell shows the volume as it changes):
+	# pbbuttonsd, which looks after the PowerBook's other buttons, leaves them be.
+	# F1 to F12 brighten, dim, mute and change the volume, and fn with them
+	# gives F1 to F12, as Mac OS X set the PowerBook's keyboard.
+	[ -f "$R/etc/pbbuttonsd.cnf" ] && sed -i 's/^KBDMode=.*/KBDMode=fkeyslast/' "$R/etc/pbbuttonsd.cnf"
+	if [ -f "$R/etc/pbbuttonsd.cnf" ] && ! grep -q '^\[MODULE MIXER\]' "$R/etc/pbbuttonsd.cnf"; then
+		printf '\n[MODULE MIXER]\n# G4 Linux: the desktop (g4-shell) has the volume keys, and shows the volume.\nVolumeUpKey=0\nVolumeDownKey=0\nMuteKey=0\n' >> "$R/etc/pbbuttonsd.cnf"
 	fi
 	# Software Update: Portage takes signed packages on G4 Linux's release
 	# key's word, and no other.
