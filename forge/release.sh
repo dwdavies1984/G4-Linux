@@ -29,7 +29,11 @@ REPO="${G4_REPO:-dwdavies1984/G4-Linux}"
 BASE="${G4_RELEASE_BASE:-https://github.com/$REPO/releases/download}"
 TAG="packages-$VERSION${UPDATE:+.$UPDATE}"
 PREV=""
-[ -n "$UPDATE" ] && PREV="packages-$VERSION$( [ "$UPDATE" -gt 1 ] && echo ".$((UPDATE - 1))")"
+# (An "if": under set -e, update 1's false test would end the script without a word.)
+if [ -n "$UPDATE" ]; then
+  PREV="packages-$VERSION"
+  if [ "$UPDATE" -gt 1 ]; then PREV="$PREV.$((UPDATE - 1))"; fi
+fi
 IMG="$WORK/image-root"
 OUT="$ROOT/out/release/$VERSION${UPDATE:+.$UPDATE}"
 KEYHOME="$WORK/release-gnupg"
