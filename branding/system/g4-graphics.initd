@@ -1,0 +1,15 @@
+#!/sbin/openrc-run
+# Tells X which driver this Mac's graphics chip needs (g4-graphics), before the
+# login screen starts: every G4 laptop, and a disk moved from one to another.
+description="Chooses X's graphics driver for this Mac"
+
+depend() {
+	after udev modules
+	before xdm display-manager
+}
+
+start() {
+	ebegin "Choosing the graphics driver"
+	/usr/libexec/g4linux/g4-graphics
+	eend $?
+}

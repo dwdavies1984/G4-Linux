@@ -107,7 +107,7 @@ settings() {
 	rm -f "$R/etc/os-release"; put system/os-release /etc/os-release
 
 	# ---- Services ----
-	for s in elogind zram-init g4-sound alsasound; do service "$s" boot; done
+	for s in elogind zram-init g4-sound g4-graphics alsasound; do service "$s" boot; done
 	for s in dbus display-manager iwd dhcpcd chronyd sysklogd cronie pbbuttonsd nftables; do
 		service "$s" default
 	done

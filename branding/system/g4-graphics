@@ -1,0 +1,72 @@
+#!/bin/sh
+# g4-graphics: tell X which driver this Mac's graphics chip needs, from the driver
+# the kernel chose for it, so X neither guesses nor tries the others:
+#
+#   nouveau    NVIDIA: the 12-inch PowerBooks (GeForce4 420 Go, GeForce FX Go5200)
+#              and the first 17-inch (GeForce4 440 Go)
+#   radeon     ATI Radeon: the Titaniums from 2001's Gigabit on (Mobility M6, 7500,
+#              9000), the 15- and 17-inch aluminium PowerBooks (Mobility 9600, 9700)
+#              and the iBook G4s (Mobility 9200, 9550)
+#   fbdev      ATI Rage 128 (the first Titanium), on the kernel's aty128fb; and any
+#              other chip with only a framebuffer
+#
+# The screen's own size comes from the chip and the panel (KMS), so every G4's
+# screen, 1024x768 to 1680x1050, is used at its native resolution. Anything else
+# (an emulator's display, say) is left to X's own choice.
+#
+#   g4-graphics          write /etc/X11/xorg.conf.d/10-g4-graphics.conf (at start-up)
+#   g4-graphics --show   say what it would write
+set -u
+SYS="${G4_SYSFS:-/sys}"
+OUT="${G4_XORG_DIR:-/etc/X11/xorg.conf.d}/10-g4-graphics.conf"
+
+# The display controller (PCI class 03) the kernel has a driver for: "driver vendor:device".
+chip() {
+	local d class drv
+	for d in "$SYS"/bus/pci/devices/*; do
+		[ -e "$d/class" ] || continue
+		class=$(cat "$d/class")
+		case "$class" in 0x03*) ;; *) continue ;; esac
+		drv=""
+		[ -L "$d/driver" ] && drv=$(basename "$(readlink "$d/driver")")
+		echo "${drv:-none} $(cat "$d/vendor"):$(cat "$d/device")"
+		return 0
+	done
+	return 1
+}
+
+# The kernel's drivers can still be arriving as this runs: wait a moment for them.
+found=""
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+	found=$(chip) || found=""
+	case "$found" in none\ *|"") sleep 0.5 ;; *) break ;; esac
+done
+drv=${found%% *}; ids=${found#* }
+
+case "$drv" in
+	nouveau) driver=nouveau ;;
+	radeon)  driver=radeon ;;
+	aty128fb|atyfb|radeonfb|offb|nvidiafb|rivafb) driver=fbdev ;;
+	*) driver="" ;;
+esac
+
+if [ -z "$driver" ]; then
+	[ "${1:-}" = --show ] && echo "graphics: ${found:-no display controller}: left to X"
+	rm -f "$OUT"
+	exit 0
+fi
+conf="# Written by g4-graphics at start-up: this Mac's graphics chip ($ids,
+# the kernel's $drv) and the driver X uses for it.
+Section \"Device\"
+	Identifier \"G4 graphics\"
+	Driver \"$driver\""
+[ "$driver" = fbdev ] && conf="$conf
+	Option \"fbdev\" \"/dev/fb0\""
+conf="$conf
+EndSection"
+if [ "${1:-}" = --show ]; then
+	printf '%s\n' "$conf"
+	exit 0
+fi
+mkdir -p "$(dirname "$OUT")"
+printf '%s\n' "$conf" > "$OUT.new" && mv "$OUT.new" "$OUT"

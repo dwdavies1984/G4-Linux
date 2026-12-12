@@ -77,8 +77,10 @@ src_install() {
 
 	# The sound driver each Mac needs (snd-powermac for those snd-aoa declines).
 	newinitd system/g4-sound.initd g4-sound
+	# X's graphics driver for this Mac's chip: nouveau, radeon or fbdev (g4-graphics).
+	newinitd system/g4-graphics.initd g4-graphics
 	exeinto /usr/libexec/g4linux
-	doexe fetch/fetch-info system/g4-setup
+	doexe fetch/fetch-info system/g4-setup system/g4-graphics
 	dobin desktop/g4-session
 
 	insinto /etc/xdg/fastfetch
