@@ -128,26 +128,7 @@ PY
 if [ -n "$UPDATE" ]; then
   log "Comparing with $PREV"
   curl -fsSL --retry 2 -o "$OUT/previous-Packages" "$BASE/$PREV/Packages" || { echo "could not fetch $PREV's index" >&2; exit 1; }
-  sudo python3 - "$OUT/previous-Packages" "$stage" <<'PY'
-import os, sys
-prev, stage = sys.argv[1:]
-had = set()
-for block in open(prev).read().split("\n\n"):
-    f = dict(l.split(": ", 1) for l in block.splitlines() if ": " in l)
-    if "CPV" in f:
-        had.add((f["CPV"], f.get("BUILD_TIME", "")))
-kept, same = [], []
-for line in open(os.path.join(stage, "CHOSEN")):
-    cpv, built, path = line.rstrip("\n").split("\t")
-    if (cpv, built) in had:
-        os.remove(os.path.join(stage, path)); same.append(cpv)
-    else:
-        kept.append(cpv)
-open(os.path.join(stage, "SAME"), "w").write("\n".join(same) + "\n")
-print(f"   {len(kept)} new or rebuilt, {len(same)} as they were")
-if not kept:
-    sys.exit("nothing has changed since the last release")
-PY
+  sudo python3 "$ROOT/forge/release-index.py" same "$OUT/previous-Packages" "$stage" || exit 1
 fi
 
 # ---- 2. Signed, indexed, and flattened (GitHub's release files have no folders) ----
@@ -177,9 +158,9 @@ sudo rm -rf "$BR/tmp/release-gnupg" "$BR/tmp/release-sign.py"; trap - EXIT
 # The index. (The build root has no reason to know the release key, and would leave out
 # each package it cannot check: what is signed is checked below, and by the update test.)
 in_chroot "$BR" "PKGDIR=/tmp/release-$VERSION FEATURES=binpkg-ignore-signature emaint binhost --fix >/dev/null"
-sudo python3 - "$stage" "$OUT/packages" "$TAG" "$BASE" "$PREV" "$OUT/previous-Packages" <<'PY'
-import os, re, shutil, sys, tarfile
-stage, out, tag, base, prev, prev_index = sys.argv[1:]
+sudo python3 - "$stage" <<'PY'
+import os, sys, tarfile
+stage = sys.argv[1]
 lines = open(os.path.join(stage, "Packages")).read().split("\n")
 files = [os.path.join(d, f) for d, _, fs in os.walk(stage) for f in fs if f.endswith(".gpkg.tar")]
 unsigned = [f for f in files if not any(n.endswith(".sig") for n in tarfile.open(f).getnames())]
@@ -187,33 +168,8 @@ listed = sum(line.startswith("PATH: ") for line in lines)
 if unsigned or listed != len(files):
     sys.exit(f"of {len(files)} packages, {len(unsigned)} are not signed and {listed} are in the index")
 print(f"   all {len(files)} packages are signed and in the index")
-for i, line in enumerate(lines):
-    if line.startswith("PATH: "):
-        path = line[6:]
-        flat = re.sub(r"[^A-Za-z0-9._-]", "_", path.replace("/", "--"))
-        shutil.move(os.path.join(stage, path), os.path.join(out, flat))
-        lines[i] = f"PATH: {tag}/{flat}"
-blocks = "\n".join(lines).strip("\n").split("\n\n")
-header, entries = blocks[0], blocks[1:]
-if prev:
-    # The packages that haven't changed, from the last release's index: their PATH
-    # names the release they are in (2026.12.0's index predates that, and names none).
-    old = open(prev_index).read().strip("\n").split("\n\n")
-    old_header = dict(l.split(": ", 1) for l in old[0].splitlines() if ": " in l)
-    same = set(open(os.path.join(stage, "SAME")).read().split())
-    for block in old[1:]:
-        f = dict(l.split(": ", 1) for l in block.splitlines() if ": " in l)
-        if f.get("CPV") not in same:
-            continue
-        if "URI" not in old_header:
-            block = re.sub(r"^PATH: ", f"PATH: {prev}/", block, flags=re.M)
-        entries.append(block)
-    entries.sort(key=lambda b: re.search(r"^CPV: (.*)$", b, re.M).group(1))
-header = re.sub(r"^PACKAGES: .*$", f"PACKAGES: {len(entries)}", header, flags=re.M)
-header = re.sub(r"^URI: .*\n?", "", header, flags=re.M).rstrip("\n") + f"\nURI: {base}"
-open(os.path.join(out, "Packages"), "w").write("\n\n".join([header] + entries) + "\n")
-print(f"   the index lists {len(entries)} packages")
 PY
+sudo python3 "$ROOT/forge/release-index.py" write "$stage" "$OUT/packages" "$TAG" "$BASE" ${PREV:+"$PREV" "$OUT/previous-Packages"}
 sudo rm -rf "$stage"; sudo chown -R "$(id -u):$(id -g)" "$OUT"
 n=$(ls "$OUT/packages" | wc -l)
 [ "$n" -le 1000 ] || { echo "$n files: more than one GitHub release can hold (1000)" >&2; exit 1; }
