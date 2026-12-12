@@ -1,0 +1,60 @@
+diff -ruN a/drivers/net/wireless/broadcom/b43/dma.c b/drivers/net/wireless/broadcom/b43/dma.c
+--- a/drivers/net/wireless/broadcom/b43/dma.c	2026-12-12 14:09:33.922288181 +1300
++++ b/drivers/net/wireless/broadcom/b43/dma.c	2026-12-12 14:09:33.946403604 +1300
+@@ -534,6 +534,21 @@
+ 	return 0;
+ }
+ 
++/*
++ * A 30-bit DMA engine (the BCM4306 and BCM4318 of the PowerBook and iBook G4)
++ * reaches the first GB of memory only, and on a 32-bit PowerMac the kernel
++ * maps more than that directly, with nothing to bounce buffers above it: a
++ * mapping above it fails, with a warning and a stack trace. So such rings
++ * allocate their own buffers there to begin with, and outgoing frames above
++ * it are copied down before they are mapped.
++ */
++static bool b43_dma_reachable(struct b43_dmaring *ring, const void *buf, size_t len)
++{
++	if (ring->type != B43_DMA_30BIT)
++		return true;
++	return (u64)virt_to_phys(buf) + len <= (1ULL << 30);
++}
++
+ /* Check if a DMA mapping address is invalid. */
+ static bool b43_dma_mapping_error(struct b43_dmaring *ring,
+ 				  dma_addr_t addr,
+@@ -598,6 +613,8 @@
+ 
+ 	B43_WARN_ON(ring->tx);
+ 
++	if (ring->type == B43_DMA_30BIT)
++		gfp_flags |= GFP_DMA;
+ 	skb = __dev_alloc_skb(ring->rx_buffersize, gfp_flags);
+ 	if (unlikely(!skb))
+ 		return -ENOMEM;
+@@ -890,7 +907,8 @@
+ 
+ 		ring->txhdr_cache = kcalloc(ring->nr_slots / TX_SLOTS_PER_FRAME,
+ 					    b43_txhdr_size(dev),
+-					    GFP_KERNEL);
++					    ring->type == B43_DMA_30BIT ?
++					    GFP_KERNEL | GFP_DMA : GFP_KERNEL);
+ 		if (!ring->txhdr_cache)
+ 			goto err_kfree_meta;
+ 
+@@ -1240,9 +1258,13 @@
+ 	meta->is_last_fragment = true;
+ 	priv_info->bouncebuffer = NULL;
+ 
+-	meta->dmaaddr = map_descbuffer(ring, skb->data, skb->len, 1);
++	if (b43_dma_reachable(ring, skb->data, skb->len))
++		meta->dmaaddr = map_descbuffer(ring, skb->data, skb->len, 1);
++	else
++		meta->dmaaddr = DMA_MAPPING_ERROR;
+ 	/* create a bounce buffer in zone_dma on mapping failure. */
+-	if (b43_dma_mapping_error(ring, meta->dmaaddr, skb->len, 1)) {
++	if (meta->dmaaddr == DMA_MAPPING_ERROR ||
++	    b43_dma_mapping_error(ring, meta->dmaaddr, skb->len, 1)) {
+ 		priv_info->bouncebuffer = kmemdup(skb->data, skb->len,
+ 						  GFP_ATOMIC | GFP_DMA);
+ 		if (!priv_info->bouncebuffer) {

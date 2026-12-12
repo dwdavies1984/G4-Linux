@@ -1,0 +1,94 @@
+diff -ruN a/drivers/gpu/drm/nouveau/nouveau_backlight.c b/drivers/gpu/drm/nouveau/nouveau_backlight.c
+--- a/drivers/gpu/drm/nouveau/nouveau_backlight.c	2026-12-12 14:08:39.963806096 +1300
++++ b/drivers/gpu/drm/nouveau/nouveau_backlight.c	2026-12-12 14:08:40.015927827 +1300
+@@ -31,6 +31,10 @@
+  */
+ 
+ #include <linux/apple-gmux.h>
++#ifdef CONFIG_PMAC_BACKLIGHT
++#include <asm/backlight.h>
++#include <asm/machdep.h>
++#endif
+ #include <linux/backlight.h>
+ #include <linux/idr.h>
+ #include <drm/drm_probe_helper.h>
+@@ -87,6 +91,65 @@
+ 	return 0;
+ }
+ 
++/*
++ * The PowerBook G4s' GeForce4 Go and GeForce FX Go (NV1x to NV3x), whose
++ * backlight Apple's firmware calls "mnca": its level is bits 16-30 of PMC
++ * 0x10f0, as nvidiafb drove it, from 0x158 (as dim as is any use) to 0x534.
++ * Sixteen steps, as Mac OS X had. Bit 31, the backlight's on and off, is the
++ * display's own (it is cleared as the screen sleeps), so it is left alone.
++ */
++#ifdef CONFIG_PMAC_BACKLIGHT
++#define NV10_PMC_BACKLIGHT		0x000010f0
++#define NV10_PMC_BACKLIGHT_LEVEL	0x7fff0000
++#define NV10_BL_MIN			0x158
++#define NV10_BL_MAX			0x534
++#define NV10_BL_STEPS			15
++
++static int
++nv10_get_intensity(struct backlight_device *bd)
++{
++	struct nouveau_encoder *nv_encoder = bl_get_data(bd);
++	struct nouveau_drm *drm = nouveau_drm(nv_encoder->base.base.dev);
++	struct nvif_object *device = &drm->client.device.object;
++	int level = (nvif_rd32(device, NV10_PMC_BACKLIGHT) & NV10_PMC_BACKLIGHT_LEVEL) >> 16;
++
++	level = clamp(level, NV10_BL_MIN, NV10_BL_MAX) - NV10_BL_MIN;
++	return DIV_ROUND_CLOSEST(level * NV10_BL_STEPS, NV10_BL_MAX - NV10_BL_MIN);
++}
++
++static int
++nv10_set_intensity(struct backlight_device *bd)
++{
++	struct nouveau_encoder *nv_encoder = bl_get_data(bd);
++	struct nouveau_drm *drm = nouveau_drm(nv_encoder->base.base.dev);
++	struct nvif_object *device = &drm->client.device.object;
++	int steps = clamp(bd->props.brightness, 0, NV10_BL_STEPS);
++	u32 level = NV10_BL_MIN + steps * (NV10_BL_MAX - NV10_BL_MIN) / NV10_BL_STEPS;
++	u32 reg = nvif_rd32(device, NV10_PMC_BACKLIGHT) & ~NV10_PMC_BACKLIGHT_LEVEL;
++
++	nvif_wr32(device, NV10_PMC_BACKLIGHT, reg | (level << 16));
++	return 0;
++}
++
++static const struct backlight_ops nv10_bl_ops = {
++	.options = BL_CORE_SUSPENDRESUME,
++	.get_brightness = nv10_get_intensity,
++	.update_status = nv10_set_intensity,
++};
++
++static int
++nv10_backlight_init(struct nouveau_encoder *encoder,
++		    struct backlight_properties *props,
++		    const struct backlight_ops **ops)
++{
++	if (!machine_is(powermac) || !pmac_has_backlight_type("mnca"))
++		return -ENODEV;
++	props->max_brightness = NV10_BL_STEPS;
++	*ops = &nv10_bl_ops;
++	return 0;
++}
++#endif
++
+ static const struct backlight_ops nv40_bl_ops = {
+ 	.options = BL_CORE_SUSPENDRESUME,
+ 	.get_brightness = nv40_get_intensity,
+@@ -319,6 +382,13 @@
+ 		return -ENOMEM;
+ 
+ 	switch (device->info.family) {
++#ifdef CONFIG_PMAC_BACKLIGHT
++	case NV_DEVICE_INFO_V0_CELSIUS:
++	case NV_DEVICE_INFO_V0_KELVIN:
++	case NV_DEVICE_INFO_V0_RANKINE:
++		ret = nv10_backlight_init(nv_encoder, &props, &ops);
++		break;
++#endif
+ 	case NV_DEVICE_INFO_V0_CURIE:
+ 		ret = nv40_backlight_init(nv_encoder, &props, &ops);
+ 		break;

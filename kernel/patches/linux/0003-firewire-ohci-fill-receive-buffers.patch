@@ -1,0 +1,23 @@
+diff -ruN a/drivers/firewire/ohci.c b/drivers/firewire/ohci.c
+--- a/drivers/firewire/ohci.c	2026-12-12 14:10:48.047813787 +1300
++++ b/drivers/firewire/ohci.c	2026-12-12 14:10:48.072034673 +1300
+@@ -862,8 +862,18 @@
+ 	// Retrieve noncontiguous pages. The descriptors for 1394 OHCI AR DMA contexts have a set
+ 	// of address and length per each. The reason to use pages is to construct contiguous
+ 	// address range in kernel virtual address space.
+-	unsigned long nr_populated = alloc_pages_bulk(GFP_KERNEL | GFP_DMA32, AR_BUFFERS, pages);
++	// alloc_pages_bulk() does what it can and says how many there are: when its
++	// fast path can't serve the request (as with GFP_DMA32 on a 32-bit PowerMac,
++	// which has no such zone), it falls back to a single page. Ask again until
++	// the array is full, or until a call adds nothing.
++	unsigned long nr_populated = 0, n;
+ 
++	while (nr_populated < AR_BUFFERS) {
++		n = alloc_pages_bulk(GFP_KERNEL | GFP_DMA32, AR_BUFFERS, pages);
++		if (n == nr_populated)
++			break;
++		nr_populated = n;
++	}
+ 	if (nr_populated != AR_BUFFERS) {
+ 		release_pages(pages, nr_populated);
+ 		return -ENOMEM;

@@ -1,0 +1,81 @@
+diff -ruN a/arch/powerpc/mm/ioremap_32.c b/arch/powerpc/mm/ioremap_32.c
+--- a/arch/powerpc/mm/ioremap_32.c	2026-12-12 14:11:27.305730153 +1300
++++ b/arch/powerpc/mm/ioremap_32.c	2026-12-12 14:11:27.358282878 +1300
+@@ -68,7 +68,7 @@
+ 	/*
+ 	 * Should check if it is a candidate for a BAT mapping
+ 	 */
+-	pr_warn("ioremap() called early from %pS. Use early_ioremap() instead\n", caller);
++	pr_debug("ioremap() called early from %pS. Use early_ioremap() instead\n", caller);
+ 
+ 	err = early_ioremap_range(ioremap_bot - size - PAGE_SIZE, p, size, prot);
+ 	if (err)
+diff -ruN a/arch/powerpc/platforms/powermac/nvram.c b/arch/powerpc/platforms/powermac/nvram.c
+--- a/arch/powerpc/platforms/powermac/nvram.c	2026-12-12 14:11:27.313815188 +1300
++++ b/arch/powerpc/platforms/powermac/nvram.c	2026-12-12 14:11:27.358282878 +1300
+@@ -25,7 +25,7 @@
+ 
+ #include "pmac.h"
+ 
+-#define DEBUG
++#undef DEBUG
+ 
+ #ifdef DEBUG
+ #define DBG(x...) printk(x)
+diff -ruN a/arch/powerpc/platforms/powermac/time.c b/arch/powerpc/platforms/powermac/time.c
+--- a/arch/powerpc/platforms/powermac/time.c	2026-12-12 14:11:27.317857705 +1300
++++ b/arch/powerpc/platforms/powermac/time.c	2026-12-12 14:11:27.358282878 +1300
+@@ -77,7 +77,7 @@
+ 	if (delta & 0x00800000UL)
+ 		delta |= 0xFF000000UL;
+ 	dst = ((pmac_xpram_read(PMAC_XPRAM_MACHINE_LOC + 0x8) & 0x80) != 0);
+-	printk("GMT Delta read from XPRAM: %d minutes, DST: %s\n", delta/60,
++	printk(KERN_INFO "GMT Delta read from XPRAM: %d minutes, DST: %s\n", delta/60,
+ 		str_on_off(dst));
+ #endif
+ 	return delta;
+diff -ruN a/drivers/gpu/drm/nouveau/nvkm/subdev/bios/base.c b/drivers/gpu/drm/nouveau/nvkm/subdev/bios/base.c
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/bios/base.c	2026-12-12 14:11:27.338070292 +1300
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/bios/base.c	2026-12-12 14:11:27.358282878 +1300
+@@ -39,7 +39,7 @@
+ 	}
+ 
+ 	if (unlikely(*addr + size > bios->size)) {
+-		nvkm_error(&bios->subdev, "OOB %d %08x %08x\n", size, p, *addr);
++		nvkm_debug(&bios->subdev, "OOB %d %08x %08x\n", size, p, *addr);
+ 		return false;
+ 	}
+ 
+diff -ruN a/drivers/i2c/busses/i2c-powermac.c b/drivers/i2c/busses/i2c-powermac.c
+--- a/drivers/i2c/busses/i2c-powermac.c	2026-12-12 14:11:27.329985257 +1300
++++ b/drivers/i2c/busses/i2c-powermac.c	2026-12-12 14:11:27.358282878 +1300
+@@ -219,7 +219,7 @@
+ 	else if (of_node_name_eq(node, "deq"))
+ 		return 0x34;
+ 
+-	dev_warn(&adap->dev, "No i2c address for %pOF\n", node);
++	dev_dbg(&adap->dev, "No i2c address for %pOF\n", node);
+ 
+ 	return 0xffffffff;
+ }
+@@ -299,7 +299,7 @@
+ 		}
+ 	}
+ 
+-	dev_err(&adap->dev, "i2c-powermac: modalias failure on %pOF\n", node);
++	dev_dbg(&adap->dev, "i2c-powermac: modalias failure on %pOF\n", node);
+ 	return false;
+ }
+ 
+diff -ruN a/drivers/of/kobj.c b/drivers/of/kobj.c
+--- a/drivers/of/kobj.c	2026-12-12 14:11:27.321900222 +1300
++++ b/drivers/of/kobj.c	2026-12-12 14:11:27.358282878 +1300
+@@ -57,7 +57,7 @@
+ 	if (name == orig_name) {
+ 		name = kstrdup(orig_name, GFP_KERNEL);
+ 	} else {
+-		pr_warn("Duplicate name in %s, renamed to \"%s\"\n",
++		pr_info("Duplicate name in %s, renamed to \"%s\"\n",
+ 			kobject_name(kobj), name);
+ 	}
+ 	return name;
