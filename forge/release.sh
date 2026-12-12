@@ -8,21 +8,38 @@
 #   bin/forge image --public && bin/forge iso
 #   bin/forge run forge/release.sh VERSION
 # Then, on the Mac: scripts/publish-release.sh VERSION
+#
+# Package updates between CDs (no CD; only what changed since the last):
+#   bin/forge image --public
+#   bin/forge run forge/release.sh VERSION --update N      (N = 1, 2, ...)
+#   scripts/publish-release.sh VERSION --update N
+# Each update is its own GitHub release, packages-VERSION.N, with the packages that
+# changed and an index of them all: the index's header gives GitHub's download address
+# (Portage's URI) and each package's PATH names the release it is in, so unchanged
+# packages are fetched from where they already are.
 # Read whole before it runs, so that editing it during a long build is safe.
 {
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/forge/lib.sh"
 VERSION="${1:?a version, such as 2026.12.0}"
+UPDATE=""
+[ "${2:-}" = --update ] && UPDATE="${3:?--update needs a number: 1 for the first}"
 REPO="${G4_REPO:-dwdavies1984/G4-Linux}"
+BASE="${G4_RELEASE_BASE:-https://github.com/$REPO/releases/download}"
+TAG="packages-$VERSION${UPDATE:+.$UPDATE}"
+PREV=""
+[ -n "$UPDATE" ] && PREV="packages-$VERSION$( [ "$UPDATE" -gt 1 ] && echo ".$((UPDATE - 1))")"
 IMG="$WORK/image-root"
-OUT="$ROOT/out/release/$VERSION"
+OUT="$ROOT/out/release/$VERSION${UPDATE:+.$UPDATE}"
 KEYHOME="$WORK/release-gnupg"
 ISO="$ROOT/out/g4linux-public.iso"
 
 [ "$(cat "$IMG/etc/g4linux-edition" 2>/dev/null)" = public ] ||
   { echo "the image is not the public edition: bin/forge image --public" >&2; exit 1; }
-[ -f "$ISO" ] && [ "$ISO" -nt "$IMG/etc/g4linux-edition" ] || { echo "make its CD first: bin/forge iso" >&2; exit 1; }
+if [ -z "$UPDATE" ]; then
+  [ -f "$ISO" ] && [ "$ISO" -nt "$IMG/etc/g4linux-edition" ] || { echo "make its CD first: bin/forge iso" >&2; exit 1; }
+fi
 [ -d "$KEYHOME" ] || { echo "no release key: bin/forge run forge/release-key.sh" >&2; exit 1; }
 have="$(. "$IMG/etc/os-release"; echo "$VERSION_ID")"
 [ "$have" = "$VERSION" ] || { echo "the image is G4 Linux $have, not $VERSION: set VERSION_ID in branding/system/os-release" >&2; exit 1; }
@@ -99,12 +116,39 @@ for cat in sorted(os.listdir(vdb)):
         dst = os.path.join(stage, b["PATH"])
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copy2(src, dst)
+        open(os.path.join(stage, "CHOSEN"), "a").write(f"{cpv}\t{built}\t{b['PATH']}\n")
         taken += 1
 print(f"   {taken} packages; {len(missing)} without a ready-built package")
 if missing:
     open(os.path.join(stage, "MISSING"), "w").write("\n".join(missing) + "\n")
 PY
 [ ! -s "$stage/MISSING" ] || { echo "these have no ready-built package (rebuild them with --buildpkg):" >&2; sudo cat "$stage/MISSING" >&2; exit 1; }
+
+# An update: the packages the last release has, as built, stay where they are.
+if [ -n "$UPDATE" ]; then
+  log "Comparing with $PREV"
+  curl -fsSL --retry 2 -o "$OUT/previous-Packages" "$BASE/$PREV/Packages" || { echo "could not fetch $PREV's index" >&2; exit 1; }
+  sudo python3 - "$OUT/previous-Packages" "$stage" <<'PY'
+import os, sys
+prev, stage = sys.argv[1:]
+had = set()
+for block in open(prev).read().split("\n\n"):
+    f = dict(l.split(": ", 1) for l in block.splitlines() if ": " in l)
+    if "CPV" in f:
+        had.add((f["CPV"], f.get("BUILD_TIME", "")))
+kept, same = [], []
+for line in open(os.path.join(stage, "CHOSEN")):
+    cpv, built, path = line.rstrip("\n").split("\t")
+    if (cpv, built) in had:
+        os.remove(os.path.join(stage, path)); same.append(cpv)
+    else:
+        kept.append(cpv)
+open(os.path.join(stage, "SAME"), "w").write("\n".join(same) + "\n")
+print(f"   {len(kept)} new or rebuilt, {len(same)} as they were")
+if not kept:
+    sys.exit("nothing has changed since the last release")
+PY
+fi
 
 # ---- 2. Signed, indexed, and flattened (GitHub's release files have no folders) ----
 log "Signing them"
@@ -133,9 +177,9 @@ sudo rm -rf "$BR/tmp/release-gnupg" "$BR/tmp/release-sign.py"; trap - EXIT
 # The index. (The build root has no reason to know the release key, and would leave out
 # each package it cannot check: what is signed is checked below, and by the update test.)
 in_chroot "$BR" "PKGDIR=/tmp/release-$VERSION FEATURES=binpkg-ignore-signature emaint binhost --fix >/dev/null"
-sudo python3 - "$stage" "$OUT/packages" <<'PY'
+sudo python3 - "$stage" "$OUT/packages" "$TAG" "$BASE" "$PREV" "$OUT/previous-Packages" <<'PY'
 import os, re, shutil, sys, tarfile
-stage, out = sys.argv[1:]
+stage, out, tag, base, prev, prev_index = sys.argv[1:]
 lines = open(os.path.join(stage, "Packages")).read().split("\n")
 files = [os.path.join(d, f) for d, _, fs in os.walk(stage) for f in fs if f.endswith(".gpkg.tar")]
 unsigned = [f for f in files if not any(n.endswith(".sig") for n in tarfile.open(f).getnames())]
@@ -148,8 +192,27 @@ for i, line in enumerate(lines):
         path = line[6:]
         flat = re.sub(r"[^A-Za-z0-9._-]", "_", path.replace("/", "--"))
         shutil.move(os.path.join(stage, path), os.path.join(out, flat))
-        lines[i] = "PATH: " + flat
-open(os.path.join(out, "Packages"), "w").write("\n".join(lines))
+        lines[i] = f"PATH: {tag}/{flat}"
+blocks = "\n".join(lines).strip("\n").split("\n\n")
+header, entries = blocks[0], blocks[1:]
+if prev:
+    # The packages that haven't changed, from the last release's index: their PATH
+    # names the release they are in (2026.12.0's index predates that, and names none).
+    old = open(prev_index).read().strip("\n").split("\n\n")
+    old_header = dict(l.split(": ", 1) for l in old[0].splitlines() if ": " in l)
+    same = set(open(os.path.join(stage, "SAME")).read().split())
+    for block in old[1:]:
+        f = dict(l.split(": ", 1) for l in block.splitlines() if ": " in l)
+        if f.get("CPV") not in same:
+            continue
+        if "URI" not in old_header:
+            block = re.sub(r"^PATH: ", f"PATH: {prev}/", block, flags=re.M)
+        entries.append(block)
+    entries.sort(key=lambda b: re.search(r"^CPV: (.*)$", b, re.M).group(1))
+header = re.sub(r"^PACKAGES: .*$", f"PACKAGES: {len(entries)}", header, flags=re.M)
+header = re.sub(r"^URI: .*\n?", "", header, flags=re.M).rstrip("\n") + f"\nURI: {base}"
+open(os.path.join(out, "Packages"), "w").write("\n\n".join([header] + entries) + "\n")
+print(f"   the index lists {len(entries)} packages")
 PY
 sudo rm -rf "$stage"; sudo chown -R "$(id -u):$(id -g)" "$OUT"
 n=$(ls "$OUT/packages" | wc -l)
@@ -157,20 +220,26 @@ n=$(ls "$OUT/packages" | wc -l)
 
 # ---- 3. The package settings they were built with ----
 log "Packing the package settings"
-sudo tar -C "$BR/var/db/repos" --exclude=.git --exclude=distfiles -cf - gentoo g4linux | xz -T0 -6 > "$OUT/repos-$VERSION.tar.xz"
-sign "$OUT/repos-$VERSION.tar.xz"
+REPOS="repos-$VERSION${UPDATE:+.$UPDATE}.tar.xz"
+sudo tar -C "$BR/var/db/repos" --exclude=.git --exclude=distfiles -cf - gentoo g4linux | xz -T0 -6 > "$OUT/$REPOS"
+sign "$OUT/$REPOS"
 
 # ---- 4. What Software Update reads ----
 notes="$ROOT/release-notes/$VERSION.md"
-python3 - "$OUT/update.json" "$VERSION" "$REPO" "$notes" <<'PY'
+[ -n "$UPDATE" ] && notes="$ROOT/release-notes/$VERSION.$UPDATE.md"
+python3 - "$OUT/update.json" "$VERSION" "$BASE" "$notes" "$TAG" "$REPOS" "${UPDATE:-0}" <<'PY'
 import json, os, sys
-out, version, repo, notes = sys.argv[1:]
+out, version, base, notes, tag, repos, revision = sys.argv[1:]
 text = open(notes).read().strip().split("\n\n")[0] if os.path.exists(notes) else ""
-base = os.environ.get("G4_RELEASE_BASE") or f"https://github.com/{repo}/releases/download"
-json.dump({"version": version, "binhost": f"{base}/packages-{version}",
-           "repos": f"{base}/v{version}/repos-{version}.tar.xz", "notes": text}, open(out, "w"), indent=1)
+where = tag if revision != "0" else f"v{version}"
+json.dump({"version": version, "revision": int(revision), "binhost": f"{base}/{tag}",
+           "repos": f"{base}/{where}/{repos}", "notes": text}, open(out, "w"), indent=1)
 PY
 sign "$OUT/update.json"
+if [ -n "$UPDATE" ]; then
+  log "Update $VERSION.$UPDATE is ready in out/release/$VERSION.$UPDATE ($n package files). Next, on the Mac: scripts/publish-release.sh $VERSION --update $UPDATE"
+  exit
+fi
 
 # ---- 5. The CD ----
 log "The CD"
