@@ -50,6 +50,10 @@ A short guide to G4 Linux on a PowerBook G4 or iBook G4.
 Inside programs, **ctrl** does what ⌘ does on a Mac: ctrl-C copies, ctrl-V
 pastes, ctrl-T opens a browser tab, ctrl-Q quits.
 
+The keys along the top work as Mac OS X had them: **F1** and **F2** dim and
+brighten the screen, **F3** mutes, **F4** and **F5** turn the volume down and up,
+showing it as the Mac did. Hold **fn** with them for F1 to F12.
+
 ## Wi-Fi
 
 Click the Wi-Fi icon in the menu bar, choose a network, and type its password.
@@ -65,7 +69,24 @@ sticks from Ralink, Atheros, Realtek and MediaTek work straight away.
 Choose **Software Update…** in the G4 menu. It shows the newest release and
 what's in it; **Update Now** asks for your password and installs only what
 changed, ready-built for the G4 and signed with G4 Linux's release key. When a
-new kernel arrives, it offers to restart.
+new kernel arrives, it offers to restart. Between discs, updated packages
+arrive the same way.
+
+## Installing software
+
+G4 Linux's repository has thousands of programs and libraries, ready-built for
+the G4. In Terminal:
+
+```
+g4 search pdf          # what there is
+g4 info mupdf          # what it is, and whether you have it
+g4 install mupdf       # install it, with what it needs
+g4 remove mupdf        # and remove it again
+g4 upgrade             # everything up to date (Software Update)
+```
+
+Everything comes signed with G4 Linux's release key, and nothing is compiled on
+the Mac.
 
 ## Programs
 
@@ -78,6 +99,9 @@ Everything is on the disc and in the Applications folder:
   Claude Console API key (console.anthropic.com, Settings ▸ API keys).
 - **Music**: Audacious, in its classic skinned look. **VLC** plays videos and
   DVDs, with their menus.
+- **Web video**: on a YouTube, Vimeo or Dailymotion page, **Watch in mpv** in
+  the browser's toolbar plays the video in mpv, at a size the G4 plays smoothly.
+  (The browser's menu has it for any page.) In Terminal: `g4-watch ADDRESS`.
 - **Torrents**: qBittorrent. Its **Search** tab finds torrents once you add
   search plugins (Search plugins… ▸ Check for updates).
 - **Chat**: WeeChat for IRC. **MuPDF** for PDFs.
