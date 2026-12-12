@@ -1,25 +1,25 @@
-G4 Linux: the narration, about 80 seconds, spoken warmly and with excitement (ElevenLabs v3: [tags] guide the delivery). Each paragraph goes with the pictures named before it.
+G4 Linux: the narration, about 95 seconds, plain and factual (ElevenLabs v4, voice Alice). Each paragraph goes with the pictures named before it.
 
 [boot logo]
-[excited] Okay, so... remember the PowerBook G4? [softly] That gorgeous aluminium laptop? Most of them are sitting in drawers right now. [excited] Well... not anymore.
+The PowerBook G4 came out in 2001. Apple's last version of Mac OS for it was released in 2007, and today's web has long since moved on.
 
 [desktop with the Mac look, fastfetch]
-This is G4 Linux! A brand-new operating system, made just for the PowerBook and iBook G4. And it's properly modern. The newest Linux kernel, post-quantum encryption, a real WebKit browser... all built for the G4, right down to its AltiVec chip.
+G4 Linux is a new operating system for the PowerBook and iBook G4. It's built on Gentoo, and compiled with GCC 16 specifically for the G4's 7450 core and its AltiVec vector unit. It runs a current Linux kernel, OpenSSL 4 with post-quantum key exchange, and a WebKit browser patched to work on big-endian PowerPC.
 
 [menus]
-And look at it! [delighted] It actually feels like a Mac. A menu bar, a Dock, About This PowerBook... and it's all tiny and fast, because it's written for a one gigahertz G4.
+The desktop is G4 Linux's own: a menu bar, a Dock and a login window, written in C on GTK, and small enough to stay responsive on a one gigahertz processor with Window Maker underneath.
 
 [app store]
-There's an App Store, too! One click on Mac Look, and you get Apple's San Francisco fonts, the wallpapers, the icons... fetched straight onto your Mac. [laughs] It's honestly so satisfying.
+Software comes from a signed package repository. The App Store installs it, including Mac Look, which downloads Apple's fonts and wallpapers on the Mac itself, along with a matching open-source icon set.
 
 [radio, browser]
-You've got internet radio from all over the world. YouTube that actually plays smoothly. DVDs! And Wi-Fi that just works, the moment you install.
+FFmpeg is built with its AltiVec code turned back on, which decodes DVD video about 1.7 times faster. Web video plays in H.264 through XVideo, and Wi-Fi uses the AirPort's Broadcom firmware, which the installer offers to set up.
 
 [about this powerbook]
-And here's the bit I love. Every single fix came from a real twelve-inch PowerBook. The sound, the Wi-Fi... even the brightness keys, which had never worked on Linux. Ever!
+It was tested and fixed on a real twelve-inch PowerBook: the sound driver, the Wi-Fi, and a kernel patch that gives the GeForce FX Go5200 brightness control, which Linux's nouveau driver didn't have.
 
 [help improve, screen sizes]
-[excited] And we're only getting started. Got a fifteen-inch? A seventeen? An iBook? Grab Help Improve G4 Linux from the App Store, and send us a report. Or let us tune it for your exact Mac, while you watch.
+Other models need the same work. Help Improve G4 Linux, in the App Store, sends a hardware report, or opens a session in which we can test and fix your model directly, with every command shown on your screen.
 
 [help menu, logo]
-Updates just arrive through Software Update, so your G4 keeps getting better. [warmly] So dust it off. G4 Linux is free, at g4linux dot com.
+Fixes arrive through Software Update. G4 Linux is free and open source, at g4linux dot com.
