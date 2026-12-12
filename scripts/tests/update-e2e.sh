@@ -36,6 +36,9 @@ installed() { compgen -G "$T/var/db/pkg/$PKG-[0-9]*" >/dev/null; }
 log "Serving release $V at $BASE"
 rm -rf "$SRV"; mkdir -p "$SRV/releases/latest/download" "$SRV/releases/download/packages-$V" "$SRV/releases/download/v$V"
 ln -s "$REL"/packages/* "$SRV/releases/download/packages-$V/"
+# The index's header names GitHub as where its packages are (Portage's URI): here, this server.
+rm -f "$SRV/releases/download/packages-$V/Packages"
+sed "s|^URI: .*|URI: $BASE/download|" "$REL/packages/Packages" > "$SRV/releases/download/packages-$V/Packages"
 ln -s "$REL/repos-$V.tar.xz" "$REL/repos-$V.tar.xz.sig" "$SRV/releases/download/v$V/"
 python3 - "$SRV/releases/latest/download/update.json" "$V" "$BASE" <<'PY'
 import json, sys
