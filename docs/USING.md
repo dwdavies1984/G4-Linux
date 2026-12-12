@@ -59,10 +59,12 @@ showing it as the Mac did. Hold **fn** with them for F1 to F12.
 Click the Wi-Fi icon in the menu bar, choose a network, and type its password.
 **Wi-Fi Settings…** opens iwd's own tool for anything more.
 
-On the public disc, the AirPort Extreme's firmware arrives by itself the first
-time the Mac is online by Ethernet or by a phone plugged in by USB with
-tethering on (or choose **Get Wi-Fi Firmware…** in the Wi-Fi menu). USB Wi-Fi
-sticks from Ralink, Atheros, Realtek and MediaTek work straight away.
+The AirPort Extreme needs Broadcom's firmware, which isn't open source: G4
+Linux carries it switched off. The installer asks, and if you say yes, Wi-Fi
+works from the first start, with the networks you joined on the disc
+remembered. Said no, or trying the disc? Choose **Turn On Wi-Fi…** in the Wi-Fi
+menu. USB Wi-Fi sticks from Ralink, Atheros, Realtek and MediaTek work straight
+away.
 
 ## Software Update
 
@@ -71,6 +73,18 @@ what's in it; **Update Now** asks for your password and installs only what
 changed, ready-built for the G4 and signed with G4 Linux's release key. When a
 new kernel arrives, it offers to restart. Between discs, updated packages
 arrive the same way.
+
+## The App Store
+
+Choose **App Store…** in the G4 menu, or click it in the Dock. **Get** installs
+an app (it asks for your password), **Open** starts it, and **Installed** shows
+what you have, with **Remove**. The search box looks through everything in G4
+Linux's repository. Featured:
+
+- **Mac Look**: Apple's San Francisco fonts and Mac wallpapers, fetched from
+  Apple to your Mac for your own use (about 300 MB). Log out and in again to
+  see it everywhere. Remove it and G4 Linux's own look comes back.
+- **Help Improve G4 Linux**: see [Helping](#helping).
 
 ## Installing software
 
@@ -123,3 +137,19 @@ USB drives and discs appear in Files by themselves: NTFS (Windows), HFS+
 Ask on the [Discussions](https://github.com/dwdavies1984/G4-Linux/discussions),
 or report a problem in [Issues](https://github.com/dwdavies1984/G4-Linux/issues).
 A hardware report for your model helps everyone.
+
+## Helping
+
+G4 Linux is tuned for each G4 laptop, model by model. **Help Improve G4 Linux**,
+from the App Store, lets yours help:
+
+- **Send a Report**: a few quick checks (sound, the keys, Wi-Fi, the trackpad,
+  sleep), then a report of the Mac's hardware, drivers and error messages,
+  without your name, files, passwords or network names.
+- **A help session**: the G4 Linux team works on your Mac over the internet
+  while you watch. The window shows whether they're connected, what they found
+  and fixed, and every command they ran; a lifebuoy in the menu bar shows while
+  it runs. Each command must carry the team's signature, which your Mac checks:
+  not even G4 Linux's website can make it run anything. **Stop** ends it at
+  once, and it ends by itself after four hours. It carries on if the Mac
+  restarts, so the team can try a new kernel.
