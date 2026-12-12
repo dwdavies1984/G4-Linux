@@ -1,25 +1,25 @@
-G4 Linux: the narration, about 75 seconds. Each paragraph goes with the pictures named before it.
+G4 Linux: the narration, about 80 seconds, spoken warmly and with excitement (ElevenLabs v3: [tags] guide the delivery). Each paragraph goes with the pictures named before it.
 
 [boot logo]
-Twenty years ago, the PowerBook G4 was the most beautiful laptop in the world. Today, most of them sit in drawers, too old for the modern web.
+[excited] Okay, so... remember the PowerBook G4? [softly] That gorgeous aluminium laptop? Most of them are sitting in drawers right now. [excited] Well... not anymore.
 
-[desktop with the Mac look]
-G4 Linux brings them back. It's a modern, secure operating system built just for the PowerBook and iBook G4: the newest Linux kernel, post-quantum encryption, and a WebKit browser, all compiled for the G4 and its AltiVec engine.
+[desktop with the Mac look, fastfetch]
+This is G4 Linux! A brand-new operating system, made just for the PowerBook and iBook G4. And it's properly modern. The newest Linux kernel, post-quantum encryption, a real WebKit browser... all built for the G4, right down to its AltiVec chip.
 
-[menus, about this PowerBook]
-And it looks like it belongs there. A menu bar and a Dock, a login screen, and About This PowerBook, all small, fast programs written for a one gigahertz G4.
+[menus]
+And look at it! [delighted] It actually feels like a Mac. A menu bar, a Dock, About This PowerBook... and it's all tiny and fast, because it's written for a one gigahertz G4.
 
-[app store, mac look]
-There's an App Store. One click gives you the Mac look: Apple's San Francisco fonts, wallpapers and icons, fetched straight to your Mac.
+[app store]
+There's an App Store, too! One click on Mac Look, and you get Apple's San Francisco fonts, the wallpapers, the icons... fetched straight onto your Mac. [laughs] It's honestly so satisfying.
 
-[radio, browser, dvd]
-Internet radio from around the world. YouTube, played smoothly. DVDs. Wi-Fi that works the moment you install.
+[radio, browser]
+You've got internet radio from all over the world. YouTube that actually plays smoothly. DVDs! And Wi-Fi that just works, the moment you install.
 
-[real powerbook, help improve]
-Every fix was found on a real twelve-inch PowerBook: the sound, the Wi-Fi, even the brightness keys, which had never worked on Linux before.
+[about this powerbook]
+And here's the bit I love. Every single fix came from a real twelve-inch PowerBook. The sound, the Wi-Fi... even the brightness keys, which had never worked on Linux. Ever!
 
-[help improve g4 linux, screen sizes]
-And it gets better from here. Got a fifteen or seventeen-inch PowerBook, or an iBook? Install Help Improve G4 Linux from the App Store, and send a report, or let us tune G4 Linux for your exact model while you watch.
+[help improve, screen sizes]
+[excited] And we're only getting started. Got a fifteen-inch? A seventeen? An iBook? Grab Help Improve G4 Linux from the App Store, and send us a report. Or let us tune it for your exact Mac, while you watch.
 
-[software update, g4 logo]
-Updates arrive through Software Update, so your G4 just keeps getting better. G4 Linux. Free, at g4linux dot com.
+[help menu, logo]
+Updates just arrive through Software Update, so your G4 keeps getting better. [warmly] So dust it off. G4 Linux is free, at g4linux dot com.
