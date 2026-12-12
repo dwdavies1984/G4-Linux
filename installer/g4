@@ -1,0 +1,160 @@
+#!/bin/bash
+# g4: find, install, remove and update software on G4 Linux. Everything comes
+# ready-built for the G4 from G4 Linux's repository, each package signed with its
+# release key: nothing is compiled on the Mac, and nothing unsigned is installed.
+#
+#   g4 search WORD...      programs and libraries you can install
+#   g4 info PACKAGE...     what each is, its version, whether it's installed
+#   g4 install PACKAGE...  install them, with what they need
+#   g4 remove PACKAGE...   remove them, and what nothing else needs any more
+#   g4 list                what you installed, and G4 Linux's own sets
+#   g4 upgrade             bring everything up to date (Software Update)
+#
+# A PACKAGE is a name (vlc) or a category and a name (media-video/vlc).
+set -uo pipefail
+
+KEYRING=/usr/share/g4linux/keys/g4linux-release.gpg
+CACHE=/var/cache/g4linux
+export BINPKG_GPG_VERIFY_GPG_HOME=/etc/portage/g4linux-gnupg PORTAGE_TRUST_HELPER=
+export FEATURES="${FEATURES:-} binpkg-request-signature"
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'g4: %s\n' "$*" >&2; exit 1; }
+as_root() { [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"; }
+
+# Where the packages are: what Software Update set up for this release, or else what
+# the newest release says (update.json, checked against G4 Linux's key).
+binhost() {
+	local b
+	b=$(sed -n 's/^ *sync-uri *= *//p' /etc/portage/binrepos.conf/g4linux.conf 2>/dev/null | head -n 1)
+	if [ -z "$b" ]; then
+		b=$(g4-update --where 2>/dev/null) || true
+	fi
+	[ -n "$b" ] || die "can't tell where G4 Linux's packages are. Is this Mac online?"
+	printf '%s\n' "$b"
+}
+
+# The repository's list of packages, fetched at most once an hour.
+index() {
+	local dir="$CACHE" f
+	[ -w "$dir" ] 2>/dev/null || mkdir -p "$dir" 2>/dev/null || dir="${XDG_CACHE_HOME:-$HOME/.cache}/g4linux"
+	mkdir -p "$dir"; f="$dir/Packages"
+	if [ ! -s "$f" ] || [ -n "$(find "$f" -mmin +60 2>/dev/null)" ]; then
+		curl -fsSL --retry 2 --max-time 120 -o "$f.new" "$(binhost)/Packages" && mv "$f.new" "$f" ||
+			{ rm -f "$f.new"; [ -s "$f" ] || die "could not fetch the list of packages. Is this Mac online?"; }
+	fi
+	printf '%s\n' "$f"
+}
+
+# One line per package the repository has: category/name, version, installed version
+# (or -), description, from the index and Gentoo's metadata cache.
+catalogue() {
+	python3 - "$(index)" <<'PY'
+import glob, os, re, sys
+newest = {}
+for block in open(sys.argv[1]).read().split("\n\n"):
+    f = dict(l.split(": ", 1) for l in block.splitlines() if ": " in l)
+    cpv = f.get("CPV")
+    if not cpv:
+        continue
+    m = re.match(r"(.+?)-(\d[^-]*(?:-r\d+)?)$", cpv)
+    if m:
+        newest[m.group(1)] = m.group(2)
+def describe(cp, ver):
+    for repo in ("gentoo", "g4linux"):
+        p = f"/var/db/repos/{repo}/metadata/md5-cache/{cp}-{ver}"
+        if os.path.exists(p):
+            for line in open(p, errors="replace"):
+                if line.startswith("DESCRIPTION="):
+                    return line[12:].strip()
+    for p in glob.glob(f"/var/db/pkg/{cp}-[0-9]*/DESCRIPTION"):
+        return open(p, errors="replace").read().strip()
+    return ""
+for cp, ver in sorted(newest.items()):
+    have = [d[len(f"/var/db/pkg/{cp}-"):] for d in glob.glob(f"/var/db/pkg/{cp}-[0-9]*")]
+    print("\t".join([cp, ver, have[0] if have else "-", describe(cp, ver)]))
+PY
+}
+
+# category/name for each PACKAGE, from the repository's list.
+resolve() {
+	local p cat
+	cat=$(catalogue)
+	for p in "$@"; do
+		case "$p" in
+			*/*) awk -F'\t' -v p="$p" '$1 == p { found = 1 } END { exit !found }' <<<"$cat" || die "G4 Linux has no package $p (try: g4 search ${p#*/})"
+			     printf '%s\n' "$p" ;;
+			*)   local m
+			     m=$(awk -F'\t' -v p="$p" '{ n = $1; sub(/.*\//, "", n) } n == p { print $1 }' <<<"$cat")
+			     case "$(grep -c . <<<"$m")" in
+				 0) die "G4 Linux has no package called $p (try: g4 search $p)" ;;
+				 1) printf '%s\n' "$m" ;;
+				 *) die "$p could be: $(tr '\n' ' ' <<<"$m")(say which)" ;;
+			     esac ;;
+		esac
+	done
+}
+
+emerge_g4() {
+	emerge --getbinpkgonly --ask=n --quiet-build=y --color=n --nospinner \
+		--exclude g4linux/personal --exclude sys-firmware/b43-firmware "$@"
+}
+
+cmd="${1:-}"; [ $# -gt 0 ] && shift
+case "$cmd" in
+	search)
+		[ $# -gt 0 ] || die "search for what? (g4 search WORD)"
+		catalogue | python3 -c '
+import sys
+words = [w.lower() for w in sys.argv[1:]]
+for line in sys.stdin:
+    cp, ver, have, desc = line.rstrip("\n").split("\t")
+    text = (cp + " " + desc).lower()
+    if all(w in text for w in words):
+        mark = "  (installed)" if have != "-" else ""
+        print(f"{cp:<36} {ver:<16} {desc[:60]}{mark}")
+' "$@" | sed -n '1,200p'
+		;;
+	info)
+		[ $# -gt 0 ] || die "about which package? (g4 info PACKAGE)"
+		cat=$(catalogue)
+		list=$(resolve "$@") || exit 1
+		for cp in $list; do
+			awk -F'\t' -v p="$cp" '$1 == p {
+				printf "%s\n  %s\n  version in G4 Linux: %s\n  installed: %s\n", $1, $4, $2, ($3 == "-" ? "no" : $3) }' <<<"$cat"
+		done
+		;;
+	install)
+		[ $# -gt 0 ] || die "install what? (g4 install PACKAGE)"
+		as_root "$cmd" "$@"
+		list=$(resolve "$@") || exit 1
+		mapfile -t atoms <<<"$list"
+		say "Installing ${atoms[*]}..."
+		emerge_g4 --noreplace "${atoms[@]}" && say "Done."
+		;;
+	remove)
+		[ $# -gt 0 ] || die "remove what? (g4 remove PACKAGE)"
+		as_root "$cmd" "$@"
+		list=$(resolve "$@") || exit 1
+		mapfile -t atoms <<<"$list"
+		for a in "${atoms[@]}"; do
+			case "$a" in g4linux/*) die "$a is part of G4 Linux itself" ;; esac
+		done
+		emerge --deselect --ask=n --quiet "${atoms[@]}" >/dev/null 2>&1
+		# depclean removes them only if nothing else needs them, and says what does.
+		emerge --depclean --ask=n --color=n "${atoms[@]}" && say "Done."
+		;;
+	list)
+		say "Installed by you, and G4 Linux's own sets:"
+		sed 's/^/  /' /var/lib/portage/world
+		;;
+	upgrade|update)
+		exec g4-update "$@"
+		;;
+	""|-h|--help|help)
+		sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+		;;
+	*)
+		die "unknown command $cmd (try: g4 help)"
+		;;
+esac

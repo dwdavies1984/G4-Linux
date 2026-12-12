@@ -61,6 +61,10 @@ case "${1:-}" in
 			exit 0
 		fi
 		say "G4 Linux is up to date ($(current))."; exit 1 ;;
+	--where)
+		# Where the newest release's packages are (for g4, before Software Update has run).
+		describe || exit $?
+		say "$U_BINHOST"; exit 0 ;;
 	-y|--yes) yes=1 ;;
 	"") ;;
 	*) fail "unknown option $1 (try --help)" ;;

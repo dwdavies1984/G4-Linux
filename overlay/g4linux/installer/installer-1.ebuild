@@ -36,6 +36,8 @@ src_install() {
 	# Installs the larger package sets from the iMac (bin/forge serve), and
 	# starts their programs from the dock and menus (or offers to fetch them).
 	dobin g4-get g4-run g4-wifi-firmware g4-update
+	# Software from G4 Linux's repository: g4 search, install, remove, upgrade.
+	dobin g4
 	# Everything needed to find a hardware problem, in one file (and sent, if asked).
 	dobin g4-report
 	# The AirPort's firmware arrives by itself once any connection is up.
