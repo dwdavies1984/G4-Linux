@@ -993,6 +993,10 @@ static GtkWidget *machine_picture(void)
 	GdkPixbuf *p = gdk_pixbuf_new_from_file_at_scale(file, 168, 168, TRUE, NULL);
 	if (!p)
 		p = gdk_pixbuf_new_from_file_at_scale(DATA "/icons/powerbook.png", 168, 168, TRUE, NULL);
+	/* No picture of this model: a laptop from the icon theme (a monitor, "computer",
+	 * looks wrong for a PowerBook). */
+	if (!p)
+		p = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), "computer-laptop", 168, 0, NULL);
 	if (!p)
 		p = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), "computer", 128, 0, NULL);
 	GtkWidget *img = p ? gtk_image_new_from_pixbuf(p) : gtk_image_new();

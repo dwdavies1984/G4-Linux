@@ -69,6 +69,8 @@ static GtkWidget *machine_picture(int size)
 	GdkPixbuf *p = gdk_pixbuf_new_from_file_at_scale(file, size, size, TRUE, NULL);
 	if (!p)
 		p = gdk_pixbuf_new_from_file_at_scale(DATA "/icons/powerbook.png", size, size, TRUE, NULL);
+	if (!p)
+		p = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), "computer-laptop", size, 0, NULL);
 	GtkWidget *img = p ? gtk_image_new_from_pixbuf(p) : gtk_image_new_from_icon_name("computer", GTK_ICON_SIZE_DIALOG);
 	if (p)
 		g_object_unref(p);
