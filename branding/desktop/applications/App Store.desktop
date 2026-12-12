@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=App Store
+Comment=Find, install and remove software
+Exec=g4-store
+Icon=g4-store
+Terminal=false

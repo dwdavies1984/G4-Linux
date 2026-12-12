@@ -9,6 +9,8 @@
 #   g4 remove PACKAGE...   remove them, and what nothing else needs any more
 #   g4 list                what you installed, and G4 Linux's own sets
 #   g4 upgrade             bring everything up to date (Software Update)
+#   g4 catalogue           every package, one a line: name, version, installed
+#                          version (or -), description, between tabs (the App Store's)
 #
 # A PACKAGE is a name (vlc) or a category and a name (media-video/vlc).
 set -uo pipefail
@@ -137,12 +139,20 @@ for line in sys.stdin:
 		as_root "$cmd" "$@"
 		list=$(resolve "$@") || exit 1
 		mapfile -t atoms <<<"$list"
+		# Add-ons from the App Store (g4linux/help, g4linux/mac-look) may go; the core stays.
 		for a in "${atoms[@]}"; do
-			case "$a" in g4linux/*) die "$a is part of G4 Linux itself" ;; esac
+			case "$a" in
+				g4linux/system|g4linux/desktop|g4linux/apps|g4linux/media|g4linux/web|g4linux/branding|\
+				g4linux/shell|g4linux/installer|g4linux/splash|g4linux/browser|g4linux/wifi-firmware|g4linux/personal)
+					die "$a is part of G4 Linux itself" ;;
+			esac
 		done
 		emerge --deselect --ask=n --quiet "${atoms[@]}" >/dev/null 2>&1
 		# depclean removes them only if nothing else needs them, and says what does.
 		emerge --depclean --ask=n --color=n "${atoms[@]}" && say "Done."
+		;;
+	catalogue)
+		catalogue
 		;;
 	list)
 		say "Installed by you, and G4 Linux's own sets:"
@@ -152,7 +162,7 @@ for line in sys.stdin:
 		exec g4-update "$@"
 		;;
 	""|-h|--help|help)
-		sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+		sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
 		;;
 	*)
 		die "unknown command $cmd (try: g4 help)"

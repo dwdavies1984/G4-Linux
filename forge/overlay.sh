@@ -65,6 +65,10 @@ pack g4linux/installer "g4-installer-@PV@.tar.gz" "$ROOT" installer
 pack g4linux/splash "g4-splash-@PV@.tar.gz" "$ROOT" splash
 pack g4linux/browser "g4-browser-@PV@.tar.gz" "$ROOT" browser
 pack g4linux/shell "g4-shell-@PV@.tar.gz" "$ROOT" shell
+pack g4linux/help "g4-help-@PV@.tar.gz" "$ROOT" help
+pack g4linux/mac-look "g4-mac-look-@PV@.tar.gz" "$ROOT" mac-look
+# The AirPort Extreme's firmware: cut from Broadcom's driver, as Gentoo does.
+remote g4linux/wifi-firmware https://sources.openwrt.org/broadcom-wl-5.100.138.tar.bz2
 # The kernel, as a package, from the last kernel build: a tarball of it, and
 # an ebuild for its version (copied from the newest one) if there is none yet.
 if [ -f "$ROOT/out/kernel/current/release" ]; then

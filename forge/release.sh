@@ -118,6 +118,19 @@ for cat in sorted(os.listdir(vdb)):
         shutil.copy2(src, dst)
         open(os.path.join(stage, "CHOSEN"), "a").write(f"{cpv}\t{built}\t{b['PATH']}\n")
         taken += 1
+# The App Store's add-ons: in the repository, not on the CD. Their newest build each.
+for cp in ("g4linux/help", "g4linux/mac-look"):
+    cands = [b for cpv, bs in by_cpv.items() if cpv and cpv.startswith(cp + "-") and cpv[len(cp) + 1:][:1].isdigit()
+             for b in bs]
+    if not cands:
+        print(f"   NOTE: no ready-built {cp}: the App Store won't offer it")
+        continue
+    b = max(cands, key=lambda b: (int(b.get("BUILD_TIME", "0") or 0), int(b.get("BUILD_ID", "0") or 0)))
+    dst = os.path.join(stage, b["PATH"])
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    shutil.copy2(os.path.join(pkgdir, b["PATH"]), dst)
+    open(os.path.join(stage, "CHOSEN"), "a").write(f"{b['CPV']}\t{b.get('BUILD_TIME', '')}\t{b['PATH']}\n")
+    taken += 1
 print(f"   {taken} packages; {len(missing)} without a ready-built package")
 if missing:
     open(os.path.join(stage, "MISSING"), "w").write("\n".join(missing) + "\n")

@@ -161,6 +161,8 @@ class Page:
                 os.makedirs(os.path.dirname(os.path.join(OUT, dst)) or OUT, exist_ok=True)
                 shutil.copyfile(src, os.path.join(OUT, dst))
                 self.urls[rel] = "/" + dst
+        # The App Store's shelves, at a fixed address: Macs fetch the latest from here.
+        shutil.copyfile(os.path.join(SITE, "..", "shell", "store.conf"), os.path.join(OUT, "store.conf"))
 
     def url(self, rel):
         if rel not in self.urls:

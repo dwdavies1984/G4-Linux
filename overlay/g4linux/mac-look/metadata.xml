@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="project">
+		<name>G4 Linux</name>
+	</maintainer>
+	<longdescription>The Mac Look: Apple's San Francisco fonts and Mac wallpapers, fetched from Apple to the Mac for its owner's use.</longdescription>
+</pkgmetadata>

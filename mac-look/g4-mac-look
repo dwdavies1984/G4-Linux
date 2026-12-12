@@ -1,0 +1,102 @@
+#!/bin/bash
+# g4-mac-look: the Mac's look on G4 Linux, fetched from Apple to this Mac for its
+# owner's own use (G4 Linux doesn't pass Apple's files on). San Francisco wherever
+# the desktop asks for Inter, SF Mono for JetBrains Mono, and Mac wallpapers, fitted
+# to the screen, with Tahoe the new default.
+#
+#   g4-mac-look install    fetch them and put them in place (the App Store's Mac Look)
+#   g4-mac-look remove     take them all away again
+set -uo pipefail
+FONTS=/usr/share/fonts/g4-mac-look
+WALLS=/usr/share/g4linux/wallpapers
+LIST=/var/lib/g4linux/mac-look.files
+CONF=/etc/fonts/conf.d/90-g4-mac-look.conf
+OURS=/usr/share/g4linux/mac-look/90-g4-mac-look.conf
+APPLE=https://devimages-cdn.apple.com/design/resources/download
+# A few of the Mac's wallpapers to start with; Get More Wallpapers has the rest.
+STARTER="26-Tahoe 27-Golden-Gate 15-Sequoia 14-Sonoma 13-Ventura 11-Big-Sur 10.4-Tiger 10.2-Jaguar"
+
+say() { echo " * $*"; }      # the App Store shows these lines as it works
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+
+fonts() {
+	local t kit pkg payload cpio n
+	t=$(mktemp -d /var/tmp/g4-mac-look.XXXXXX) || return 1
+	mkdir -p "$FONTS"
+	for kit in SF-Pro SF-Mono; do
+		say "Downloading $kit from Apple…"
+		curl -fsSL --retry 3 --max-time 1800 -o "$t/$kit.dmg" "$APPLE/$kit.dmg" || { say "Could not download $kit."; rm -rf "$t"; return 1; }
+		say "Unpacking $kit…"
+		# Apple's disk image > its installer package > a compressed payload > cpio > the fonts.
+		(
+			cd "$t" || exit 1
+			7zz x -y "$kit.dmg" -odmg >/dev/null || exit 1
+			pkg=$(find dmg -name '*.pkg' -type f | head -n 1); [ -n "$pkg" ] || exit 1
+			7zz x -y "$pkg" -opkg >/dev/null || exit 1
+			payload=$(find pkg -name Payload -type f | head -n 1); [ -n "$payload" ] || exit 1
+			7zz x -y "$payload" -opayload >/dev/null || exit 1
+			cpio=$(find payload -type f | head -n 1); [ -n "$cpio" ] || exit 1
+			7zz x -y "$cpio" -ofonts >/dev/null || exit 1
+		) || { say "Could not unpack $kit."; rm -rf "$t"; return 1; }
+		find "$t/fonts" -type f \( -name 'SF-Pro-Text-*' -o -name 'SF-Pro-Display-*' -o -name 'SF-Pro.ttf' \
+			-o -name 'SF-Pro-Italic.ttf' -o -name 'SF-Mono-*' \) -exec cp {} "$FONTS/" \;
+		rm -rf "$t/dmg" "$t/pkg" "$t/payload" "$t/fonts" "$t/$kit.dmg"
+	done
+	rm -rf "$t"
+	n=$(find "$FONTS" -type f | wc -l)
+	[ "$n" -gt 0 ] || { say "No fonts came out of Apple's packages."; return 1; }
+	chmod 644 "$FONTS"/*
+	fc-cache -f "$FONTS" >/dev/null 2>&1
+	ln -sf "$OURS" "$CONF"
+	fc-cache -f >/dev/null 2>&1
+	say "San Francisco is in place ($n fonts)."
+}
+
+wallpapers() {
+	local name url t got=0
+	t=$(mktemp -d /var/tmp/g4-mac-look.XXXXXX) || return 1
+	mkdir -p "$WALLS/large" "$WALLS/thumbs" "${LIST%/*}"
+	for name in $STARTER; do
+		[ -e "$WALLS/$name.jpg" ] && continue
+		url=$(awk -F'|' -v n="$name" '$1 == n { print $2 }' "$WALLS/mac-wallpapers.list")
+		[ -n "$url" ] || continue
+		say "Downloading the $name wallpaper…"
+		curl -fsSL --retry 2 --max-time 900 -o "$t/$name" "$url" || continue
+		# The 12-inch's 1024x768, a large copy for bigger screens, and the chooser's thumbnail.
+		g4-fit-wallpaper "$t/$name" "$WALLS/$name.jpg" 1024 768 &&
+			g4-fit-wallpaper "$t/$name" "$WALLS/large/$name.jpg" 1680 1260 &&
+			g4-fit-wallpaper "$t/$name" "$WALLS/thumbs/$name.jpg" 148 111 || continue
+		printf '%s\n' "$WALLS/$name.jpg" "$WALLS/large/$name.jpg" "$WALLS/thumbs/$name.jpg" >> "$LIST"
+		rm -f "$t/$name"
+		got=$((got + 1))
+	done
+	rm -rf "$t"
+	# The wallpaper window shows the Mac's instead of G4 Linux's own abstract ones.
+	if [ ! -e "$WALLS/hidden.list" ]; then
+		printf '%s\n' dunes iris silk six-colours southern-alps > "$WALLS/hidden.list"
+		echo "$WALLS/hidden.list" >> "$LIST"
+	fi
+	say "$got Mac wallpapers are in place."
+}
+
+case "${1:-}" in
+	install)
+		mkdir -p "${LIST%/*}"; touch "$LIST"
+		fonts || { remove_fonts=1; }
+		wallpapers
+		[ -z "${remove_fonts:-}" ] || { say "The fonts didn't arrive: try again later (sudo g4-mac-look install)."; exit 1; }
+		say "Done: log out and in again to see the Mac's look everywhere."
+		;;
+	remove)
+		rm -f "$CONF"
+		rm -rf "$FONTS"
+		[ -f "$LIST" ] && xargs -r rm -f < "$LIST"
+		rm -f "$LIST"
+		fc-cache -f >/dev/null 2>&1
+		say "The Mac's fonts and wallpapers are gone; G4 Linux's own are back."
+		;;
+	*)
+		sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+		exit 2
+		;;
+esac

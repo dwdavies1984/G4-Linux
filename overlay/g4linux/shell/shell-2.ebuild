@@ -1,0 +1,45 @@
+# G4 Linux's menu bar and Dock (g4-shell), its login screen (g4-login), and the
+# App Store (g4-store).
+EAPI=8
+inherit toolchain-funcs
+
+DESCRIPTION="G4 Linux's menu bar, Dock, wallpaper chooser, login screen and App Store"
+SRC_URI="g4-${P}.tar.gz"
+S="${WORKDIR}/shell"
+LICENSE="GPL-2"
+SLOT="0"
+KEYWORDS="ppc"
+RESTRICT="fetch mirror"
+
+DEPEND="
+	x11-libs/gtk+:3[X]
+	x11-libs/cairo[X]
+	x11-libs/libX11
+	media-libs/alsa-lib
+"
+RDEPEND="${DEPEND}
+	media-fonts/inter
+	net-misc/curl
+	sys-auth/polkit
+	g4linux/branding
+"
+BDEPEND="virtual/pkgconfig"
+
+pkg_nofetch() {
+	einfo "${A} is made from the G4 Linux source tree by forge/overlay.sh."
+}
+
+src_compile() {
+	emake CC="$(tc-getCC)" PKG_CONFIG="$(tc-getPKG_CONFIG)"
+}
+
+src_install() {
+	dobin g4-shell g4-login g4-welcome g4-store
+	insinto /usr/share/g4linux/shell
+	doins dock.conf menu.conf store.conf
+	# Programs that packages add to the Programs menu (menu.conf's form).
+	keepdir /usr/share/g4linux/menu.d
+	# The App Store installs and removes with `g4`, as root, with the owner's password.
+	insinto /usr/share/polkit-1/actions
+	doins org.g4linux.store.policy
+}

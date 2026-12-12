@@ -22,7 +22,9 @@
 #include <cairo-xlib.h>
 #include <alsa/asoundlib.h>
 #include <glib/gstdio.h>
+#include <errno.h>
 #include <math.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -827,7 +829,9 @@ static void update_trash(void)
 
 /* ------------------------------------------------------------- Menu bar -- */
 
-static GtkWidget *bar, *app_item, *app_label, *clock_label, *window_menu, *battery_item, *wifi_item, *sound_item;
+static GtkWidget *bar, *app_item, *app_label, *clock_label, *window_menu, *battery_item, *wifi_item, *sound_item,
+	*help_item, *help_area;
+static char *help_status;       /* a help session's state, while one runs (g4-help-agent) */
 static GtkWidget *battery_area, *battery_label, *wifi_area, *sound_area;
 static cairo_surface_t *bar_glass;
 static gboolean bar_dark;
@@ -1678,8 +1682,9 @@ static void on_wifi_menu(GtkWidget *menu, gpointer u)
 	char *check[] = {"g4-wifi-firmware", "--check", NULL};
 	if (g_spawn_sync(NULL, check, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
 			 NULL, NULL, NULL, NULL, &needed, NULL) && g_spawn_check_wait_status(needed, NULL)) {
-		menu_add(menu, "Get Wi-Fi Firmware…", G_CALLBACK(on_run),
-			 "xfce4-terminal --title='Wi-Fi Firmware' --hold -x g4-wifi-firmware");
+		gboolean carried = g_file_test(DATA "/wifi-firmware/b43", G_FILE_TEST_IS_DIR);
+		menu_add(menu, carried ? "Turn On Wi-Fi…" : "Get Wi-Fi Firmware…", G_CALLBACK(on_run),
+			 "xfce4-terminal --title='Wi-Fi' --hold -x g4-wifi-firmware");
 		menu_line(menu);
 	}
 	g_autofree char *station = NULL;
@@ -2142,6 +2147,7 @@ static void on_g4_menu(GtkWidget *menu, gpointer u)
 	if (!live) {
 		g_autofree char *update = update_ready ? g_strdup_printf("Software Update… (G4 Linux %s)", update_ready) : g_strdup("Software Update…");
 		menu_add(menu, update, G_CALLBACK(software_update), NULL);
+		menu_add(menu, "App Store…", G_CALLBACK(on_run), "g4-store");
 		menu_line(menu);
 	}
 	menu_add(menu, "Wallpaper…", G_CALLBACK(wallpapers), NULL);
@@ -2168,10 +2174,43 @@ static void on_g4_menu(GtkWidget *menu, gpointer u)
 /* ---- The other menus ---- */
 
 /* menu.conf: [Programs] is the menu itself, every other group a submenu. */
-static GtkWidget *programs_menu(void)
+/* Programs that packages add (the App Store's, say): DATA/menu.d/NAME.conf, in the
+ * same form as menu.conf, merged into it. */
+static void add_menu_d(GKeyFile *k)
 {
-	GtkWidget *menu = gtk_menu_new();
+	g_autoptr(GDir) d = g_dir_open(DATA "/menu.d", 0, NULL);
+	g_autoptr(GPtrArray) names = g_ptr_array_new_with_free_func(g_free);
+	const char *n;
+	while (d && (n = g_dir_read_name(d)))
+		if (g_str_has_suffix(n, ".conf"))
+			g_ptr_array_add(names, g_strdup(n));
+	g_ptr_array_sort(names, (GCompareFunc)g_strcmp0);
+	for (guint i = 0; i < names->len; i++) {
+		g_autofree char *f = g_build_filename(DATA "/menu.d", names->pdata[i], NULL);
+		g_autoptr(GKeyFile) more = g_key_file_new();
+		if (!g_key_file_load_from_file(more, f, G_KEY_FILE_NONE, NULL))
+			continue;
+		g_auto(GStrv) groups = g_key_file_get_groups(more, NULL);
+		for (char **g = groups; *g; g++) {
+			g_auto(GStrv) keys = g_key_file_get_keys(more, *g, NULL, NULL);
+			for (char **key = keys; key && *key; key++) {
+				g_autofree char *v = g_key_file_get_string(more, *g, *key, NULL);
+				if (v)
+					g_key_file_set_string(k, *g, *key, v);
+			}
+		}
+	}
+}
+
+static void fill_programs(GtkWidget *menu, gpointer u)
+{
+	(void)u;
+	GList *kids = gtk_container_get_children(GTK_CONTAINER(menu));
+	for (GList *c = kids; c; c = c->next)
+		gtk_widget_destroy(c->data);
+	g_list_free(kids);
 	g_autoptr(GKeyFile) k = settings("menu.conf");
+	add_menu_d(k);
 	g_auto(GStrv) groups = g_key_file_get_groups(k, NULL);
 	for (char **g = groups; g && *g; g++) {
 		GtkWidget *into = menu;
@@ -2188,6 +2227,14 @@ static GtkWidget *programs_menu(void)
 			style_menu(into);
 	}
 	style_menu(menu);
+	gtk_widget_show_all(menu);
+}
+
+static GtkWidget *programs_menu(void)
+{
+	GtkWidget *menu = gtk_menu_new();
+	fill_programs(menu, NULL);
+	g_signal_connect(menu, "show", G_CALLBACK(fill_programs), NULL);
 	return menu;
 }
 
@@ -2693,10 +2740,77 @@ static gboolean on_sound_scroll(GtkWidget *w, GdkEventScroll *e, gpointer u)
 	set_sound(volume + (e->direction == GDK_SCROLL_UP ? .06 : -.06), FALSE);
 	return TRUE;
 }
+/* A help session: the G4 Linux team working on this Mac (g4-help-agent). Its sign
+ * stays in the menu bar while it runs, so its owner always knows. */
+static void read_help(void)
+{
+	g_autofree char *state = NULL, *pid = NULL;
+	char *status = NULL;
+	if (g_file_get_contents("/var/lib/g4-help/state", &state, NULL, NULL) &&
+	    g_file_get_contents("/var/lib/g4-help/agent.pid", &pid, NULL, NULL)) {
+		long n = strtol(pid, NULL, 10);
+		if (n > 0 && (kill(n, 0) == 0 || errno == EPERM)) {
+			char *at = strstr(state, "status=");
+			if (at == state || (at && at[-1] == '\n'))
+				status = g_strndup(at + 7, strcspn(at + 7, "\n"));
+		}
+	}
+	gboolean was = help_status != NULL;
+	g_free(help_status);
+	help_status = status;
+	gtk_widget_set_visible(help_item, status != NULL);
+	if (was || status)
+		gtk_widget_queue_draw(help_area);
+}
+
+static gboolean draw_help(GtkWidget *w, cairo_t *cr, gpointer u)
+{
+	(void)u;
+	double cx = gtk_widget_get_allocated_width(w) / 2.0, cy = BAR / 2.0, r = 6.2;
+	gboolean away = help_status && (!strcmp(help_status, "reconnecting") || !strcmp(help_status, "paused"));
+	ink(w, cr, away ? .45 : 1);
+	cairo_set_line_width(cr, 3.2);
+	/* A lifebuoy: a ring in four bands. */
+	for (int i = 0; i < 4; i++) {
+		cairo_new_sub_path(cr);
+		cairo_arc(cr, cx, cy, r, i * G_PI / 2 + .18, i * G_PI / 2 + G_PI / 2 - .18);
+		cairo_stroke(cr);
+	}
+	cairo_set_line_width(cr, 1);
+	cairo_arc(cr, cx, cy, r + 2.1, 0, 2 * G_PI);
+	cairo_stroke(cr);
+	if (help_status && !strcmp(help_status, "working")) {   /* the team is here */
+		cairo_arc(cr, cx + 6.5, cy - 6, 2.6, 0, 2 * G_PI);
+		cairo_set_source_rgb(cr, .2, .75, .3);
+		cairo_fill(cr);
+	}
+	return TRUE;
+}
+
+static void on_help_menu(GtkWidget *menu, gpointer u)
+{
+	(void)u;
+	GList *kids = gtk_container_get_children(GTK_CONTAINER(menu));
+	for (GList *k = kids; k; k = k->next)
+		gtk_widget_destroy(k->data);
+	g_list_free(kids);
+	const char *s = help_status ? help_status : "";
+	const char *say = !strcmp(s, "working") ? "Help Session: the G4 Linux team is working"
+		: !strcmp(s, "reconnecting") ? "Help Session: reconnecting…"
+		: !strcmp(s, "paused") ? "Help Session: carrying on shortly…"
+		: "Help Session: waiting for the G4 Linux team";
+	gtk_widget_set_sensitive(menu_add(menu, say, NULL, NULL), FALSE);
+	menu_line(menu);
+	menu_add(menu, "Show Help Improve G4 Linux…", G_CALLBACK(on_run), "g4-help");
+	menu_add(menu, "Stop Session", G_CALLBACK(on_run), "pkexec /usr/libexec/g4linux/g4-help-stop");
+	gtk_widget_show_all(menu);
+}
+
 static gboolean tick(gpointer u)
 {
 	(void)u;
 	update_trash();
+	read_help();
 	g_autoptr(GDateTime) t = g_date_time_new_now_local();
 	g_autofree char *s = g_date_time_format(t, "%a %-d %b  %-I:%M %p");
 	gtk_label_set_text(GTK_LABEL(clock_label), s);
@@ -2905,6 +3019,13 @@ static void make_bar(void)
 	style_menu(window_menu);
 	bar_item(left, gtk_label_new("Window"), window_menu);
 
+	GtkWidget *hm = gtk_menu_new();
+	g_signal_connect(hm, "show", G_CALLBACK(on_help_menu), NULL);
+	menu_add(hm, "Help Session", NULL, NULL);
+	style_menu(hm);
+	help_area = drawing(20, G_CALLBACK(draw_help));
+	help_item = bar_item(right, help_area, hm);
+
 	sound_area = drawing(17, G_CALLBACK(draw_sound));
 	sound_item = bar_item(right, sound_area, NULL);
 	g_signal_connect(sound_item, "button-press-event", G_CALLBACK(on_sound), NULL);
@@ -2929,6 +3050,8 @@ static void make_bar(void)
 	GtkWidget *clock = bar_item(right, clock_label, NULL);
 	g_signal_connect(clock, "button-press-event", G_CALLBACK(on_clock), NULL);
 	gtk_widget_show_all(box);
+	gtk_widget_set_no_show_all(help_item, TRUE);
+	read_help();
 }
 
 /* ---- Keeping up with the windows ---- */
