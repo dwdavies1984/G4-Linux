@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Radio
+Comment=Internet radio from around the world
+Exec=g4-radio
+Icon=audio-x-generic
+Terminal=false

@@ -119,7 +119,8 @@ for cat in sorted(os.listdir(vdb)):
         open(os.path.join(stage, "CHOSEN"), "a").write(f"{cpv}\t{built}\t{b['PATH']}\n")
         taken += 1
 # The App Store's add-ons: in the repository, not on the CD. Their newest build each.
-for cp in ("g4linux/help", "g4linux/mac-look"):
+# (Radio's stream plugin too: the disc's GStreamer has no HTTP source.)
+for cp in ("g4linux/help", "g4linux/mac-look", "g4linux/radio", "media-plugins/gst-plugins-soup"):
     cands = [b for cpv, bs in by_cpv.items() if cpv and cpv.startswith(cp + "-") and cpv[len(cp) + 1:][:1].isdigit()
              for b in bs]
     if not cands:
