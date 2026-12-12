@@ -94,7 +94,7 @@
     "eyebrow": "What’s next",
     "headline": "Where G4 Linux goes from here.",
     "steps": [
-      {"title": "Tested on every G4 laptop", "text": "The 15- and 17-inch PowerBooks, the iBook G4 and the Titaniums, as well as the 12-inch. Have one? Tell us how it runs."},
+      {"title": "Tested on every G4 laptop", "text": "The 15- and 17-inch PowerBooks, the iBook G4 and the Titaniums, as well as the 12-inch. Have one? Help Improve G4 Linux, in the App Store, sends us a report of how it runs, or lets us tune G4 Linux for your model while you watch."},
       {"title": "The rest of it, tuned for the G4", "text": "Every last package recompiled for the G4 and its AltiVec unit."},
       {"title": "Our fixes, for everyone", "text": "Sending what we fixed in WebKit and GStreamer for PowerPC back to the people who make them."},
       {"title": "Then, the kernel itself", "text": "Optimising and fixing the drivers for the G4 Macs: stabilising and moving forward nouveau, the open-source NVIDIA driver, for the NV17 and NV34 after years with little attention; radeon on big-endian; and sleep and power management. All to get the most out of the hardware."}
