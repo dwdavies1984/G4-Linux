@@ -183,6 +183,16 @@ ask_dvd() {
 	ask "Playing DVDs" "Most film DVDs are scrambled (CSS). libdvdcss lets VLC play them.\n\nIt is legal in most places but not everywhere. Keep it?" || DVDCSS=no
 }
 
+# The AirPort Extreme needs Broadcom's firmware, which G4 Linux carries switched off.
+ask_wifi() {
+	WIFI=none
+	[ -d "$LIVE/usr/share/g4linux/wifi-firmware/b43" ] || return
+	grep -qs '^MODALIAS=ssb:v4243id0812' /sys/bus/ssb/devices/*/uevent || [ -n "${G4_INSTALL_AIRPORT:-}" ] || return
+	WIFI=yes
+	[ "$auto" = 1 ] && return
+	ask "Wi-Fi" "This ${MAC:-Mac}'s AirPort Extreme card needs Broadcom's firmware to work. It isn't open source: Broadcom made it, and G4 Linux carries it, as other distributions do.\n\nInstall it, so Wi-Fi works from the first start?" || WIFI=no
+}
+
 confirm() {
 	local what
 	case "$LAYOUT" in
@@ -396,6 +406,15 @@ configure() {
 
 	# The live CD's own pieces don't belong on the installed machine.
 	rm -f "$T/etc/runlevels/boot/g4-live"
+	if [ "$WIFI" = yes ]; then
+		g4-wifi-firmware --root "$T" >&3 2>&1 || note "(could not install the Wi-Fi firmware)"
+		# The networks joined on the CD, remembered: the Mac starts up on Wi-Fi.
+		if ls /var/lib/iwd/*.psk /var/lib/iwd/*.open >/dev/null 2>&1; then
+			mkdir -p "$T/var/lib/iwd" && cp /var/lib/iwd/*.psk /var/lib/iwd/*.open "$T/var/lib/iwd/" 2>/dev/null
+			chmod 600 "$T"/var/lib/iwd/* 2>/dev/null
+			note "Wi-Fi networks remembered: $(ls /var/lib/iwd | grep -c -E '\.(psk|open)$')"
+		fi
+	fi
 	if [ "$DVDCSS" = no ]; then
 		chroot "$T" emerge --unmerge --quiet media-libs/libdvdcss >&3 2>&1 || note "(could not remove libdvdcss)"
 	fi
@@ -532,8 +551,8 @@ if [ -n "$UPGRADE" ]; then
 	fi
 	exit 0
 fi
-choose_disk; choose_layout; ask_account; ask_keyboard; ask_timezone; ask_dvd; confirm
-note "disk $DISK layout $LAYOUT user $USERNAME host $HOST keyboard $KEYBOARD tz $TZONE dvdcss $DVDCSS"
+choose_disk; choose_layout; ask_account; ask_keyboard; ask_timezone; ask_wifi; ask_dvd; confirm
+note "disk $DISK layout $LAYOUT user $USERNAME host $HOST keyboard $KEYBOARD tz $TZONE wifi $WIFI dvdcss $DVDCSS"
 
 if [ "$auto" = 1 ]; then
 	install_all

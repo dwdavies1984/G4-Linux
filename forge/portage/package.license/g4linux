@@ -2,3 +2,5 @@
 sys-firmware/b43-firmware Broadcom
 # G4 Linux's own packages.
 g4linux/* G4Linux
+# The AirPort Extreme's firmware, carried switched off (g4linux/wifi-firmware).
+g4linux/wifi-firmware Broadcom

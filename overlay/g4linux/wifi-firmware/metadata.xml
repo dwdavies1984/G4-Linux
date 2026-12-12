@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="project">
+		<name>G4 Linux</name>
+	</maintainer>
+	<longdescription>The firmware the AirPort Extreme (Broadcom BCM4306/BCM4318) needs, kept off until the Mac's owner turns it on.</longdescription>
+</pkgmetadata>

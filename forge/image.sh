@@ -141,6 +141,9 @@ EOF
 # A personal edition's extras are not free software: this machine accepts their
 # licences (before depclean, which would otherwise call them masked).
 sudo mkdir -p "$IMG/etc/portage/package.license"
+# The AirPort Extreme's firmware rides along in both editions, switched off until the
+# Mac's owner says yes (g4linux/wifi-firmware).
+echo "g4linux/wifi-firmware Broadcom" | sudo tee "$IMG/etc/portage/package.license/g4linux-wifi" >/dev/null
 if [ "$EDITION" = personal ]; then
   echo "$PERSONAL_LICENSES" | sudo tee "$IMG/etc/portage/package.license/g4linux-personal" >/dev/null
 else
@@ -163,7 +166,10 @@ if [ "$EDITION" = public ]; then
   for p in g4linux/personal sys-firmware/b43-firmware; do
     installed_pvr "$IMG" "$p" >/dev/null && left="$left $p"
   done
-  for d in usr/share/fonts/apple-sf usr/share/icons/G4-Mac usr/share/g4linux/icons/mac lib/firmware/b43; do
+  # (The Wi-Fi firmware rides along switched off, in /usr/share/g4linux/wifi-firmware:
+  # only an active copy is refused. The Mac Look's fonts are fetched on the Mac.)
+  for d in usr/share/fonts/apple-sf usr/share/icons/G4-Mac usr/share/g4linux/icons/mac lib/firmware/b43 \
+           usr/share/fonts/g4-mac-look var/lib/g4linux/mac-look.files; do
     sudo test -e "$IMG/$d" && left="$left /$d"
   done
   for f in "$IMG"/var/cache/distfiles/g4-personal-* "$IMG"/var/cache/distfiles/broadcom-wl-*; do

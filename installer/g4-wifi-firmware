@@ -1,14 +1,17 @@
 #!/bin/bash
-# g4-wifi-firmware: fetch the firmware the AirPort Extreme
-# (Broadcom b43) needs. G4 Linux may not include it: Broadcom never allowed
-# it to be passed on, so, as other distributions do, it is downloaded from
-# where Gentoo gets it and cut out of Broadcom's driver with b43-fwcutter.
+# g4-wifi-firmware: turn on the firmware the AirPort Extreme (Broadcom b43)
+# needs. It isn't open source: Broadcom made it, and G4 Linux carries it switched
+# off (g4linux/wifi-firmware), as other distributions do, until the Mac's owner
+# says yes. Without that copy it is downloaded from where Gentoo gets it and cut
+# out of Broadcom's driver with b43-fwcutter.
 #
-#   g4-wifi-firmware            fetch it if it is missing, then start Wi-Fi
-#   g4-wifi-firmware --check    say whether it is needed (exit 0: it is)
+#   g4-wifi-firmware               ask, turn it on, then start Wi-Fi
+#   g4-wifi-firmware --yes         the same, without asking (they said yes already)
+#   g4-wifi-firmware --root DIR    put it in the system at DIR (the installer's)
+#   g4-wifi-firmware --check       say whether it is needed (exit 0: it is)
 #
-# Needs a connection: Ethernet, or a phone plugged in by USB with tethering on.
-# dhcpcd runs it by itself whenever one comes up.
+# Downloading needs a connection (Ethernet, or a phone's USB tethering); dhcpcd
+# runs it by itself whenever one comes up, if its owner said yes before.
 set -uo pipefail
 
 # 5.100.138: the version for the BCM4306 and BCM4318 in every G4 laptop.
@@ -24,6 +27,9 @@ URLS=(
 )
 SHA512=02487e76e3eca7fe97ce2ad7dc9c5d39fac82b8d5f7786cce047f9c85e2426f5b7ea085d84c7d4aae43e0fe348d603e3229211bab601726794ef633441d37a8b
 FW=/lib/firmware
+DISC=/usr/share/g4linux/wifi-firmware     # G4 Linux's copy, switched off
+SAID_YES=/var/lib/g4linux/wifi-firmware-yes
+yes=""; root=""
 
 needed() {
 	# A Broadcom wireless chip (on its SSB bus), and no firmware for it.
@@ -31,12 +37,49 @@ needed() {
 	[ ! -e "$FW/b43/ucode5.fw" ] && [ ! -e "$FW/b43/ucode15.fw" ]
 }
 
-case "${1:-}" in
-	--check) needed; exit $? ;;
-	-h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-esac
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--check) needed; exit $? ;;
+		--yes) yes=1 ;;
+		--root) root="${2:?--root needs a folder}"; shift ;;
+		-h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	esac
+	shift
+done
+[ "$(id -u)" = 0 ] || exec sudo "$0" ${yes:+--yes} ${root:+--root "$root"}
+
+start_wifi() {
+	echo "Firmware installed. Starting Wi-Fi..."
+	modprobe -r b43 2>/dev/null; modprobe b43
+	rc-service -q iwd restart 2>/dev/null || true
+	echo "Done: choose a network from the Wi-Fi menu in the menu bar."
+}
+
+# Into another system (the installer's): G4 Linux's copy, nothing else.
+if [ -n "$root" ]; then
+	[ -d "$root$DISC/b43" ] || { echo "No Wi-Fi firmware in $root$DISC" >&2; exit 1; }
+	mkdir -p "$root$FW" "$root${SAID_YES%/*}" && cp -a "$root$DISC/b43" "$root$FW/" && touch "$root$SAID_YES" || exit 1
+	echo "Wi-Fi firmware installed in $root."
+	exit 0
+fi
 needed || { echo "The Wi-Fi firmware is in place (or this machine needs none)."; exit 0; }
-[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+# Downloading by itself (dhcpcd's hook): only once its owner has said yes.
+if [ -n "$yes" ] || [ -e "$SAID_YES" ]; then
+	:
+elif [ -t 0 ]; then
+	echo "This Mac's AirPort Extreme card needs Broadcom's firmware to work. It isn't"
+	echo "open source: Broadcom made it, and G4 Linux carries it, as other distributions do."
+	read -r -p "Turn it on, and start Wi-Fi? [Y/n] " answer
+	case "$answer" in [nN]*) exit 1 ;; esac
+else
+	exit 0
+fi
+mkdir -p "${SAID_YES%/*}" && touch "$SAID_YES"
+if [ -d "$DISC/b43" ]; then
+	mkdir -p "$FW" && cp -a "$DISC/b43" "$FW/" || exit 1
+	start_wifi
+	exit 0
+fi
 exec 9>/run/g4-wifi-firmware.lock
 flock -n 9 || exit 0      # already fetching
 
@@ -53,7 +96,4 @@ done
 [ -n "$got" ] || { echo "Could not fetch it. Is this machine online (Ethernet, or a phone's USB tethering)?" >&2; exit 1; }
 tar -xjf "$tmp/$ARCHIVE" -C "$tmp" || exit 1
 b43-fwcutter -w "$FW" "$tmp/${ARCHIVE%.tar.bz2}/linux/wl_apsta.o" >/dev/null || exit 1
-echo "Firmware installed. Starting Wi-Fi..."
-modprobe -r b43 2>/dev/null; modprobe b43
-rc-service -q iwd restart 2>/dev/null || true
-echo "Done: choose a network from the Wi-Fi menu in the menu bar."
+start_wifi
