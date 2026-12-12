@@ -409,10 +409,13 @@ configure() {
 	if [ "$WIFI" = yes ]; then
 		g4-wifi-firmware --root "$T" >&3 2>&1 || note "(could not install the Wi-Fi firmware)"
 		# The networks joined on the CD, remembered: the Mac starts up on Wi-Fi.
-		if ls /var/lib/iwd/*.psk /var/lib/iwd/*.open >/dev/null 2>&1; then
-			mkdir -p "$T/var/lib/iwd" && cp /var/lib/iwd/*.psk /var/lib/iwd/*.open "$T/var/lib/iwd/" 2>/dev/null
+		local nets
+		nets=$(find /var/lib/iwd -maxdepth 1 -type f \( -name '*.psk' -o -name '*.open' \) 2>/dev/null | wc -l)
+		if [ "$nets" -gt 0 ]; then
+			mkdir -p "$T/var/lib/iwd" && chmod 700 "$T/var/lib/iwd"
+			find /var/lib/iwd -maxdepth 1 -type f \( -name '*.psk' -o -name '*.open' \) -exec cp {} "$T/var/lib/iwd/" \;
 			chmod 600 "$T"/var/lib/iwd/* 2>/dev/null
-			note "Wi-Fi networks remembered: $(ls /var/lib/iwd | grep -c -E '\.(psk|open)$')"
+			note "Wi-Fi networks remembered: $nets"
 		fi
 	fi
 	if [ "$DVDCSS" = no ]; then
