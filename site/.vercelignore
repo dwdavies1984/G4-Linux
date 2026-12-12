@@ -1,4 +1,9 @@
-# Vercel gets only the finished site: build.py makes public/ locally.
+# Vercel gets the finished site (build.py makes public/ locally) and the help
+# service's functions (api/, lib/) with what they need.
 /*
 !/public
 !/vercel.json
+!/api
+!/lib
+!/package.json
+!/package-lock.json
