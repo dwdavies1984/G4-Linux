@@ -4,7 +4,7 @@
 EAPI=8
 inherit toolchain-funcs
 
-DESCRIPTION="The Mac Look: Apple's San Francisco fonts and Mac wallpapers, fetched from Apple"
+DESCRIPTION="The Mac Look: Apple's San Francisco fonts and Mac wallpapers, fetched from Apple, and Mac-style icons (WhiteSur)"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/mac-look"
 LICENSE="GPL-2"
@@ -17,6 +17,8 @@ RDEPEND="${DEPEND}
 	app-arch/7zip
 	media-libs/fontconfig
 	net-misc/curl
+	gnome-base/librsvg
+	x11-libs/gtk+:3
 	g4linux/branding
 "
 BDEPEND="virtual/pkgconfig"

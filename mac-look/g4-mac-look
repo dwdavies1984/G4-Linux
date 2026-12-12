@@ -1,8 +1,9 @@
 #!/bin/bash
 # g4-mac-look: the Mac's look on G4 Linux, fetched from Apple to this Mac for its
 # owner's own use (G4 Linux doesn't pass Apple's files on). San Francisco wherever
-# the desktop asks for Inter, SF Mono for JetBrains Mono, and Mac wallpapers, fitted
-# to the screen, with Tahoe the new default.
+# the desktop asks for Inter, SF Mono for JetBrains Mono, Mac wallpapers fitted to
+# the screen (Tahoe the new default), and Mac-style icons for the programs and the
+# Dock: WhiteSur, Vince Liu's free (GPL-3) icon theme drawn after macOS's.
 #
 #   g4-mac-look install    fetch them and put them in place (the App Store's Mac Look)
 #   g4-mac-look remove     take them all away again
@@ -14,6 +15,9 @@ CONF=/etc/fonts/conf.d/90-g4-mac-look.conf
 OURS=/usr/share/g4linux/mac-look/90-g4-mac-look.conf
 APPLE=https://devimages-cdn.apple.com/design/resources/download
 # A few of the Mac's wallpapers to start with; Get More Wallpapers has the rest.
+ICONS=/usr/share/icons/G4-MacLook        # G4 Linux's icon theme (G4) prefers it
+DOCK=/usr/share/g4linux/icons/mac        # the Dock's pictures, when they are there
+WHITESUR=https://github.com/vinceliuice/WhiteSur-icon-theme/archive/refs/tags/2026-09-10.tar.gz
 STARTER="26-Tahoe 27-Golden-Gate 15-Sequoia 14-Sonoma 13-Ventura 11-Big-Sur 10.4-Tiger 10.2-Jaguar"
 
 say() { echo " * $*"; }      # the App Store shows these lines as it works
@@ -79,17 +83,63 @@ wallpapers() {
 	say "$got Mac wallpapers are in place."
 }
 
+icons() {
+	local t src name pick c
+	t=$(mktemp -d /var/tmp/g4-mac-look.XXXXXX) || return 1
+	say "Downloading the Mac-style icons (WhiteSur)…"
+	curl -fsSL --retry 3 --max-time 900 -o "$t/ws.tar.gz" "$WHITESUR" || { say "Could not download the icons."; rm -rf "$t"; return 1; }
+	say "Putting the icons in place…"
+	tar -xzf "$t/ws.tar.gz" -C "$t" || { rm -rf "$t"; return 1; }
+	src=$(ls -d "$t"/WhiteSur-icon-theme-*/ | head -n 1)
+	rm -rf "$ICONS" "$ICONS-dark" "$ICONS-light"
+	( cd "$src" && bash ./install.sh -d /usr/share/icons -n G4-MacLook >/dev/null 2>&1 ) || { say "Could not install the icons."; rm -rf "$t"; return 1; }
+	# install.sh makes G4-MacLook and its -dark and -light siblings: the first is enough.
+	rm -rf "$ICONS-dark" "$ICONS-light"
+	[ -d "$ICONS" ] || { rm -rf "$t"; return 1; }
+	gtk-update-icon-cache -q -f "$ICONS" 2>/dev/null
+	# The Dock's pictures, 128 pixels, from the same icons.
+	mkdir -p "$DOCK"
+	while read -r name pick; do
+		for c in $pick; do
+			f=$(find "$ICONS/apps/scalable" "$ICONS/places/scalable" "$ICONS/apps" "$ICONS/places" -name "$c.svg" 2>/dev/null | head -n 1)
+			[ -n "$f" ] || continue
+			rsvg-convert -w 128 -h 128 -o "$DOCK/$name.png" "$f" 2>/dev/null && echo "$DOCK/$name.png" >> "$LIST" && break
+		done
+	done <<-EOF
+	files system-file-manager
+	browser safari web-browser
+	terminal utilities-terminal
+	chat empathy
+	music rhythmbox audacious
+	vlc vlc
+	store system-software-install
+	update system-software-update
+	settings preferences-system
+	activity utilities-system-monitor
+	archives file-roller
+	pictures eog
+	editor accessories-text-editor
+	calculator gnome-calculator accessories-calculator galculator
+	torrents qbittorrent
+	trash user-trash
+	trash-full user-trash-full
+	EOF
+	rm -rf "$t"
+	say "Mac-style icons are in place."
+}
+
 case "${1:-}" in
 	install)
 		mkdir -p "${LIST%/*}"; touch "$LIST"
 		fonts || { remove_fonts=1; }
 		wallpapers
+		icons || say "The icons didn't arrive: try again later (sudo g4-mac-look install)."
 		[ -z "${remove_fonts:-}" ] || { say "The fonts didn't arrive: try again later (sudo g4-mac-look install)."; exit 1; }
 		say "Done: log out and in again to see the Mac's look everywhere."
 		;;
 	remove)
 		rm -f "$CONF"
-		rm -rf "$FONTS"
+		rm -rf "$FONTS" "$ICONS"
 		[ -f "$LIST" ] && xargs -r rm -f < "$LIST"
 		rm -f "$LIST"
 		fc-cache -f >/dev/null 2>&1
