@@ -111,3 +111,14 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();
 })();
+
+// How many times the disc has been downloaded (GitHub's own counts, via /api/downloads).
+(function () {
+  var el = document.querySelector("[data-downloads]");
+  if (!el || !window.fetch) return;
+  fetch("/api/downloads").then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+    if (!d || typeof d.iso !== "number" || d.iso < 1) return;
+    el.textContent = " · " + d.iso.toLocaleString("en-NZ") + (d.iso === 1 ? " download" : " downloads");
+    el.hidden = false;
+  }).catch(function () {});
+})();

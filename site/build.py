@@ -241,7 +241,8 @@ class Page:
         iso = latest.get("iso")
         if iso and iso.get("size"):
             bits.append("ISO, " + human_size(iso["size"]))
-        return '<p class="release-note is-out"><span class="dot" aria-hidden="true"></span>%s</p>' % " · ".join(bits)
+        return ('<p class="release-note is-out"><span class="dot" aria-hidden="true"></span>%s'
+                '<span class="downloads" data-downloads hidden></span></p>' % " · ".join(bits))
 
     def figure_version(self, f, full=False):
         ver, status = self.pkg(f["atom"])
@@ -281,6 +282,19 @@ class Page:
        "download": esc(s["download"]), "dl": h["download"], "repo": esc(s["repo"]),
        "src": h["source"], "note": self.release_note(h["pending"]), "art": art,
        "specs": "".join(specs)}
+
+    def video_html(self):
+        v = self.site.get("video") or {}
+        if not v.get("youtube"):
+            return ""
+        return """<section class="section video" id="video">
+  <div class="wrap">
+    <div class="video-frame"><iframe src="https://www.youtube-nocookie.com/embed/%s?rel=0" title="%s" loading="lazy"
+      allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen></iframe></div>
+    <p class="video-caption">%s</p>
+  </div>
+</section>
+""" % (esc(v["youtube"]), esc(v.get("title", "G4 Linux")), esc(v.get("caption", "")))
 
     def section_head(self, part, tag="h2"):
         p = self.site[part]
@@ -580,7 +594,7 @@ class Page:
     def index(self):
         return "".join([
             self.head_html(), "<body>\n", self.header_html(), '<main id="main">\n',
-            self.hero_html(), self.tech_html(), self.security_html(), self.desktop_html(),
+            self.hero_html(), self.video_html(), self.tech_html(), self.security_html(), self.desktop_html(),
             self.tuned_html(), self.engineering_html(), self.packages_html(), self.macs_html(),
             self.dream_html(), self.roadmap_html(), self.get_html(), self.community_html(),
             "</main>\n", self.footer_html(), "</body>\n</html>\n"])

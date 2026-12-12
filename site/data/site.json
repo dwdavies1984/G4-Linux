@@ -10,6 +10,7 @@
   "title": "G4 Linux: a modern, secure OS for the legendary PowerPC Macs",
   "description": "G4 Linux brings the PowerBook G4 and iBook G4 up to date: Linux {kernel_mm}, GCC {mm:sys-devel/gcc}, OpenSSL {mm:dev-libs/openssl} with post-quantum TLS, Safari's WebKit engine and a Mac-style desktop, compiled for the G4 and AltiVec.",
 
+  "video": {"youtube": "", "title": "G4 Linux: a modern OS for the PowerBook G4", "caption": "G4 Linux in 90 seconds: on a real 12-inch PowerBook G4."},
   "nav": [
     ["tech", "Tech"],
     ["desktop", "Desktop"],

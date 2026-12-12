@@ -1,0 +1,25 @@
+G4 Linux: the narration, about 75 seconds. Each paragraph goes with the pictures named before it.
+
+[boot logo]
+Twenty years ago, the PowerBook G4 was the most beautiful laptop in the world. Today, most of them sit in drawers, too old for the modern web.
+
+[desktop with the Mac look]
+G4 Linux brings them back. It's a modern, secure operating system built just for the PowerBook and iBook G4: the newest Linux kernel, post-quantum encryption, and a WebKit browser, all compiled for the G4 and its AltiVec engine.
+
+[menus, about this PowerBook]
+And it looks like it belongs there. A menu bar and a Dock, a login screen, and About This PowerBook, all small, fast programs written for a one gigahertz G4.
+
+[app store, mac look]
+There's an App Store. One click gives you the Mac look: Apple's San Francisco fonts, wallpapers and icons, fetched straight to your Mac.
+
+[radio, browser, dvd]
+Internet radio from around the world. YouTube, played smoothly. DVDs. Wi-Fi that works the moment you install.
+
+[real powerbook, help improve]
+Every fix was found on a real twelve-inch PowerBook: the sound, the Wi-Fi, even the brightness keys, which had never worked on Linux before.
+
+[help improve g4 linux, screen sizes]
+And it gets better from here. Got a fifteen or seventeen-inch PowerBook, or an iBook? Install Help Improve G4 Linux from the App Store, and send a report, or let us tune G4 Linux for your exact model while you watch.
+
+[software update, g4 logo]
+Updates arrive through Software Update, so your G4 just keeps getting better. G4 Linux. Free, at g4linux dot com.
