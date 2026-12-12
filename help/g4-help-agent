@@ -1,0 +1,432 @@
+#!/usr/bin/env python3
+"""g4-help-agent: a remote help session for this Mac. Help Improve G4 Linux (g4-help)
+starts and stops it, with its owner's password.
+
+  g4-help-agent start     start a session, as root: prints its code
+  g4-help-agent stop      end it
+  g4-help-agent resume    carry a session on after a restart (the g4-help service)
+  g4-help-agent status    the session's state, as JSON
+
+While a session runs it asks G4 Linux's website for messages every few seconds. Each
+must carry the G4 Linux team's signature (Ed25519, checked against the key in
+/usr/share/g4linux/keys/g4linux-help.pub, which the website never has); nothing
+unsigned is acted on:
+
+  note   what the team found or fixed: shown to this Mac's owner
+  run    a command, run as root; its output goes back to the team
+  put    a file from the team, checked against the SHA-256 in the message
+  get    a file the team asks for
+
+A session ends when its owner presses Stop, when the team ends it, or after four hours;
+until then it carries on if the Mac restarts. What the owner is shown (its state, the
+team's notes, and every command run) stays in /var/lib/g4-help until the next session.
+"""
+import base64, hashlib, json, os, signal, subprocess, sys, tempfile, time, urllib.error, urllib.request
+
+KEY = os.environ.get("G4_HELP_KEY", "/usr/share/g4linux/keys/g4linux-help.pub")
+DIR = os.environ.get("G4_HELP_DIR", "/var/lib/g4-help")
+PIDFILE = os.path.join(DIR, "agent.pid")
+SESSION = os.path.join(DIR, "session")       # the id, secret and progress: root's alone
+# For g4-help and the menu bar to show (plain lines anyone may read): the session
+# (key=value), the team's notes (kind TAB text) and the log (what ran, and how it went).
+STATE, NOTES, LOG = (os.path.join(DIR, f) for f in ("state", "notes", "log"))
+HOURS = 4
+PART = 3 * 1024 * 1024
+
+
+def base():
+    if os.environ.get("G4_HELP_BASE"):
+        return os.environ["G4_HELP_BASE"].rstrip("/")
+    home = "https://g4-linux.vercel.app"
+    try:
+        for line in open("/etc/os-release"):
+            if line.startswith("HOME_URL="):
+                home = line.split("=", 1)[1].strip().strip('"')
+    except OSError:
+        pass
+    return home.rstrip("/") + "/api/help"
+
+
+def write(path, text, mode=0o644):
+    tmp = path + ".new"
+    with open(tmp, "w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def append(path, *fields):
+    line = "\t".join(str(f).replace("\t", " ").replace("\n", " ") for f in fields)
+    with open(path, "a") as f:
+        f.write(line + "\n")
+    os.chmod(path, 0o644)
+
+
+def read_state():
+    s = {}
+    try:
+        for line in open(STATE):
+            k, _, v = line.rstrip("\n").partition("=")
+            s[k] = v
+    except OSError:
+        pass
+    return s
+
+
+def state(**changes):
+    s = read_state()
+    s.update({k: str(v).replace("\n", " ") for k, v in changes.items()})
+    write(STATE, "".join(f"{k}={v}\n" for k, v in s.items()))
+    return s
+
+
+class Gone(Exception):
+    """The website no longer knows this session (it expired, or was ended)."""
+
+
+def request(method, path, body=None, secret=None, raw=None, binary=False):
+    data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+    req = urllib.request.Request(base() + path, data=data, method=method)
+    req.add_header("Content-Type", "application/octet-stream" if raw is not None else "application/json")
+    req.add_header("User-Agent", "g4-help-agent")
+    if secret:
+        req.add_header("Authorization", "Bearer " + secret)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            got = r.read()
+    except urllib.error.HTTPError as e:
+        if e.code in (403, 404) and secret:
+            raise Gone(e.code) from e
+        raise
+    return got if binary else json.loads(got or b"{}")
+
+
+def machine():
+    m = {"model": "", "name": "", "version": "", "edition": ""}
+    try:
+        m["model"] = open("/proc/device-tree/model").read().strip("\0\n ")
+    except OSError:
+        pass
+    try:
+        for line in open("/usr/share/g4linux/models.txt"):
+            f = line.rstrip("\n").split("|")
+            if len(f) == 4 and f[0] == m["model"]:
+                m["name"] = f"{f[2]}, {f[3]}"
+    except OSError:
+        pass
+    try:
+        for line in open("/etc/os-release"):
+            if line.startswith("VERSION_ID="):
+                m["version"] = line.split("=", 1)[1].strip().strip("\"'")
+        m["edition"] = open("/etc/g4linux-edition").read().strip()
+    except OSError:
+        pass
+    return m
+
+
+def signed(sid, msg):
+    """The G4 Linux team's signature over the session, the message's number, its kind
+    and its text: a message can't be moved to another session, or changed."""
+    try:
+        text = f"g4-help\n{sid}\n{int(msg['seq'])}\n{msg['type']}\n".encode() + str(msg["payload"]).encode()
+        sig = base64.b64decode(msg["sig"], validate=True)
+    except (KeyError, ValueError, TypeError):
+        return False
+    with tempfile.TemporaryDirectory() as d:
+        m, s = os.path.join(d, "m"), os.path.join(d, "s")
+        open(m, "wb").write(text)
+        open(s, "wb").write(sig)
+        r = subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-inkey", KEY, "-rawin", "-in", m, "-sigfile", s],
+                           capture_output=True, text=True)
+    return r.returncode == 0 and "Signature Verified Successfully" in r.stdout
+
+
+class Agent:
+    def __init__(self, s):
+        self.s = s                      # id, secret, expires, after, done
+        self.ending = False             # the owner pressed Stop
+        self.leaving = False            # the system is going down: carry on after
+        self.proc = None
+
+    def save(self):
+        write(SESSION, json.dumps(self.s), 0o600)
+
+    def call(self, method, path, **kw):
+        return request(method, path, secret=self.s["secret"], **kw)
+
+    def run(self, command):
+        start = time.time()
+        env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root",
+               "LANG": "en_NZ.UTF-8", "TERM": "dumb", "G4_HELP_SESSION": self.s["id"]}
+        if "QEMU_CPU" in os.environ:        # G4 Linux emulated on the iMac (the forge's tests)
+            env["QEMU_CPU"] = os.environ["QEMU_CPU"]
+        self.proc = subprocess.Popen(["/bin/bash", "-c", command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, cwd="/root", env=env, start_new_session=True)
+        try:
+            out, err = self.proc.communicate(timeout=900)
+            code = self.proc.returncode
+        except subprocess.TimeoutExpired:
+            os.killpg(self.proc.pid, signal.SIGKILL)
+            out, err = self.proc.communicate()
+            err += b"\ng4-help-agent: stopped after 15 minutes"
+            code = 124
+        self.proc = None
+        dec = lambda b: b.decode("utf-8", "replace")[-256 * 1024:]
+        return {"exit": code, "stdout": dec(out), "stderr": dec(err), "ms": int((time.time() - start) * 1000)}
+
+    def put(self, p):
+        """A file from the team, in parts; written only if it matches the signed SHA-256."""
+        dest, parts = p["dest"], int(p["parts"])
+        os.makedirs(os.path.dirname(dest) or "/", exist_ok=True)
+        h, size = hashlib.sha256(), 0
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(dest) or "/", prefix=".g4-help-")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                for i in range(parts):
+                    chunk = self.call("GET", f"/file?id={self.s['id']}&name={p['name']}&part={i}", binary=True)
+                    h.update(chunk)
+                    size += len(chunk)
+                    f.write(chunk)
+            if h.hexdigest() != p["sha256"]:
+                raise ValueError("the file that arrived is not the one the team signed")
+            os.chmod(tmp, int(str(p.get("mode", "644")), 8))
+            os.replace(tmp, dest)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        append(LOG, "put", dest, size)
+        return {"exit": 0, "stdout": f"{dest}: {size} bytes, sha256 {p['sha256']}\n", "stderr": "", "ms": 0}
+
+    def get(self, p):
+        """A file the team asked for, in parts."""
+        h, size, i = hashlib.sha256(), 0, 0
+        with open(p["path"], "rb") as f:
+            while True:
+                chunk = f.read(PART)
+                if not chunk and i:
+                    break
+                h.update(chunk)
+                size += len(chunk)
+                self.call("POST", f"/file?id={self.s['id']}&name={p['name']}&part={i}", raw=chunk)
+                i += 1
+                if len(chunk) < PART:
+                    break
+        append(LOG, "sent", p["path"], size)
+        return {"exit": 0, "stdout": json.dumps({"parts": i, "size": size, "sha256": h.hexdigest()}), "stderr": "", "ms": 0}
+
+    def act(self, m):
+        seq, kind = int(m["seq"]), m["type"]
+        if kind == "note":
+            try:
+                note = json.loads(m["payload"])
+            except ValueError:
+                note = {"kind": "info", "text": m["payload"]}
+            append(NOTES, note.get("kind", "info"), str(note.get("text", ""))[:600])
+            return
+        try:
+            if kind == "run":
+                append(LOG, "ran", m["payload"][:400])
+                state(running=m["payload"][:200])
+                result = self.run(m["payload"])
+                state(running="")
+                append(LOG, "done", result["exit"], result["ms"])
+            elif kind == "put":
+                result = self.put(json.loads(m["payload"]))
+            elif kind == "get":
+                result = self.get(json.loads(m["payload"]))
+            else:
+                return
+        except (OSError, ValueError, KeyError) as e:
+            state(running="")
+            result = {"exit": 1, "stdout": "", "stderr": f"g4-help-agent: {e}", "ms": 0}
+        self.call("POST", "/result", body={"id": self.s["id"], "seq": seq, **result})
+
+    def serve(self):
+        signal.signal(signal.SIGUSR1, self.on_stop)
+        signal.signal(signal.SIGTERM, self.on_shutdown)
+        busy, failures, sid = 0.0, 0, self.s["id"]
+        state(status="connecting", error="", running="")
+        try:
+            while not (self.ending or self.leaving) and time.time() < self.s["expires"]:
+                try:
+                    r = self.call("GET", f"/poll?id={sid}&after={self.s['after']}")
+                    failures = 0
+                except Gone:
+                    break
+                except (urllib.error.URLError, OSError, ValueError) as e:
+                    failures += 1
+                    state(status="reconnecting", error=str(getattr(e, "reason", e))[:200])
+                    self.nap(min(30, 3 * failures))
+                    continue
+                if r.get("ended"):
+                    break
+                # How long ago the team last looked, by the website's clock.
+                ago = (r.get("now", 0) - r.get("teamSeen", 0)) / 1000 if r.get("teamSeen") else -1
+                state(status=r.get("status", "waiting"), error="", team_ago=int(ago),
+                      checked=int(time.time()))
+                for m in r.get("messages", []):
+                    # Counted (and saved) before it is acted on: a command that restarts
+                    # the Mac is not run again when the session carries on.
+                    self.s["after"] += 1
+                    seq = m.get("seq")
+                    fresh = isinstance(seq, int) and seq not in self.s["done"]
+                    if fresh:
+                        self.s["done"].append(seq)
+                    self.save()
+                    if not fresh:
+                        continue
+                    if not signed(sid, m):
+                        append(LOG, "refused", "a message not signed by the G4 Linux team")
+                        continue
+                    busy = time.time()
+                    self.act(m)
+                    if self.ending or self.leaving:
+                        break
+                fast = time.time() - busy < 120 or 0 <= ago < 60
+                self.nap(2 if fast else 8)
+        except Gone:
+            pass
+        if self.leaving:
+            state(status="paused", running="")
+            return
+        try:
+            self.call("DELETE", f"/session?id={sid}")
+        except (urllib.error.URLError, OSError, ValueError, Gone):
+            pass
+        self.finish()
+
+    def finish(self):
+        for f in (SESSION,):
+            if os.path.exists(f):
+                os.remove(f)
+        state(status="ended", running="", ended=int(time.time()))
+
+    def nap(self, seconds):
+        end = time.time() + seconds
+        while time.time() < end and not (self.ending or self.leaving):
+            time.sleep(0.25)
+
+    def on_stop(self, *_):
+        self.ending = True
+        if self.proc:
+            try:
+                os.killpg(self.proc.pid, signal.SIGTERM)
+            except OSError:
+                pass
+
+    def on_shutdown(self, *_):
+        self.leaving = True
+
+
+def running():
+    try:
+        pid = int(open(PIDFILE).read())
+        os.kill(pid, 0)
+        return pid
+    except (OSError, ValueError):
+        return 0
+
+
+def daemon(s):
+    """Carry on in the background; the caller returns at once."""
+    if os.fork():
+        return
+    os.setsid()
+    if os.fork():
+        os._exit(0)
+    log = open(os.path.join(DIR, "agent.log"), "a")
+    devnull = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(devnull, 0)
+    os.dup2(log.fileno(), 1)
+    os.dup2(log.fileno(), 2)
+    write(PIDFILE, str(os.getpid()))
+    try:
+        Agent(s).serve()
+    finally:
+        if os.path.exists(PIDFILE):
+            os.remove(PIDFILE)
+    os._exit(0)
+
+
+def need_root():
+    if os.geteuid() != 0:
+        sys.exit("g4-help-agent: this needs root (Help Improve G4 Linux asks for your password)")
+
+
+def start():
+    need_root()
+    if running():
+        print(read_state().get("id", ""))
+        return
+    os.makedirs(DIR, exist_ok=True)
+    os.chmod(DIR, 0o755)
+    for f in (NOTES, LOG, STATE):
+        write(f, "")
+    m = machine()
+    state(status="connecting", **m)
+    try:
+        r = request("POST", "/session", m)
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        state(status="error", error=f"could not reach G4 Linux's website: {getattr(e, 'reason', e)}"[:200])
+        sys.exit(f"g4-help-agent: could not reach G4 Linux's website ({getattr(e, 'reason', e)})")
+    # Four hours by this Mac's own clock, whatever the website says.
+    expires = min(r["expires"] / 1000, time.time() + HOURS * 3600)
+    s = {"id": r["id"], "secret": r["secret"], "expires": expires, "after": 0, "done": []}
+    write(SESSION, json.dumps(s), 0o600)
+    state(status="waiting", id=r["id"], started=int(time.time()), expires=int(expires), error="", team_ago=-1)
+    print(r["id"])
+    sys.stdout.flush()
+    daemon(s)
+
+
+def resume():
+    need_root()
+    try:
+        s = json.load(open(SESSION))
+    except (OSError, ValueError):
+        return
+    if running():
+        return
+    if time.time() >= s.get("expires", 0):
+        Agent(s).finish()
+        return
+    daemon(s)
+
+
+def stop():
+    need_root()
+    pid = running()
+    if pid:
+        os.kill(pid, signal.SIGUSR1)
+        for _ in range(80):
+            if not running():
+                break
+            time.sleep(0.25)
+        return
+    # Not running (the Mac is starting up, say): end it here and on the website.
+    try:
+        s = json.load(open(SESSION))
+        request("DELETE", f"/session?id={s['id']}", secret=s["secret"])
+    except (OSError, ValueError, urllib.error.URLError, Gone, KeyError):
+        pass
+    if os.path.exists(SESSION) or read_state().get("status") not in ("", "ended", "error"):
+        Agent({}).finish()
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd == "start":
+        start()
+    elif cmd == "stop":
+        stop()
+    elif cmd == "resume":
+        resume()
+    elif cmd == "status":
+        s = read_state() or {"status": "off"}
+        if s.get("status") not in ("ended", "error", "off", "paused") and not running():
+            s["status"] = "ended"
+        print(json.dumps(s))
+    else:
+        sys.exit(__doc__)

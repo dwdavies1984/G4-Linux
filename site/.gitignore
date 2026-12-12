@@ -2,3 +2,4 @@
 /public/
 .vercel
 .env*
+node_modules/

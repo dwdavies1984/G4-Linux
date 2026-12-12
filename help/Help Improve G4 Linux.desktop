@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Help Improve G4 Linux
+Comment=Send a report, or let the G4 Linux team tune G4 Linux for this Mac
+Exec=g4-help
+Icon=help-browser
+Terminal=false

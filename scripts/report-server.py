@@ -36,6 +36,10 @@ chown "$u:$g" "$h/.ssh/authorized_keys"; chmod 600 "$h/.ssh/authorized_keys"
 printf '%s ALL=(ALL:ALL) NOPASSWD: ALL\n' "$u" > /etc/sudoers.d/90-claude-testing
 chmod 440 /etc/sudoers.d/90-claude-testing
 nft add rule inet filter input ip saddr "$IMAC" tcp dport 22 accept 2>/dev/null || true
+# ...and at every start after (the rules the firewall loads; Software Update's settings
+# put them back as G4 Linux has them).
+f=/var/lib/nftables/rules-save
+[ -f "$f" ] && ! grep -q "tcp dport 22" "$f" && sed -i "/iif \"lo\" accept/a\\		ip saddr $IMAC tcp dport 22 accept" "$f"
 [ -e /etc/ssh/ssh_host_ed25519_key ] || ssh-keygen -A
 rc-update add sshd default >/dev/null 2>&1 || true
 rc-service sshd restart >/dev/null 2>&1 || rc-service sshd start
@@ -62,6 +66,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             body = ACCESS.replace("@IMAC@", here).encode()
         else:
             return self.send_error(404)
+        print(f"{time.strftime('%H:%M:%S')} {self.path} fetched by {self.client_address[0]}", flush=True)
         self.send_response(200)
         self.send_header("Content-Type", "text/x-shellscript")
         self.send_header("Content-Length", str(len(body)))

@@ -5,13 +5,17 @@
 #
 #   g4-report                 write the report, and say where it is
 #   g4-report --send URL      ...and send it there (a G4 Linux report receiver)
+#   g4-report --web [ANSWERS] ...and send it to G4 Linux's website, for the G4 Linux team,
+#                             with ANSWERS (a file of "check=answer" lines) from Help
+#                             Improve G4 Linux's checks
 #
 # It leaves out what is the owner's: the computer's name, hardware (MAC)
 # addresses, Wi-Fi network names and passwords, home folders, browsing.
 set -u
-send=""
+send=""; web=""; answers=""
 case "${1:-}" in
 	--send) send="${2:?--send needs a URL}" ;;
+	--web) web=yes; answers="${2:-}" ;;
 	-h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 	"") ;;
 	*) echo "g4-report: unknown option $1 (try --help)" >&2; exit 2 ;;
@@ -93,6 +97,38 @@ sed -i -E \
 chmod 644 "$out"
 
 echo "The report is in $out ($(wc -l < "$out") lines)."
+if [ -n "$web" ]; then
+	home=$(. /etc/os-release; echo "${HOME_URL:-https://g4-linux.vercel.app}")
+	base="${G4_HELP_BASE:-${home%/}/api/help}"
+	model=$(tr -d '\0' < /proc/device-tree/model 2>/dev/null)
+	python3 - "$out" "$model" "$answers" > "$out.json" <<'PY'
+import json, sys
+report, model, answers = sys.argv[1:]
+a = {}
+if answers:
+    for line in open(answers):
+        k, _, v = line.rstrip("\n").partition("=")
+        if k:
+            a[k] = v
+name = ""
+for line in open("/usr/share/g4linux/models.txt"):
+    f = line.rstrip("\n").split("|")
+    if len(f) == 4 and f[0] == model:
+        name = f"{f[2]}, {f[3]}"
+osr = dict(l.rstrip("\n").split("=", 1) for l in open("/etc/os-release") if "=" in l)
+edition = open("/etc/g4linux-edition").read().strip() if __import__("os").path.exists("/etc/g4linux-edition") else ""
+print(json.dumps({"model": model, "name": name, "version": osr.get("VERSION_ID", "").strip('"'),
+                  "edition": edition, "answers": a, "report": open(report, errors="replace").read()}))
+PY
+	if reply=$(curl -fsS --max-time 120 -H "Content-Type: application/json" --data-binary "@$out.json" "$base/report"); then
+		echo "Sent to G4 Linux: $(printf '%s' "$reply" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')"
+		rm -f "$out.json"
+	else
+		echo "Could not send it to G4 Linux's website. Is this Mac online?" >&2
+		rm -f "$out.json"
+		exit 1
+	fi
+fi
 if [ -n "$send" ]; then
 	if curl -fsS --max-time 60 -T "$out" "${send%/}/upload/$(basename "$out")"; then
 		echo "Sent."

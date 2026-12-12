@@ -1,0 +1,21 @@
+#!/sbin/openrc-run
+# A help session carries on after the Mac restarts (the G4 Linux team may restart it
+# to try a new kernel), until its owner presses Stop or its four hours are up.
+description="Carries a help session on after a restart"
+
+depend() {
+	use net
+	after dhcpcd iwd
+}
+
+start() {
+	[ -e /var/lib/g4-help/session ] || return 0
+	ebegin "Carrying on the help session"
+	/usr/bin/g4-help-agent resume
+	eend $?
+}
+
+# Shutting down doesn't end the session: the agent pauses, and this carries it on.
+stop() {
+	return 0
+}

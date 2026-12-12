@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- Help Improve G4 Linux: starting a help session and sending a report ask for the
+     owner's password; ending a session asks for nothing. -->
+<policyconfig>
+  <vendor>G4 Linux</vendor>
+  <vendor_url>https://g4-linux.vercel.app</vendor_url>
+  <action id="org.g4linux.help.session">
+    <description>Start a help session</description>
+    <message>A help session lets the G4 Linux team work on this Mac. Starting one needs your password.</message>
+    <icon_name>help-browser</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/g4-help-agent</annotate>
+  </action>
+  <action id="org.g4linux.help.stop">
+    <description>End the help session</description>
+    <message>Ending the help session.</message>
+    <icon_name>help-browser</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>yes</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4linux/g4-help-stop</annotate>
+  </action>
+  <action id="org.g4linux.help.report">
+    <description>Send a report about this Mac</description>
+    <message>A report reads this Mac's system logs. Sending one needs your password.</message>
+    <icon_name>help-browser</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/g4-report</annotate>
+  </action>
+</policyconfig>

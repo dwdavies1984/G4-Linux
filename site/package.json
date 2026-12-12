@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "G4 Linux's website: static pages (build.py) and the help API (api/help).",
+  "dependencies": {
+    "@upstash/redis": "^1.41.1",
+    "@vercel/blob": "^2.9.0"
+  }
+}
