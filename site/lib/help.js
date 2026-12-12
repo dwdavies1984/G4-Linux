@@ -22,7 +22,10 @@ export const PART_BYTES = 3 * 1024 * 1024;
 const MAX_BODY = 1024 * 1024;
 
 let redis;
+// Whether the Redis database (Upstash) is connected: help sessions need it; reports don't.
+export const hasDb = () => Boolean(process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL);
 export function db() {
+  if (!hasDb()) throw new HttpError(503, "G4 Linux's help sessions aren't open yet: try again later");
   redis ??= new Redis({
     url: process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL,
     token: process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN,
@@ -100,11 +103,19 @@ export function handle(fn) {
   };
 }
 
-// At most `limit` of something in each `seconds` (across everyone).
+// At most `limit` of something in each `seconds` (across everyone). Counted in Redis;
+// without it (or if it fails), nothing is held back: a report still arrives.
 export async function limited(what, limit, seconds) {
+  if (!hasDb()) return;
   const key = `help:limit:${what}:${Math.floor(Date.now() / 1000 / seconds)}`;
-  const n = await db().incr(key);
-  if (n === 1) await db().expire(key, seconds * 2);
+  let n;
+  try {
+    n = await db().incr(key);
+    if (n === 1) await db().expire(key, seconds * 2);
+  } catch (e) {
+    console.error("rate limit skipped:", e.message);
+    return;
+  }
   if (n > limit) throw new HttpError(429, "busy: try again soon");
 }
 
