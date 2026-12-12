@@ -40,6 +40,12 @@ ln -s "$REL"/packages/* "$SRV/releases/download/packages-$V/"
 rm -f "$SRV/releases/download/packages-$V/Packages"
 sed "s|^URI: .*|URI: $BASE/download|" "$REL/packages/Packages" > "$SRV/releases/download/packages-$V/Packages"
 ln -s "$REL/repos-$V.tar.xz" "$REL/repos-$V.tar.xz.sig" "$SRV/releases/download/v$V/"
+# A package update's index points its unchanged packages at the releases before it, as
+# GitHub keeps them: serve those too.
+for d in "$ROOT"/out/release/*/; do
+  n=$(basename "$d"); [ "$n" = "$V" ] && continue; [ -d "$d/packages" ] || continue
+  mkdir -p "$SRV/releases/download/packages-$n" && ln -sf "$d"packages/* "$SRV/releases/download/packages-$n/"
+done
 python3 - "$SRV/releases/latest/download/update.json" "$V" "$BASE" <<'PY'
 import json, sys
 out, v, base = sys.argv[1:]
@@ -65,7 +71,8 @@ installed && bad "could not take $PKG off the machine"
 # ---- 1 and 2: the update ----
 log "Updating (emulated, so this takes a while)"
 run "G4_UPDATE_BASE=$BASE g4-update --yes"; rc=$?
-if [ $rc = 0 ] && grep -q "G4 Linux is now $V" "$LOG"; then ok "g4-update brought the machine to G4 Linux $V"; else bad "g4-update exited $rc (see $LOG)"; fi
+# (A package update, V.N, keeps its release's version: G4 Linux is still V.)
+if [ $rc = 0 ] && grep -q "G4 Linux is now $(echo "$V" | cut -d. -f1-3)" "$LOG"; then ok "g4-update brought the machine to G4 Linux $V"; else bad "g4-update exited $rc (see $LOG)"; fi
 installed && ok "$PKG came back from the release, signed" || bad "$PKG was not reinstalled"
 grep -q '^verify-signature = true' "$T/etc/portage/binrepos.conf/g4linux.conf" && ok "the release's packages are fetched with signatures required" ||
   bad "binrepos.conf does not require signatures"
