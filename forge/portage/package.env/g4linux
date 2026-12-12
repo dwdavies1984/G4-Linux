@@ -1,0 +1,2 @@
+# Per-package build settings (forge/portage/env).
+media-video/ffmpeg ffmpeg-altivec.conf

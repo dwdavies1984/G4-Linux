@@ -10,6 +10,7 @@ g4-browser: g4-browser.c
 
 install: g4-browser
 	install -Dm755 g4-browser $(DESTDIR)$(PREFIX)/bin/g4-browser
+	install -Dm755 g4-watch $(DESTDIR)$(PREFIX)/bin/g4-watch
 	install -Dm644 start.html $(DESTDIR)$(PREFIX)/share/g4-browser/start.html
 	install -Dm644 blocklist.json $(DESTDIR)$(PREFIX)/share/g4-browser/blocklist.json
 	install -Dm644 g4-browser.desktop $(DESTDIR)$(PREFIX)/share/applications/g4-browser.desktop

@@ -30,6 +30,7 @@ typedef struct {
 	GtkSearchBar *findbar;
 	GtkEntry *find;
 	GtkCheckMenuItem *js_item;
+	GtkWidget *watch;          /* Watch in mpv, on video pages */
 } Browser;
 
 static WebKitWebContext *context;
@@ -219,6 +220,49 @@ static void toggle_mark(Browser *b)
 
 /* ---- Keeping the window in step with the current tab ---- */
 
+/* ---- Videos in mpv ---- */
+
+/* Pages whose video g4-watch (yt-dlp and mpv, through XVideo) plays more
+ * smoothly than the page itself can on a G4. */
+static gboolean video_page(const char *uri)
+{
+	if (!uri || !g_str_has_prefix(uri, "http"))
+		return FALSE;
+	g_autoptr(GUri) u = g_uri_parse(uri, G_URI_FLAGS_NONE, NULL);
+	const char *host = u ? g_uri_get_host(u) : NULL, *path = u ? g_uri_get_path(u) : NULL;
+	if (!host || !path)
+		return FALSE;
+	if (g_str_has_prefix(host, "www."))
+		host += 4;
+	else if (g_str_has_prefix(host, "m."))
+		host += 2;
+	if (!strcmp(host, "youtube.com"))
+		return g_str_has_prefix(path, "/watch") || g_str_has_prefix(path, "/shorts/");
+	if (!strcmp(host, "youtu.be"))
+		return path[0] == '/' && path[1];
+	if (!strcmp(host, "vimeo.com"))
+		return path[0] == '/' && g_ascii_isdigit(path[1]);
+	if (!strcmp(host, "dailymotion.com"))
+		return g_str_has_prefix(path, "/video/");
+	return FALSE;
+}
+
+static void watch_in_mpv(Browser *b)
+{
+	WebKitWebView *v = current_view(b);
+	const char *uri = v ? webkit_web_view_get_uri(v) : NULL;
+	if (!uri || !g_str_has_prefix(uri, "http"))
+		return;
+	/* The page's own player stops, or both would play. */
+	webkit_web_view_evaluate_javascript(v, "document.querySelectorAll('video').forEach(e => e.pause())", -1,
+					    NULL, NULL, NULL, NULL, NULL);
+	char *argv[] = {"g4-watch", (char *)uri, NULL};
+	g_autoptr(GError) err = NULL;
+	if (!g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &err))
+		g_warning("g4-watch: %s", err->message);
+}
+static void on_watch(GtkWidget *w, Browser *b) { (void)w; watch_in_mpv(b); }
+
 static void update_chrome(Browser *b)
 {
 	WebKitWebView *v = current_view(b);
@@ -236,6 +280,7 @@ static void update_chrome(Browser *b)
 	gtk_entry_set_progress_fraction(b->address, loading && p < 1.0 ? p : 0.0);
 	const char *title = webkit_web_view_get_title(v);
 	gtk_window_set_title(GTK_WINDOW(b->window), title && *title ? title : "G4 Linux browser");
+	gtk_widget_set_visible(b->watch, video_page(uri));
 }
 
 static void tab_title(WebKitWebView *v)
@@ -607,6 +652,7 @@ static GtkWidget *build_menu(Browser *b)
 {
 	GtkWidget *menu = gtk_menu_new();
 	struct { const char *label; GCallback cb; } items[] = {
+		{"Watch this page's video in mpv", G_CALLBACK(on_watch)},
 		{"New tab", G_CALLBACK(on_new_tab)},
 		{"Zoom in", G_CALLBACK(on_zoom_in)},
 		{"Zoom out", G_CALLBACK(on_zoom_out)},
@@ -752,6 +798,13 @@ static Browser *new_window(GtkApplication *app)
 	gtk_box_pack_start(GTK_BOX(bar), GTK_WIDGET(b->forward), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(bar), GTK_WIDGET(b->reload), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(bar), GTK_WIDGET(b->address), TRUE, TRUE, 4);
+	b->watch = gtk_button_new_with_label("Watch in mpv");
+	gtk_button_set_image(GTK_BUTTON(b->watch), gtk_image_new_from_icon_name("media-playback-start-symbolic", GTK_ICON_SIZE_BUTTON));
+	gtk_button_set_always_show_image(GTK_BUTTON(b->watch), TRUE);
+	gtk_widget_set_tooltip_text(b->watch, "Plays this video in mpv, which a G4 plays far more smoothly");
+	gtk_widget_set_no_show_all(b->watch, TRUE);
+	g_signal_connect(b->watch, "clicked", G_CALLBACK(on_watch), b);
+	gtk_box_pack_start(GTK_BOX(bar), b->watch, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(bar), menubutton, FALSE, FALSE, 0);
 
 	b->find = GTK_ENTRY(gtk_search_entry_new());
@@ -899,6 +952,11 @@ static void open_uris(GApplication *app, GFile **files, int n, const char *hint,
 
 int main(int argc, char **argv)
 {
+	/* Web video in what a G4 decodes best: with no VP9 or AV1 decoder to offer
+	 * (they have no AltiVec code), YouTube and others send H.264, which
+	 * FFmpeg's AltiVec code plays. */
+	g_setenv("GST_PLUGIN_FEATURE_RANK",
+		 "avdec_vp9:NONE,vp9dec:NONE,avdec_av1:NONE,av1dec:NONE,dav1ddec:NONE", FALSE);
 	GtkApplication *app = gtk_application_new(APP_ID, G_APPLICATION_HANDLES_OPEN);
 	g_set_prgname("g4-browser");
 	g_signal_connect(app, "startup", G_CALLBACK(setup), NULL);

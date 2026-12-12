@@ -20,6 +20,8 @@ RDEPEND="${DEPEND}
 	media-libs/gst-plugins-good:1.0
 	media-plugins/gst-plugins-libav:1.0
 	x11-libs/libnotify
+	media-video/mpv
+	net-misc/yt-dlp
 "
 BDEPEND="virtual/pkgconfig"
 

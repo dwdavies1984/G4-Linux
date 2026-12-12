@@ -83,6 +83,8 @@ for d in "$ROOT"/forge/portage/package.*; do
   sudo mkdir -p "$BR/etc/portage/$(basename "$d")"
   sudo install -m 0644 "$d"/* "$BR/etc/portage/$(basename "$d")/"
 done
+# Per-package build settings (package.env names them).
+sudo rsync -r --delete "$ROOT/forge/portage/env/" "$BR/etc/portage/env/"
 # Our fixes to Gentoo's packages, applied as each one is built.
 sudo rsync -r --delete "$ROOT/forge/portage/patches/" "$BR/etc/portage/patches/"
 sudo mkdir -p "$BR/etc/portage/repos.conf" "$BR/var/db/repos/g4linux"

@@ -4,3 +4,10 @@ qt-privacy-ask=0
 
 [core]
 metadata-network-access=0
+# The picture through XVideo: the graphics chip scales it and converts its
+# colours. (VLC's choice, OpenGL, has no acceleration on these chips: a DVD
+# played as a black window.) Plain X11 where there is no XVideo.
+vout=xcb_xv,xcb_x11
+# No deinterlacing: VLC's deinterlacers have no AltiVec code, and on a 1 GHz G4
+# they turn a smooth DVD into a jerky one (yadif dropped 425 frames in 20 s).
+deinterlace=0
