@@ -135,6 +135,7 @@
 
   "footer": {
     "tagline": "A modern, secure OS for the legendary PowerPC Macs.",
+  "made_by": "Made by Dylan Davies in Aotearoa New Zealand.",
     "licence": "G4 Linux’s own software is under the GNU General Public License, version 2, and its artwork under Creative Commons BY-SA 4.0. The programs it installs keep their own licences.",
     "trademarks": "G4 Linux is not affiliated with Apple. Mac, PowerBook, iBook and AltiVec are Apple’s trademarks.",
     "privacy": "This site sets no cookies and runs no trackers or analytics."

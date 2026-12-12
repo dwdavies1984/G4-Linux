@@ -1055,6 +1055,11 @@ static void about(GtkMenuItem *m, gpointer u)
 	gtk_widget_set_halign(more, GTK_ALIGN_CENTER);
 	g_signal_connect(more, "clicked", G_CALLBACK(on_more_info), NULL);
 	gtk_box_pack_start(GTK_BOX(box), more, FALSE, FALSE, 0);
+	/* Who made it, quietly, as the Mac's own About window names Apple. */
+	GtkWidget *made = gtk_label_new(NULL);
+	gtk_label_set_markup(GTK_LABEL(made), "<small>G4 Linux, made by Dylan Davies in Aotearoa New Zealand</small>");
+	gtk_style_context_add_class(gtk_widget_get_style_context(made), "g4-key");
+	gtk_box_pack_start(GTK_BOX(box), made, FALSE, FALSE, 14);
 	gtk_widget_show_all(win);
 	gtk_widget_grab_focus(more);
 }

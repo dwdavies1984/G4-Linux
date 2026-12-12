@@ -563,7 +563,7 @@ class Page:
   <div class="wrap">
     <div class="footer-top">
       <a class="brand" href="#top"><img src="%s" alt="" width="38" height="21"><span>G4 Linux</span></a>
-      <p>%s</p>
+      <p>%s<br>%s</p>
     </div>
     <p>%s</p>
     <p>%s</p>
@@ -571,7 +571,7 @@ class Page:
     <p class="meta">Packages updated %s · <a href="%s">G4 Linux on GitHub</a> · <a href="%s">Discussions</a> · <a href="%s">Report a bug</a></p>
   </div>
 </footer>
-""" % (self.url("img/g4.svg"), f["tagline"], f["licence"], f["trademarks"], f["privacy"],
+""" % (self.url("img/g4.svg"), f["tagline"], esc(f.get("made_by", "")), f["licence"], f["trademarks"], f["privacy"],
        esc(nice_date(self.pk.get("generated", ""))), esc(s["repo"]), esc(s["discussions"]),
        esc(s["issues"]))
 

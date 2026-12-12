@@ -55,6 +55,11 @@
       // The six stripes again, as a colour bar.
       "type": "custom",
       "format": "{#38;2;97;187;70}████{#38;2;253;184;39}████{#38;2;245;130;31}████{#38;2;224;58;62}████{#38;2;150;61;151}████{#38;2;0;157;220}████"
+    },
+    {
+      // Who made it, quietly, under the stripes.
+      "type": "custom",
+      "format": "{#2}Made by Dylan Davies in Aotearoa New Zealand"
     }
   ]
 }
