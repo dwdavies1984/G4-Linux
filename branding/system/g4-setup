@@ -42,6 +42,18 @@ set_timezone() {
 }
 
 # Keyboards by name: console keymap, then X layout and variant.
+unservice() { rm -f "$R/etc/runlevels/$2/$1"; }
+
+# The console's keymap at start-up, only if it isn't the kernel's own (US).
+keymap_service() {
+	if grep -qsE '^keymap="?us"?$' "$R/etc/conf.d/keymaps" &&
+	   ! grep -qsE '^(windowkeys="?YES|extended_keymaps="?[^"])' "$R/etc/conf.d/keymaps"; then
+		unservice keymaps boot
+	else
+		service keymaps boot
+	fi
+}
+
 set_keyboard() {
 	local kmap layout variant=""
 	case "$1" in
@@ -58,6 +70,7 @@ set_keyboard() {
 		*) die "unknown keyboard: $1 (nz-mac gb-mac gb us-mac us de-mac fr-mac es-mac it-mac)" ;;
 	esac
 	sed -i "s/^keymap=.*/keymap=\"$kmap\"/" "$R/etc/conf.d/keymaps"
+	keymap_service
 	mkdir -p "$R/etc/X11/xorg.conf.d"
 	cat > "$R/etc/X11/xorg.conf.d/00-keyboard.conf" <<-EOF
 	# Written by g4-setup --keyboard $1
@@ -111,6 +124,21 @@ settings() {
 	for s in dbus display-manager iwd dhcpcd chronyd sysklogd cronie pbbuttonsd nftables; do
 		service "$s" default
 	done
+	# A quicker start: every service costs a G4 about half a second, so none runs
+	# that has nothing to do here. The kernel sets the clock from the Mac's own
+	# (rtc-generic, hctosys) and chrony keeps that right (rtcsync): no hwclock. No
+	# initramfs: no saving the keymap for one. /etc/mtab is the kernel's list
+	# already. No binfmt entries, no network filesystems; and a US keymap is the
+	# kernel's own. (Each comes back if it has work: a binfmt.d file, an NFS or
+	# SMB mount, another keymap.)
+	for s in hwclock save-keymaps save-termencoding mtab; do unservice "$s" boot; done
+	if [ -z "$(ls "$R"/etc/binfmt.d "$R"/usr/lib/binfmt.d 2>/dev/null)" ]; then unservice binfmt boot; else service binfmt boot; fi
+	if grep -qsE '[[:space:]](nfs4?|cifs|smb3|sshfs|davfs)[[:space:]]' "$R/etc/fstab"; then
+		service netmount default
+	else
+		unservice netmount default
+	fi
+	keymap_service
 	[ -f "$R/etc/conf.d/display-manager" ] &&
 		sed -i 's/^DISPLAYMANAGER=.*/DISPLAYMANAGER="wdm"/' "$R/etc/conf.d/display-manager"
 	[ -f "$R/etc/conf.d/nftables" ] &&
@@ -157,7 +185,10 @@ settings() {
 		# its display's seat or terminal, and elogind then files the login under
 		# no seat, never active. X goes on the seventh terminal (the first free
 		# one: the boot splash draws on the eighth), and the session is told so.
-		[ -f "$wdm/Xservers" ] && sed -i 's|^\(:0 local /usr/bin/X\)$|\1 vt7 -nolisten tcp|' "$wdm/Xservers"
+		# vt7 (the session elogind sees as active), no network listening, and the core
+		# fonts G4 Linux has: X's built-in font list names folders it hasn't, and warns.
+		[ -f "$wdm/Xservers" ] &&
+			sed -i 's|^:0 local /usr/bin/X.*$|:0 local /usr/bin/X vt7 -nolisten tcp -fp /usr/share/fonts/misc/|' "$wdm/Xservers"
 		mkdir -p "$R/etc/security"
 		printf '%s\n' "# Written by g4-setup: WDM's display, for elogind (pam_env, in /etc/pam.d/wdm)." \
 			"XDG_SEAT DEFAULT=seat0" "XDG_VTNR DEFAULT=7" > "$R/etc/security/g4-wdm-env.conf"
