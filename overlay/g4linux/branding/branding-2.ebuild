@@ -94,7 +94,7 @@ src_install() {
 	insinto /etc/xdg/xfce4/xfconf/xfce-perchannel-xml
 	doins desktop/thunar-volman.xml desktop/thunar.xml desktop/xfce4-terminal.xml
 	insinto /etc/X11/xorg.conf.d
-	doins desktop/20-g4-input.conf
+	doins desktop/20-g4-input.conf desktop/30-g4-fonts.conf
 	# Text drawn as Mac OS X drew it on an LCD, and the desktop's fonts for any
 	# program that asks for sans-serif or monospace.
 	insinto /etc/fonts/conf.d

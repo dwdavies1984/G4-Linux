@@ -14,8 +14,11 @@ depend() {
 start() {
 	grep -qw splash /proc/cmdline || return 0
 	[ -e /dev/fb0 ] || return 0
-	start-stop-daemon --start --background --make-pidfile --pidfile "$pidfile" \
-		--exec /usr/bin/g4-splash
+	# Not registered as this service's daemon (no RC_SVCNAME for
+	# start-stop-daemon): it is meant to end when the login screen appears,
+	# and OpenRC would report a daemon that ends as "crashed".
+	env -u RC_SVCNAME start-stop-daemon --start --background --make-pidfile \
+		--pidfile "$pidfile" --exec /usr/bin/g4-splash
 	return 0
 }
 

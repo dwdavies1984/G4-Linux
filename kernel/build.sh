@@ -49,6 +49,21 @@ if [ ! -f "$SRC/Makefile" ]; then
   tar -xf "$DL/linux-$KERNEL_VERSION.tar.xz" -C "$WORK/src"
 fi
 
+# Our fixes to Linux (kernel/patches/linux): whenever they change, the tree is
+# unpacked afresh and they are applied in order (ccache keeps the rebuild quick).
+want=$(cat "$ROOT"/kernel/patches/linux/*.patch 2>/dev/null | sha256sum | cut -d' ' -f1)
+if [ "$want" != "$(cat "$SRC/.g4-patches" 2>/dev/null)" ]; then
+  log "Applying kernel/patches/linux to a fresh tree"
+  rm -rf "$SRC"
+  tar -xf "$DL/linux-$KERNEL_VERSION.tar.xz" -C "$WORK/src"
+  for p in "$ROOT"/kernel/patches/linux/*.patch; do
+    [ -f "$p" ] || continue
+    patch -d "$SRC" -p1 -s --no-backup-if-mismatch < "$p" || { echo "$(basename "$p") does not apply" >&2; exit 1; }
+    echo "   $(basename "$p")"
+  done
+  echo "$want" > "$SRC/.g4-patches"
+fi
+
 if [ ! -x "$TCDIR/bin/powerpc-linux-gcc" ]; then
   log "Fetching GCC $GCC_VERSION cross-compiler (kernel.org crosstool)"
   tcbase="https://mirrors.edge.kernel.org/pub/tools/crosstool/files/bin/x86_64/$GCC_VERSION"

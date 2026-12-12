@@ -66,9 +66,10 @@ set_keyboard() {
 	    MatchIsKeyboard "on"
 	    Option "XkbModel" "pc105"
 	    Option "XkbLayout" "$layout"
-	    Option "XkbVariant" "$variant"
-	EndSection
 	EOF
+	# No variant line for the layouts without one: X warns of an empty value.
+	[ -n "$variant" ] && printf '    Option "XkbVariant" "%s"\n' "$variant" >> "$R/etc/X11/xorg.conf.d/00-keyboard.conf"
+	echo "EndSection" >> "$R/etc/X11/xorg.conf.d/00-keyboard.conf"
 	say "keyboard: $1"
 }
 

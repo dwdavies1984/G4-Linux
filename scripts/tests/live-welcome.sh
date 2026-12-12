@@ -16,10 +16,12 @@ Xvfb ":$SCREEN" -screen 0 1024x768x24 -nolisten tcp >/dev/null 2>&1 & sleep 2
 M="${G4_WORK:-$HOME/work}/preview/root"
 sudo install -m 755 branding/desktop/g4-session "$M/usr/bin/g4-session"
 sudo install -m 644 branding/desktop/windowmaker/WindowMaker "$M/etc/X11/WindowMaker/WindowMaker"
-# An account with the disc's Dock, as g4-live sets it up, and Window Maker
+# An account with the disc's Dock, as g4-live sets it up (its installer item opening
+# the installer's terminal with a placeholder in it: sudo, which is setuid, cannot
+# run under the preview's user-mode emulation), and Window Maker
 # settings from before 2026.12.1 (a background of its own), which must not
 # cover the wallpaper.
-scripts/preview.sh user "rm -rf /tmp/live; mkdir /tmp/live; cp -r /etc/skel/. /tmp/live/; mkdir -p /tmp/live/.config/g4linux /tmp/live/.config/windowmaker/Defaults; cp /usr/share/g4linux/live/dock.conf /tmp/live/.config/g4linux/; sed 's/WorkspaceBack = ();/WorkspaceBack = (solid, \"#1c2440\");/' /etc/X11/WindowMaker/WindowMaker > /tmp/live/.config/windowmaker/Defaults/WindowMaker; DISPLAY=:$SCREEN G4_SESSION_TEST=1 G4_LIVE=1 G4_SHELL_TEST=1 HOME=/tmp/live XDG_CONFIG_HOME=/tmp/live/.config XDG_CACHE_HOME=/tmp/live/.cache XDG_DATA_HOME=/tmp/live/.local/share nohup dbus-run-session -- g4-session >/tmp/live-session.log 2>&1 &"
+scripts/preview.sh user "rm -rf /tmp/live; mkdir /tmp/live; cp -r /etc/skel/. /tmp/live/; mkdir -p /tmp/live/.config/g4linux /tmp/live/.config/windowmaker/Defaults; sed \"s|-x sudo g4-install|-x sh -c 'sleep 600'|\" /usr/share/g4linux/live/dock.conf > /tmp/live/.config/g4linux/dock.conf; sed 's/WorkspaceBack = ();/WorkspaceBack = (solid, \"#1c2440\");/' /etc/X11/WindowMaker/WindowMaker > /tmp/live/.config/windowmaker/Defaults/WindowMaker; DISPLAY=:$SCREEN G4_SESSION_TEST=1 G4_LIVE=1 G4_SHELL_TEST=1 HOME=/tmp/live XDG_CONFIG_HOME=/tmp/live/.config XDG_CACHE_HOME=/tmp/live/.cache XDG_DATA_HOME=/tmp/live/.local/share nohup dbus-run-session -- g4-session >/tmp/live-session.log 2>&1 &"
 w=""; for _ in $(seq 1 60); do w=$(named "Welcome to G4 Linux"); [ -n "$w" ] && break; sleep 5; done
 sleep 8; shot welcome
 if [ -z "$w" ]; then echo "FAIL  no welcome window"; fail=1; else echo "ok    the welcome window"; fi
