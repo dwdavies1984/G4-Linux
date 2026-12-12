@@ -23,7 +23,7 @@ import os from "node:os";
 import path from "node:path";
 
 const DIR = process.env.G4_HELP_DIR || path.join(os.homedir(), ".config/g4linux-help");
-const BASE = (process.env.G4_HELP_BASE || "https://g4-linux.vercel.app/api/help").replace(/\/$/, "");
+const BASE = (process.env.G4_HELP_BASE || "https://g4linux.com/api/help").replace(/\/$/, "");
 const TOKEN = fs.readFileSync(path.join(DIR, "maintainer-token"), "utf8").trim();
 const KEY = crypto.createPrivateKey(fs.readFileSync(path.join(DIR, "help-key.pem")));
 const CURRENT = path.join(DIR, "current");

@@ -37,7 +37,7 @@ PART = 3 * 1024 * 1024
 def base():
     if os.environ.get("G4_HELP_BASE"):
         return os.environ["G4_HELP_BASE"].rstrip("/")
-    home = "https://g4-linux.vercel.app"
+    home = "https://g4linux.com"
     try:
         for line in open("/etc/os-release"):
             if line.startswith("HOME_URL="):

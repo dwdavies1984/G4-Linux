@@ -98,7 +98,7 @@ chmod 644 "$out"
 
 echo "The report is in $out ($(wc -l < "$out") lines)."
 if [ -n "$web" ]; then
-	home=$(. /etc/os-release; echo "${HOME_URL:-https://g4-linux.vercel.app}")
+	home=$(. /etc/os-release; echo "${HOME_URL:-https://g4linux.com}")
 	base="${G4_HELP_BASE:-${home%/}/api/help}"
 	model=$(tr -d '\0' < /proc/device-tree/model 2>/dev/null)
 	python3 - "$out" "$model" "$answers" > "$out.json" <<'PY'

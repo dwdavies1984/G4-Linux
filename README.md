@@ -1,6 +1,6 @@
 # G4 Linux
 
-[![Check](https://github.com/dwdavies1984/G4-Linux/actions/workflows/check.yml/badge.svg)](https://github.com/dwdavies1984/G4-Linux/actions/workflows/check.yml) · [Homepage](https://g4-linux.vercel.app) · [Using G4 Linux](docs/USING.md) · [Discussions](https://github.com/dwdavies1984/G4-Linux/discussions)
+[![Check](https://github.com/dwdavies1984/G4-Linux/actions/workflows/check.yml/badge.svg)](https://github.com/dwdavies1984/G4-Linux/actions/workflows/check.yml) · [Homepage](https://g4linux.com) · [Using G4 Linux](docs/USING.md) · [Discussions](https://github.com/dwdavies1984/G4-Linux/discussions)
 
 A modern Linux for Apple's G4 laptops, the PowerBook G4 and iBook G4: the
 latest kernel, accelerated graphics, Wi-Fi, modern TLS and networking, and a
@@ -167,7 +167,7 @@ tethering; common USB Wi-Fi sticks work at once.
 | `forge/build.sh` | Builds the package sets in stages, logging to `out/logs/build-*.log` |
 | `forge/image.sh`, `forge/initramfs.sh`, `forge/iso.sh` | System image (personal or public edition), CD start-up program, boot CD |
 | `forge/release.sh`, `forge/release-key.sh`, `scripts/publish-release.sh` | Releases: signed packages, the CD, update.json, and putting them on GitHub |
-| `site/` | The homepage, https://g4-linux.vercel.app (`site/update.sh`) |
+| `site/` | The homepage, https://g4linux.com (`site/update.sh`) |
 | `overlay/` | G4 Linux's Gentoo profile and packages (`g4linux/*` sets, our programs, QuickJS-ng) |
 | `kernel/kernel.env` | Pinned kernel and compiler versions |
 | `kernel/config/*.config` | Kernel config layers on top of upstream `pmac32_defconfig` |

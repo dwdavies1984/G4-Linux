@@ -14,7 +14,7 @@
 #include <string.h>
 
 #define DATA "/usr/share/g4linux"
-#define STORE_URL "https://g4-linux.vercel.app/store.conf"
+#define STORE_URL "https://g4linux.com/store.conf"
 
 typedef struct {
 	char *name, *package, *blurb, *icon, *open, *category, *banner;

@@ -5,7 +5,7 @@
      owner's password; ending a session asks for nothing. -->
 <policyconfig>
   <vendor>G4 Linux</vendor>
-  <vendor_url>https://g4-linux.vercel.app</vendor_url>
+  <vendor_url>https://g4linux.com</vendor_url>
   <action id="org.g4linux.help.session">
     <description>Start a help session</description>
     <message>A help session lets the G4 Linux team work on this Mac. Starting one needs your password.</message>

@@ -1,6 +1,6 @@
 # The G4 Linux website
 
-The homepage at **https://g4-linux.vercel.app** (Vercel project `g4-linux`).
+The homepage at **https://g4linux.com** (Vercel project `g4-linux`).
 One static page made from data: plain HTML and CSS, one small script for the
 screenshot gallery, no external fonts, trackers or analytics.
 

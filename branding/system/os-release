@@ -6,5 +6,5 @@ VERSION_ID="2026.12.1"
 VERSION="2026.12.1"
 ANSI_COLOR="1;35"
 LOGO=g4linux
-HOME_URL="https://g4-linux.vercel.app"
+HOME_URL="https://g4linux.com"
 BUG_REPORT_URL="https://github.com/dwdavies1984/G4-Linux/issues"

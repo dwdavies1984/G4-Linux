@@ -2,7 +2,7 @@
   "_help": "The words on the page. Text may use simple HTML (<strong>, <em>, <code>, <a>). Placeholders: {kernel} {kernel_mm} {kernel_compiler} {cflags} {g4_tuned} {updated}, {v:CATEGORY/PACKAGE} (its version), {mm:CATEGORY/PACKAGE} (major.minor) and {maj:CATEGORY/PACKAGE} (major). site/build.py fills them in from packages.json.",
 
   "name": "G4 Linux",
-  "url": "https://g4-linux.vercel.app",
+  "url": "https://g4linux.com",
   "repo": "https://github.com/dwdavies1984/G4-Linux",
   "download": "https://github.com/dwdavies1984/G4-Linux/releases/latest",
   "discussions": "https://github.com/dwdavies1984/G4-Linux/discussions",
