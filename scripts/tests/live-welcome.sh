@@ -30,16 +30,20 @@ px=$(convert "$D/welcome.png" -format '%[fx:int(255*p{120,400}.r)],%[fx:int(255*
 if [ "$px" != "28,36,64" ]; then echo "ok    the wallpaper ($px)"; else echo "FAIL  Window Maker's background covers the wallpaper"; fail=1; fi
 # The G4 menu: the installer first. (The G4 is the menu bar's first item.)
 x mousemove 18 11 click 1; sleep 6; shot g4-menu; x key Escape; sleep 2
-# The window's install button opens the installer.
+# The window's install button (its default: Return) starts the installer's terminal.
+# Its window takes minutes to draw under the preview's emulation, so the test looks
+# for the terminal itself, with the installer's role.
 if [ -n "$w" ]; then
-  # Its Install button: right of the window's middle, 39 px from its bottom.
-  geo=$(x getwindowgeometry --shell "$w")
-  wx=$(sed -n 's/^X=//p' <<<"$geo"); wy=$(sed -n 's/^Y=//p' <<<"$geo")
-  ww=$(sed -n 's/^WIDTH=//p' <<<"$geo"); wh=$(sed -n 's/^HEIGHT=//p' <<<"$geo")
-  x mousemove $((wx + ww / 2 + 70)) $((wy + wh - 39)); sleep 1; x click 1
-  t=""; for _ in $(seq 1 40); do t=$(named "Install G4 Linux"); [ -n "$t" ] && break; sleep 3; done
-  sleep 5; shot installer
-  if [ -n "$t" ] && [ -z "$(named 'Welcome to G4 Linux')" ]; then echo "ok    Install G4 Linux… opens the installer"; else echo "FAIL  the installer did not open"; fail=1; fi
+  x windowactivate --sync "$w" 2>/dev/null; sleep 2; x key --window "$w" Return
+  started=""
+  for _ in $(seq 1 40); do
+    for p in $(ours); do
+      tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null | grep -q "xfce4-terminal.*--role=g4-install" && started=yes
+    done
+    [ -n "$started" ] && break; sleep 3
+  done
+  sleep 3; shot installer
+  if [ -n "$started" ] && [ -z "$(named 'Welcome to G4 Linux')" ]; then echo "ok    Install G4 Linux… opens the installer"; else echo "FAIL  the installer did not open"; fail=1; fi
 fi
 stop; pkill -f "Xvfb :$SCREEN "
 exit $fail
