@@ -120,8 +120,28 @@ static char *span(long seconds)
 
 static void set_dot(double r, double g, double b)
 {
+	if (dot_r == r && dot_g == g && dot_b == b)
+		return;
 	dot_r = r, dot_g = g, dot_b = b;
 	gtk_widget_queue_draw(dot);
+}
+
+/* What the agent has written, in brief: the files' times and sizes, and whether it
+ * runs. The window is only redrawn when this changes (or every half minute, for the
+ * time left), so it costs a G4 nothing while it waits. */
+static char *signature(void)
+{
+	GString *g = g_string_new(NULL);
+	const char *files[] = {"state", "notes", "log", "agent.pid"};
+	for (guint i = 0; i < G_N_ELEMENTS(files); i++) {
+		g_autofree char *f = g_build_filename(STATE_DIR, files[i], NULL);
+		GStatBuf st;
+		if (g_stat(f, &st) == 0)
+			g_string_append_printf(g, "%ld.%ld:%ld;", (long)st.st_mtime, (long)st.st_size, (long)st.st_ino);
+		else
+			g_string_append(g, "-;");
+	}
+	return g_string_free(g, FALSE);
 }
 
 static gboolean on_dot_draw(GtkWidget *w, cairo_t *cr, gpointer u)
@@ -235,7 +255,15 @@ static void show_log(void)
 
 static gboolean refresh(gpointer u)
 {
-	(void)u;
+	static char *last;
+	static gint64 drawn;
+	gint64 now_us = g_get_monotonic_time();
+	g_autofree char *sig = signature();
+	if (u && !busy && last && !strcmp(sig, last) && now_us - drawn < 30 * G_USEC_PER_SEC)
+		return G_SOURCE_CONTINUE;
+	g_free(last);
+	last = g_strdup(sig);
+	drawn = now_us;
 	g_autoptr(GHashTable) s = read_state();
 	const char *status = get(s, "status"), *id = get(s, "id"), *error = get(s, "error");
 	gboolean alive = agent_running();
@@ -739,7 +767,7 @@ static void activate(GtkApplication *app, gpointer u)
 	gtk_widget_show_all(win);
 	gtk_widget_hide(report_result);
 	refresh(NULL);
-	g_timeout_add_seconds(1, refresh, NULL);
+	g_timeout_add_seconds(1, refresh, GINT_TO_POINTER(1));     /* 1: skip if nothing changed */
 }
 
 int main(int argc, char **argv)
