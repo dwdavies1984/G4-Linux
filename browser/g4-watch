@@ -48,4 +48,4 @@ print(video["url"])
 ' <<<"$json")
 [ "${#args[@]}" -gt 0 ] || { tell "This video can't be played" "yt-dlp gave no stream for it."; exit 1; }
 
-exec mpv --vo=xv --hwdec=no --framedrop=no "${args[@]}"
+exec mpv --vo=xv,x11 --hwdec=no --framedrop=no "${args[@]}"

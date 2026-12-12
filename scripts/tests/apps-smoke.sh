@@ -28,7 +28,11 @@ netsurf|netsurf-gtk3|netsurf-gtk3|120
 calculator|galculator|galculator|60
 claude|xfce4-terminal --title=Claude --role=claude -x claude-g4|xfce4-terminal|60
 chat|xfce4-terminal --title=WeeChat --role=weechat -x weechat|xfce4-terminal|60
-geany|geany|geany|90'
+geany|geany|geany|90
+store|env G4_STORE_OFFLINE=1 g4-store|g4-store|120
+help|g4-help|g4-help|120'
+# (mpv isn't here: under the emulator its threads race for X resource IDs and X
+# refuses its window (BadIDChoice on CreateCursor). It plays on real Macs.)
 APPS=${APPS//\/PDF_FILE//$PDF}
 
 mkdir -p out/screens/apps out/logs
