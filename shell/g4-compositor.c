@@ -101,6 +101,13 @@ static int buffer_age;      /* GLX_EXT_buffer_age: redraw only what changed */
  * ages, the usual way, are wrong on the GeForce FX.) */
 static GLuint scene_fbo, scene_tex;
 static int scene_ok;
+/* Region copies (GLX_MESA_copy_sub_buffer): the changed part of the back buffer onto
+ * the screen, with no swap, so the back buffer keeps every frame and is the kept
+ * screen itself. No second buffer, no full-screen copy each frame. */
+static int subcopy;
+static PFNGLXCOPYSUBBUFFERMESAPROC copy_sub;
+static PFNGLXWAITFORMSCOMLPROC wait_msc;
+static float tint = 1;      /* the cube's shading of a face, drawn into it */
 static long copied_px;
 /* Zero copy (GLX_EXT_texture_from_pixmap): each window's own picture is the texture.
  * Else each change is copied out of video memory and in again, which on these Macs
@@ -543,7 +550,7 @@ static void draw_plain(Win *w, float alpha, float scale)
 	textured(w->tex);
 	int blend = w->argb || alpha < 0.999f;
 	if (blend) { glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); }
-	glColor4f(alpha, alpha, alpha, alpha);
+	glColor4f(alpha * tint, alpha * tint, alpha * tint, alpha);
 	glBegin(GL_QUADS);
 	if (w->shape) {
 		/* Only within its shape: each of its rectangles, scaled with the window. */
@@ -686,7 +693,9 @@ static void draw_wallpaper(void)
 	if (!root_tex) root_tex = new_texture(sw, sh, 0);
 	if (root_full) { copy_rect(root_pixmap, 24, root_tex, 0, 0, sw, sh); root_full = 0; }
 	textured(root_tex);
+	glColor4f(tint, tint, tint, 1);
 	glBegin(GL_QUADS); quad(0, 0, sw, sh, 0, 0, sw, sh); glEnd();
+	glColor4f(1, 1, 1, 1);
 	glDisable(GL_TEXTURE_RECTANGLE_ARB);
 }
 
@@ -722,14 +731,11 @@ static void draw_cube(double t)
 		glPushMatrix();
 		if (f == 1) glRotated(cube.dir * 90, 0, 1, 0);
 		glTranslated(-half, -sh / 2.0, half);   /* the face: screen coordinates on the cube's side */
+		/* Shaded as it turns from the light: drawn darker, not darkened after (a
+		 * full-screen blend fewer for each face). */
+		tint = 1 - (f == 0 ? (float)(0.55 * e) : (float)(0.55 * (1 - e)));
 		draw_workspace(f ? cube.to : cube.from);
-		/* Shade the face as it turns from the light. */
-		float dark = f == 0 ? (float)(0.55 * e) : (float)(0.55 * (1 - e));
-		glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-		glColor4f(0, 0, 0, dark);
-		glBegin(GL_QUADS); glVertex2f(0, 0); glVertex2f(sw, 0); glVertex2f(sw, sh); glVertex2f(0, sh); glEnd();
-		glColor4f(1, 1, 1, 1);
-		glDisable(GL_BLEND);
+		tint = 1;
 		glPopMatrix();
 	}
 	glPopMatrix();
@@ -779,6 +785,25 @@ static int animating(double t)
 	return 0;
 }
 
+/* Where a window's effect draws: its frame and shadow, and for the Genie, the way
+ * down to its Dock icon (the damage is one box, so it takes in the funnel). */
+static void damage_anim(Win *w)
+{
+	damage_win(w);
+	if (w->anim == A_MIN || w->anim == A_RESTORE)
+		damage_rect((int)w->icon[0] - 2, (int)w->icon[1] - 2, (int)w->icon[2] + 4, (int)w->icon[3] + 4);
+}
+
+/* Whether this frame's effects need the whole screen: the cube, and wobbly windows
+ * (their jelly can reach anywhere). The others need only their own part. */
+static int effects_whole(void)
+{
+	if (cube.on) return 1;
+	for (Win *w = wins; w; w = w->next)
+		if (w->wob) return 1;
+	return 0;
+}
+
 static void paint(void)
 {
 	double t = now();
@@ -807,7 +832,16 @@ static void paint(void)
 			}
 
 	int all = full_damage || animating(t) || age <= 0 || age > ring_n + 1 || age > 3;
-	if (scene_ok) {
+	if (subcopy) {
+		/* The back buffer still holds the last frame: just what changed, and where
+		 * effects are playing. */
+		int whole = effects_whole();
+		if (!whole)
+			for (Win *w = wins; w; w = w->next)
+				if (w->anim) damage_anim(w);
+		all = full_damage || whole || (getenv("G4_SCENE_FULL") != NULL);
+		age = 1;
+	} else if (scene_ok) {
 		/* Into the kept screen: just what changed, unless everything did. */
 		if (getenv("G4_FINISH")) glFinish();
 		glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, scene_fbo);
@@ -898,15 +932,31 @@ static void paint(void)
 	if (debug) glFinish();
 	double ts = now();
 	draw_s += ts - td;
-	glXSwapBuffers(dpy, overlay);
+	if (subcopy) {
+		int x0 = all ? 0 : sc[0], y0 = all ? 0 : sc[1], x1 = all ? sw : sc[2], y1 = all ? sh : sc[3];
+		if (x0 < 0) x0 = 0;
+		if (y0 < 0) y0 = 0;
+		if (x1 > sw) x1 = sw;
+		if (y1 > sh) y1 = sh;
+		/* At the refresh, so it doesn't tear (and so frames come at the screen's pace). */
+		if (wait_msc) { int64_t ust, msc, sbc; wait_msc(dpy, overlay, 0, 1, 0, &ust, &msc, &sbc); }
+		if (x1 > x0 && y1 > y0) copy_sub(dpy, overlay, x0, sh - y1, x1 - x0, y1 - y0);
+		if (!wait_msc) glFinish();    /* (no refresh to wait for: don't run ahead of the GPU) */
+	} else {
+		glXSwapBuffers(dpy, overlay);
+	}
 	swap_s += now() - ts;
 	if (debug) {          /* frames a second, while it's drawing, and where the time goes */
-		static int frames; static double since;
+		static int frames, fx_frames; static double since, last, fx_time;
 		frames++;
+		/* While an effect plays: its own rate, not diluted by the quiet between. */
+		if (animating(t) && last > 0 && t - last < 0.25) { fx_frames++; fx_time += t - last; }
+		last = t;
 		if (t - since >= 2) {
 			if (since > 0) say("%.1f frames a second: copying %.0f ms (%ld kpixels), drawing %.0f ms, swapping %.0f ms a frame",
 					   frames / (t - since), 1000 * up_s / frames, copied_px / frames / 1000, 1000 * draw_s / frames, 1000 * swap_s / frames);
-			frames = 0; since = t; up_s = draw_s = swap_s = 0; copied_px = 0;
+			if (since > 0 && fx_frames > 2) say("   effects played at %.1f frames a second", fx_frames / fx_time);
+			frames = 0; since = t; up_s = draw_s = swap_s = 0; copied_px = 0; fx_frames = 0; fx_time = 0;
 		}
 	}
 	if (heartbeat >= 0 && write(heartbeat, "", 1) < 0) heartbeat = -1;
@@ -924,13 +974,16 @@ static void paint(void)
 		next = w->next;
 		if (w->anim && t - w->t0 >= w->dur) {
 			int was = w->anim;
+			/* Its last frame, drawn over (before it can be forgotten): where it played,
+			 * with region copies, or all of the screen. */
+			if (subcopy) damage_anim(w);
+			else full_damage = 1;
 			w->anim = A_NONE;
 			if (w->gone) { forget(w); continue; }
 			if (was == A_MIN && !w->mapped) w->minimised = 1;
 			if (was == A_CLOSE || was == A_MIN) {
 				if (!w->mapped) { free_pixmap(w); }
 			}
-			full_damage = 1;
 		}
 	}
 	dirty = animating(t);
@@ -1183,9 +1236,16 @@ int main(int argc, char **argv)
 	glClearColor(0.12f, 0.14f, 0.2f, 1);
 	make_shadow();
 	{
+		const char *no = getenv("G4_SUBCOPY");   /* (G4_SUBCOPY=0 turns region copies off) */
+		copy_sub = (PFNGLXCOPYSUBBUFFERMESAPROC)glXGetProcAddress((const GLubyte *)"glXCopySubBufferMESA");
+		if (glx && strstr(glx, "GLX_OML_sync_control"))
+			wait_msc = (PFNGLXWAITFORMSCOMLPROC)glXGetProcAddress((const GLubyte *)"glXWaitForMscOML");
+		subcopy = glx && strstr(glx, "GLX_MESA_copy_sub_buffer") && copy_sub && !(no && !atoi(no));
+	}
+	{
 		const char *ext = (const char *)glGetString(GL_EXTENSIONS), *no = getenv("G4_SCENE");
-		/* (G4_SCENE=0 turns it off.) */
-		if (strstr(ext, "GL_EXT_framebuffer_object") && !(no && !atoi(no))) {
+		/* (G4_SCENE=0 turns it off; region copies need no kept screen of their own.) */
+		if (!subcopy && strstr(ext, "GL_EXT_framebuffer_object") && !(no && !atoi(no))) {
 			scene_tex = new_texture(sw, sh, 0);
 			glGenFramebuffersEXT(1, &scene_fbo);
 			glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, scene_fbo);
@@ -1194,7 +1254,8 @@ int main(int argc, char **argv)
 			glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
 		}
 	}
-	say("renderer %s, OpenGL %s, buffer age %s, zero copy %s, kept screen %s", renderer, glGetString(GL_VERSION), buffer_age ? "yes" : "no", tfp ? "yes" : "no", scene_ok ? "yes" : "no");
+	say("renderer %s, OpenGL %s, buffer age %s, zero copy %s, kept screen %s", renderer, glGetString(GL_VERSION), buffer_age ? "yes" : "no", tfp ? "yes" : "no",
+	    subcopy ? (wait_msc ? "yes (the back buffer, region copies at the refresh)" : "yes (the back buffer, region copies)") : scene_ok ? "yes (a texture)" : "no");
 
 	atom_rootpmap = XInternAtom(dpy, "_XROOTPMAP_ID", False);
 	atom_esetroot = XInternAtom(dpy, "ESETROOT_PMAP_ID", False);

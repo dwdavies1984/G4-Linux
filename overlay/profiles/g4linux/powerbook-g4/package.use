@@ -86,3 +86,6 @@ net-p2p/qbittorrent gui dbus -webui
 dev-qt/qtbase gtk
 # Claws Mail without the tray indicator (its library has no PowerPC keyword).
 mail-client/claws-mail -notification
+
+# fceux (App Store) reads zipped games through minizip.
+sys-libs/zlib minizip

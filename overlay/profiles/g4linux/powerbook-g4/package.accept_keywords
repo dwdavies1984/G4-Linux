@@ -142,3 +142,10 @@ games-emulation/mgba ~ppc
 <games-emulation/dosbox-staging-9999 **
 <mail-client/claws-mail-9999 **
 <media-gfx/gimp-9999 **
+<dev-games/physfs-9999 ~ppc
+<games-misc/openmsx-9999 ~ppc
+<media-libs/sdl3-ttf-9999 ~ppc
+<media-libs/sdl3-image-9999 **
+<dev-qt/qtmultimedia-9999 **
+<media-libs/babl-9999 ~ppc
+<media-libs/gegl-9999 **

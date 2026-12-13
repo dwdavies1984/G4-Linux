@@ -10,3 +10,11 @@ Run on the Mac itself (they need X and the GPU). Build in the forge's build root
 - `fbotest`: framebuffer objects keep their contents, and drawing into them works.
 - `tfpwin`: texture-from-pixmap of a window X drew on the GPU, read back.
 - `dri3test`: does X export pixmaps over DRI3.
+- `fillbench`: what one full-screen pass costs, by source (plain fill, an uploaded
+  texture, an FBO's texture, a window pixmap through texture-from-pixmap). On the
+  12-inch at Apple's 100 MHz core: fill 4.1 ms, textured ~9 ms a 1024x768 pass.
+- `uploadtest [ROWS]`: a texture uploaded in chunks from one reused buffer, as the
+  compositor reads the wallpaper; any row that lands holding another's is reported.
+  (This caught Mesa staging memory being reused before the GPU had copied it.)
+- `evicttest [K]`: a texture pushed out of VRAM by K others and drawn again, row by row.
+- `gpuclk.py` (root, read-only): the NV34's core and memory PLLs and the VRAM tile regions.
