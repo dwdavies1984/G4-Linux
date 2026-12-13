@@ -1,0 +1,15 @@
+--- a/src/gallium/drivers/nouveau/nv30/nv30_context.c	2026-12-14 01:37:25
++++ b/src/gallium/drivers/nouveau/nv30/nv30_context.c	2026-12-14 01:37:25
+@@ -265,6 +265,12 @@
+       nv30_context_destroy(pipe);
+       return NULL;
+    }
++
++   /* Give the pushbuf a buffer now, as nv50 and nvc0 do: until its first space
++    * request it has none (cur is NULL), and a kick before any drawing (a texture
++    * upload waiting on a buffer, say) emits a fence into it and crashes. (After the
++    * fence is made: the request may kick, and a kick emits the fence.) */
++   PUSH_SPACE(nv30->base.pushbuf, 8);
+ 
+    return pipe;
+ }
