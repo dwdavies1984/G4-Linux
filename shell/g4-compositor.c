@@ -1199,9 +1199,10 @@ int main(int argc, char **argv)
 		const char *no = getenv("G4_TFP");
 		bind_tex = (PFNGLXBINDTEXIMAGEEXTPROC)glXGetProcAddress((const GLubyte *)"glXBindTexImageEXT");
 		release_tex = (PFNGLXRELEASETEXIMAGEEXTPROC)glXGetProcAddress((const GLubyte *)"glXReleaseTexImageEXT");
-		/* Off unless G4_TFP=1 for now: it needs X to draw windows on the GPU, which on
-		 * the 12-inch's 32 MB GeForce FX sent the chip commands it rejected. */
-		tfp = glx && strstr(glx, "GLX_EXT_texture_from_pixmap") && bind_tex && release_tex && no && atoi(no);
+		/* Zero copy: windows drawn straight from X's pixmaps, nothing copied. On the
+		 * GeForce FX it needs G4 Linux's kernel, X driver and Mesa fixes, all in place
+		 * since 2026.12.2 update 1. (G4_TFP=0 copies instead.) */
+		tfp = glx && strstr(glx, "GLX_EXT_texture_from_pixmap") && bind_tex && release_tex && !(no && !atoi(no));
 		/* Configurations that can be bound as rectangle textures, of each depth. */
 		int nc = 0;
 		GLXFBConfig *c = tfp ? glXGetFBConfigs(dpy, screen, &nc) : NULL;
