@@ -1,0 +1,127 @@
+diff -ruN a/src/gallium/drivers/nouveau/nv30/nv30_fragtex.c b/src/gallium/drivers/nouveau/nv30/nv30_fragtex.c
+--- a/src/gallium/drivers/nouveau/nv30/nv30_fragtex.c	2026-11-12 05:03:52
++++ b/src/gallium/drivers/nouveau/nv30/nv30_fragtex.c	2026-12-13 18:36:25
+@@ -126,9 +126,9 @@
+ 
+          BEGIN_NV04(push, NV30_3D(TEX_OFFSET(unit)), 8);
+          PUSH_MTHDl(push, NV30_3D(TEX_OFFSET(unit)), BUFCTX_FRAGTEX(unit),
+-                          mt->base.bo, 0, NOUVEAU_BO_VRAM | NOUVEAU_BO_RD);
++                          mt->base.bo, 0, mt->base.domain | NOUVEAU_BO_RD);
+          PUSH_MTHDs(push, NV30_3D(TEX_FORMAT(unit)), BUFCTX_FRAGTEX(unit),
+-                          mt->base.bo, format, NOUVEAU_BO_VRAM | NOUVEAU_BO_RD,
++                          mt->base.bo, format, mt->base.domain | NOUVEAU_BO_RD,
+                           NV30_3D_TEX_FORMAT_DMA0,
+                           NV30_3D_TEX_FORMAT_DMA1);
+          PUSH_DATA (push, sv->wrap | (ss->wrap & sv->wrap_mask));
+diff -ruN a/src/gallium/drivers/nouveau/nv30/nv30_miptree.c b/src/gallium/drivers/nouveau/nv30/nv30_miptree.c
+--- a/src/gallium/drivers/nouveau/nv30/nv30_miptree.c	2026-12-13 16:51:24
++++ b/src/gallium/drivers/nouveau/nv30/nv30_miptree.c	2026-12-13 18:36:25
+@@ -118,7 +118,7 @@
+    }
+ 
+    rect->bo     = mt->base.bo;
+-   rect->domain = NOUVEAU_BO_VRAM;
++   rect->domain = nv30_miptree(pt)->base.domain ? nv30_miptree(pt)->base.domain : NOUVEAU_BO_VRAM;
+    rect->offset = layer_offset(pt, level, z);
+    rect->cpp    = util_format_get_blocksize(pt->format);
+ 
+@@ -503,13 +503,21 @@
+       size = mt->layer_size * 6;
+    }
+ 
+-   ret = nouveau_bo_new(dev, NOUVEAU_BO_VRAM, 256, size, NULL, &mt->base.bo);
++   /* A texture only ever read may also live in GART: with 32 MB of video memory
++    * (the 12-inch PowerBook's GeForce FX), forcing every texture into it made the
++    * kernel shuffle buffers until things broke. Render targets, depth buffers and
++    * anything shared or shown stay in video memory. (G4 Linux) */
++   unsigned dom = NOUVEAU_BO_VRAM;
++   if (!(pt->bind & (PIPE_BIND_RENDER_TARGET | PIPE_BIND_DEPTH_STENCIL | PIPE_BIND_SCANOUT |
++                     PIPE_BIND_SHARED | PIPE_BIND_DISPLAY_TARGET)))
++      dom |= NOUVEAU_BO_GART;
++   ret = nouveau_bo_new(dev, dom, 256, size, NULL, &mt->base.bo);
+    if (ret) {
+       FREE(mt);
+       return NULL;
+    }
+ 
+-   mt->base.domain = NOUVEAU_BO_VRAM;
++   mt->base.domain = dom;
+    return &mt->base.base;
+ }
+ 
+diff -ruN a/src/gallium/drivers/nouveau/nv30/nv30_transfer.c b/src/gallium/drivers/nouveau/nv30/nv30_transfer.c
+--- a/src/gallium/drivers/nouveau/nv30/nv30_transfer.c	2026-11-12 05:03:52
++++ b/src/gallium/drivers/nouveau/nv30/nv30_transfer.c	2026-12-13 18:36:31
+@@ -386,7 +386,7 @@
+       if (dst->w > 2048 || dst->h > 2048 || dst->w < 2 || dst->h < 2)
+          return false;
+    } else {
+-      if (dst->domain != NOUVEAU_BO_VRAM)
++      if (!(dst->domain & NOUVEAU_BO_VRAM))
+          return false;
+       if (dst->pitch & 63)
+          return false;
+@@ -510,17 +510,19 @@
+    src_offset += (src->y0 * src->pitch) + (src->x0 * src->cpp);
+    dst_offset += (dst->y0 * dst->pitch) + (dst->x0 * dst->cpp);
+ 
+-   BEGIN_NV04(push, NV03_M2MF(DMA_BUFFER_IN), 2);
+-   PUSH_DATA (push, (src->domain == NOUVEAU_BO_VRAM) ? fifo->vram : fifo->gart);
+-   PUSH_DATA (push, (dst->domain == NOUVEAU_BO_VRAM) ? fifo->vram : fifo->gart);
+-
+    while (h) {
+       unsigned lines = (h > 2047) ? 2047 : h;
+ 
+-      if (!PUSH_SPACE_EX(push, 32, 2, 0) ||
++      if (!PUSH_SPACE_EX(push, 32, 4, 0) ||
+           PUSH_REFN(push, refs, 2))
+          return;
+ 
++      /* Which memory each is in, as the kernel places it (VRAM or GART), not as
++       * guessed: a guess that's wrong writes through the wrong window. (G4 Linux) */
++      BEGIN_NV04(push, NV03_M2MF(DMA_BUFFER_IN), 2);
++      PUSH_RELOC(push, src->bo, 0, NOUVEAU_BO_OR, fifo->vram, fifo->gart);
++      PUSH_RELOC(push, dst->bo, 0, NOUVEAU_BO_OR, fifo->vram, fifo->gart);
++
+       BEGIN_NV04(push, NV03_M2MF(OFFSET_IN), 8);
+       PUSH_RELOC(push, src->bo, src_offset, NOUVEAU_BO_LOW, 0, 0);
+       PUSH_RELOC(push, dst->bo, dst_offset, NOUVEAU_BO_LOW, 0, 0);
+@@ -701,18 +703,18 @@
+    pages = size >> 12;
+    size -= (pages << 12);
+ 
+-   BEGIN_NV04(push, NV03_M2MF(DMA_BUFFER_IN), 2);
+-   PUSH_DATA (push, (s_dom == NOUVEAU_BO_VRAM) ? fifo->vram : fifo->gart);
+-   PUSH_DATA (push, (d_dom == NOUVEAU_BO_VRAM) ? fifo->vram : fifo->gart);
+-
+    while (pages) {
+       lines  = (pages > 2047) ? 2047 : pages;
+       pages -= lines;
+ 
+-      if (!PUSH_SPACE_EX(push, 32, 2, 0) ||
++      if (!PUSH_SPACE_EX(push, 32, 4, 0) ||
+           PUSH_REFN(push, refs, 2))
+          return;
+ 
++      BEGIN_NV04(push, NV03_M2MF(DMA_BUFFER_IN), 2);
++      PUSH_RELOC(push, src, 0, NOUVEAU_BO_OR, fifo->vram, fifo->gart);
++      PUSH_RELOC(push, dst, 0, NOUVEAU_BO_OR, fifo->vram, fifo->gart);
++
+       BEGIN_NV04(push, NV03_M2MF(OFFSET_IN), 8);
+       PUSH_RELOC(push, src, s_off, NOUVEAU_BO_LOW, 0, 0);
+       PUSH_RELOC(push, dst, d_off, NOUVEAU_BO_LOW, 0, 0);
+@@ -733,9 +735,13 @@
+    }
+ 
+    if (size) {
+-      if (!PUSH_SPACE_EX(push, 32, 2, 0) ||
++      if (!PUSH_SPACE_EX(push, 32, 4, 0) ||
+           PUSH_REFN(push, refs, 2))
+          return;
++
++      BEGIN_NV04(push, NV03_M2MF(DMA_BUFFER_IN), 2);
++      PUSH_RELOC(push, src, 0, NOUVEAU_BO_OR, fifo->vram, fifo->gart);
++      PUSH_RELOC(push, dst, 0, NOUVEAU_BO_OR, fifo->vram, fifo->gart);
+ 
+       BEGIN_NV04(push, NV03_M2MF(OFFSET_IN), 8);
+       PUSH_RELOC(push, src, s_off, NOUVEAU_BO_LOW, 0, 0);
