@@ -59,17 +59,20 @@
 enum { A_NONE, A_OPEN, A_CLOSE, A_MIN, A_RESTORE };
 #define SHADOW 24                 /* how far a window's shadow reaches */
 #define NODES 4                   /* a wobbly window is a 4 x 4 Bezier patch */
+#define MOVE_SETTLE 0.15          /* seconds after a window stops moving before its picture is copied again */
 
 typedef struct Win {
 	Window id, client;
 	int x, y, w, h, bw, depth, mapped, input_only, argb, override, managed;
 	long desktop;              /* the client's _NET_WM_DESKTOP; -1 on all */
 	Pixmap pixmap;
+	GLXPixmap glxpm;           /* zero-copy: the pixmap as the GPU's texture */
 	GLuint tex;
 	int tw, th, full;          /* the texture's size; a whole copy wanted */
 	XserverRegion pending;     /* damage not yet copied */
 	Damage damage;
 	int anim, gone, minimised, shown_once, dmg;
+	double moved_at;           /* when it last moved: X calls a moved window all changed */
 	XRectangle *shape;         /* its bounding shape, in its own coordinates (NULL: a plain rectangle) */
 	int nshape;
 	double t0, dur;
@@ -93,6 +96,20 @@ static XShmSegmentInfo shm;
 static XImage *shot24, *shot32; /* shared memory, a screen wide: copies come through it (24- and 32-bit windows) */
 static int heartbeat = -1;  /* to the watchdog */
 static int buffer_age;      /* GLX_EXT_buffer_age: redraw only what changed */
+/* The screen as last drawn, kept in video memory (a framebuffer object): only what
+ * changed is drawn into it, and it goes to the screen whole. (The driver's buffer
+ * ages, the usual way, are wrong on the GeForce FX.) */
+static GLuint scene_fbo, scene_tex;
+static int scene_ok;
+static long copied_px;
+/* Zero copy (GLX_EXT_texture_from_pixmap): each window's own picture is the texture.
+ * Else each change is copied out of video memory and in again, which on these Macs
+ * costs more than drawing the frame. */
+static int tfp;
+static GLXFBConfig tfp_fb24, tfp_fb32;
+static int tfp_yinv24 = 1, tfp_yinv32 = 1;
+static PFNGLXBINDTEXIMAGEEXTPROC bind_tex;
+static PFNGLXRELEASETEXIMAGEEXTPROC release_tex;
 static double slow = 1;
 static int asleep;          /* the screen is off (DPMS): nothing is drawn, nothing waits for it */
 static volatile sig_atomic_t reread = 1;
@@ -268,6 +285,7 @@ static void learn_shape(Win *w)
 
 static void free_pixmap(Win *w)
 {
+	if (w->glxpm) { glXDestroyPixmap(dpy, w->glxpm); w->glxpm = 0; }
 	if (w->pixmap) { XFreePixmap(dpy, w->pixmap); w->pixmap = 0; }
 	w->full = 1;
 }
@@ -286,9 +304,15 @@ static void unlink_win(Win *w)
 		if (*p == w) { *p = w->next; return; }
 }
 
+#define TOP ((Window)-1)       /* insert_above: at the top of the stack */
 static void insert_above(Win *w, Window above)
 {
 	Win **p = &wins;
+	if (above == TOP) {
+		while (*p) p = &(*p)->next;
+		w->next = NULL; *p = w;
+		return;
+	}
 	if (above) {
 		for (Win **q = &wins; *q; q = &(*q)->next)
 			if ((*q)->id == above) { p = &(*q)->next; break; }
@@ -355,6 +379,7 @@ static void copy_rect(Drawable from, int depth, GLuint tex, int x, int y, int w,
 {
 	XImage *shot = depth == 32 && shot32 ? shot32 : shot24;
 	if (w <= 0 || h <= 0) return;
+	copied_px += (long)w * h;
 	if (w > shot->width) w = shot->width;
 	for (int top = 0; top < h; top += shot->height) {
 		int rows = h - top < shot->height ? h - top : shot->height;
@@ -389,6 +414,19 @@ static GLuint new_texture(int w, int h, int alpha)
 static int picture(Win *w)
 {
 	int tw = w->w + 2 * w->bw, th = w->h + 2 * w->bw;
+	if (tfp) {
+		/* Zero copy: the window's pixmap, named while mapped and kept while an
+		 * effect plays it out after. */
+		if (!w->tex) glGenTextures(1, &w->tex);
+		if (w->glxpm) return 1;
+		if (!w->mapped || w->hide_at > 0) return 0;
+		if (!w->pixmap && !(w->pixmap = XCompositeNameWindowPixmap(dpy, w->id))) return 0;
+		int attrs[] = {GLX_TEXTURE_TARGET_EXT, GLX_TEXTURE_RECTANGLE_EXT,
+			       GLX_TEXTURE_FORMAT_EXT, w->argb ? GLX_TEXTURE_FORMAT_RGBA_EXT : GLX_TEXTURE_FORMAT_RGB_EXT, None};
+		w->glxpm = glXCreatePixmap(dpy, w->argb ? tfp_fb32 : tfp_fb24, w->pixmap, attrs);
+		w->tw = tw; w->th = th;
+		return w->glxpm != 0;
+	}
 	if (!w->mapped || w->hide_at > 0) return w->tex != 0;
 	if (!w->pixmap && !(w->pixmap = XCompositeNameWindowPixmap(dpy, w->id))) return w->tex != 0;
 	if (!w->tex || w->tw != tw || w->th != th) {
@@ -402,6 +440,9 @@ static int picture(Win *w)
 		return 1;
 	}
 	if (!w->dmg) return 1;      /* nothing new: no trip to X */
+	/* While it moves, X reports all of a window changed on every step: its picture
+	 * is copied once it stops (MOVE_SETTLE later), not on every frame of the move. */
+	if (now() - w->moved_at < MOVE_SETTLE) return 1;
 	w->dmg = 0;
 	int n = 0;
 	XRectangle *r = XFixesFetchRegion(dpy, w->pending, &n);
@@ -635,7 +676,7 @@ static void draw_win(Win *w, double t)
 /* Which windows show: the mapped ones, and those still playing out an effect. */
 static int showing(Win *w)
 {
-	if (w->input_only || !w->tex) return 0;
+	if (w->input_only || !w->tex || (tfp && !w->glxpm)) return 0;
 	return (w->mapped || w->hide_at > 0 || w->anim == A_CLOSE || w->anim == A_MIN);
 }
 
@@ -655,7 +696,7 @@ static void draw_workspace(long d)
 {
 	draw_wallpaper();
 	for (Win *w = wins; w; w = w->next)
-		if (w->managed && w->tex && (w->desktop == d || w->desktop == -1) && !w->minimised && w->anim != A_CLOSE && w->anim != A_MIN)
+		if (w->managed && w->tex && (!tfp || w->glxpm) && (w->desktop == d || w->desktop == -1) && !w->minimised && w->anim != A_CLOSE && w->anim != A_MIN)
 			draw_plain(w, 1, 1);
 }
 
@@ -748,10 +789,32 @@ static void paint(void)
 		age = (int)a;
 	}
 	/* Bring every picture up to date first. */
+	double tu = now();
 	for (Win *w = wins; w; w = w->next)
 		if (!w->input_only && (w->mapped || w->tex)) picture(w);
+	static double up_s, draw_s, swap_s;
+	double td = now();
+	up_s += td - tu;
+
+	/* Zero copy: every picture bound as its texture for the frame. */
+	if (tfp)
+		for (Win *w = wins; w; w = w->next)
+			if (w->glxpm) {
+				glBindTexture(GL_TEXTURE_RECTANGLE_ARB, w->tex);
+				bind_tex(dpy, w->glxpm, GLX_FRONT_LEFT_EXT, NULL);
+				glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+				glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+			}
 
 	int all = full_damage || animating(t) || age <= 0 || age > ring_n + 1 || age > 3;
+	if (scene_ok) {
+		/* Into the kept screen: just what changed, unless everything did. */
+		if (getenv("G4_FINISH")) glFinish();
+		glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, scene_fbo);
+		all = full_damage || animating(t) || (getenv("G4_SCENE_FULL") != NULL);
+		age = 1;
+		if (debug && getenv("G4_FRAMELOG")) { static int logged; if (logged++ < 400) say("frame %d: %s%s%s %d,%d-%d,%d", logged, all ? "whole" : "part", full_damage ? " (full damage)" : "", animating(t) ? " (animating)" : "", box[0], box[1], box[2], box[3]); }
+	}
 	int sc[4] = {box[0], box[1], box[2], box[3]};
 	if (!all) {
 		for (int i = 0; i < age - 1; i++) {
@@ -763,7 +826,11 @@ static void paint(void)
 			if (r[2] > sc[2]) sc[2] = r[2];
 			if (r[3] > sc[3]) sc[3] = r[3];
 		}
-		if (sc[2] <= sc[0]) { dirty = 0; return; }       /* nothing to draw */
+		if (sc[2] <= sc[0]) {       /* nothing to draw */
+			if (scene_ok) glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+			dirty = 0;
+			return;
+		}
 		glEnable(GL_SCISSOR_TEST);
 		glScissor(sc[0], sh - sc[3], sc[2] - sc[0], sc[3] - sc[1]);
 	}
@@ -774,14 +841,74 @@ static void paint(void)
 		for (Win *w = wins; w; w = w->next)
 			if (showing(w) && !w->managed) draw_win(w, t);
 	} else {
-		glClear(GL_COLOR_BUFFER_BIT);
+		/* No glClear: on the GeForce FX a scissored clear of the kept screen clears
+		 * all of it. The wallpaper (or a plain quad) covers everything anyway. */
+		if (!root_pixmap) {
+			glColor4f(0.12f, 0.14f, 0.2f, 1);
+			glBegin(GL_QUADS); glVertex2f(0, 0); glVertex2f(sw, 0); glVertex2f(sw, sh); glVertex2f(0, sh); glEnd();
+			glColor4f(1, 1, 1, 1);
+		}
 		draw_wallpaper();
+		if (debug && getenv("G4_PROBE")) {
+			static int probes;
+			if (probes++ < 8) {
+				unsigned char c[4] = {0};
+				GLenum e1 = glGetError();
+				glReadPixels(500, 300, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, c);
+				GLint fbo = 0; glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &fbo);
+				say("probe %d: fbo %d, wallpaper pixel %d,%d,%d, gl error %x/%x, root_tex %u scene_tex %u", probes, fbo, c[0], c[1], c[2], e1, glGetError(), root_tex, scene_tex);
+				for (Win *v = wins; v; v = v->next)
+					if (showing(v)) say("   draws %lx %dx%d+%d+%d depth %d override %d managed %d mapped %d shape %d", v->id, v->tw, v->th, v->x, v->y, v->depth, v->override, v->managed, v->mapped, v->nshape);
+			}
+		}
 		for (Win *w = wins; w; w = w->next)
 			if (showing(w) && !(w->x >= sw || w->y >= sh || w->x + w->tw <= 0 || w->y + w->th <= 0) || (showing(w) && w->anim))
 				draw_win(w, t);
 	}
 	glDisable(GL_SCISSOR_TEST);
+	if (scene_ok && getenv("G4_PROBE2")) {
+		/* A pixel far from anything moving, after each frame is drawn into the kept screen. */
+		static unsigned char last[4]; static int n;
+		unsigned char c[4];
+		glReadPixels(60, 400, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, c);
+		if (memcmp(c, last, 3) || n < 3)
+			say("frame %d %s box %d,%d-%d,%d: pixel %d,%d,%d", n, all ? "whole" : "part", box[0], box[1], box[2], box[3], c[0], c[1], c[2]);
+		memcpy(last, c, 4); n++;
+	}
+	if (scene_ok) {
+		/* The kept screen onto the screen, whole: one quad, no blending. */
+		glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+		textured(scene_tex);
+		glBegin(GL_QUADS); quad(0, 0, sw, sh, 0, sh, sw, 0); glEnd();
+		glDisable(GL_TEXTURE_RECTANGLE_ARB);
+		if (getenv("G4_PROBE2")) {
+			static unsigned char last[4]; static int n;
+			unsigned char c[4];
+			glReadPixels(60, 400, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, c);
+			if (memcmp(c, last, 3) || n < 3) say("   shown %d: pixel %d,%d,%d", n, c[0], c[1], c[2]);
+			memcpy(last, c, 4); n++;
+		}
+	}
+	if (tfp)
+		for (Win *w = wins; w; w = w->next)
+			if (w->glxpm) {
+				glBindTexture(GL_TEXTURE_RECTANGLE_ARB, w->tex);
+				release_tex(dpy, w->glxpm, GLX_FRONT_LEFT_EXT);
+			}
+	if (debug) glFinish();
+	double ts = now();
+	draw_s += ts - td;
 	glXSwapBuffers(dpy, overlay);
+	swap_s += now() - ts;
+	if (debug) {          /* frames a second, while it's drawing, and where the time goes */
+		static int frames; static double since;
+		frames++;
+		if (t - since >= 2) {
+			if (since > 0) say("%.1f frames a second: copying %.0f ms (%ld kpixels), drawing %.0f ms, swapping %.0f ms a frame",
+					   frames / (t - since), 1000 * up_s / frames, copied_px / frames / 1000, 1000 * draw_s / frames, 1000 * swap_s / frames);
+			frames = 0; since = t; up_s = draw_s = swap_s = 0; copied_px = 0;
+		}
+	}
 	if (heartbeat >= 0 && write(heartbeat, "", 1) < 0) heartbeat = -1;
 
 	/* Remember this frame's damage, for buffer age. */
@@ -859,6 +986,7 @@ static void on_unmap(Win *w)
 	w->mapped = 0;
 	damage_win(w);
 	if (!w->managed || !w->tex) { free_pixmap(w); return; }
+	/* (Its pixmap stays until it's known why it went: an effect may play it out.) */
 	w->hide_at = now() + 0.05;
 }
 
@@ -873,7 +1001,7 @@ static void settle_hidden(double t)
 		if (!alive || state == WithdrawnState) {            /* closed */
 			if (fx.fade && !cube.on) start_anim(w, A_CLOSE, 0.18);
 			w->shown_once = 0;
-			free_pixmap(w);
+			if (!tfp || !w->anim) free_pixmap(w);
 			continue;
 		}
 		w->desktop = prop_card(w->client, atom_desktop, w->desktop);
@@ -888,7 +1016,7 @@ static void settle_hidden(double t)
 			if (fx.genie) start_anim(w, A_MIN, 0.48);
 			else w->minimised = 1;
 		}
-		free_pixmap(w);
+		if (!tfp || !w->anim) free_pixmap(w);
 		full_damage = dirty = 1;
 	}
 }
@@ -901,7 +1029,7 @@ static void desktop_changed(void)
 	cur_desktop = d;
 	/* Windows waiting to be explained were hidden by the change. */
 	for (Win *w = wins; w; w = w->next)
-		if (w->hide_at > 0) { w->hide_at = 0; free_pixmap(w); }
+		if (w->hide_at > 0) { w->hide_at = 0; if (!tfp) free_pixmap(w); }
 	for (Win *w = wins; w; w = w->next)
 		if (w->managed && w->client) w->desktop = prop_card(w->client, atom_desktop, w->desktop);
 	start_cube(from, d);
@@ -1014,6 +1142,34 @@ int main(int argc, char **argv)
 	 * GeForce FX they aren't (streaks of old frames where windows had been), so the
 	 * whole screen is drawn each frame unless G4_BUFFER_AGE=1 says otherwise. */
 	buffer_age = glx && strstr(glx, "GLX_EXT_buffer_age") && getenv("G4_BUFFER_AGE") && atoi(getenv("G4_BUFFER_AGE"));
+	{
+		const char *no = getenv("G4_TFP");
+		bind_tex = (PFNGLXBINDTEXIMAGEEXTPROC)glXGetProcAddress((const GLubyte *)"glXBindTexImageEXT");
+		release_tex = (PFNGLXRELEASETEXIMAGEEXTPROC)glXGetProcAddress((const GLubyte *)"glXReleaseTexImageEXT");
+		/* Off unless G4_TFP=1: on the GeForce FX, Mesa can't yet read the pictures
+		 * (white windows; a crash binding a fresh pixmap). */
+		tfp = glx && strstr(glx, "GLX_EXT_texture_from_pixmap") && bind_tex && release_tex && no && atoi(no);
+		/* Configurations that can be bound as rectangle textures, of each depth. */
+		int nc = 0;
+		GLXFBConfig *c = tfp ? glXGetFBConfigs(dpy, screen, &nc) : NULL;
+		for (int i = 0; i < nc; i++) {
+			XVisualInfo *vi = glXGetVisualFromFBConfig(dpy, c[i]);
+			if (!vi) continue;
+			int depth = vi->depth, v = 0, targets = 0, yinv = 1;
+			XFree(vi);
+			if (depth != 24 && depth != 32) continue;
+			glXGetFBConfigAttrib(dpy, c[i], depth == 32 ? GLX_BIND_TO_TEXTURE_RGBA_EXT : GLX_BIND_TO_TEXTURE_RGB_EXT, &v);
+			glXGetFBConfigAttrib(dpy, c[i], GLX_BIND_TO_TEXTURE_TARGETS_EXT, &targets);
+			if (!v || !(targets & GLX_TEXTURE_RECTANGLE_BIT_EXT)) continue;
+			glXGetFBConfigAttrib(dpy, c[i], GLX_Y_INVERTED_EXT, &yinv);
+			if (depth == 24 && !tfp_fb24) { tfp_fb24 = c[i]; tfp_yinv24 = yinv; }
+			if (depth == 32 && !tfp_fb32) { tfp_fb32 = c[i]; tfp_yinv32 = yinv; }
+		}
+		if (c) XFree(c);
+		if (!tfp_fb24 || !tfp_fb32) tfp = 0;
+		/* (Upside-down pictures aren't handled: then it copies instead.) */
+		if (!tfp_yinv24 || !tfp_yinv32) tfp = 0;
+	}
 	PFNGLXSWAPINTERVALMESAPROC interval = (PFNGLXSWAPINTERVALMESAPROC)glXGetProcAddress((const GLubyte *)"glXSwapIntervalMESA");
 	if (interval) interval(1);
 	const char *gl = (const char *)glGetString(GL_EXTENSIONS);
@@ -1026,7 +1182,22 @@ int main(int argc, char **argv)
 	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 	glClearColor(0.12f, 0.14f, 0.2f, 1);
 	make_shadow();
-	say("renderer %s, OpenGL %s, buffer age %s", renderer, glGetString(GL_VERSION), buffer_age ? "yes" : "no");
+	{
+		const char *ext = (const char *)glGetString(GL_EXTENSIONS), *no = getenv("G4_SCENE");
+		/* Off unless G4_SCENE=1, for now: the extra 3 MB of video memory pushed the
+		 * 12-inch's 32 MB over, buffers were moved out, and Mesa's GeForce FX driver
+		 * then wrote to one where it no longer was (a GPU protection fault). On
+		 * again once textures can live outside video memory too. */
+		if (strstr(ext, "GL_EXT_framebuffer_object") && no && atoi(no)) {
+			scene_tex = new_texture(sw, sh, 0);
+			glGenFramebuffersEXT(1, &scene_fbo);
+			glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, scene_fbo);
+			glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_RECTANGLE_ARB, scene_tex, 0);
+			scene_ok = glCheckFramebufferStatusEXT(GL_FRAMEBUFFER_EXT) == GL_FRAMEBUFFER_COMPLETE_EXT;
+			glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+		}
+	}
+	say("renderer %s, OpenGL %s, buffer age %s, zero copy %s, kept screen %s", renderer, glGetString(GL_VERSION), buffer_age ? "yes" : "no", tfp ? "yes" : "no", scene_ok ? "yes" : "no");
 
 	atom_rootpmap = XInternAtom(dpy, "_XROOTPMAP_ID", False);
 	atom_esetroot = XInternAtom(dpy, "ESETROOT_PMAP_ID", False);
@@ -1057,18 +1228,20 @@ int main(int argc, char **argv)
 			XNextEvent(dpy, &e);
 			Win *w;
 			switch (e.type) {
-			case CreateNotify: add(e.xcreatewindow.window, 0); break;
+			/* A new window, or one given to the root, goes on top (menus are made as they open). */
+			case CreateNotify: add(e.xcreatewindow.window, TOP); break;
 			case DestroyNotify: destroy(e.xdestroywindow.window); break;
 			case MapNotify: if ((w = find(e.xmap.window))) on_map(w); break;
 			case UnmapNotify: if ((w = find(e.xunmap.window))) on_unmap(w); break;
 			case ReparentNotify:
-				if (e.xreparent.parent == root) add(e.xreparent.window, 0); else destroy(e.xreparent.window);
+				if (e.xreparent.parent == root) add(e.xreparent.window, TOP); else destroy(e.xreparent.window);
 				break;
 			case ConfigureNotify:
 				if (e.xconfigure.window == root) { sw = e.xconfigure.width; sh = e.xconfigure.height;
 					glViewport(0, 0, sw, sh); glMatrixMode(GL_PROJECTION); glLoadIdentity();
 					glOrtho(0, sw, sh, 0, -1, 1); glMatrixMode(GL_MODELVIEW);
 					if (root_tex) { glDeleteTextures(1, &root_tex); root_tex = 0; root_full = 1; }
+					scene_ok = 0;      /* (the kept screen was the old size: whole frames now) */
 					full_damage = dirty = 1; break; }
 				if ((w = find(e.xconfigure.window))) {
 					damage_win(w);
@@ -1078,7 +1251,7 @@ int main(int argc, char **argv)
 					w->x = e.xconfigure.x; w->y = e.xconfigure.y; w->w = e.xconfigure.width;
 					w->h = e.xconfigure.height; w->bw = e.xconfigure.border_width;
 					unlink_win(w); insert_above(w, e.xconfigure.above);
-					if (moved_ && !resized && w->mapped) moved(w);
+					if (moved_ && !resized && w->mapped) { moved(w); w->moved_at = now(); }
 					if (resized) w->wob = 0;
 					damage_win(w);
 				}
@@ -1152,6 +1325,11 @@ int main(int argc, char **argv)
 			}
 
 		check_screen();
+		/* Alive, at least twice a second, however busy (or asleep) it is. */
+		{
+			static double beat;
+			if (heartbeat >= 0 && t - beat > 0.5) { beat = t; if (write(heartbeat, "", 1) < 0) heartbeat = -1; }
+		}
 		if (dirty && !asleep) {
 			paint();
 			continue;
@@ -1159,7 +1337,14 @@ int main(int argc, char **argv)
 		fd_set rd;
 		FD_ZERO(&rd); FD_SET(fd, &rd);
 		int waiting = 0;
-		for (Win *w = wins; w; w = w->next) if (w->hide_at > 0) waiting = 1;
+		for (Win *w = wins; w; w = w->next) {
+			if (w->hide_at > 0) waiting = 1;
+			/* A window that just stopped moving: its picture is due once it settles. */
+			if (w->dmg && w->moved_at > 0) {
+				if (now() - w->moved_at >= MOVE_SETTLE) { w->moved_at = 0; damage_win(w); }
+				else waiting = 1;
+			}
+		}
 		struct timeval tick = {waiting ? 0 : 1, waiting ? 10000 : 0};
 		if (select(fd + 1, &rd, NULL, NULL, &tick) == 0 && heartbeat >= 0 && write(heartbeat, "", 1) < 0) heartbeat = -1;
 		last = now();
