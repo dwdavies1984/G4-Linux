@@ -202,7 +202,7 @@ confirm() {
 	esac
 	[ "$auto" = 1 ] && return
 	dialog --backtitle "$TITLE" --title "Ready to install" --defaultno --yes-label "Install" --no-label "Stop" \
-		--yesno "G4 Linux will:\n\n  - $what\n  - create the account \"$USERNAME\" ($FULLNAME)\n  - name this computer \"$HOST\"\n  - use the $KEYBOARD keyboard and the $TZONE time zone\n\nInstall now?" 0 0 >/dev/tty || exit 0
+		--yesno "G4 Linux will:\n\n  - $what\n  - create the account \"$USERNAME\" ($FULLNAME), whose password is also root's\n  - name this computer \"$HOST\"\n  - use the $KEYBOARD keyboard and the $TZONE time zone\n\nInstall now?" 0 0 >/dev/tty || exit 0
 }
 
 # ---- Upgrading a G4 Linux already on this machine ----
@@ -402,6 +402,9 @@ configure() {
 	chroot "$T" useradd -m -c "$FULLNAME" -G "$groups" -s /bin/bash "$USERNAME" >&3 2>&1 ||
 		fail "Could not create the account $USERNAME."
 	printf '%s:%s\n' "$USERNAME" "$PASSWORD" | chroot "$T" chpasswd >&3 2>&1 || fail "Could not set the password."
+	# The administrator (root) gets the same password: anything that asks for root's
+	# password finds one, and it is one the Mac's owner knows.
+	printf 'root:%s\n' "$PASSWORD" | chroot "$T" chpasswd >&3 2>&1 || fail "Could not set the administrator's password."
 	note "account: $USERNAME ($groups)"
 
 	# The live CD's own pieces don't belong on the installed machine.
