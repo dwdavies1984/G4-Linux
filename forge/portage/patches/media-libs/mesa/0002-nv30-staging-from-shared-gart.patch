@@ -1,14 +1,14 @@
 diff -ruN a/src/gallium/drivers/nouveau/nv30/nv30_miptree.c b/src/gallium/drivers/nouveau/nv30/nv30_miptree.c
---- a/src/gallium/drivers/nouveau/nv30/nv30_miptree.c	2026-12-13 16:12:47
-+++ b/src/gallium/drivers/nouveau/nv30/nv30_miptree.c	2026-12-13 16:12:47
-@@ -29,6 +29,7 @@
- 
- #include "nv_m2mf.xml.h"
- #include "nv_object.xml.h"
-+#include "nouveau_mm.h"
- #include "nv30/nv30_screen.h"
- #include "nv30/nv30_context.h"
+--- a/src/gallium/drivers/nouveau/nv30/nv30_miptree.c	2026-12-13 03:51:24.577975731 -0000
++++ b/src/gallium/drivers/nouveau/nv30/nv30_miptree.c	2026-12-13 03:51:24.606117745 -0000
+@@ -34,6 +34,7 @@
  #include "nv30/nv30_resource.h"
+ #include "nv30/nv30_transfer.h"
+ #include "nv30/nv30_winsys.h"
++#include "nouveau_mm.h"
+ 
+ static inline unsigned
+ layer_offset(struct pipe_resource *pt, unsigned level, unsigned layer)
 @@ -81,6 +82,7 @@
     struct pipe_transfer base;
     struct nv30_rect img;
@@ -50,14 +50,14 @@ diff -ruN a/src/gallium/drivers/nouveau/nv30/nv30_miptree.c b/src/gallium/driver
        tx->img.z = z;
        tx->img.offset = offset;
 -      tx->tmp.offset = 0;
-+      tx->tmp.offset = base;
-    }
- 
+-   }
+-
 -   if (tx->tmp.bo->map) {
 -      *ptransfer = &tx->base;
 -      return tx->tmp.bo->map;
--   }
--
++      tx->tmp.offset = base;
+    }
+ 
 +   /* Our part of the staging area is unused until we free it, so a write needs
 +    * no wait; a read waits for the copy into it just made. */
     if (usage & PIPE_MAP_READ)
