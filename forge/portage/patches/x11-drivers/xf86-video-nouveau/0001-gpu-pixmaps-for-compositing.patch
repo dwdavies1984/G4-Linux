@@ -22,19 +22,69 @@ diff -ruN a/src/nouveau_dri2.c b/src/nouveau_dri2.c
  
 diff -ruN a/src/nouveau_exa.c b/src/nouveau_exa.c
 --- a/src/nouveau_exa.c	2026-12-13 19:26:53
-+++ b/src/nouveau_exa.c	2026-12-13 19:26:53
-@@ -121,7 +121,13 @@
++++ b/src/nouveau_exa.c	2026-12-13 22:53:43
+@@ -121,7 +121,12 @@
  	if (!width || !height)
  		return calloc(1, sizeof(*nvpix));
  
 -	if (!pNv->exa_force_cp && pNv->dev->vram_size <= 32 * 1024 * 1024)
 +	/* On 32 MB cards pixmaps stay in system memory, to spare video memory, but not
-+	 * windows' own (Composite's backing pixmaps) nor shared ones: a compositor reads
-+	 * those on the GPU, so they must be drawn there, not in a copy it never sees.
++	 * windows' own (Composite's backing pixmaps): a compositor reads those on the
++	 * GPU, so they must be drawn there, not in a copy it never sees.
 +	 * (G4 Linux: the 12-inch PowerBook's GeForce FX) */
 +	if (!pNv->exa_force_cp && pNv->dev->vram_size <= 32 * 1024 * 1024 &&
-+	    (usage_hint & 0xffff) != CREATE_PIXMAP_USAGE_BACKING_PIXMAP &&
-+	    (usage_hint & 0xffff) != CREATE_PIXMAP_USAGE_SHARED)
++	    (usage_hint & 0xffff) != CREATE_PIXMAP_USAGE_BACKING_PIXMAP)
  		return NULL;
  
  	nvpix = calloc(1, sizeof(*nvpix));
+diff -ruN a/src/nouveau_local.h b/src/nouveau_local.h
+--- a/src/nouveau_local.h	2026-12-13 22:53:43
++++ b/src/nouveau_local.h	2026-12-13 22:53:43
+@@ -98,7 +98,9 @@
+ static inline uint32_t
+ PUSH_AVAIL(struct nouveau_pushbuf *push)
+ {
+-	return push->end - push->cur;
++	/* Never "negative" (huge, unsigned): a write one past the end made every later
++	 * space check pass, and the driver wrote on past its buffer. (G4 Linux) */
++	return push->cur < push->end ? push->end - push->cur : 0;
+ }
+ 
+ static inline Bool
+diff -ruN a/src/nv04_exa.c b/src/nv04_exa.c
+--- a/src/nv04_exa.c	2026-12-13 22:53:43
++++ b/src/nv04_exa.c	2026-12-13 22:53:43
+@@ -405,7 +405,8 @@
+ 			line_count = 2047;
+ 		h -= line_count;
+ 
+-		if (nouveau_pushbuf_space(push, 16, 4, 0) ||
++		/* 16 words, and the 2 a flush on a failed refn may add. (G4 Linux) */
++		if (nouveau_pushbuf_space(push, 18, 4, 0) ||
+ 		    nouveau_pushbuf_refn (push, refs, 2))
+ 			return FALSE;
+ 
+diff -ruN a/src/nv30_exa.c b/src/nv30_exa.c
+--- a/src/nv30_exa.c	2026-12-13 22:53:43
++++ b/src/nv30_exa.c	2026-12-13 22:53:43
+@@ -340,10 +340,16 @@
+ 			return FALSE;
+ 		*solid = 0x00000000;
+ 		source = RCSRC_TEX(unit);
+-	} else
+-	if (pPict) {
+-		*solid = pPict->pSourcePict->solidFill.color;
+-		source = RCSRC_COL(unit);
++	} else {
++		/* No texture on this unit: switch it off, or it keeps the address of a
++		 * buffer that may since have moved. (G4 Linux) */
++		struct nouveau_pushbuf *push = NVPTR(pScrn)->pushbuf;
++		BEGIN_NV04(push, NV30_3D(TEX_ENABLE(unit)), 1);
++		PUSH_DATA (push, 0);
++		if (pPict) {
++			*solid = pPict->pSourcePict->solidFill.color;
++			source = RCSRC_COL(unit);
++		}
+ 	}
+ 
+ 	if (pPict && PICT_FORMAT_RGB(pPict->format))

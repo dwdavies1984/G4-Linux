@@ -61,6 +61,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             body = SCRIPT.read_bytes()
         elif self.path == "/claude-key.pub" and KEY.exists():
             body = KEY.read_bytes()
+        elif self.path == "/g4-here":
+            # The test Mac checking in at boot: its address is what's logged.
+            body = b"ok\n"
         elif self.path == "/g4-access" and KEY.exists():
             here = (self.headers.get("Host") or "").split(":")[0]
             body = ACCESS.replace("@IMAC@", here).encode()

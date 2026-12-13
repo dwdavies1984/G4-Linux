@@ -1,0 +1,129 @@
+diff -ruN a/drivers/gpu/drm/nouveau/dispnv04/crtc.c b/drivers/gpu/drm/nouveau/dispnv04/crtc.c
+--- a/drivers/gpu/drm/nouveau/dispnv04/crtc.c	2026-12-13 22:48:17
++++ b/drivers/gpu/drm/nouveau/dispnv04/crtc.c	2026-12-13 22:48:17
+@@ -1108,7 +1108,7 @@
+ 	spin_unlock_irqrestore(&dev->event_lock, flags);
+ 
+ 	/* Synchronize with the old framebuffer */
+-	ret = nouveau_fence_sync(old_bo, chan, false, false);
++	ret = nouveau_fence_sync(old_bo, chan, false, true);
+ 	if (ret)
+ 		goto fail;
+ 
+diff -ruN a/drivers/gpu/drm/nouveau/nouveau_bo.c b/drivers/gpu/drm/nouveau/nouveau_bo.c
+--- a/drivers/gpu/drm/nouveau/nouveau_bo.c	2026-12-13 22:48:17
++++ b/drivers/gpu/drm/nouveau/nouveau_bo.c	2026-12-13 22:48:17
+@@ -980,7 +980,11 @@
+ 	 * software copy, which might take several minutes to finish.
+ 	 */
+ 	nouveau_fence_wait(fence, true, false);
+-	ret = ttm_bo_move_accel_cleanup(bo, &fence->base, evict, false,
++	/* The copy is queued: hand the old placement to a ghost object that's freed
++	 * when the fence signals, never fail here. (With evict set TTM waits, and on a
++	 * timeout returned an error with the copy still queued: the memcpy fallback
++	 * then ran over it and left the buffer's offset and placement apart.) */
++	ret = ttm_bo_move_accel_cleanup(bo, &fence->base, false, false,
+ 					new_reg);
+ 	nouveau_fence_unref(&fence);
+ 
+@@ -1211,8 +1215,9 @@
+ 	} else
+ 		ret = -ENODEV;
+ 
+-	if (ret) {
+-		/* Fallback to software copy. */
++	if (ret && ret != -ERESTARTSYS && ret != -EINTR &&
++	    dma_resv_test_signaled(bo->base.resv, DMA_RESV_USAGE_BOOKKEEP)) {
++		/* Fallback to software copy: only with nothing still queued on it. */
+ 		ret = ttm_bo_move_memcpy(bo, ctx, new_reg);
+ 	}
+ 
+diff -ruN a/drivers/gpu/drm/nouveau/nouveau_bo0039.c b/drivers/gpu/drm/nouveau/nouveau_bo0039.c
+--- a/drivers/gpu/drm/nouveau/nouveau_bo0039.c	2026-12-13 22:48:17
++++ b/drivers/gpu/drm/nouveau/nouveau_bo0039.c	2026-12-13 22:48:17
+@@ -55,10 +55,15 @@
+ 	u32 page_count = PFN_UP(new_reg->size);
+ 	int ret;
+ 
+-	ret = PUSH_WAIT(push, 3);
++	ret = PUSH_WAIT(push, 7);
+ 	if (ret)
+ 		return ret;
+ 
++	/* Bound again for every copy: if the subchannel was ever left pointing at
++	 * software (seen as CACHE_ERRORs on every M2MF method), copies were dropped
++	 * while their fences still signalled. (G4 Linux) */
++	PUSH_MTHD(push, NV039, SET_OBJECT, chan->cli->drm->ttm.copy.handle);
++	PUSH_MTHD(push, NV039, SET_CONTEXT_DMA_NOTIFIES, chan->cli->drm->ntfy.handle);
+ 	PUSH_MTHD(push, NV039, SET_CONTEXT_DMA_BUFFER_IN, src_ctxdma,
+ 			       SET_CONTEXT_DMA_BUFFER_OUT, dst_ctxdma);
+ 
+diff -ruN a/drivers/gpu/drm/nouveau/nouveau_chan.c b/drivers/gpu/drm/nouveau/nouveau_chan.c
+--- a/drivers/gpu/drm/nouveau/nouveau_chan.c	2026-12-13 22:48:17
++++ b/drivers/gpu/drm/nouveau/nouveau_chan.c	2026-12-13 22:48:17
+@@ -135,6 +135,7 @@
+ 	struct nouveau_channel *chan = container_of(push, typeof(*chan), chan.push);
+ 	int ret;
+ 	chan->dma.cur = chan->dma.cur + (chan->chan.push.cur - chan->chan.push.bgn);
++	chan->chan.push.bgn = chan->chan.push.cur;	/* counted: not again if the wait fails */
+ 	ret = RING_SPACE(chan, size);
+ 	if (ret == 0) {
+ 		chan->chan.push.bgn = chan->chan.push.mem.object.map.ptr;
+diff -ruN a/drivers/gpu/drm/nouveau/nouveau_fence.c b/drivers/gpu/drm/nouveau/nouveau_fence.c
+--- a/drivers/gpu/drm/nouveau/nouveau_fence.c	2026-12-13 22:48:17
++++ b/drivers/gpu/drm/nouveau/nouveau_fence.c	2026-12-13 22:48:17
+@@ -381,9 +381,15 @@
+ 					continue;
+ 			}
+ 
+-			ret = dma_fence_wait(fence, intr);
+-			if (ret)
+-				return ret;
++			/* A wait that ends: a fence that never signals (a channel the GPU
++			 * stopped running) otherwise holds whoever waits, and every lock it
++			 * holds, until a reboot. With GPU sync off (big-endian) this CPU
++			 * wait is every cross-channel sync. (G4 Linux) */
++			{
++				long t = dma_fence_wait_timeout(fence, intr, 15 * HZ);
++				if (t <= 0)
++					return t ? t : -EBUSY;
++			}
+ 		}
+ 	}
+ 
+diff -ruN a/drivers/gpu/drm/nouveau/nvkm/engine/fifo/nv04.c b/drivers/gpu/drm/nouveau/nvkm/engine/fifo/nv04.c
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/fifo/nv04.c	2026-12-13 22:48:17
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/fifo/nv04.c	2026-12-13 22:48:17
+@@ -282,6 +282,9 @@
+ 
+ 	switch (mthd) {
+ 	case 0x0000 ... 0x0000: /* subchannel's engine -> software */
++		if ((engine & mask) && printk_ratelimit())
++			dev_warn(device->dev, "nouveau: ch %u subc %d bound to software (data %08x)\n",
++				 chid, subc, data);
+ 		nvkm_wr32(device, 0x003280, (engine &= ~mask));
+ 		fallthrough;
+ 	case 0x0180 ... 0x01fc: /* handle -> instance */
+@@ -329,9 +332,9 @@
+ 	    !nv04_fifo_swmthd(device, chid, mthd, data)) {
+ 		chan = nvkm_chan_get_chid(&fifo->engine, chid, &flags);
+ 		nvkm_error(subdev, "CACHE_ERROR - "
+-			   "ch %d [%s] subc %d mthd %04x data %08x\n",
++			   "ch %d [%s] subc %d mthd %04x data %08x pull0 %08x engines %08x\n",
+ 			   chid, chan ? chan->name : "unknown",
+-			   (mthd >> 13) & 7, mthd & 0x1ffc, data);
++			   (mthd >> 13) & 7, mthd & 0x1ffc, data, pull0, nvkm_rd32(device, 0x003280));
+ 		nvkm_chan_put(&chan, flags);
+ 	}
+ 
+diff -ruN a/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv20.c b/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv20.c
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv20.c	2026-12-13 22:48:17
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv20.c	2026-12-13 22:48:17
+@@ -153,6 +153,7 @@
+ 	struct nvkm_fifo *fifo = device->fifo;
+ 	unsigned long flags;
+ 
++	nv04_gr_idle(&gr->base);	/* first with interrupts (trap handling) live */
+ 	nvkm_fifo_pause(fifo, &flags);
+ 	nv04_gr_idle(&gr->base);
+ 

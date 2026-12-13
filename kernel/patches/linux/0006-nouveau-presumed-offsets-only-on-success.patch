@@ -1,0 +1,17 @@
+diff -ruN a/drivers/gpu/drm/nouveau/nouveau_gem.c b/drivers/gpu/drm/nouveau/nouveau_gem.c
+--- a/drivers/gpu/drm/nouveau/nouveau_gem.c	2026-12-13 21:09:00
++++ b/drivers/gpu/drm/nouveau/nouveau_gem.c	2026-12-13 21:09:00
+@@ -949,7 +949,12 @@
+ 	validate_fini(&op, chan, fence, bo);
+ 	nouveau_fence_unref(&fence);
+ 
+-	if (do_reloc) {
++	/* Only when the submission went through. Written back after a failure (an
++	 * interrupted wait: -ERESTARTSYS), the buffers' new offsets made the restarted
++	 * ioctl see nothing to relocate, while the command buffer still held the old
++	 * ones: the GPU wrote where it shouldn't (DMA_W_PROTECTION, then a wedged
++	 * GPU), seen on a PowerBook G4's 32 MB GeForce FX. (G4 Linux) */
++	if (do_reloc && !ret) {
+ 		struct drm_nouveau_gem_pushbuf_bo __user *upbbo =
+ 			u64_to_user_ptr(req->buffers);
+ 

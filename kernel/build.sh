@@ -46,7 +46,7 @@ if [ ! -f "$SRC/Makefile" ]; then
   base="https://cdn.kernel.org/pub/linux/kernel/v${KERNEL_VERSION%%.*}.x"
   fetch "$base/linux-$KERNEL_VERSION.tar.xz" >/dev/null
   verify "$base/sha256sums.asc" "linux-$KERNEL_VERSION.tar.xz"
-  tar -xf "$DL/linux-$KERNEL_VERSION.tar.xz" -C "$WORK/src"
+  tar -xmf "$DL/linux-$KERNEL_VERSION.tar.xz" -C "$WORK/src"
 fi
 
 # Our fixes to Linux (kernel/patches/linux): whenever they change, the tree is
@@ -55,7 +55,7 @@ want=$(cat "$ROOT"/kernel/patches/linux/*.patch 2>/dev/null | sha256sum | cut -d
 if [ "$want" != "$(cat "$SRC/.g4-patches" 2>/dev/null)" ]; then
   log "Applying kernel/patches/linux to a fresh tree"
   rm -rf "$SRC"
-  tar -xf "$DL/linux-$KERNEL_VERSION.tar.xz" -C "$WORK/src"
+  tar -xmf "$DL/linux-$KERNEL_VERSION.tar.xz" -C "$WORK/src"
   for p in "$ROOT"/kernel/patches/linux/*.patch; do
     [ -f "$p" ] || continue
     patch -d "$SRC" -p1 -s --no-backup-if-mismatch < "$p" || { echo "$(basename "$p") does not apply" >&2; exit 1; }

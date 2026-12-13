@@ -1,5 +1,5 @@
-# r2: nouveau fixes for the GeForce FX and GeForce4 (GPU sync between programs on
-# big-endian, and four more): the GPU compositor runs without hanging.
+# r3: nouveau fixes for the GeForce FX and GeForce4: GPU sync between programs on
+# big-endian, a retried command submission left unrelocated (GPU faults), and more.
 # G4 Linux's kernel, as a package, so Software Update can bring a new one.
 # Made from the forge's kernel build (bin/forge kernel) by forge/overlay.sh.
 # Each version has its own slot: the previous kernel stays in GRUB's menu
