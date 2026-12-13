@@ -168,6 +168,12 @@ if [ "$EDITION" = public ]; then
   done
   # (The Wi-Fi firmware rides along switched off, in /usr/share/g4linux/wifi-firmware:
   # only an active copy is refused. The Mac Look's fonts are fetched on the Mac.)
+  # An image that was personal before keeps these folders, emptied, when its personal
+  # packages go: an empty folder gives nothing away, so it goes too. Anything in one is
+  # still refused below.
+  for d in usr/share/fonts/apple-sf usr/share/icons/G4-Mac usr/share/g4linux/icons/mac usr/share/fonts/g4-mac-look; do
+    if sudo test -d "$IMG/$d"; then sudo find "$IMG/$d" -depth -type d -empty -delete; fi
+  done
   for d in usr/share/fonts/apple-sf usr/share/icons/G4-Mac usr/share/g4linux/icons/mac lib/firmware/b43 \
            usr/share/fonts/g4-mac-look var/lib/g4linux/mac-look.files; do
     sudo test -e "$IMG/$d" && left="$left /$d"
