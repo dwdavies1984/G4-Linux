@@ -62,6 +62,11 @@ Section \"Device\"
 	Driver \"$driver\""
 [ "$driver" = fbdev ] && conf="$conf
 	Option \"fbdev\" \"/dev/fb0\""
+# DRI3: today's Mesa reaches the chip only through it, and falls back to software
+# drawing without it (measured on the 12-inch: 0.2 frames a second in softpipe,
+# 21 on the GeForce FX).
+case "$driver" in nouveau|radeon) conf="$conf
+	Option \"DRI\" \"3\"" ;; esac
 conf="$conf
 EndSection"
 if [ "${1:-}" = --show ]; then
