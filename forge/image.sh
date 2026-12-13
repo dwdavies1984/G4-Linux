@@ -162,6 +162,11 @@ log "Removing build-only packages (emerge --depclean, emulated: takes a while)"
 in_chroot "$IMG" "emerge --depclean --with-bdeps=n --color=n" > "$ROOT/out/logs/image-depclean.log" 2>&1 ||
   { echo "depclean failed: see out/logs/image-depclean.log" >&2; exit 1; }
 grep -E '^Number removed' "$ROOT/out/logs/image-depclean.log" | sed 's/^/   /' || true
+# Games and office programs are App Store downloads, never on the disc. The build
+# root holds them (that is where the App Store's packages are made), so depclean
+# must have taken them all: one left behind means a list above asks for it.
+extra="$(cd "$IMG/var/db/pkg" && ls -d games-*/* app-office/* 2>/dev/null | tr '\n' ' ')" || true
+[ -z "$extra" ] || { echo "games or office programs would be on the disc: $extra(App Store add-ons only)" >&2; exit 1; }
 # A public image must hold nothing that is not G4 Linux's to give away.
 if [ "$EDITION" = public ]; then
   left=""

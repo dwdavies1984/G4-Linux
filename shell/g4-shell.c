@@ -1103,6 +1103,15 @@ static char *command_output(const char *cmd)
 	return g_strstrip(out);
 }
 
+/* "G4 Linux 2026.12.2, update 1": the release, and the update Software Update last
+ * installed (none on a fresh CD). Shown wherever the system's version is. */
+static char *os_version(void)
+{
+	return command_output(". /etc/os-release; r=$(cat /etc/g4linux/revision 2>/dev/null); "
+			      "case $r in ''|0) r= ;; *) r=\", update $r\" ;; esac; "
+			      "echo \"${NAME:-G4 Linux} ${VERSION_ID:-}$r\"");
+}
+
 static void about_row(GtkWidget *grid, int row, const char *key, const char *value)
 {
 	GtkWidget *k = gtk_label_new(key), *v = gtk_label_new(value);
@@ -1231,7 +1240,7 @@ static void about(GtkMenuItem *m, gpointer u)
 		: command_output("awk '/^MemTotal/ { g = $2 / 1048576; printf \"%.2f GB\", int(g * 4 + .9) / 4 }' /proc/meminfo");
 	g_autofree char *gpu = hardware_test ? g_strdup("NVIDIA GeForce FX Go5200, 64 MB")
 		: command_output("lspci 2>/dev/null | sed -n 's/.*VGA compatible controller: //p' | head -1 | cut -c1-46");
-	g_autofree char *os = command_output(". /etc/os-release; echo \"$PRETTY_NAME\"");
+	g_autofree char *os = os_version();
 	g_autofree char *kern = command_output(hardware_test ? "echo \"Linux $(cat " DATA "/preview-kernel 2>/dev/null || ls /lib/modules | head -1)\"" : "uname -sr");
 	about_row(grid, 0, "Processor", cpu);
 	about_row(grid, 1, "Memory", mem);
@@ -2030,7 +2039,7 @@ static void upd_checked(GObject *src, GAsyncResult *res, gpointer u)
 		upd_show(UPD_AVAILABLE, title, "It downloads only what has changed. Your files and settings stay as they are.", "Update Now");
 	} else if (code == 1) {
 		g_clear_pointer(&update_ready, g_free);
-		g_autofree char *os = command_output(". /etc/os-release; echo \"$PRETTY_NAME\"");
+		g_autofree char *os = os_version();
 		g_autofree char *detail = g_strdup_printf("%s is the newest release.", os);
 		gtk_widget_hide(upd.notes);
 		upd_show(UPD_CURRENT, "G4 Linux is up to date", detail, "Done");
@@ -2122,7 +2131,7 @@ static void upd_done(GObject *src, GAsyncResult *res, gpointer u)
 		return;
 	if (code == 0) {
 		g_clear_pointer(&update_ready, g_free);
-		g_autofree char *os = command_output(". /etc/os-release; echo \"$PRETTY_NAME\"");
+		g_autofree char *os = os_version();
 		g_autofree char *detail = g_strdup_printf("This Mac now has %s.%s", os,
 							  upd.restart ? " Restart to start its new kernel." : "");
 		upd_show(UPD_DONE, "G4 Linux is up to date", detail, upd.restart ? "Restart…" : "Done");

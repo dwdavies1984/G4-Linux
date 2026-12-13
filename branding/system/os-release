@@ -1,5 +1,5 @@
 NAME="G4 Linux"
-PRETTY_NAME="G4 Linux 2026.12"
+PRETTY_NAME="G4 Linux 2026.12.2"
 ID=g4linux
 ID_LIKE=gentoo
 VERSION_ID="2026.12.2"

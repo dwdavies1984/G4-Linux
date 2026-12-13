@@ -47,6 +47,8 @@ fi
 [ -d "$KEYHOME" ] || { echo "no release key: bin/forge run forge/release-key.sh" >&2; exit 1; }
 have="$(. "$IMG/etc/os-release"; echo "$VERSION_ID")"
 [ "$have" = "$VERSION" ] || { echo "the image is G4 Linux $have, not $VERSION: set VERSION_ID in branding/system/os-release" >&2; exit 1; }
+pretty="$(. "$IMG/etc/os-release"; echo "$PRETTY_NAME")"
+[ "$pretty" = "G4 Linux $VERSION" ] || { echo "PRETTY_NAME is \"$pretty\", not \"G4 Linux $VERSION\": set it in branding/system/os-release" >&2; exit 1; }
 fpr="$(GNUPGHOME="$KEYHOME" gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr/ {print $10; exit}')"
 sign() { GNUPGHOME="$KEYHOME" gpg --batch --yes --local-user "$fpr" --detach-sign --output "$1.sig" "$1"; }
 rm -rf "$OUT"; mkdir -p "$OUT/packages"
