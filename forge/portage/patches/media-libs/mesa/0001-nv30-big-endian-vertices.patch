@@ -1,61 +1,53 @@
-diff -ruN a/src/gallium/drivers/nouveau/nv30/nv30_draw.c b/src/gallium/drivers/nouveau/nv30/nv30_draw.c
---- a/src/gallium/drivers/nouveau/nv30/nv30_draw.c	2026-12-13 16:12:13
-+++ b/src/gallium/drivers/nouveau/nv30/nv30_draw.c	2026-12-13 16:12:13
-@@ -76,9 +76,15 @@
- 
-    if (r->offset + r->length >= render->max_vertex_buffer_bytes) {
-       pipe_resource_reference(&r->buffer, NULL);
--      r->buffer = pipe_buffer_create(&nv30->screen->base.base,
--                                     PIPE_BIND_VERTEX_BUFFER, PIPE_USAGE_STREAM,
--                                     render->max_vertex_buffer_bytes);
-+      /* The GPU fetches these itself: a real buffer, in GART, on any CPU. */
-+      struct pipe_resource templ = {
-+         .target = PIPE_BUFFER, .format = PIPE_FORMAT_R8_UNORM,
-+         .bind = PIPE_BIND_VERTEX_BUFFER, .usage = PIPE_USAGE_STREAM,
-+         .flags = PIPE_RESOURCE_FLAG_MAP_COHERENT,
-+         .width0 = render->max_vertex_buffer_bytes,
-+         .height0 = 1, .depth0 = 1, .array_size = 1,
-+      };
-+      r->buffer = nv30->screen->base.base.resource_create(&nv30->screen->base.base, &templ);
-       if (!r->buffer)
-          return false;
- 
-diff -ruN a/src/gallium/drivers/nouveau/nv30/nv30_screen.c b/src/gallium/drivers/nouveau/nv30/nv30_screen.c
---- a/src/gallium/drivers/nouveau/nv30/nv30_screen.c	2026-12-13 16:12:13
-+++ b/src/gallium/drivers/nouveau/nv30/nv30_screen.c	2026-12-13 16:12:13
-@@ -500,12 +500,21 @@
-    if (ret)
-       FAIL_SCREEN_INIT("nv30_screen_init failed: %d\n", ret);
- 
-+#if UTIL_ARCH_BIG_ENDIAN
-+   /* Big-endian pushes every vertex through the CPU (nv30_vbo.c), so vertex
-+    * and index data is only ever read by the CPU: keep it in ordinary memory.
-+    * In VRAM it cost a copy back by M2MF and a wait at each map; in GART, a
-+    * read across the bus for every vertex. (G4 Linux) */
-+   screen->base.vidmem_bindings &= ~(PIPE_BIND_VERTEX_BUFFER | PIPE_BIND_INDEX_BUFFER);
-+   screen->base.sysmem_bindings &= ~(PIPE_BIND_VERTEX_BUFFER | PIPE_BIND_INDEX_BUFFER);
-+#else
-    screen->base.vidmem_bindings |= PIPE_BIND_VERTEX_BUFFER;
-    screen->base.sysmem_bindings |= PIPE_BIND_VERTEX_BUFFER;
-    if (oclass == NV40_3D_CLASS) {
-       screen->base.vidmem_bindings |= PIPE_BIND_INDEX_BUFFER;
-       screen->base.sysmem_bindings |= PIPE_BIND_INDEX_BUFFER;
-    }
-+#endif
- 
-    screen->fs_compiler_options = nv30_base_compiler_options;
-    screen->fs_compiler_options.lower_fsat = false;
+diff -ruN a/src/gallium/drivers/nouveau/nv30/nv30_state.h b/src/gallium/drivers/nouveau/nv30/nv30_state.h
+--- a/src/gallium/drivers/nouveau/nv30/nv30_state.h	2026-12-13 20:58:16
++++ b/src/gallium/drivers/nouveau/nv30/nv30_state.h	2026-12-13 20:58:16
+@@ -137,6 +137,7 @@
+    struct pipe_vertex_element pipe[PIPE_MAX_ATTRIBS];
+    struct translate *translate;
+    bool need_conversion;
++   bool narrow;      /* has 8- or 16-bit components (see nv30_vbo_validate) */
+    uint16_t strides[PIPE_MAX_ATTRIBS];
+    unsigned num_elements;
+    unsigned vtx_size;
 diff -ruN a/src/gallium/drivers/nouveau/nv30/nv30_vbo.c b/src/gallium/drivers/nouveau/nv30/nv30_vbo.c
---- a/src/gallium/drivers/nouveau/nv30/nv30_vbo.c	2026-12-13 16:12:13
-+++ b/src/gallium/drivers/nouveau/nv30/nv30_vbo.c	2026-12-13 16:12:13
-@@ -278,6 +278,12 @@
+--- a/src/gallium/drivers/nouveau/nv30/nv30_vbo.c	2026-12-13 20:58:16
++++ b/src/gallium/drivers/nouveau/nv30/nv30_vbo.c	2026-12-13 20:58:16
+@@ -143,7 +143,9 @@
+       if (!(nv30->vbo_user & (1 << b)))
+          continue;
+ 
+-      if (!nv30->vertex->strides[i]) {
++      /* (strides are per vertex buffer, b, not per element: with two elements from
++       * one buffer, the second was taken for a constant.) */
++      if (!nv30->vertex->strides[b]) {
+          nv30_emit_vtxattr(nv30, vb, ve, i);
+          continue;
+       }
+@@ -193,7 +195,13 @@
+       return;
+ 
+ #if UTIL_ARCH_BIG_ENDIAN
+-   if (1) { /* Figure out where the buffers are getting messed up */
++   /* On big-endian the GPU fetches 32-bit components right by itself (the 3D
++    * object is bound big-endian), but bytes and shorts packed into a word would
++    * come out reversed: only those layouts are pushed through the CPU. (Since 2009
++    * every vertex was, with the comment "Figure out where the buffers are getting
++    * messed up". Measured on a PowerBook G4's GeForce FX: pixel-exact, and the
++    * CPU freed. G4 Linux) */
++   if (unlikely(vertex->need_conversion || vertex->narrow)) {
+ #else
+    if (unlikely(vertex->need_conversion)) {
+ #endif
+@@ -278,6 +286,14 @@
          enum pipe_format fmt = ve->src_format;
  
          so->element[i].state = nv30_vtxfmt(pipe->screen, fmt)->hw;
-+#if UTIL_ARCH_BIG_ENDIAN
-+        /* Pushed inline, a byte or 16-bit attribute's dword is read in the
-+         * other byte order (RGBA arrives as ABGR): send it as floats. */
 +        if (util_format_get_component_bits(fmt, UTIL_FORMAT_COLORSPACE_RGB, 0) < 32)
++            so->narrow = true;
++#if UTIL_ARCH_BIG_ENDIAN
++        /* Pushed inline, a byte or 16-bit attribute's dword is read in the other
++         * byte order (RGBA arrives as ABGR): send it as floats. */
++        if (so->narrow)
 +            so->element[i].state = 0;
 +#endif
          if (!so->element[i].state) {

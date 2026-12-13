@@ -32,8 +32,8 @@ for a in "${ATOMS[@]}"; do
 		grep -qE "masked by: .*keyword" "$L/$n.pretend" || break
 		# Accept it, and whatever it needs that is masked the same way.
 		grep -oE "^- [^ ]+::gentoo \(masked by: [^)]*keyword" "$L/$n.pretend" | awk '{print $2}' | sed 's/::gentoo//; s/-[0-9].*//' | sort -u |
-			while read -r p; do grep -q "^$p " "$KW" 2>/dev/null || echo "$p $k" >> "$KW"; done
-		grep -q "^$a " "$KW" || echo "$a $k" >> "$KW"
+			while read -r p; do grep -qE "^<?$p(-9999)? $k" "$KW" 2>/dev/null || echo "<$p-9999 $k" >> "$KW"; done
+		grep -qE "^<?$a(-9999)? $k" "$KW" || echo "<$a-9999 $k" >> "$KW"
 		pretend "$a" "$n"
 	done
 	if in_chroot "$BR" "emerge --oneshot --usepkg=n --buildpkg=y --quiet-build=y --color=n --nospinner --keep-going $a" > "$L/$n.log" 2>&1; then
