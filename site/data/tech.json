@@ -159,8 +159,8 @@
       ]
     },
     {
-      "title": "Window Maker, Mac-style, with no compositor",
-      "text": "Window Maker {mm:x11-wm/windowmaker} gains a “mac” title-bar style: traffic-light buttons drawn in C as anti-aliased discs, rounded corners cut with the X SHAPE extension, and an invisible resize grip along the bottom edge. Next: a Genie minimise effect, drawn with shaped windows too.",
+      "title": "Window Maker, Mac-style",
+      "text": "Window Maker {mm:x11-wm/windowmaker} gains a “mac” title-bar style: traffic-light buttons drawn in C as anti-aliased discs, rounded corners cut with the X SHAPE extension, and an invisible resize grip along the bottom edge. The Genie, the fades and the 3D cube come from g4-compositor, G4 Linux’s own compositor, on the GPU.",
       "sources": [
         "forge/portage/patches/x11-wm/windowmaker/0001-mac-style.patch"
       ]
@@ -215,7 +215,7 @@
     },
     {
       "title": "A desktop that costs nothing.",
-      "text": "The frosted glass of the menu bar and Dock is the wallpaper, blurred once when you choose it: no compositor, and every redraw is a single copy."
+      "text": "The frosted glass of the menu bar and Dock is the wallpaper, blurred once when you choose it, so every redraw is a single copy. The effects are drawn by the GPU, which copies only what changed."
     },
     {
       "title": "A browser that knows its machine.",

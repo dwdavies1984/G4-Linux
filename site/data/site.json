@@ -35,12 +35,12 @@
       ],
       [
         "3D that hung the GeForce FX",
-        "On big-endian PowerPC, the GPU’s own sync between programs never completed. Found in the kernel’s nouveau code, worked around, and a second bug fixed where a retried GPU command kept stale addresses. In the next update.",
+        "On big-endian PowerPC, the GPU’s own sync between programs never completed. Found in the kernel’s nouveau code, worked around, and a second bug fixed where a retried GPU command kept stale addresses. In update 1.",
         "kernel/patches/linux/0006-nouveau-presumed-offsets-only-on-success.patch"
       ],
       [
         "Every 3D vertex through the CPU since 2009",
-        "Mesa forced it on PowerPC with the note “Figure out where the buffers are getting messed up”. Claude showed the GPU reads them correctly itself: drawing now takes a tenth of the CPU. In the next update.",
+        "Mesa forced it on PowerPC with the note “Figure out where the buffers are getting messed up”. Claude showed the GPU reads them correctly itself: drawing now takes a tenth of the CPU. In update 1.",
         "forge/portage/patches/media-libs/mesa/0001-nv30-big-endian-vertices.patch"
       ]
     ]
@@ -109,7 +109,13 @@
     "headline": "It looks like it belongs on a PowerBook.",
     "intro": "A menu bar and Dock, Mac-style windows on Window Maker {mm:x11-wm/windowmaker}, a login screen and a first-login welcome. The menu bar, Dock, login and welcome are G4 Linux’s own small C programs, light enough for a 1 GHz G4.",
     "look_note": "The pictures show the look with Apple’s wallpapers, icons and San Francisco, which G4 Linux downloads for your own use; the CD itself ships G4 Linux’s own artwork.",
-    "honest_note": "These are real G4 Linux PowerPC programs, running under emulation on a Mac at the 12-inch PowerBook’s 1024 × 768. The terminal’s summary comes from an emulated G4; elsewhere the About window’s hardware details, the battery and the Wi-Fi are sample values."
+    "honest_note": "These are real G4 Linux PowerPC programs, running under emulation on a Mac at the 12-inch PowerBook’s 1024 × 768. The terminal’s summary comes from an emulated G4; elsewhere the About window’s hardware details, the battery and the Wi-Fi are sample values.",
+    "video": {
+      "youtube": "-FPRu8VWxsY",
+      "title": "A 2003 PowerBook G4 with a GPU desktop: Genie, 3D cube, wobbly windows",
+      "headline": "On the real PowerBook: effects drawn by its GPU.",
+      "text": "Recorded on a 12-inch PowerBook G4: windows that fade in with soft shadows, the Genie into the Dock, a magnifying Dock, wobbly windows, and a 3D cube between desktops with a DVD playing on the other side. Until this release, 3D on its GeForce FX could freeze the machine; Claude found why in the kernel, Mesa and the X driver, and fixed all three."
+    }
   },
   "engineering": {
     "eyebrow": "Under the hood",

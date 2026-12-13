@@ -283,18 +283,22 @@ class Page:
        "src": h["source"], "note": self.release_note(h["pending"]), "art": art,
        "specs": "".join(specs)}
 
+    def video_frame(self, v):
+        return """<div class="video-frame"><iframe src="https://www.youtube-nocookie.com/embed/%s?rel=0" title="%s" loading="lazy"
+      allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen></iframe></div>""" % (
+            esc(v["youtube"]), esc(v.get("title", "G4 Linux")))
+
     def video_html(self):
         v = self.site.get("video") or {}
         if not v.get("youtube"):
             return ""
         return """<section class="section video" id="video">
   <div class="wrap">
-    <div class="video-frame"><iframe src="https://www.youtube-nocookie.com/embed/%s?rel=0" title="%s" loading="lazy"
-      allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen></iframe></div>
+    %s
     <p class="video-caption">%s</p>
   </div>
 </section>
-""" % (esc(v["youtube"]), esc(v.get("title", "G4 Linux")), esc(v.get("caption", "")))
+""" % (self.video_frame(v), esc(v.get("caption", "")))
 
     def section_head(self, part, tag="h2"):
         p = self.site[part]
@@ -400,9 +404,20 @@ class Page:
   <div class="wrap notes">
     <p>%s</p>
     <p>%s</p>
-  </div>
+  </div>%s
 </section>
-""" % (self.section_head("desktop"), "\n".join(figs), len(figs), p["look_note"], p["honest_note"])
+""" % (self.section_head("desktop"), "\n".join(figs), len(figs), p["look_note"], p["honest_note"], self.desktop_video(p))
+
+    def desktop_video(self, p):
+        v = p.get("video") or {}
+        if not v.get("youtube"):
+            return ""
+        return """
+  <div class="wrap desktop-video" id="effects">
+    <h3>%s</h3>
+    <p>%s</p>
+    %s
+  </div>""" % (self.fill(v["headline"]), self.fill(v["text"]), self.video_frame(v))
 
     def source_url(self, path):
         kind = "tree" if path.endswith("/") else "blob"
