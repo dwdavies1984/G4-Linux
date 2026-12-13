@@ -22,6 +22,8 @@
 #include <cairo-xlib.h>
 #include <alsa/asoundlib.h>
 #include <glib/gstdio.h>
+#include <glib-unix.h>
+#include <unistd.h>
 #include <errno.h>
 #include <math.h>
 #include <signal.h>
@@ -3669,8 +3671,24 @@ static const char *CSS =
 	".g4-walls flowboxchild:selected { background: #0a78f0; }"
 	".g4-walls flowboxchild:selected label { color: #fff; }";
 
+/* SIGHUP: start again in place (the same process, so the session doesn't count it as
+ * a crash), reading icons, fonts and settings afresh: what the Mac Look sends after
+ * installing or removing itself. */
+static char **self_argv;
+static gboolean on_reload(gpointer u)
+{
+	(void)u;
+	/* By its real path, so it keeps its name (g4-shell): through /proc/self/exe it
+	 * would be called "exe". */
+	g_autofree char *self = g_file_read_link("/proc/self/exe", NULL);
+	if (self)
+		execv(self, self_argv);
+	return G_SOURCE_CONTINUE;      /* (only if exec failed: carry on as before) */
+}
+
 int main(int argc, char **argv)
 {
+	self_argv = argv;
 	gdk_set_allowed_backends("x11");
 	if (argc > 2 && (!strcmp(argv[1], "--wallpaper") || !strcmp(argv[1], "--open"))) {
 		/* Ask the one that is running, through a property of the root window. */
@@ -3685,6 +3703,7 @@ int main(int argc, char **argv)
 	}
 	gtk_init(&argc, &argv);
 	gdk_set_program_class("G4 Linux");
+	g_unix_signal_add(SIGHUP, on_reload, NULL);
 	hardware_test = g_getenv("G4_SHELL_TEST") != NULL;
 	{
 		g_autofree char *cmdline = NULL;

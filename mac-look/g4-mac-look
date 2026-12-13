@@ -135,7 +135,9 @@ case "${1:-}" in
 		wallpapers
 		icons || say "The icons didn't arrive: try again later (sudo g4-mac-look install)."
 		[ -z "${remove_fonts:-}" ] || { say "The fonts didn't arrive: try again later (sudo g4-mac-look install)."; exit 1; }
-		say "Done: log out and in again to see the Mac's look everywhere."
+		# The menu bar and Dock read their pictures and fonts afresh (g4-shell restarts in place).
+		pkill -HUP -x g4-shell 2>/dev/null || true
+		say "Done: the menu bar and Dock have the Mac's look now. Programs already open take it on when they next start."
 		;;
 	remove)
 		rm -f "$CONF"
@@ -143,7 +145,8 @@ case "${1:-}" in
 		[ -f "$LIST" ] && xargs -r rm -f < "$LIST"
 		rm -f "$LIST"
 		fc-cache -f >/dev/null 2>&1
-		say "The Mac's fonts and wallpapers are gone; G4 Linux's own are back."
+		pkill -HUP -x g4-shell 2>/dev/null || true
+		say "The Mac's fonts, icons and wallpapers are gone; G4 Linux's own are back."
 		;;
 	*)
 		sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
