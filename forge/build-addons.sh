@@ -40,3 +40,6 @@ for a in "${ATOMS[@]}"; do
 	fi
 done
 echo "== done $(date +%T)" >> "$L/SUMMARY"
+# Store notes (for store.conf, from cubeengine.com/wiki/Performance_Guide, for a G4's 64 MB
+# GeForce FX / Radeon): sauerbraten's open= is
+#   sauerbraten -w800 -h600 -b16 -a0 -f0 "-xmaxtexsize 128; texcompress 128; shaderdetail 0; dynshadow 0; grass 0; waterreflect 0; waterrefract 0; vsync 0"
