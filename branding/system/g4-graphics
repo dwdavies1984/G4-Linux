@@ -67,6 +67,12 @@ Section \"Device\"
 # 21 on the GeForce FX).
 case "$driver" in nouveau|radeon) conf="$conf
 	Option \"DRI\" \"3\"" ;; esac
+# No page flipping: a full-screen GL window (the compositor) is copied to the screen
+# instead. Flipped, a compositor that stops with the screen asleep left the panel
+# showing its last frame for good (seen on the 12-inch); the copy costs the GPU
+# little.
+case "$driver" in nouveau) conf="$conf
+	Option \"PageFlip\" \"off\"" ;; esac
 conf="$conf
 EndSection"
 if [ "${1:-}" = --show ]; then

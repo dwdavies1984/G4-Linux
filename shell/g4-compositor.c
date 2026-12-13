@@ -35,6 +35,7 @@
 #include <X11/extensions/Xfixes.h>
 #include <X11/extensions/shape.h>
 #include <X11/extensions/XShm.h>
+#include <X11/extensions/dpms.h>
 #include <math.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -91,6 +92,7 @@ static XImage *shot24, *shot32; /* shared memory, a screen wide: copies come thr
 static int heartbeat = -1;  /* to the watchdog */
 static int buffer_age;      /* GLX_EXT_buffer_age: redraw only what changed */
 static double slow = 1;
+static int asleep;          /* the screen is off (DPMS): nothing is drawn, nothing waits for it */
 static volatile sig_atomic_t reread = 1;
 static struct { int shadows, fade, genie, cube, wobbly; } fx;
 static long cur_desktop = -1;
@@ -671,6 +673,31 @@ static void start_cube(long from, long to)
 	say("cube %ld -> %ld", from, to);
 }
 
+/* Whether the screen is lit. While it's off, a frame would wait for a refresh
+ * that never comes: so nothing is drawn, and all of it is when it wakes. */
+static int screen_lit(void)
+{
+	CARD16 level = DPMSModeOn;
+	BOOL on = False;
+	int ev, er;
+	static int has = -1;
+	if (has < 0) has = DPMSQueryExtension(dpy, &ev, &er) && DPMSCapable(dpy);
+	if (!has || !DPMSInfo(dpy, &level, &on)) return 1;
+	return !on || level == DPMSModeOn;
+}
+
+static void check_screen(void)
+{
+	static double last;
+	double t = now();
+	if (t - last < 0.5) return;      /* twice a second is enough */
+	last = t;
+	int lit = screen_lit();
+	if (lit && asleep) { say("the screen woke: drawing all of it"); full_damage = dirty = 1; ring_n = 0; }
+	if (!lit && !asleep) say("the screen is off: waiting");
+	asleep = !lit;
+}
+
 static int animating(double t)
 {
 	if (cube.on) return 1;
@@ -951,7 +978,10 @@ int main(int argc, char **argv)
 	XFree(fc);
 	if (!ctx || !glXMakeCurrent(dpy, overlay, ctx)) { XUngrabServer(dpy); die("no OpenGL context"); }
 	const char *glx = glXQueryExtensionsString(dpy, screen);
-	buffer_age = glx && strstr(glx, "GLX_EXT_buffer_age");
+	/* Redrawing only what changed needs the driver's buffer ages to be right; on the
+	 * GeForce FX they aren't (streaks of old frames where windows had been), so the
+	 * whole screen is drawn each frame unless G4_BUFFER_AGE=1 says otherwise. */
+	buffer_age = glx && strstr(glx, "GLX_EXT_buffer_age") && getenv("G4_BUFFER_AGE") && atoi(getenv("G4_BUFFER_AGE"));
 	PFNGLXSWAPINTERVALMESAPROC interval = (PFNGLXSWAPINTERVALMESAPROC)glXGetProcAddress((const GLubyte *)"glXSwapIntervalMESA");
 	if (interval) interval(1);
 	const char *gl = (const char *)glGetString(GL_EXTENSIONS);
@@ -1082,7 +1112,8 @@ int main(int argc, char **argv)
 				full_damage = dirty = 1;
 			}
 
-		if (dirty) {
+		check_screen();
+		if (dirty && !asleep) {
 			paint();
 			continue;
 		}
