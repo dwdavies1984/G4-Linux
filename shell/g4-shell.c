@@ -2262,12 +2262,17 @@ static void on_effect(GtkCheckMenuItem *m, gpointer key)
 static void on_effects(GtkCheckMenuItem *m, gpointer u)
 {
 	(void)u;
-	g_autofree char *off = settings_file("no-effects"), *dir = g_path_get_dirname(off);
+	/* Kept both ways: no-effects when turned off; effects-on when turned on, which is
+	 * what starts it at login on a chip G4 Linux hasn't proven it on (g4-session). */
+	g_autofree char *off = settings_file("no-effects"), *on = settings_file("effects-on");
+	g_autofree char *dir = g_path_get_dirname(off);
+	g_mkdir_with_parents(dir, 0755);
 	if (gtk_check_menu_item_get_active(m)) {
 		g_unlink(off);
+		g_file_set_contents(on, "", 0, NULL);
 		run("pgrep -x g4-compositor >/dev/null || exec g4-compositor");
 	} else {
-		g_mkdir_with_parents(dir, 0755);
+		g_unlink(on);
 		g_file_set_contents(off, "", 0, NULL);
 		run("pkill -x g4-compositor");
 	}

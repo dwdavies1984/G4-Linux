@@ -73,8 +73,18 @@ open=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^g4linux\.open=//p' | head -n 1 |
 # The desktop drawn on the graphics chip, with its effects (g4-compositor): not
 # when switched off in the G4 menu (~/.config/g4linux/no-effects), nor when Shift
 # was held at the login screen. It stops by itself where the chip can't do it.
+# On by itself only where G4 Linux has proven it: NVIDIA's GeForce FX (PCI 10de:03xx,
+# the 12-inch PowerBook's). On the Radeons it waits to be turned on in the G4 menu
+# (Desktop Effects > Smooth Effects, kept as ~/.config/g4linux/effects-on).
+gpu_proven() {
+	for d in /sys/class/drm/card[0-9]/device; do
+		[ "$(cat "$d/vendor" 2>/dev/null)" = 0x10de ] || continue
+		case "$(cat "$d/device" 2>/dev/null)" in 0x03??) return 0 ;; esac
+	done
+	return 1
+}
 if [ ! -e "/run/g4linux/basic-session-$(id -un)" ] && [ ! -e "$HOME/.config/g4linux/no-effects" ] &&
-	command -v g4-compositor >/dev/null; then
+	command -v g4-compositor >/dev/null && { gpu_proven || [ -e "$HOME/.config/g4linux/effects-on" ]; }; then
 	g4-compositor &
 fi
 
