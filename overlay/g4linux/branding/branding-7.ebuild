@@ -93,7 +93,8 @@ src_install() {
 	insinto /usr/lib/modules-load.d
 	newins system/modules-load.conf g4linux.conf
 	insinto /etc/polkit-1/rules.d
-	newins system/polkit.rules 50-g4linux.rules
+	# Before polkit's own 50-default.rules, whose admin rule (root) would answer first.
+	newins system/polkit.rules 40-g4linux.rules
 	insinto /etc/gtk-3.0
 	doins desktop/settings.ini
 	insinto /etc/xdg/xfce4/xfconf/xfce-perchannel-xml
