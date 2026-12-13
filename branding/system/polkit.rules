@@ -9,8 +9,12 @@ polkit.addRule(function(action, subject) {
 	}
 });
 
-// Anything else that needs an administrator asks for one of theirs: root has
-// no password on G4 Linux, as on the Mac.
+// Anything else that needs an administrator asks, as on the Mac, for the password
+// of the administrator who is asking. (Offered all of wheel, the password dialog
+// picked root, whose password a Mac installed before installer-4 never had.)
+// Someone who is not an administrator is asked for one's password.
 polkit.addAdminRule(function(action, subject) {
+	if (subject.isInGroup("wheel") && subject.user != "root")
+		return ["unix-user:" + subject.user];
 	return ["unix-group:wheel"];
 });

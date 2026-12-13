@@ -74,4 +74,4 @@ sync-uri = http://$from
 EOF
 
 # Ready-built packages only: building any of this on a G4 would take days.
-emerge --getbinpkgonly --noreplace --ask=n --quiet-build=y "${pretend[@]}" "${want[@]}"
+emerge --getbinpkgonly --binpkg-respect-user-patches=n --noreplace --ask=n --quiet-build=y "${pretend[@]}" "${want[@]}"

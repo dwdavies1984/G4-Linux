@@ -132,7 +132,9 @@ CPU_FLAGS_PPC="altivec"
 
 # One core and 1.25 GB of memory: two compile jobs, one package at a time.
 MAKEOPTS="-j2"
-EMERGE_DEFAULT_OPTS="--jobs=1"
+EMERGE_DEFAULT_OPTS="--jobs=1 --binpkg-respect-user-patches=n"
+# (The second: G4 Linux's own signed packages, some built with its patches to
+# Gentoo's, which Portage would otherwise skip as made with patches this Mac lacks.)
 
 BINPKG_FORMAT="gpkg"
 ACCEPT_LICENSE="-* @FREE @BINARY-REDISTRIBUTABLE"

@@ -23,6 +23,10 @@ export BINPKG_GPG_VERIFY_GPG_HOME=/etc/portage/g4linux-gnupg PORTAGE_TRUST_HELPE
 export FEATURES="${FEATURES:-} binpkg-request-signature"
 # A personal edition's own extras never come from a release.
 KEEP_LOCAL="--exclude g4linux/personal --exclude sys-firmware/b43-firmware"
+# Every package comes signed from G4 Linux, some built with its own patches to
+# Gentoo's (forge/portage/patches): Portage would skip those, as made with
+# patches this Mac lacks, unless told not to.
+BINARY="--getbinpkgonly --binpkg-respect-user-patches=n"
 CACHE=/var/cache/g4linux/update
 
 say() { printf '%s\n' "$*"; }
@@ -138,10 +142,10 @@ emerge --deselect sys-kernel/g4linux-kernel >/dev/null 2>&1
 # 4. Everything up to date: ready-built packages only.
 say "Updating (this downloads only what changed)..."
 [ -d /etc/portage/g4linux-gnupg ] || fail "this machine has no keyring for G4 Linux's signatures (/etc/portage/g4linux-gnupg)."
-emerge --update --deep --newuse --with-bdeps=n --getbinpkgonly $KEEP_LOCAL --ask=n --quiet-build=y --color=n @world ||
+emerge --update --deep --newuse --with-bdeps=n $BINARY $KEEP_LOCAL --ask=n --quiet-build=y --color=n @world ||
 	fail "the update did not finish; run it again (what was done is kept)."
 emerge --depclean --with-bdeps=n --ask=n --quiet --color=n >/dev/null 2>&1
-emerge --getbinpkgonly $KEEP_LOCAL --ask=n --quiet --color=n @preserved-rebuild >/dev/null 2>&1
+emerge $BINARY $KEEP_LOCAL --ask=n --quiet --color=n @preserved-rebuild >/dev/null 2>&1
 rm -rf /var/db/repos/gentoo.old /var/db/repos/g4linux.old
 # The settings G4 Linux keeps in other packages' files, as this release has them.
 /usr/libexec/g4linux/g4-setup --update >/dev/null || say "(could not reapply G4 Linux's settings: run sudo /usr/libexec/g4linux/g4-setup --update)"

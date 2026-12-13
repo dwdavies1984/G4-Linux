@@ -98,7 +98,7 @@ resolve() {
 }
 
 emerge_g4() {
-	emerge --getbinpkgonly --ask=n --quiet-build=y --color=n --nospinner \
+	emerge --getbinpkgonly --binpkg-respect-user-patches=n --ask=n --quiet-build=y --color=n --nospinner \
 		--exclude g4linux/personal --exclude sys-firmware/b43-firmware "$@"
 }
 
