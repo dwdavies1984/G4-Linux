@@ -582,7 +582,9 @@ static void dock_geometry(double *x, double *size, double *left, double *right)
 {
 	guint n = items->len;
 	double grow = mag_px > ICON ? (mag_px - ICON) * mag_amount : 0;
-	double reach = ICON * 2.6, px = dock_px >= 0 ? dock_px : dock_last;
+	/* The wave reaches about three icons either side, as the Mac's does: wider the
+	 * bigger the magnification, so neighbours step down smoothly. */
+	double reach = MAX(ICON * 3.5, mag_px * 1.6), px = dock_px >= 0 ? dock_px : dock_last;
 	for (guint i = 0; i < n; i++) {
 		Item *it = items->pdata[i];
 		double d = grow > 0 && px >= 0 ? fabs(px - (it->x + ICON / 2.0)) : reach;
@@ -612,6 +614,22 @@ static void dock_geometry(double *x, double *size, double *left, double *right)
 	if (*right > dock_w + dock_bx) *right = dock_w + dock_bx;
 }
 
+/* With a compositor and a window that has an alpha channel, the Dock is drawn
+ * see-through; without one, it is cut to shape. */
+static gboolean dock_rgba;
+static gboolean dock_see_through(void)
+{
+	return dock_rgba && gdk_screen_is_composited(gdk_screen_get_default());
+}
+
+static void shape_dock(void);
+static void on_composited_changed(GdkScreen *s, gpointer u)
+{
+	(void)s; (void)u;
+	shape_dock();
+	gtk_widget_queue_draw(dock);
+}
+
 /* The Dock window is cut to the bar and the magnified icons above it. */
 static void shape_dock(void)
 {
@@ -633,7 +651,16 @@ static void shape_dock(void)
 			cairo_rectangle_int_t q = {dock_bx + (int)x[i], dock_head + PAD - 1 + ICON - (int)size[i], (int)ceil(size[i]), (int)size[i] - ICON + PAD};
 			cairo_region_union_rectangle(reg, &q);
 		}
-	gdk_window_shape_combine_region(gtk_widget_get_window(dock), reg, 0, 0);
+	GdkWindow *gw = gtk_widget_get_window(dock);
+	if (dock_see_through()) {
+		/* Drawn see-through and blended by the compositor: the window keeps its
+		 * shape (none), and only where it takes clicks follows the icons. */
+		gdk_window_shape_combine_region(gw, NULL, 0, 0);
+		gdk_window_input_shape_combine_region(gw, reg, 0, 0);
+	} else {
+		gdk_window_input_shape_combine_region(gw, NULL, 0, 0);
+		gdk_window_shape_combine_region(gw, reg, 0, 0);
+	}
 	cairo_region_destroy(reg);
 }
 
@@ -650,7 +677,7 @@ static void layout_dock(void)
 	}
 	(void)rules;
 	int w = x - GAP + PAD + 2;
-	int bx = mag_px > ICON ? (int)((mag_px - ICON) * 2.7) : 0, head = mag_px > ICON ? mag_px - ICON + 4 : 0;
+	int bx = mag_px > ICON ? (int)((mag_px - ICON) * 3.4) : 0, head = mag_px > ICON ? mag_px - ICON + 4 : 0;
 	gboolean resized = w != dock_w || bx != dock_bx || head != dock_head;
 	dock_w = w; dock_bx = bx; dock_head = head;
 	if (resized || !dock_glass) {
@@ -671,7 +698,11 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	guint n = items->len;
 	double x[n ? n : 1], size[n ? n : 1], l, r;
 	dock_geometry(x, size, &l, &r);
-	if (dock_back) {
+	if (dock_see_through()) {
+		cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+		cairo_paint(cr);
+		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+	} else if (dock_back) {
 		cairo_set_source_surface(cr, dock_back, 0, 0);
 		cairo_paint(cr);
 	}
@@ -3565,6 +3596,13 @@ static void make_dock(void)
 	}
 
 	dock = panel("dock");
+	/* An alpha channel, for drawing see-through when a compositor runs. */
+	GdkVisual *rgba = gdk_screen_get_rgba_visual(gtk_widget_get_screen(dock));
+	if (rgba) {
+		gtk_widget_set_visual(dock, rgba);
+		dock_rgba = TRUE;
+	}
+	g_signal_connect(gtk_widget_get_screen(dock), "composited-changed", G_CALLBACK(on_composited_changed), NULL);
 	gtk_widget_add_events(dock, GDK_POINTER_MOTION_MASK | GDK_LEAVE_NOTIFY_MASK | GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK);
 	g_signal_connect(dock, "draw", G_CALLBACK(on_dock_draw), NULL);
 	g_signal_connect(dock, "motion-notify-event", G_CALLBACK(on_dock_motion), NULL);
