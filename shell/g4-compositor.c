@@ -1100,6 +1100,57 @@ static void moved(Win *w)
 	}
 }
 
+/* ---- A window that fills the screen ---- */
+
+/* A game or film that fills the screen draws straight to it, as Mac OS X let a
+ * full-screen game do: nothing is composited behind it, so the GPU's time and its
+ * 32 MB are the game's alone. That needs the top window to fill the screen and be
+ * opaque, nothing above it with see-through pixels (X can't blend those by itself),
+ * and no effect playing. The effects come back as soon as that ends. */
+static int bypass;
+
+static Win *fills_screen(void)
+{
+	if (cube.on) return NULL;
+	Win *top = NULL;
+	for (Win *w = wins; w; w = w->next) {
+		if (w->anim || w->wob) return NULL;
+		if (w->input_only || !w->mapped) continue;
+		if (w->x <= 0 && w->y <= 0 && w->x + w->w + 2 * w->bw >= sw && w->y + w->h + 2 * w->bw >= sh &&
+		    !w->argb && !w->nshape && (w->managed || (w->override && !w->client)))
+			top = w;          /* a program's window, or a game's own full-screen one */
+		else if (top && w->argb)
+			top = NULL;       /* see-through, above it */
+	}
+	return top;
+}
+
+static void check_fills_screen(double t)
+{
+	static double since;
+	static Window which;
+	Win *f = fills_screen();
+	if (!bypass) {
+		/* Half a second first, so a window passing through full size changes nothing. */
+		if (!f) { since = 0; return; }
+		if (f->id != which || since == 0) { which = f->id; since = t; return; }
+		if (t - since < 0.5) return;
+		say("%lx fills the screen: it draws straight to it", f->id);
+		for (Win *w = wins; w; w = w->next) free_pixmap(w);
+		XCompositeUnredirectSubwindows(dpy, root, CompositeRedirectManual);
+		XUnmapWindow(dpy, overlay);
+		XFlush(dpy);
+		bypass = 1;
+	} else if (!f) {
+		say("compositing again");
+		XMapWindow(dpy, overlay);
+		XCompositeRedirectSubwindows(dpy, root, CompositeRedirectManual);
+		for (Win *w = wins; w; w = w->next) free_pixmap(w);
+		bypass = 0; since = 0;
+		full_damage = dirty = 1; ring_n = 0;
+	}
+}
+
 /* ---- Setting up ---- */
 
 static void claim_screen(void)
@@ -1384,12 +1435,13 @@ int main(int argc, char **argv)
 			}
 
 		check_screen();
+		check_fills_screen(t);
 		/* Alive, at least twice a second, however busy (or asleep) it is. */
 		{
 			static double beat;
 			if (heartbeat >= 0 && t - beat > 0.5) { beat = t; if (write(heartbeat, "", 1) < 0) heartbeat = -1; }
 		}
-		if (dirty && !asleep) {
+		if (dirty && !asleep && !bypass) {
 			paint();
 			continue;
 		}

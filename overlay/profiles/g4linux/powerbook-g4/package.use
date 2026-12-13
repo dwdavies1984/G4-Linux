@@ -89,3 +89,17 @@ mail-client/claws-mail -notification
 
 # fceux (App Store) reads zipped games through minizip.
 sys-libs/zlib minizip
+# for games-arcade/jumpnbump
+x11-libs/gdk-pixbuf introspection
+# for games-arcade/jumpnbump
+x11-libs/gtk+ introspection
+# for games-arcade/jumpnbump
+app-accessibility/at-spi2-core introspection
+# for games-arcade/jumpnbump
+x11-libs/pango introspection
+# for games-arcade/jumpnbump
+dev-libs/glib introspection
+# for games-arcade/jumpnbump
+media-libs/harfbuzz introspection
+# for games-arcade/tecnoballz
+media-libs/sdl-mixer mikmod

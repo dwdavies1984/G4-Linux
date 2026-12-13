@@ -26,6 +26,7 @@
 #include <glib-unix.h>
 #include <unistd.h>
 #include <errno.h>
+#include <glob.h>
 #include <math.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -2601,6 +2602,58 @@ static void add_menu_d(GKeyFile *k)
 	}
 }
 
+/* A menu name without its note: "Geany (code)" is the App Store's "Geany". */
+static char *plain_name(const char *name)
+{
+	const char *p = strstr(name, " (");
+	return p ? g_strndup(name, p - name) : g_strdup(name);
+}
+
+/* Whether the menu already starts this program: by its name, or by a command
+ * that runs it ("g4-run apps audacious" for the App Store's "audacious"). */
+static gboolean in_menu(GKeyFile *k, const char *name, const char *open)
+{
+	g_autofree char *mid = g_strconcat(" ", open, " ", NULL);
+	g_autofree char *end = g_strconcat(" ", open, NULL);
+	g_auto(GStrv) groups = g_key_file_get_groups(k, NULL);
+	for (char **g = groups; g && *g; g++) {
+		g_auto(GStrv) keys = g_key_file_get_keys(k, *g, NULL, NULL);
+		for (char **n = keys; n && *n; n++) {
+			g_autofree char *bare = plain_name(*n);
+			g_autofree char *cmd = g_key_file_get_string(k, *g, *n, NULL);
+			if (!g_ascii_strcasecmp(bare, name) ||
+			    (cmd && (!strcmp(cmd, open) || strstr(cmd, mid) || g_str_has_suffix(cmd, end))))
+				return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+/* What the App Store installed, under its shelf's name (Games, Writing and
+ * Pictures...): its list as the App Store last fetched it, else the system's copy. */
+static void add_store_apps(GKeyFile *k)
+{
+	g_autoptr(GKeyFile) store = g_key_file_new();
+	g_autofree char *cached = g_build_filename(g_get_user_cache_dir(), "g4linux", "store.conf", NULL);
+	if (!g_key_file_load_from_file(store, cached, G_KEY_FILE_NONE, NULL) &&
+	    !g_key_file_load_from_file(store, DATA "/shell/store.conf", G_KEY_FILE_NONE, NULL))
+		return;
+	g_auto(GStrv) groups = g_key_file_get_groups(store, NULL);
+	for (char **g = groups; g && *g; g++) {
+		g_autofree char *package = g_key_file_get_string(store, *g, "package", NULL);
+		g_autofree char *open = g_key_file_get_string(store, *g, "open", NULL);
+		g_autofree char *shelf = g_key_file_get_string(store, *g, "category", NULL);
+		if (!package || !open || !*open || !shelf || !g_ascii_strcasecmp(shelf, "featured"))
+			continue;
+		g_autofree char *pattern = g_strdup_printf("/var/db/pkg/%s-[0-9]*", package);
+		glob_t found;
+		gboolean have = glob(pattern, GLOB_NOSORT, NULL, &found) == 0 && found.gl_pathc > 0;
+		globfree(&found);
+		if (have && !in_menu(k, *g, open))
+			g_key_file_set_string(k, shelf, *g, open);
+	}
+}
+
 static void fill_programs(GtkWidget *menu, gpointer u)
 {
 	(void)u;
@@ -2610,8 +2663,18 @@ static void fill_programs(GtkWidget *menu, gpointer u)
 	g_list_free(kids);
 	g_autoptr(GKeyFile) k = settings("menu.conf");
 	add_menu_d(k);
-	g_auto(GStrv) groups = g_key_file_get_groups(k, NULL);
-	for (char **g = groups; g && *g; g++) {
+	add_store_apps(k);
+	/* The submenus in their order, System last (a shelf new to the menu, Games
+	 * say, would otherwise come after it). */
+	g_auto(GStrv) all = g_key_file_get_groups(k, NULL);
+	g_autoptr(GPtrArray) order = g_ptr_array_new();
+	for (char **g = all; g && *g; g++)
+		if (g_strcmp0(*g, "System"))
+			g_ptr_array_add(order, *g);
+	if (g_key_file_has_group(k, "System"))
+		g_ptr_array_add(order, "System");
+	g_ptr_array_add(order, NULL);
+	for (char **g = (char **)order->pdata; *g; g++) {
 		GtkWidget *into = menu;
 		if (g_strcmp0(*g, "Programs")) {
 			into = gtk_menu_new();
