@@ -9,8 +9,8 @@
  },
  "cflags": "-O2 -pipe -mcpu=7450 -maltivec -mabi=altivec",
  "counts": {
-  "installed": 859,
-  "g4_tuned": 718
+  "installed": 876,
+  "g4_tuned": 735
  },
  "sets": [
   {
@@ -256,11 +256,11 @@
    "status": "built"
   },
   "g4linux/branding": {
-   "version": "3",
+   "version": "5",
    "status": "built"
   },
   "g4linux/browser": {
-   "version": "2",
+   "version": "3",
    "status": "built"
   },
   "g4linux/claude-g4": {
@@ -268,11 +268,11 @@
    "status": "built"
   },
   "g4linux/installer": {
-   "version": "2",
+   "version": "4",
    "status": "built"
   },
   "g4linux/shell": {
-   "version": "2",
+   "version": "3",
    "status": "built"
   },
   "g4linux/splash": {

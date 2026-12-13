@@ -89,6 +89,9 @@ src_install() {
 	newins system/gnutls.config config
 	insinto /etc/sysctl.d
 	newins system/sysctl.conf 90-g4linux.conf
+	# Modules for every start: the laptops' thermal and fan controller.
+	insinto /usr/lib/modules-load.d
+	newins system/modules-load.conf g4linux.conf
 	insinto /etc/polkit-1/rules.d
 	newins system/polkit.rules 50-g4linux.rules
 	insinto /etc/gtk-3.0
