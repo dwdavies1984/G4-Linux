@@ -70,6 +70,8 @@ typedef struct Win {
 	XserverRegion pending;     /* damage not yet copied */
 	Damage damage;
 	int anim, gone, minimised, shown_once, dmg;
+	XRectangle *shape;         /* its bounding shape, in its own coordinates (NULL: a plain rectangle) */
+	int nshape;
 	double t0, dur;
 	double hide_at;            /* > 0: unmapped, but not yet known why (closed, minimised, hidden) */
 	int icon[4];               /* where the Genie goes: the Dock icon */
@@ -80,7 +82,7 @@ typedef struct Win {
 
 static Display *dpy;
 static Window root, overlay;
-static int screen, sw, sh, damage_event, debug, dirty = 1, full_damage = 1;
+static int screen, sw, sh, damage_event, shape_event, debug, dirty = 1, full_damage = 1;
 static Win *wins;
 static GLXContext ctx;
 static Pixmap root_pixmap;
@@ -246,6 +248,24 @@ static Win *find_by_client(Window c)
 	return NULL;
 }
 
+/* A shaped window (the Dock, rounded menus) shows only within its shape: outside it,
+ * its picture holds whatever was there before. */
+static void learn_shape(Win *w)
+{
+	if (w->shape) { XFree(w->shape); w->shape = NULL; }
+	w->nshape = 0;
+	if (w->input_only) return;
+	int n = 0, order;
+	Bool bounding, clip; int bx, by, cx, cy; unsigned int bw, bh, cw, ch;
+	if (!XShapeQueryExtents(dpy, w->id, &bounding, &bx, &by, &bw, &bh, &clip, &cx, &cy, &cw, &ch) || !bounding)
+		return;
+	XRectangle *r = XShapeGetRectangles(dpy, w->id, ShapeBounding, &n, &order);
+	if (!r) return;
+	/* (Relative to the inside of its border; the picture starts at the border.) */
+	for (int i = 0; i < n; i++) { r[i].x += w->bw; r[i].y += w->bw; }
+	w->shape = r; w->nshape = n;
+}
+
 static void free_pixmap(Win *w)
 {
 	if (w->pixmap) { XFreePixmap(dpy, w->pixmap); w->pixmap = 0; }
@@ -291,6 +311,7 @@ static void add(Window id, Window above)
 		w->pending = XFixesCreateRegion(dpy, NULL, 0);
 	}
 	XSelectInput(dpy, id, PropertyChangeMask);
+	if (!w->input_only) { XShapeSelectInput(dpy, id, ShapeNotifyMask); learn_shape(w); }
 	if (w->mapped) learn_client(w);
 	insert_above(w, above);
 	damage_win(w);
@@ -302,6 +323,7 @@ static void forget(Win *w)
 	free_picture(w);
 	if (w->damage) XDamageDestroy(dpy, w->damage);
 	if (w->pending) XFixesDestroyRegion(dpy, w->pending);
+	if (w->shape) XFree(w->shape);
 	free(w);
 }
 
@@ -482,7 +504,16 @@ static void draw_plain(Win *w, float alpha, float scale)
 	if (blend) { glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); }
 	glColor4f(alpha, alpha, alpha, alpha);
 	glBegin(GL_QUADS);
-	quad(x, y, ww, hh, 0, 0, w->tw, w->th);
+	if (w->shape) {
+		/* Only within its shape: each of its rectangles, scaled with the window. */
+		for (int i = 0; i < w->nshape; i++) {
+			XRectangle *r = &w->shape[i];
+			quad(x + r->x * scale, y + r->y * scale, r->width * scale, r->height * scale,
+			     r->x, r->y, r->x + r->width, r->y + r->height);
+		}
+	} else {
+		quad(x, y, ww, hh, 0, 0, w->tw, w->th);
+	}
 	glEnd();
 	glColor4f(1, 1, 1, 1);
 	if (blend) glDisable(GL_BLEND);
@@ -943,6 +974,7 @@ int main(int argc, char **argv)
 		die("no Composite extension");
 	if (!XDamageQueryExtension(dpy, &damage_event, &er)) die("no Damage extension");
 	if (!XFixesQueryExtension(dpy, &ev, &er)) die("no XFixes extension");
+	if (!XShapeQueryExtension(dpy, &shape_event, &er)) die("no Shape extension");
 	if (!XShmQueryExtension(dpy)) die("no MIT-SHM");
 	shot24 = XShmCreateImage(dpy, DefaultVisual(dpy, screen), 24, ZPixmap, NULL, &shm, sw, 256);
 	if (!shot24) die("no shared-memory image");
@@ -1071,7 +1103,14 @@ int main(int argc, char **argv)
 				full_damage = dirty = 1;
 				break;
 			default:
-				if (e.type == damage_event + XDamageNotify) {
+				if (e.type == shape_event + ShapeNotify) {
+					XShapeEvent *se = (XShapeEvent *)&e;
+					if ((w = find(se->window)) && se->kind == ShapeBounding) {
+						damage_win(w);
+						learn_shape(w);
+						full_damage = dirty = 1;
+					}
+				} else if (e.type == damage_event + XDamageNotify) {
 					XDamageNotifyEvent *d = (XDamageNotifyEvent *)&e;
 					Win *dw = find(d->drawable);
 					if (dw && dw->pending) {
