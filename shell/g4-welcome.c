@@ -5,11 +5,14 @@
  * was made, then the rainbow G4, and melts into the desktop. A click or a key
  * skips it. Its chime is G4 Linux's own (branding/sounds/make-welcome.py).
  *
- *   g4-welcome            (g4-shell runs it once, at the first login)
+ *   g4-welcome            (g4-shell runs it once, at the first login, and
+ *                          again from the G4 menu's Welcome to G4 Linux)
  */
 #include <gtk/gtk.h>
 #include <math.h>
+#include <signal.h>
 #include <string.h>
+#include <sys/wait.h>
 
 #define DATA "/usr/share/g4linux"
 static int SW, SH;
@@ -31,6 +34,7 @@ static cairo_surface_t *back;   /* the wallpaper, frosted and dimmed */
 static cairo_surface_t *desk;   /* the desktop underneath, to melt into */
 static GdkPixbuf *logo;
 static gint64 start, leaving = -1;   /* microseconds */
+static GPid music;              /* its music, which ends with it: skipped, it stops */
 
 static double ease(double t)
 {
@@ -198,8 +202,13 @@ int main(int argc, char **argv)
 	g_autofree char *aplay = g_find_program_in_path("aplay");
 	if (aplay && g_file_test(DATA "/sounds/welcome.wav", G_FILE_TEST_EXISTS)) {
 		char *chime[] = {aplay, "-q", DATA "/sounds/welcome.wav", NULL};
-		g_spawn_async(NULL, chime, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, NULL);
+		g_spawn_async(NULL, chime, NULL, G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
+			      NULL, NULL, &music, NULL);
 	}
 	gtk_main();
+	if (music > 0) {
+		kill(music, SIGTERM);
+		waitpid(music, NULL, 0);
+	}
 	return 0;
 }

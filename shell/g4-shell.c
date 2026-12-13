@@ -2523,6 +2523,10 @@ static void on_g4_menu(GtkWidget *menu, gpointer u)
 		menu_line(menu);
 	}
 	menu_add(menu, about_this, G_CALLBACK(about), NULL);
+	/* The greeting of the first login, again. */
+	g_autofree char *welcome = g_find_program_in_path("g4-welcome");
+	if (welcome)
+		menu_add(menu, "Welcome to G4 Linux", G_CALLBACK(on_run), "g4-welcome");
 	menu_line(menu);
 	/* Updating a system that runs from the disc would be lost at the next start. */
 	if (!live) {
