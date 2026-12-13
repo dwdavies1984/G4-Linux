@@ -1146,9 +1146,9 @@ int main(int argc, char **argv)
 		const char *no = getenv("G4_TFP");
 		bind_tex = (PFNGLXBINDTEXIMAGEEXTPROC)glXGetProcAddress((const GLubyte *)"glXBindTexImageEXT");
 		release_tex = (PFNGLXRELEASETEXIMAGEEXTPROC)glXGetProcAddress((const GLubyte *)"glXReleaseTexImageEXT");
-		/* Off unless G4_TFP=1: on the GeForce FX, Mesa can't yet read the pictures
-		 * (white windows; a crash binding a fresh pixmap). */
-		tfp = glx && strstr(glx, "GLX_EXT_texture_from_pixmap") && bind_tex && release_tex && no && atoi(no);
+		/* (G4_TFP=0 turns it off. It needs X to share windows' pixmaps: on 32 MB
+		 * GeForce cards, X's nouveau driver as patched by G4 Linux.) */
+		tfp = glx && strstr(glx, "GLX_EXT_texture_from_pixmap") && bind_tex && release_tex && !(no && !atoi(no));
 		/* Configurations that can be bound as rectangle textures, of each depth. */
 		int nc = 0;
 		GLXFBConfig *c = tfp ? glXGetFBConfigs(dpy, screen, &nc) : NULL;
@@ -1184,11 +1184,8 @@ int main(int argc, char **argv)
 	make_shadow();
 	{
 		const char *ext = (const char *)glGetString(GL_EXTENSIONS), *no = getenv("G4_SCENE");
-		/* Off unless G4_SCENE=1, for now: the extra 3 MB of video memory pushed the
-		 * 12-inch's 32 MB over, buffers were moved out, and Mesa's GeForce FX driver
-		 * then wrote to one where it no longer was (a GPU protection fault). On
-		 * again once textures can live outside video memory too. */
-		if (strstr(ext, "GL_EXT_framebuffer_object") && no && atoi(no)) {
+		/* (G4_SCENE=0 turns it off.) */
+		if (strstr(ext, "GL_EXT_framebuffer_object") && !(no && !atoi(no))) {
 			scene_tex = new_texture(sw, sh, 0);
 			glGenFramebuffersEXT(1, &scene_fbo);
 			glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, scene_fbo);

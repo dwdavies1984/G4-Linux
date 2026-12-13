@@ -15,7 +15,7 @@ diff -ruN a/src/gallium/drivers/nouveau/nv30/nv30_fragtex.c b/src/gallium/driver
           PUSH_DATA (push, sv->wrap | (ss->wrap & sv->wrap_mask));
 diff -ruN a/src/gallium/drivers/nouveau/nv30/nv30_miptree.c b/src/gallium/drivers/nouveau/nv30/nv30_miptree.c
 --- a/src/gallium/drivers/nouveau/nv30/nv30_miptree.c	2026-12-13 16:51:24
-+++ b/src/gallium/drivers/nouveau/nv30/nv30_miptree.c	2026-12-13 18:36:25
++++ b/src/gallium/drivers/nouveau/nv30/nv30_miptree.c	2026-12-13 19:54:19
 @@ -118,7 +118,7 @@
     }
  
@@ -49,6 +49,17 @@ diff -ruN a/src/gallium/drivers/nouveau/nv30/nv30_miptree.c b/src/gallium/driver
     return &mt->base.base;
  }
  
+@@ -546,6 +554,10 @@
+    mt->level[0].pitch = mt->uniform_pitch;
+    mt->level[0].offset = 0;
+ 
++   /* Shared with another process (X's pixmaps, for texture-from-pixmap): it may be
++    * in either memory, as the kernel places it. Left 0, texture fetch was given no
++    * domain and read nothing (black windows in a compositor). (G4 Linux) */
++   mt->base.domain = NOUVEAU_BO_VRAM | NOUVEAU_BO_GART;
+    /* no need to adjust bo reference count */
+    return &mt->base.base;
+ }
 diff -ruN a/src/gallium/drivers/nouveau/nv30/nv30_transfer.c b/src/gallium/drivers/nouveau/nv30/nv30_transfer.c
 --- a/src/gallium/drivers/nouveau/nv30/nv30_transfer.c	2026-11-12 05:03:52
 +++ b/src/gallium/drivers/nouveau/nv30/nv30_transfer.c	2026-12-13 18:36:31

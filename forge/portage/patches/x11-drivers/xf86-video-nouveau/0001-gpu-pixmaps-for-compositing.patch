@@ -1,0 +1,40 @@
+diff -ruN a/src/nouveau_dri2.c b/src/nouveau_dri2.c
+--- a/src/nouveau_dri2.c	2026-12-13 18:41:15
++++ b/src/nouveau_dri2.c	2026-12-13 19:21:18
+@@ -1119,6 +1119,18 @@
+ 	struct nouveau_bo *bo = nouveau_pixmap_bo(pixmap);
+ 	int fd;
+ 
++	/* A pixmap may have no GPU buffer: EXA keeps pixmaps in system memory until the
++	 * GPU draws to one, and on 32 MB cards (the 12-inch PowerBook's) never gives them
++	 * one at all. Make it one, as DRI2 does above: without this every export failed,
++	 * and OpenGL's texture-from-pixmap (compositors) got nothing. (G4 Linux) */
++	if (!bo) {
++		ScrnInfoPtr scrn = xf86ScreenToScrn(screen);
++		NVPtr pNv = NVPTR(scrn);
++		pNv->exa_force_cp = TRUE;
++		exaMoveInPixmap(pixmap);
++		pNv->exa_force_cp = FALSE;
++		bo = nouveau_pixmap_bo(pixmap);
++	}
+ 	if (!bo || nouveau_bo_set_prime(bo, &fd) < 0)
+ 		return -EINVAL;
+ 
+diff -ruN a/src/nouveau_exa.c b/src/nouveau_exa.c
+--- a/src/nouveau_exa.c	2026-12-13 19:26:53
++++ b/src/nouveau_exa.c	2026-12-13 19:26:53
+@@ -121,7 +121,13 @@
+ 	if (!width || !height)
+ 		return calloc(1, sizeof(*nvpix));
+ 
+-	if (!pNv->exa_force_cp && pNv->dev->vram_size <= 32 * 1024 * 1024)
++	/* On 32 MB cards pixmaps stay in system memory, to spare video memory, but not
++	 * windows' own (Composite's backing pixmaps) nor shared ones: a compositor reads
++	 * those on the GPU, so they must be drawn there, not in a copy it never sees.
++	 * (G4 Linux: the 12-inch PowerBook's GeForce FX) */
++	if (!pNv->exa_force_cp && pNv->dev->vram_size <= 32 * 1024 * 1024 &&
++	    (usage_hint & 0xffff) != CREATE_PIXMAP_USAGE_BACKING_PIXMAP &&
++	    (usage_hint & 0xffff) != CREATE_PIXMAP_USAGE_SHARED)
+ 		return NULL;
+ 
+ 	nvpix = calloc(1, sizeof(*nvpix));
