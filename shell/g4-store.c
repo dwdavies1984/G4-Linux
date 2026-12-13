@@ -28,17 +28,27 @@ static gboolean everything_asked;
 static char **categories;
 static char *page = NULL;        /* "featured", a category, "installed" or "search" */
 
-/* The one install or removal at a time. */
+/* The one install or removal at a time. The job and the queue keep their own copies
+ * of the apps: the shelves are reloaded when the website's arrive. */
 static struct {
 	App *app;
 	gboolean removing;
 	GSubprocess *proc;
 	GDataInputStream *out;
 	char *line;
+	double fraction;         /* how far, 0 to 1; below 0 while not yet known */
+	GtkWidget *row_status;   /* the app's status line on the page showing, if any */
 } job;
 static GQueue waiting = G_QUEUE_INIT;
 
+/* What is installing, along the bottom of the window, whichever page shows. */
+static struct {
+	GtkWidget *revealer, *icon_box, *name, *status, *bar, *next;
+	guint pulse;
+} act;
+
 static void show_page(void);
+static void show_activity(void);
 
 /* ---- The shelves ---- */
 
@@ -47,6 +57,16 @@ static void app_free(App *a)
 	g_free(a->name); g_free(a->package); g_free(a->blurb); g_free(a->icon);
 	g_free(a->open); g_free(a->category); g_free(a->banner);
 	g_free(a);
+}
+
+static App *app_dup(const App *a)
+{
+	App *c = g_new0(App, 1);
+	c->name = g_strdup(a->name); c->package = g_strdup(a->package); c->blurb = g_strdup(a->blurb);
+	c->icon = g_strdup(a->icon); c->open = g_strdup(a->open); c->category = g_strdup(a->category);
+	c->banner = g_strdup(a->banner);
+	c->featured = a->featured; c->curated = a->curated;
+	return c;
 }
 
 static char *cache_file(void)
@@ -178,22 +198,40 @@ static gboolean core(const char *package)
 
 static void start_next(void);
 
-/* emerge's lines, as a person would say them. */
-static char *plain(const char *line)
+/* emerge's lines, as a person would say them, and how far along each says it is
+ * (*frac, when it says: each package is downloaded, unpacked, installed in turn). */
+static char *plain(const char *line, double *frac)
 {
 	g_autofree char *l = g_strstrip(g_strdup(line));
 	int n, of;
 	char what[256];
-	if (sscanf(l, ">>> Emerging binary (%d of %d) %255s", &n, &of, what) == 3 ||
-	    sscanf(l, ">>> Installing (%d of %d) %255s", &n, &of, what) == 3) {
+	gboolean emerging = sscanf(l, ">>> Emerging binary (%d of %d) %255s", &n, &of, what) == 3;
+	if (emerging || sscanf(l, ">>> Installing (%d of %d) %255s", &n, &of, what) == 3) {
+		if (of > 0)
+			*frac = (n - 1 + (emerging ? .3 : .6)) / of;
 		char *colon = strstr(what, "::");
 		if (colon)
 			*colon = 0;
-		const char *slash = strchr(what, '/');
-		return g_strdup_printf("Installing %d of %d: %s", n, of, slash ? slash + 1 : what);
+		char *name = strchr(what, '/') ? strchr(what, '/') + 1 : what;
+		for (char *d = name; (d = strchr(d, '-')); d++)     /* without its version */
+			if (g_ascii_isdigit(d[1])) {
+				*d = 0;
+				break;
+			}
+		return g_strdup_printf("Installing %d of %d: %s", n, of, name);
 	}
-	if (sscanf(l, ">>> Fetching (%d of %d)", &n, &of) == 2)
+	if (sscanf(l, ">>> Completed (%d of %d)", &n, &of) == 2) {
+		if (of > 0)
+			*frac = (double)n / of;
+		return NULL;
+	}
+	if (sscanf(l, ">>> Fetching (%d of %d)", &n, &of) == 2) {
+		if (of > 0)
+			*frac = (n - 1) / (double)of;
 		return g_strdup_printf("Downloading %d of %d…", n, of);
+	}
+	if (g_str_has_prefix(l, "Calculating dependencies"))
+		return g_strdup("Working out what it needs…");
 	if (g_str_has_prefix(l, "* ") && strlen(l) > 2)
 		return g_strdup(l + 2);
 	if (g_str_has_prefix(l, "Installing ") || g_str_has_prefix(l, "Removing ") || g_str_has_prefix(l, "Downloading "))
@@ -207,12 +245,18 @@ static void on_line(GObject *o, GAsyncResult *r, gpointer u)
 	g_autofree char *line = g_data_input_stream_read_line_finish_utf8(G_DATA_INPUT_STREAM(o), r, NULL, NULL);
 	if (!line)
 		return;
-	char *said = plain(line);
+	double f = -1;
+	char *said = plain(line, &f);
+	if (f > job.fraction)
+		job.fraction = f;
 	if (said) {
 		g_free(job.line);
 		job.line = said;
-		show_page();
+		if (job.row_status)
+			gtk_label_set_text(GTK_LABEL(job.row_status), said);
 	}
+	if (said || f >= 0)
+		show_activity();
 	g_data_input_stream_read_line_async(job.out, G_PRIORITY_DEFAULT, NULL, on_line, NULL);
 }
 
@@ -228,6 +272,7 @@ static void on_job_done(GObject *o, GAsyncResult *r, gpointer u)
 	g_clear_object(&job.proc);
 	g_clear_pointer(&job.line, g_free);
 	job.app = NULL;
+	show_activity();
 	/* pkexec: 126 when the password wasn't given, 127 when it was refused. */
 	if (!ok && code != 126 && code != 127) {
 		GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(win), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_OK,
@@ -239,7 +284,13 @@ static void on_job_done(GObject *o, GAsyncResult *r, gpointer u)
 		gtk_widget_destroy(d);
 	}
 	g_clear_error(&e);
+	app_free(a);
 	start_next();
+	/* Closed while it worked: done now. */
+	if (!job.app && !gtk_widget_get_visible(win)) {
+		g_application_quit(g_application_get_default());
+		return;
+	}
 	show_page();
 }
 
@@ -254,20 +305,23 @@ static void start_next(void)
 	g_autoptr(GError) e = NULL;
 	job.proc = g_subprocess_newv(argv, G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE, &e);
 	if (!job.proc) {
-		job.app = NULL;
+		g_clear_pointer(&job.app, app_free);
 		return;
 	}
 	job.line = g_strdup(job.removing ? "Removing…" : "Starting…");
+	job.fraction = -1;
 	job.out = g_data_input_stream_new(g_subprocess_get_stdout_pipe(job.proc));
 	g_data_input_stream_read_line_async(job.out, G_PRIORITY_DEFAULT, NULL, on_line, NULL);
 	g_subprocess_wait_check_async(job.proc, NULL, on_job_done, NULL);
+	show_activity();
 }
 
 static void queue(App *a, gboolean remove)
 {
 	g_object_set_data(G_OBJECT(win), a->package, GINT_TO_POINTER(remove ? 2 : 1));
-	g_queue_push_tail(&waiting, a);
+	g_queue_push_tail(&waiting, app_dup(a));
 	start_next();
+	show_activity();
 	show_page();
 }
 
@@ -324,6 +378,12 @@ static GtkWidget *action(App *a, gboolean on_banner, GtkWidget **status)
 		gtk_box_pack_start(GTK_BOX(box), spin, FALSE, FALSE, 0);
 		if (status && said)
 			gtk_label_set_text(GTK_LABEL(*status), said);
+		if (status && job.app && !strcmp(job.app->package, a->package)) {
+			if (job.row_status)
+				g_object_remove_weak_pointer(G_OBJECT(job.row_status), (gpointer *)&job.row_status);
+			job.row_status = *status;
+			g_object_add_weak_pointer(G_OBJECT(job.row_status), (gpointer *)&job.row_status);
+		}
 		return box;
 	}
 	gboolean have = installed(a->package);
@@ -429,6 +489,116 @@ static GtkWidget *row(App *a)
 	gtk_box_pack_end(GTK_BOX(r), action(a, FALSE, &status), FALSE, FALSE, 0);
 	gtk_widget_set_no_show_all(status, !*gtk_label_get_text(GTK_LABEL(status)));
 	return r;
+}
+
+/* ---- What is installing ---- */
+
+static gboolean act_pulse(gpointer u)
+{
+	(void)u;
+	gtk_progress_bar_pulse(GTK_PROGRESS_BAR(act.bar));
+	return G_SOURCE_CONTINUE;
+}
+
+static void show_activity(void)
+{
+	if (!act.revealer)
+		return;
+	GList *kids = gtk_container_get_children(GTK_CONTAINER(act.icon_box));
+	gboolean same = job.app && g_object_get_data(G_OBJECT(act.icon_box), "package") &&
+			!strcmp(g_object_get_data(G_OBJECT(act.icon_box), "package"), job.app->package);
+	if (!same) {      /* its icon draws from the job's own copy: gone with the job */
+		for (GList *k = kids; k; k = k->next)
+			gtk_widget_destroy(k->data);
+		g_object_set_data_full(G_OBJECT(act.icon_box), "package", job.app ? g_strdup(job.app->package) : NULL, g_free);
+		if (job.app) {
+			GtkWidget *i = icon(job.app, 36);
+			gtk_widget_show(i);
+			gtk_box_pack_start(GTK_BOX(act.icon_box), i, FALSE, FALSE, 0);
+		}
+	}
+	g_list_free(kids);
+	gtk_revealer_set_reveal_child(GTK_REVEALER(act.revealer), job.app != NULL);
+	if (!job.app) {
+		if (act.pulse)
+			g_source_remove(act.pulse), act.pulse = 0;
+		return;
+	}
+	g_autofree char *title = g_markup_printf_escaped(job.removing ? "<b>Removing %s</b>" : "<b>Installing %s</b>", job.app->name);
+	gtk_label_set_markup(GTK_LABEL(act.name), title);
+	gtk_label_set_text(GTK_LABEL(act.status), job.line ? job.line : "");
+	if (job.fraction >= 0) {
+		if (act.pulse)
+			g_source_remove(act.pulse), act.pulse = 0;
+		gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(act.bar), job.fraction);
+	} else if (!act.pulse) {
+		act.pulse = g_timeout_add(150, act_pulse, NULL);
+	}
+	/* Whatever waits its turn. */
+	GString *next = g_string_new(NULL);
+	guint n = g_queue_get_length(&waiting), i = 0;
+	for (GList *l = waiting.head; l; l = l->next, i++) {
+		App *w = l->data;
+		if (i == 3) {
+			g_string_append_printf(next, " and %u more", n - 3);
+			break;
+		}
+		if (i)
+			g_string_append(next, i == n - 1 ? " and " : ", ");
+		g_string_append(next, w->name);
+	}
+	if (n)
+		g_string_prepend(next, "Then: ");
+	gtk_label_set_text(GTK_LABEL(act.next), next->str);
+	gtk_widget_set_visible(act.next, n > 0);
+	g_string_free(next, TRUE);
+}
+
+static GtkWidget *activity_bar(void)
+{
+	act.revealer = gtk_revealer_new();
+	gtk_revealer_set_transition_type(GTK_REVEALER(act.revealer), GTK_REVEALER_TRANSITION_TYPE_SLIDE_UP);
+	gtk_revealer_set_transition_duration(GTK_REVEALER(act.revealer), 180);
+	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+	gtk_style_context_add_class(gtk_widget_get_style_context(box), "store-activity");
+	act.icon_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	gtk_widget_set_valign(act.icon_box, GTK_ALIGN_CENTER);
+	gtk_box_pack_start(GTK_BOX(box), act.icon_box, FALSE, FALSE, 0);
+	GtkWidget *words = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+	gtk_widget_set_valign(words, GTK_ALIGN_CENTER);
+	act.name = gtk_label_new(NULL);
+	act.status = gtk_label_new(NULL);
+	act.next = gtk_label_new(NULL);
+	GtkWidget *labels[] = {act.name, act.status, act.next};
+	for (guint i = 0; i < G_N_ELEMENTS(labels); i++) {
+		gtk_label_set_xalign(GTK_LABEL(labels[i]), 0);
+		gtk_label_set_ellipsize(GTK_LABEL(labels[i]), PANGO_ELLIPSIZE_END);
+	}
+	gtk_style_context_add_class(gtk_widget_get_style_context(act.status), "store-status");
+	gtk_style_context_add_class(gtk_widget_get_style_context(act.next), "dim-label");
+	gtk_widget_set_no_show_all(act.next, TRUE);
+	act.bar = gtk_progress_bar_new();
+	gtk_progress_bar_set_pulse_step(GTK_PROGRESS_BAR(act.bar), 0.08);
+	GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+	gtk_box_pack_start(GTK_BOX(top), act.name, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(top), act.status, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(words), top, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(words), act.bar, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(words), act.next, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(box), words, TRUE, TRUE, 0);
+	gtk_container_add(GTK_CONTAINER(act.revealer), box);
+	return act.revealer;
+}
+
+/* Closing the window while it works lets it finish out of sight: opening the App
+ * Store again shows it still at work. */
+static gboolean on_delete(GtkWidget *w, GdkEvent *e, gpointer u)
+{
+	(void)e; (void)u;
+	if (!job.app && g_queue_is_empty(&waiting))
+		return FALSE;
+	gtk_widget_hide(w);
+	return TRUE;
 }
 
 /* A featured app: a banner in its own colours. */
@@ -636,7 +806,10 @@ static const char *CSS =
 	"  background-image: none; background-color: rgba(255,255,255,0.92); border-color: transparent; box-shadow: none; }"
 	".store-banner .store-banner-get label { color: #1d1d1f; text-shadow: none; }"
 	".store-banner-get:hover { background-color: white; }"
-	".store-status { font-size: smaller; color: #2a62c9; }";
+	".store-status { font-size: smaller; color: #2a62c9; }"
+	".store-activity { padding: 10px 18px 12px; border-top: 1px solid alpha(@theme_fg_color, 0.12);"
+	"  background: alpha(@theme_fg_color, 0.03); }"
+	".store-activity .dim-label { font-size: smaller; }";
 
 static void activate(GtkApplication *app, gpointer u)
 {
@@ -689,7 +862,11 @@ static void activate(GtkApplication *app, gpointer u)
 	content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
 	gtk_container_set_border_width(GTK_CONTAINER(content), 18);
 	gtk_container_add(GTK_CONTAINER(scroller), content);
-	gtk_box_pack_start(GTK_BOX(outer), scroller, TRUE, TRUE, 0);
+	GtkWidget *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	gtk_box_pack_start(GTK_BOX(right), scroller, TRUE, TRUE, 0);
+	gtk_box_pack_end(GTK_BOX(right), activity_bar(), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(outer), right, TRUE, TRUE, 0);
+	g_signal_connect(win, "delete-event", G_CALLBACK(on_delete), NULL);
 
 	page = g_strdup("featured");
 	gtk_list_box_select_row(GTK_LIST_BOX(sidebar), gtk_list_box_get_row_at_index(GTK_LIST_BOX(sidebar), 0));
