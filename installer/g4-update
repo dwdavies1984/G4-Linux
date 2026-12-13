@@ -137,7 +137,11 @@ EOF
 # 3. Keep the kernel that is running, besides the newest, until next time.
 running="$(uname -r)"; slot="${running%%-*}"
 emerge --deselect sys-kernel/g4linux-kernel >/dev/null 2>&1
-[ -d "/var/db/pkg/sys-kernel/g4linux-kernel-$slot" ] && emerge --noreplace --quiet "sys-kernel/g4linux-kernel:$slot" >/dev/null 2>&1
+kernels() { ls -d /var/db/pkg/sys-kernel/g4linux-kernel-* 2>/dev/null | sed 's|.*/g4linux-kernel-||' | sort -V; }
+# (Its package may carry a revision, 7.3.8-r3, which uname -r does not.)
+kernels | grep -qxE "$(printf '%s' "$slot" | sed 's/\./\\./g')(-r[0-9]+)?" && emerge --noreplace --quiet "sys-kernel/g4linux-kernel:$slot" >/dev/null 2>&1
+
+before="$(kernels)"
 
 # 4. Everything up to date: ready-built packages only.
 say "Updating (this downloads only what changed)..."
@@ -154,6 +158,7 @@ rm -rf /var/db/repos/gentoo.old /var/db/repos/g4linux.old
 mkdir -p "$(dirname "$REVISION_FILE")" && echo "$U_REVISION" > "$REVISION_FILE"
 now="$(current)"
 say "" "G4 Linux is now $now."
-newest="$(ls -d /var/db/pkg/sys-kernel/g4linux-kernel-* 2>/dev/null | sed 's|.*/g4linux-kernel-||' | sort -V | tail -n 1)"
-[ -n "$newest" ] && [ "$newest" != "$slot" ] && say "A new kernel ($newest) is installed: restart to start it."
+# A restart only if this update brought a kernel (not one an earlier run did, already started).
+newest="$(kernels | tail -n 1)"
+[ -n "$newest" ] && ! grep -qxF "$newest" <<<"$before" && say "A new kernel ($newest) is installed: restart to start it."
 exit 0
