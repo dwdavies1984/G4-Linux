@@ -14,6 +14,7 @@
  * are in /usr/share/g4linux/shell.
  */
 #define _GNU_SOURCE
+#include <sys/wait.h>
 #include <gtk/gtk.h>
 #include <gdk/gdkx.h>
 #include <X11/Xatom.h>
@@ -1960,8 +1961,13 @@ static struct {
 	int state;
 	guint pulse;
 	gboolean restart;
+	gboolean running;        /* g4-update is running, its output coming through a pipe */
 	char *last;              /* the update's last line, for when it fails */
 } upd;
+/* A reload (on_reload) asked for while an update runs: done once it has ended. */
+static gboolean reload_pending;
+static gboolean reload_idle(gpointer u);
+static void reload_after(GtkWidget *w, gpointer u) { (void)w; g_idle_add(reload_idle, u); }
 
 static void upd_show(int state, const char *title, const char *detail, const char *button)
 {
@@ -2104,6 +2110,14 @@ static void upd_done(GObject *src, GAsyncResult *res, gpointer u)
 	GSubprocess *p = G_SUBPROCESS(src);
 	g_subprocess_wait_finish(p, res, NULL);
 	int code = g_subprocess_get_if_exited(p) ? g_subprocess_get_exit_status(p) : 1;
+	upd.running = FALSE;
+	if (reload_pending) {
+		/* After the window, so its news is read first (or now, if it was closed). */
+		if (upd.win)
+			g_signal_connect(upd.win, "destroy", G_CALLBACK(reload_after), NULL);
+		else
+			g_idle_add(reload_idle, NULL);
+	}
 	if (!upd.win)
 		return;
 	if (code == 0) {
@@ -2138,6 +2152,7 @@ static void upd_start(void)
 		upd_in_terminal();
 		return;
 	}
+	upd.running = TRUE;
 	GDataInputStream *in = g_data_input_stream_new(g_subprocess_get_stdout_pipe(p));
 	g_data_input_stream_read_line_async(in, G_PRIORITY_DEFAULT, NULL, upd_line, NULL);
 	g_subprocess_wait_async(p, NULL, upd_done, NULL);
@@ -3683,6 +3698,13 @@ static char **self_argv;
 static gboolean on_reload(gpointer u)
 {
 	(void)u;
+	/* Not while Software Update runs: the new g4-shell would not hear it, and the
+	 * update, its pipe closed, would stop part-way (as the Mac Look's own install,
+	 * inside an update, once made it). */
+	if (upd.running) {
+		reload_pending = TRUE;
+		return G_SOURCE_CONTINUE;
+	}
 	/* By its real path, so it keeps its name (g4-shell): through /proc/self/exe it
 	 * would be called "exe". */
 	g_autofree char *self = g_file_read_link("/proc/self/exe", NULL);
@@ -3690,10 +3712,18 @@ static gboolean on_reload(gpointer u)
 		execv(self, self_argv);
 	return G_SOURCE_CONTINUE;      /* (only if exec failed: carry on as before) */
 }
+static gboolean reload_idle(gpointer u)
+{
+	on_reload(u);
+	return G_SOURCE_REMOVE;
+}
 
 int main(int argc, char **argv)
 {
 	self_argv = argv;
+	/* After a reload, what the shell before it started and that has since ended. */
+	while (waitpid(-1, NULL, WNOHANG) > 0)
+		;
 	gdk_set_allowed_backends("x11");
 	if (argc > 2 && (!strcmp(argv[1], "--wallpaper") || !strcmp(argv[1], "--open"))) {
 		/* Ask the one that is running, through a property of the root window. */

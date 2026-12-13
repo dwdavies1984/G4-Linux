@@ -85,6 +85,16 @@ esac
 exec 9>/run/g4-update.lock
 flock -n 9 || fail "it is already running."
 
+# Whatever shows the progress (Software Update's window, a terminal) may go away
+# part-way: the update carries on regardless, and keeps a log of what it did.
+trap '' PIPE HUP
+LOG=/var/log/g4-update.log
+printf '\n== %s\n' "$(date '+%F %T')" >> "$LOG"
+exec > >(tee -p -a "$LOG") 2>&1
+TEE=$!
+# Everything said reaches the window before it hears that the update has ended.
+trap 'exec >&- 2>&-; wait "$TEE" 2>/dev/null' EXIT
+
 describe || exit $?
 pending || { say "G4 Linux is up to date ($(current))."; exit 0; }
 offer
