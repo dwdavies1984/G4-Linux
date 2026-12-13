@@ -84,9 +84,9 @@ fi
 log "Collecting the public image's packages"
 stage="$BR/tmp/release-$VERSION"
 sudo rm -rf "$stage"; sudo mkdir -p "$stage"
-sudo python3 - "$BR/var/cache/binpkgs" "$IMG/var/db/pkg" "$stage" <<'PY'
-import os, shutil, sys
-pkgdir, vdb, stage = sys.argv[1:]
+sudo python3 - "$BR/var/cache/binpkgs" "$IMG/var/db/pkg" "$stage" "$ROOT/shell/store.conf" <<'PY'
+import os, re, shutil, sys
+pkgdir, vdb, stage, storeconf = sys.argv[1:5]
 # Portage's index: one block per package, the header block first.
 blocks, cur = [], {}
 for line in open(os.path.join(pkgdir, "Packages")):
@@ -122,20 +122,115 @@ for cat in sorted(os.listdir(vdb)):
         shutil.copy2(src, dst)
         open(os.path.join(stage, "CHOSEN"), "a").write(f"{cpv}\t{built}\t{b['PATH']}\n")
         taken += 1
-# The App Store's add-ons: in the repository, not on the CD. Their newest build each.
-# (Radio's stream plugin too: the disc's GStreamer has no HTTP source.)
-for cp in ("g4linux/help", "g4linux/mac-look", "g4linux/radio", "media-plugins/gst-plugins-soup"):
-    cands = [b for cpv, bs in by_cpv.items() if cpv and cpv.startswith(cp + "-") and cpv[len(cp) + 1:][:1].isdigit()
-             for b in bs]
-    if not cands:
-        print(f"   NOTE: no ready-built {cp}: the App Store won't offer it")
-        continue
-    b = max(cands, key=lambda b: (int(b.get("BUILD_TIME", "0") or 0), int(b.get("BUILD_ID", "0") or 0)))
+# The App Store's add-ons: every package in its catalogue (shell/store.conf) that isn't
+# on the CD, and everything each needs that the CD doesn't have, as installed in the
+# build root (where build-addons.sh built them). Without their libraries an add-on
+# would not install. (Radio's stream plugin too: the disc's GStreamer has no HTTP source.)
+VER = re.compile(r"-[0-9][0-9.]*[a-z]?(_(alpha|beta|pre|rc|p)[0-9]*)*(-r[0-9]+)?\*?$")
+def cp_of(cat, pf):
+    return f"{cat}/{VER.sub('', pf)}"
+def installed(d):
+    m = {}
+    for cat in os.listdir(d):
+        if not os.path.isdir(os.path.join(d, cat)): continue
+        for pf in os.listdir(os.path.join(d, cat)):
+            m.setdefault(cp_of(cat, pf), []).append(f"{cat}/{pf}")
+    return m
+brvdb = os.path.join(pkgdir[: -len("/var/cache/binpkgs")], "var/db/pkg")
+on_disc, in_br = installed(vdb), installed(brvdb)
+def atom_cp(tok):
+    had_op = bool(re.match(r"^[<>=~]", tok))
+    a = re.sub(r"^[<>=~]+", "", tok)
+    a = re.sub(r"\[.*\]$", "", a).split(":")[0]
+    return VER.sub("", a) if had_op else a
+def dep_cps(text):
+    """The packages a dependency string asks for (any USE condition's too). Of an
+    either-of group, the first already there (built or on the CD), else the first."""
+    toks = text.split()
+    def group(i):           # toks[i] is "(": the members up to its ")", and where it ends
+        members, i = [], i + 1
+        while i < len(toks) and toks[i] != ")":
+            if toks[i] == "(":
+                sub, i = group(i); members.append(sub)
+            elif toks[i] == "||":
+                sub, i = group(i + 1); members.append(("any", sub))
+            else:
+                members.append(toks[i]); i += 1
+        return members, i + 1
+    def walk(items, out):
+        for it in items:
+            if isinstance(it, tuple):           # || ( ... ): one of them
+                alts = []
+                for alt in it[1]:
+                    got = set(); walk([alt] if not isinstance(alt, list) else alt, got); alts.append(got)
+                pick = next((a for a in alts if a and all(c in in_br or c in on_disc for c in a)), alts[0] if alts else set())
+                out |= pick
+            elif isinstance(it, list):
+                walk(it, out)
+            elif not (it.endswith("?") or it.startswith("!")):
+                cp = atom_cp(it)
+                if "/" in cp: out.add(cp)
+    out, i, top = set(), 0, []
+    while i < len(toks):
+        if toks[i] == "(":
+            sub, i = group(i); top.append(sub)
+        elif toks[i] == "||":
+            sub, i = group(i + 1); top.append(("any", sub))
+        else:
+            top.append(toks[i]); i += 1
+    walk(top, out)
+    return out
+def needs(cpv):
+    out = set()
+    for f in ("RDEPEND", "PDEPEND"):
+        path = os.path.join(brvdb, cpv, f)
+        if os.path.exists(path): out |= dep_cps(open(path).read())
+    return out
+def take(cpv, why):
+    global taken
+    built = open(os.path.join(brvdb, cpv, "BUILD_TIME")).read().strip() if os.path.exists(os.path.join(brvdb, cpv, "BUILD_TIME")) else ""
+    cands = [b for b in by_cpv.get(cpv, []) if "bindist" not in b.get("RESTRICT", "")]
+    exact = [b for b in cands if b.get("BUILD_TIME", "") == built] or cands
+    if not exact:
+        print(f"   NOTE: no ready-built {cpv} ({why}): the App Store can't install what needs it")
+        return False
+    b = max(exact, key=lambda b: (int(b.get("BUILD_TIME", "0") or 0), int(b.get("BUILD_ID", "0") or 0)))
     dst = os.path.join(stage, b["PATH"])
+    if os.path.exists(dst): return True
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     shutil.copy2(os.path.join(pkgdir, b["PATH"]), dst)
     open(os.path.join(stage, "CHOSEN"), "a").write(f"{b['CPV']}\t{b.get('BUILD_TIME', '')}\t{b['PATH']}\n")
     taken += 1
+    return True
+addons = ["media-plugins/gst-plugins-soup"] + [l.split("=", 1)[1].strip() for l in open(storeconf) if l.startswith("package=")]
+seen, extra = set(), 0
+queue = [(cp, cp) for cp in addons if cp not in on_disc]
+while queue:
+    cp, why = queue.pop(0)
+    if cp in seen or cp in on_disc: continue
+    seen.add(cp)
+    if cp not in in_br:
+        # Not installed in the build root (as G4 Linux's own add-ons may not be): its
+        # newest ready-built package, and what its index entry says it needs.
+        cands = [b for cpv, bs in by_cpv.items() if cpv and cpv.startswith(cp + "-") and cpv[len(cp) + 1:][:1].isdigit() for b in bs]
+        if not cands:
+            print(f"   NOTE: no ready-built {cp} ({why}): the App Store can't install it")
+            continue
+        b = max(cands, key=lambda b: (int(b.get("BUILD_TIME", "0") or 0), int(b.get("BUILD_ID", "0") or 0)))
+        dst = os.path.join(stage, b["PATH"])
+        if not os.path.exists(dst):
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(os.path.join(pkgdir, b["PATH"]), dst)
+            open(os.path.join(stage, "CHOSEN"), "a").write(f"{b['CPV']}\t{b.get('BUILD_TIME', '')}\t{b['PATH']}\n")
+            taken += 1
+            if cp not in addons: extra += 1
+        queue += [(d, why) for d in dep_cps(b.get("RDEPEND", "") + " " + b.get("PDEPEND", "")) if d not in seen and d not in on_disc]
+        continue
+    for cpv in in_br[cp]:
+        if take(cpv, why):
+            if cp not in addons: extra += 1
+            queue += [(d, why) for d in needs(cpv) if d not in seen and d not in on_disc]
+print(f"   App Store add-ons: {len([a for a in addons if a not in on_disc])}, with {extra} packages they need that the CD hasn't")
 print(f"   {taken} packages; {len(missing)} without a ready-built package")
 if missing:
     open(os.path.join(stage, "MISSING"), "w").write("\n".join(missing) + "\n")
