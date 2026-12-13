@@ -83,5 +83,6 @@ net-libs/libtorrent-rasterbar ~ppc
 media-libs/libavif ~ppc
 <media-libs/libheif-9999 **
 <media-libs/libde265-9999 **
-media-sound/bluez-alsa ~ppc
+# Bluetooth audio: plain C, but no PowerPC keyword at all yet.
+media-sound/bluez-alsa **
 app-office/gnumeric ~ppc
