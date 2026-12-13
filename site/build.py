@@ -543,6 +543,26 @@ class Page:
 </section>
 """ % (d["eyebrow"], d["headline"], self.fill(d["statement"]), paras)
 
+    def made_html(self):
+        m = self.site.get("made")
+        if not m:
+            return ""
+        paras = "".join("<p>%s</p>" % self.fill(x) for x in m["paragraphs"])
+        items = "".join(
+            '<li><strong>%s</strong> %s <a href="%s">Read the fix</a></li>' % (esc(t), esc(body), esc(self.source_url(path)))
+            for t, body, path in m.get("examples", []))
+        return """<section class="section made" id="made">
+  <div class="wrap narrow">
+    <p class="eyebrow">%s</p>
+    <h2>%s</h2>
+    <p class="statement">%s</p>
+    %s
+    <h3>%s</h3>
+    <ul class="made-list">%s</ul>
+  </div>
+</section>
+""" % (m["eyebrow"], m["headline"], self.fill(m["statement"]), paras, esc(m.get("examples_title", "")), items)
+
     def get_html(self):
         g, s = self.site["get"], self.site
         cmds = "\n".join('<span class="prompt">$</span> %s' % esc(c) for c in g["source_commands"])
@@ -594,7 +614,7 @@ class Page:
     def index(self):
         return "".join([
             self.head_html(), "<body>\n", self.header_html(), '<main id="main">\n',
-            self.hero_html(), self.video_html(), self.tech_html(), self.security_html(), self.desktop_html(),
+            self.hero_html(), self.video_html(), self.made_html(), self.tech_html(), self.security_html(), self.desktop_html(),
             self.tuned_html(), self.engineering_html(), self.packages_html(), self.macs_html(),
             self.dream_html(), self.roadmap_html(), self.get_html(), self.community_html(),
             "</main>\n", self.footer_html(), "</body>\n</html>\n"])

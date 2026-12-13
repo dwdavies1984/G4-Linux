@@ -2,10 +2,18 @@
 
 [![Check](https://github.com/dwdavies1984/G4-Linux/actions/workflows/check.yml/badge.svg)](https://github.com/dwdavies1984/G4-Linux/actions/workflows/check.yml) · [Homepage](https://g4linux.com) · [Using G4 Linux](docs/USING.md) · [Discussions](https://github.com/dwdavies1984/G4-Linux/discussions)
 
-A modern Linux for Apple's G4 laptops, the PowerBook G4 and iBook G4: the
-latest kernel, accelerated graphics, Wi-Fi, modern TLS and networking, and a
-Mac-style desktop (menu bar, Dock, Mac-style windows and login screen, built
-on Window Maker), compiled for the G4 and its AltiVec unit.
+**The AI-built Linux for Apple's G4 laptops**, the PowerBook G4 and iBook G4.
+G4 Linux is developed with Claude, an AI from Anthropic, and orchestrated by
+Dylan Davies: Claude reads decades-old driver code, finds the bugs, writes the
+fixes and proves them on a real PowerBook. It stands on Linux, Gentoo and
+thousands of upstream projects; the G4-specific work on top (kernel and
+graphics-driver patches, the installer, the desktop, the App Store, updates)
+is AI-built.
+
+What you get: the latest kernel, accelerated graphics, Wi-Fi, modern TLS and
+networking, and a Mac-style desktop (menu bar, Dock, Mac-style windows and
+login screen, built on Window Maker), compiled for the G4 and its AltiVec unit.
+G4 Linux is an independent project, not affiliated with Apple or Anthropic.
 It is built from Gentoo. (Its early codename was Velocity, Apple's name for
 AltiVec; the build VM is still called velocity-forge.)
 

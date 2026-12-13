@@ -173,7 +173,7 @@ kbd {
 }
 .eyebrow::before { content: ""; flex: none; width: 30px; height: 4px; border-radius: 2px; background: var(--rainbow); }
 @media (max-width: 480px) { .eyebrow { gap: 10px; letter-spacing: .1em; font-size: .74rem; } }
-.section-head h2, .dream h2 {
+.section-head h2, .dream h2, .made h2 {
   font-size: 2.2rem; font-size: clamp(2.1rem, 1.1rem + 3.3vw, 4rem); line-height: 1.02; letter-spacing: -.038em; font-weight: 800;
 }
 .intro {
@@ -478,3 +478,12 @@ kbd {
   box-shadow: 0 18px 50px rgba(0, 0, 0, .28); background: #111318; }
 .video-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .video-caption { text-align: center; opacity: .7; margin-top: .8rem; }
+
+/* How it's made: the AI-built story, with examples linked to the fixes */
+.made h2 { margin-bottom: 30px; }
+.made p:not(.statement):not(.eyebrow) { max-width: 64ch; margin-top: 18px; color: var(--muted); font-size: 1.12rem; }
+.made h3 { font-size: 1.05rem; margin: 34px 0 12px; letter-spacing: .01em; }
+.made-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 14px; }
+.made-list li { padding: 14px 18px; border-radius: 12px; background: rgba(0, 0, 0, .035); line-height: 1.5; }
+.made-list li strong { display: block; margin-bottom: 2px; }
+.made-list li a { white-space: nowrap; margin-left: 4px; }

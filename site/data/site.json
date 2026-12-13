@@ -1,55 +1,109 @@
 {
   "_help": "The words on the page. Text may use simple HTML (<strong>, <em>, <code>, <a>). Placeholders: {kernel} {kernel_mm} {kernel_compiler} {cflags} {g4_tuned} {updated}, {v:CATEGORY/PACKAGE} (its version), {mm:CATEGORY/PACKAGE} (major.minor) and {maj:CATEGORY/PACKAGE} (major). site/build.py fills them in from packages.json.",
-
   "name": "G4 Linux",
   "url": "https://g4linux.com",
   "repo": "https://github.com/dwdavies1984/G4-Linux",
   "download": "https://github.com/dwdavies1984/G4-Linux/releases/latest",
   "discussions": "https://github.com/dwdavies1984/G4-Linux/discussions",
   "issues": "https://github.com/dwdavies1984/G4-Linux/issues",
-  "title": "G4 Linux: a modern, secure OS for the legendary PowerPC Macs",
-  "description": "G4 Linux brings the PowerBook G4 and iBook G4 up to date: Linux {kernel_mm}, GCC {mm:sys-devel/gcc}, OpenSSL {mm:dev-libs/openssl} with post-quantum TLS, Safari's WebKit engine and a Mac-style desktop, compiled for the G4 and AltiVec.",
-
-  "video": {"youtube": "9qhXUrVIYnA", "title": "G4 Linux: a modern OS for the PowerBook G4", "caption": "G4 Linux in two minutes: what it is, how it's built, and how it gets better."},
+  "title": "G4 Linux: the AI-built Linux for the legendary PowerPC Macs",
+  "description": "G4 Linux is a Linux developed with Claude, an AI from Anthropic, for the PowerBook G4 and iBook G4: Linux {kernel_mm}, GCC {mm:sys-devel/gcc}, OpenSSL {mm:dev-libs/openssl} with post-quantum TLS, Safari's WebKit engine and a Mac-style desktop, compiled for the G4 and AltiVec.",
+  "video": {
+    "youtube": "9qhXUrVIYnA",
+    "title": "G4 Linux: a modern OS for the PowerBook G4",
+    "caption": "G4 Linux in two minutes: what it is, how it's built, and how it gets better."
+  },
+  "made": {
+    "eyebrow": "How it’s made",
+    "headline": "Built by an AI, directed by a person.",
+    "statement": "Most distributions gather upstream packages and add a theme. G4 Linux does the engineering these Macs stopped getting years ago, and an AI does it.",
+    "paragraphs": [
+      "It stands on Linux, Gentoo and thousands of upstream projects. What’s AI-built is the G4-specific work on top: Claude writes the kernel patches, the graphics-driver fixes, the installer, the menu bar and Dock, the App Store, the update system, even this website. Dylan Davies orchestrates it: sets the direction, and tests every build on a real 12-inch PowerBook G4.",
+      "The way of working is the point. Claude reads the driver code itself, forms a theory, writes a test that proves or disproves it on the PowerBook, and only then fixes it. Fixes are offered back upstream, so everyone still running PowerPC benefits."
+    ],
+    "examples_title": "Some of what it has fixed",
+    "examples": [
+      [
+        "The PowerBook’s brightness keys",
+        "Linux didn’t drive this model’s backlight through nouveau; a kernel patch now does.",
+        "kernel/patches/linux/0001-nouveau-powerbook-backlight.patch"
+      ],
+      [
+        "Wi-Fi on the Broadcom chip",
+        "The b43 driver failed DMA on the G4’s 30-bit addressing; it now maps its buffers so it can’t.",
+        "kernel/patches/linux/0002-b43-30-bit-dma-without-failed-mappings.patch"
+      ],
+      [
+        "3D that hung the GeForce FX",
+        "On big-endian PowerPC, the GPU’s own sync between programs never completed. Found in the kernel’s nouveau code, worked around, and a second bug fixed where a retried GPU command kept stale addresses. In the next update.",
+        "kernel/patches/linux/0006-nouveau-presumed-offsets-only-on-success.patch"
+      ],
+      [
+        "Every 3D vertex through the CPU since 2009",
+        "Mesa forced it on PowerPC with the note “Figure out where the buffers are getting messed up”. Claude showed the GPU reads them correctly itself: drawing now takes a tenth of the CPU. In the next update.",
+        "forge/portage/patches/media-libs/mesa/0001-nv30-big-endian-vertices.patch"
+      ]
+    ]
+  },
   "nav": [
-    ["tech", "Tech"],
-    ["desktop", "Desktop"],
-    ["under-the-hood", "Under the hood"],
-    ["packages", "Packages"],
-    ["macs", "Macs"],
-    ["https://github.com/dwdavies1984/G4-Linux/blob/main/docs/USING.md", "Guide"],
-    ["community", "Community"]
+    [
+      "made",
+      "How it’s made"
+    ],
+    [
+      "tech",
+      "Tech"
+    ],
+    [
+      "desktop",
+      "Desktop"
+    ],
+    [
+      "under-the-hood",
+      "Under the hood"
+    ],
+    [
+      "packages",
+      "Packages"
+    ],
+    [
+      "macs",
+      "Macs"
+    ],
+    [
+      "https://github.com/dwdavies1984/G4-Linux/blob/main/docs/USING.md",
+      "Guide"
+    ],
+    [
+      "community",
+      "Community"
+    ]
   ],
-
   "hero": {
-    "eyebrow": "For the PowerBook G4 and iBook G4",
-    "headline": "A modern, secure OS for the legendary PowerPC Macs.",
-    "lede": "The newest Linux kernel, GCC {mm:sys-devel/gcc} compilers, post-quantum TLS and Safari's WebKit engine, built for the G4 and its AltiVec unit, on a desktop that looks like it belongs there.",
+    "eyebrow": "The AI-built Linux for PowerPC Macs",
+    "headline": "An old Mac, re-engineered by AI.",
+    "lede": "G4 Linux is developed with Claude, an AI from Anthropic. It reads decades-old driver code, finds the bugs nobody had time for, and fixes them on a real PowerBook: today’s kernel, GCC {mm:sys-devel/gcc}, post-quantum TLS and a Mac-style desktop, built for the G4 and its AltiVec unit.",
     "download": "Download the ISO",
     "source": "Build it from source",
     "pending": "The first release is on its way. This button will take you straight to it.",
     "image_alt": "A 12-inch PowerBook G4 running G4 Linux: the menu bar and Dock over a blue wallpaper"
   },
-
   "tech": {
     "eyebrow": "The latest tech",
     "headline": "Today’s software. On a Mac from 2003.",
     "intro": "G4 Linux follows the newest stable releases and compiles them for the G4. These versions come straight from the build."
   },
-
   "security": {
     "eyebrow": "Secure by default",
     "headline": "Post-quantum TLS on a PowerBook.",
     "intro": "The cryptography is current, not frozen in 2009. OpenSSL {mm:dev-libs/openssl} and OpenSSH {mm:net-misc/openssh} start every connection with a hybrid post-quantum key exchange, designed to keep today’s traffic private even from tomorrow’s quantum computers."
   },
-
   "tuned": {
     "eyebrow": "Built for the G4",
     "headline": "Tuned down to the vector unit.",
     "intro": "G4 Linux compiles its programs with GCC {mm:sys-devel/gcc} for the PowerPC G4 and AltiVec, the 128-bit vector unit Apple called the Velocity Engine. {g4_tuned} packages so far, each one built with:",
     "image_alt": "A rendered PowerPC G4 processor with the rainbow G4 logo, on a circuit board"
   },
-
   "desktop": {
     "eyebrow": "The desktop",
     "headline": "It looks like it belongs on a PowerBook.",
@@ -57,14 +111,12 @@
     "look_note": "The pictures show the look with Apple’s wallpapers, icons and San Francisco, which G4 Linux downloads for your own use; the CD itself ships G4 Linux’s own artwork.",
     "honest_note": "These are real G4 Linux PowerPC programs, running under emulation on a Mac at the 12-inch PowerBook’s 1024 × 768. The terminal’s summary comes from an emulated G4; elsewhere the About window’s hardware details, the battery and the Wi-Fi are sample values."
   },
-
   "engineering": {
     "eyebrow": "Under the hood",
     "headline": "What it took to bring a G4 up to date.",
     "intro": "The interesting parts, for the PowerPC and retro-computing crowd. Every patch and program is on GitHub: follow the links to read the code.",
     "source_label": "Read the source"
   },
-
   "packages": {
     "eyebrow": "What’s on it",
     "headline": "Key packages",
@@ -72,14 +124,12 @@
     "all_title": "Every package in G4 Linux’s sets",
     "all_intro": "G4 Linux installs these package sets, and whatever they need, from its own Gentoo overlay."
   },
-
   "macs": {
     "eyebrow": "Which Macs",
     "headline": "Made for Apple’s G4 laptops.",
     "intro": "The installer and the desktop work out which Mac they’re on from its firmware, and the screen size from the panel itself, 1024 × 768 to 1680 × 1050.",
     "note": "One CD for every G4 laptop: it recognises the model and brings the right graphics, Wi-Fi and sound for it. G4 Linux is developed on a 12-inch PowerBook G4 (1 GHz)."
   },
-
   "dream": {
     "eyebrow": "The dream",
     "headline": "Bring a legend back to today.",
@@ -90,31 +140,49 @@
       "G4 Linux is built on Gentoo, which still supports 32-bit PowerPC, so every program can be compiled from source for exactly this processor."
     ]
   },
-
   "roadmap": {
     "eyebrow": "What’s next",
     "headline": "Where G4 Linux goes from here.",
     "steps": [
-      {"title": "Tested on every G4 laptop", "text": "The 15- and 17-inch PowerBooks, the iBook G4 and the Titaniums, as well as the 12-inch. Have one? Help Improve G4 Linux, in the App Store, sends us a report of how it runs, or lets us tune G4 Linux for your model while you watch."},
-      {"title": "The rest of it, tuned for the G4", "text": "Every last package recompiled for the G4 and its AltiVec unit."},
-      {"title": "Our fixes, for everyone", "text": "Sending what we fixed in WebKit and GStreamer for PowerPC back to the people who make them."},
-      {"title": "Then, the kernel itself", "text": "Optimising and fixing the drivers for the G4 Macs: stabilising and moving forward nouveau, the open-source NVIDIA driver, for the NV17 and NV34 after years with little attention; radeon on big-endian; and sleep and power management. All to get the most out of the hardware."}
+      {
+        "title": "Tested on every G4 laptop",
+        "text": "The 15- and 17-inch PowerBooks, the iBook G4 and the Titaniums, as well as the 12-inch. Have one? Help Improve G4 Linux, in the App Store, sends us a report of how it runs, or lets us tune G4 Linux for your model while you watch."
+      },
+      {
+        "title": "The rest of it, tuned for the G4",
+        "text": "Every last package recompiled for the G4 and its AltiVec unit."
+      },
+      {
+        "title": "Our fixes, for everyone",
+        "text": "Sending what we fixed in WebKit and GStreamer for PowerPC back to the people who make them."
+      },
+      {
+        "title": "Then, the kernel itself",
+        "text": "Optimising and fixing the drivers for the G4 Macs: stabilising and moving forward nouveau, the open-source NVIDIA driver, for the NV17 and NV34 after years with little attention; radeon on big-endian; and sleep and power management. All to get the most out of the hardware."
+      }
     ]
   },
-
   "community": {
     "eyebrow": "Community",
     "headline": "Come and talk G4.",
     "intro": "GitHub Discussions is G4 Linux’s message board.",
     "cards": [
-      {"title": "Ask a question", "text": "Installing, hardware, getting a program going: ask away."},
-      {"title": "Share a hardware report", "text": "Tell everyone how G4 Linux runs on your PowerBook or iBook: your model, your screen, your favourite programs."},
-      {"title": "Show your setup", "text": "A PowerBook or iBook doing real work today deserves to be seen."}
+      {
+        "title": "Ask a question",
+        "text": "Installing, hardware, getting a program going: ask away."
+      },
+      {
+        "title": "Share a hardware report",
+        "text": "Tell everyone how G4 Linux runs on your PowerBook or iBook: your model, your screen, your favourite programs."
+      },
+      {
+        "title": "Show your setup",
+        "text": "A PowerBook or iBook doing real work today deserves to be seen."
+      }
     ],
     "discussions_button": "Open the Discussions",
     "issues_button": "Report a bug"
   },
-
   "get": {
     "eyebrow": "Get G4 Linux",
     "headline": "Try it, install it, or build it.",
@@ -133,12 +201,11 @@
     ],
     "source_button": "View on GitHub"
   },
-
   "footer": {
-    "tagline": "A modern, secure OS for the legendary PowerPC Macs.",
-  "made_by": "Made by Dylan Davies in Aotearoa New Zealand.",
+    "tagline": "The AI-built Linux for the legendary PowerPC Macs.",
+    "made_by": "Orchestrated by Dylan Davies with Claude, in Aotearoa New Zealand. Built on Gentoo Linux, with thanks to its PowerPC maintainers.",
     "licence": "G4 Linux’s own software is under the GNU General Public License, version 2, and its artwork under Creative Commons BY-SA 4.0. The programs it installs keep their own licences.",
-    "trademarks": "G4 Linux is not affiliated with Apple. Mac, PowerBook, iBook and AltiVec are Apple’s trademarks.",
+    "trademarks": "G4 Linux is an independent project, not affiliated with Apple, Anthropic or the Gentoo Foundation. Mac, PowerBook, iBook and AltiVec are Apple’s trademarks; Claude is made by Anthropic; Gentoo is a trademark of the Gentoo Foundation.",
     "privacy": "This site sets no cookies and runs no trackers or analytics."
   }
 }

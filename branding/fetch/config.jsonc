@@ -59,7 +59,7 @@
     {
       // Who made it, quietly, under the stripes.
       "type": "custom",
-      "format": "{#2}Made by Dylan Davies in Aotearoa New Zealand"
+      "format": "{#2}Orchestrated by Dylan Davies with Claude, in Aotearoa New Zealand"
     }
   ]
 }

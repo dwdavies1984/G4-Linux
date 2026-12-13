@@ -622,6 +622,21 @@ static gboolean dock_see_through(void)
 	return dock_rgba && gdk_screen_is_composited(gdk_screen_get_default());
 }
 
+/* Redraw only the span the bar and its icons cover, now and last time: the window
+ * is far wider than that, to have room to magnify. */
+static void redraw_dock(void)
+{
+	static double last_l = -1e9, last_r = 1e9;
+	guint n = items->len;
+	double x[n ? n : 1], size[n ? n : 1], l, r;
+	dock_geometry(x, size, &l, &r);
+	double a = MIN(l, last_l), b = MAX(r, last_r);
+	last_l = l; last_r = r;
+	int x0 = MAX(0, dock_bx + (int)floor(a) - 2), x1 = MIN(dock_win_w(), dock_bx + (int)ceil(b) + 2);
+	if (x1 > x0)
+		gtk_widget_queue_draw_area(dock, x0, 0, x1 - x0, dock_win_h());
+}
+
 static void shape_dock(void);
 static void on_composited_changed(GdkScreen *s, gpointer u)
 {
@@ -851,7 +866,7 @@ static gboolean mag_step(gpointer u)
 	mag_amount += (want - mag_amount) * 0.35;
 	if (fabs(want - mag_amount) < 0.02) mag_amount = want;
 	shape_dock();
-	gtk_widget_queue_draw(dock);
+	redraw_dock();
 	if (hover >= 0) show_tag(hover);
 	if (mag_amount == want) { mag_timer = 0; return FALSE; }
 	return TRUE;
@@ -865,7 +880,7 @@ static gboolean on_dock_motion(GtkWidget *w, GdkEventMotion *e, gpointer u)
 		dock_px = dock_last = e->x - dock_bx;
 		if (!mag_timer && mag_amount < 1) mag_timer = g_timeout_add(16, mag_step, NULL);
 		shape_dock();
-		gtk_widget_queue_draw(dock);
+		redraw_dock();
 	}
 	int i = item_at(e->x);
 	if (i != hover || mag_px > ICON) {
@@ -1221,7 +1236,7 @@ static void about(GtkMenuItem *m, gpointer u)
 		about_row(grid, 2, "Graphics", gpu);
 	about_row(grid, 3, "System", os);
 	about_row(grid, 4, "Kernel", kern);
-	about_row(grid, 5, "Made by", "Dylan Davies in Aotearoa New Zealand");
+	about_row(grid, 5, "Orchestrated by", "Dylan Davies with Claude, in Aotearoa New Zealand");
 	gtk_box_pack_start(GTK_BOX(box), grid, FALSE, FALSE, 18);
 	GtkWidget *more = gtk_button_new_with_label("More Info…");
 	gtk_widget_set_halign(more, GTK_ALIGN_CENTER);
