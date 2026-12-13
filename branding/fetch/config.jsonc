@@ -27,7 +27,8 @@
   "modules": [
     "title",
     "separator",
-    { "type": "os", "key": "System" },
+    // The release and its update, as About This PowerBook says it.
+    { "type": "command", "key": "System", "text": "/usr/libexec/g4linux/fetch-info system" },
     {
       // Open Firmware's model name, made readable.
       "type": "command",
@@ -59,7 +60,7 @@
     {
       // Who made it, quietly, under the stripes.
       "type": "custom",
-      "format": "{#2}Orchestrated by Dylan Davies with Claude, in Aotearoa New Zealand"
+      "format": "{#2}Dylan Davies with Claude, in Aotearoa New Zealand"
     }
   ]
 }

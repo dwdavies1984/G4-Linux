@@ -1107,9 +1107,8 @@ static char *command_output(const char *cmd)
  * installed (none on a fresh CD). Shown wherever the system's version is. */
 static char *os_version(void)
 {
-	return command_output(". /etc/os-release; r=$(cat /etc/g4linux/revision 2>/dev/null); "
-			      "case $r in ''|0) r= ;; *) r=\", update $r\" ;; esac; "
-			      "echo \"${NAME:-G4 Linux} ${VERSION_ID:-}$r\"");
+	return command_output("/usr/libexec/g4linux/fetch-info system || "
+			      "(. /etc/os-release; echo \"$PRETTY_NAME\")");
 }
 
 static void about_row(GtkWidget *grid, int row, const char *key, const char *value)
@@ -3717,6 +3716,10 @@ static gboolean on_reload(gpointer u)
 	/* By its real path, so it keeps its name (g4-shell): through /proc/self/exe it
 	 * would be called "exe". */
 	g_autofree char *self = g_file_read_link("/proc/self/exe", NULL);
+	/* Once an update has put a new g4-shell in its place, the link names the old
+	 * file "/usr/bin/g4-shell (deleted)": the new one is at the path without it. */
+	if (self && g_str_has_suffix(self, " (deleted)"))
+		self[strlen(self) - strlen(" (deleted)")] = 0;
 	if (self)
 		execv(self, self_argv);
 	return G_SOURCE_CONTINUE;      /* (only if exec failed: carry on as before) */

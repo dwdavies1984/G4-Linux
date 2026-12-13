@@ -26,3 +26,15 @@ USE="${USE} startup-notification truetype fontconfig harfbuzz icu"
 USE="${USE} ssl http2 ipv6 zstd lz4 lzma"
 USE="${USE} webp avif jpegxl dvd cdda mp3 flac ogg vorbis opus aac a52 mpeg"
 USE="${USE} theora vpx dav1d libass spell"
+
+# The system's name, where Gentoo's packages print one (Gentoo's branding eclass,
+# which is there for distributions built on Gentoo): OpenRC's boot line says
+# "starting up G4 Linux", and baselayout's /usr/lib/os-release matches /etc's.
+# Gentoo is credited in About This PowerBook, the release notes and the website.
+BRANDING_OS_NAME="G4 Linux"
+BRANDING_OS_PRETTY_NAME="G4 Linux"
+BRANDING_OS_ID="g4linux"
+BRANDING_OS_ID_LIKE="gentoo"
+BRANDING_OS_HOME_URL="https://g4linux.com"
+BRANDING_OS_SUPPORT_URL="https://g4linux.com"
+BRANDING_OS_BUG_REPORT_URL="https://github.com/dwdavies1984/G4-Linux/issues"

@@ -2,6 +2,13 @@
 # One line about the system's modern parts, for fastfetch's custom rows.
 # Installed as /usr/libexec/g4linux/fetch-info; prints nothing if a part is missing.
 case "$1" in
+system)
+	# "G4 Linux 2026.12.2, update 1": the release, and the update Software Update
+	# last installed (none on a fresh CD). About This PowerBook shows the same.
+	r=$(cat /etc/g4linux/revision 2>/dev/null)
+	case $r in ''|0) r= ;; *) r=", update $r" ;; esac
+	(. /etc/os-release 2>/dev/null; echo "${NAME:-G4 Linux} ${VERSION_ID:-}$r")
+	;;
 machine)
 	# Open Firmware's model name, made readable by models.txt. (The errors go
 	# first: the shell complains about a missing file before it reads on.)
