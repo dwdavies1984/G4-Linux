@@ -18,6 +18,9 @@ ATOMS=("$@")
 	games-board/aisleriot games-board/gnome-mines games-puzzle/gnome-sudoku
 	app-emulation/sheepshaver app-emulation/basiliskii app-emulation/basilisk2 app-emulation/minivmac
 	games-fps/sauerbraten games-fps/chocolate-doom games-fps/freedoom games-arcade/supertux games-sports/neverball games-simulation/openttd
+	games-strategy/wesnoth games-strategy/freeciv games-simulation/lincity-ng games-strategy/lgeneral
+	games-action/chromium-bsu games-arcade/opentyrian games-puzzle/frozen-bubble games-puzzle/pingus
+	games-roguelike/nethack games-board/gnuchess games-board/xboard games-emulation/fceux games-emulation/mgba media-gfx/tuxpaint
 )
 pretend() { in_chroot "$BR" "emerge --pretend --usepkg=n --color=n --nospinner $1" > "$L/$2.pretend" 2>&1; }
 for a in "${ATOMS[@]}"; do
