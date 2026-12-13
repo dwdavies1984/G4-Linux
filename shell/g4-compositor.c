@@ -1146,9 +1146,9 @@ int main(int argc, char **argv)
 		const char *no = getenv("G4_TFP");
 		bind_tex = (PFNGLXBINDTEXIMAGEEXTPROC)glXGetProcAddress((const GLubyte *)"glXBindTexImageEXT");
 		release_tex = (PFNGLXRELEASETEXIMAGEEXTPROC)glXGetProcAddress((const GLubyte *)"glXReleaseTexImageEXT");
-		/* (G4_TFP=0 turns it off. It needs X to share windows' pixmaps: on 32 MB
-		 * GeForce cards, X's nouveau driver as patched by G4 Linux.) */
-		tfp = glx && strstr(glx, "GLX_EXT_texture_from_pixmap") && bind_tex && release_tex && !(no && !atoi(no));
+		/* Off unless G4_TFP=1 for now: it needs X to draw windows on the GPU, which on
+		 * the 12-inch's 32 MB GeForce FX sent the chip commands it rejected. */
+		tfp = glx && strstr(glx, "GLX_EXT_texture_from_pixmap") && bind_tex && release_tex && no && atoi(no);
 		/* Configurations that can be bound as rectangle textures, of each depth. */
 		int nc = 0;
 		GLXFBConfig *c = tfp ? glXGetFBConfigs(dpy, screen, &nc) : NULL;

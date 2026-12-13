@@ -84,3 +84,5 @@ media-libs/libheif gdk-pixbuf de265 dav1d -aom -kvazaar -x265 -rav1e -svt-av1 -o
 net-p2p/qbittorrent gui dbus -webui
 # Qt programs (VLC, qBittorrent) draw like the GTK ones: GTK's colours, fonts and dialogs.
 dev-qt/qtbase gtk
+# Claws Mail without the tray indicator (its library has no PowerPC keyword).
+mail-client/claws-mail -notification

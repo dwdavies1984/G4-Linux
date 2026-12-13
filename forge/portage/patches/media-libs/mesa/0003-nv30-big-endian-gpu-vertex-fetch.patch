@@ -1,7 +1,13 @@
 diff -ruN a/src/gallium/drivers/nouveau/nouveau_buffer.c b/src/gallium/drivers/nouveau/nouveau_buffer.c
 --- a/src/gallium/drivers/nouveau/nouveau_buffer.c	2026-12-13 16:55:58
-+++ b/src/gallium/drivers/nouveau/nouveau_buffer.c	2026-12-13 17:09:20
-@@ -131,6 +131,7 @@
++++ b/src/gallium/drivers/nouveau/nouveau_buffer.c	2026-12-13 20:21:34
+@@ -1,4 +1,5 @@
+ 
++#include <stdlib.h>
+ #include "util/u_inlines.h"
+ #include "util/u_memory.h"
+ #include "util/u_math.h"
+@@ -131,6 +132,7 @@
     }
  
     nouveau_buffer_release_gpu_storage(res);
@@ -9,7 +15,7 @@ diff -ruN a/src/gallium/drivers/nouveau/nouveau_buffer.c b/src/gallium/drivers/n
  
     if (res->data && !(res->status & NOUVEAU_BUFFER_STATUS_USER_MEMORY))
        align_free(res->data);
-@@ -277,6 +278,8 @@
+@@ -277,6 +279,8 @@
                               const struct pipe_box *box,
                               unsigned usage)
  {
@@ -18,7 +24,26 @@ diff -ruN a/src/gallium/drivers/nouveau/nouveau_buffer.c b/src/gallium/drivers/n
     tx->base.resource = resource;
     tx->base.level = 0;
     tx->base.usage = usage;
-@@ -894,6 +897,78 @@
+@@ -529,6 +533,7 @@
+    struct nouveau_transfer *tx = nouveau_transfer(transfer);
+    struct nv04_resource *buf = nv04_resource(transfer->resource);
+ 
++   buf->be_gen++;   /* (a range written while mapped) */
+    if (tx->map)
+       nouveau_transfer_write(nouveau_context(pipe), tx, box->x, box->width);
+ 
+@@ -550,6 +555,10 @@
+    struct nouveau_context *nv = nouveau_context(pipe);
+    struct nv04_resource *buf = nv04_resource(transfer->resource);
+ 
++   /* Written while mapped: a byte-swapped copy made meanwhile is out of date. */
++   if (transfer->usage & PIPE_MAP_WRITE)
++      buf->be_gen++;
++
+    if (buf->status & NOUVEAU_BUFFER_STATUS_USER_PTR)
+       return nouveau_user_ptr_transfer_unmap(pipe, transfer);
+ 
+@@ -894,6 +903,78 @@
        return false;
     memcpy((uint8_t *)buf->bo->map + buf->offset + base, buf->data + base, size);
  
@@ -44,12 +69,12 @@ diff -ruN a/src/gallium/drivers/nouveau/nouveau_buffer.c b/src/gallium/drivers/n
 +    * (Streamed buffers, rewritten for every draw, take the path below: just the
 +    * range drawn from.) */
 +   if (!(buf->status & NOUVEAU_BUFFER_STATUS_USER_MEMORY) && buf->base.usage != PIPE_USAGE_STREAM) {
-+      if (!buf->be_bo || buf->be_bo_gen != buf->be_gen) {
++      if (!buf->be_bo || buf->be_bo_gen != buf->be_gen || getenv("NV30_BE_NOCACHE")) {
 +         struct nouveau_bo *bo = NULL;
 +         uint32_t words = buf->base.width0 / 4, tail = buf->base.width0 & 3;
 +         /* In video memory, where the GPU fetches fastest; else across the bus. */
 +         unsigned dom = NOUVEAU_BO_VRAM;
-+         if (nouveau_bo_new(screen->device, NOUVEAU_BO_VRAM | NOUVEAU_BO_MAP, 0,
++         if (getenv("NV30_BE_GART") || nouveau_bo_new(screen->device, NOUVEAU_BO_VRAM | NOUVEAU_BO_MAP, 0,
 +                            align(buf->base.width0, 0x100), NULL, &bo)) {
 +            dom = NOUVEAU_BO_GART;
 +            if (nouveau_bo_new(screen->device, NOUVEAU_BO_GART | NOUVEAU_BO_MAP, 0,
@@ -136,8 +161,16 @@ diff -ruN a/src/gallium/drivers/nouveau/nv30/nv30_state.h b/src/gallium/drivers/
     unsigned vtx_size;
 diff -ruN a/src/gallium/drivers/nouveau/nv30/nv30_vbo.c b/src/gallium/drivers/nouveau/nv30/nv30_vbo.c
 --- a/src/gallium/drivers/nouveau/nv30/nv30_vbo.c	2026-12-13 16:55:58
-+++ b/src/gallium/drivers/nouveau/nv30/nv30_vbo.c	2026-12-13 16:56:19
-@@ -126,6 +126,50 @@
++++ b/src/gallium/drivers/nouveau/nv30/nv30_vbo.c	2026-12-13 20:37:34
+@@ -23,6 +23,7 @@
+  *
+  */
+ 
++#include <stdlib.h>
+ #include "util/format/u_format.h"
+ #include "util/u_draw.h"
+ #include "util/u_inlines.h"
+@@ -126,6 +127,55 @@
     }
  }
  
@@ -165,8 +198,12 @@ diff -ruN a/src/gallium/drivers/nouveau/nv30/nv30_vbo.c b/src/gallium/drivers/no
 +      if (!nv30->vertex->strides[i] || !vb->buffer.resource)
 +         continue;
 +      struct nv04_resource *buf = nv04_resource(vb->buffer.resource);
++      /* Only buffers that keep their contents (swapped once, cached in video
++       * memory): streamed and program-owned ones change with every draw, and the
++       * CPU pushing their vertices is as quick and simpler. */
 +      if (!buf->data || (vb->buffer_offset & 3) || (nv30->vertex->strides[i] & 3) ||
-+          (buf->status & NOUVEAU_BUFFER_STATUS_USER_PTR))
++          (buf->status & (NOUVEAU_BUFFER_STATUS_USER_PTR | NOUVEAU_BUFFER_STATUS_USER_MEMORY)) ||
++          buf->base.usage == PIPE_USAGE_STREAM)
 +         return false;
 +   }
 +   for (i = 0; i < nv30->num_vtxbufs; i++) {
@@ -174,7 +211,8 @@ diff -ruN a/src/gallium/drivers/nouveau/nv30/nv30_vbo.c b/src/gallium/drivers/no
 +      if (!nv30->vertex->strides[i] || !vb->buffer.resource)
 +         continue;
 +      nv30_vbuf_range(nv30, i, &base, &size);
-+      if (!nv30_be_upload(nv30, nv04_resource(vb->buffer.resource), base, size)) {
++      /* (The range is from the vertex buffer's start, which is buffer_offset in.) */
++      if (!nv30_be_upload(nv30, nv04_resource(vb->buffer.resource), vb->buffer_offset + base, size)) {
 +         nv30->vbo_user |= 1 << i;
 +         return false;
 +      }
@@ -188,19 +226,19 @@ diff -ruN a/src/gallium/drivers/nouveau/nv30/nv30_vbo.c b/src/gallium/drivers/no
  static void
  nv30_update_user_vbufs(struct nv30_context *nv30)
  {
-@@ -151,7 +195,11 @@
+@@ -151,7 +201,11 @@
  
        if (!(written & (1 << b))) {
           written |= 1 << b;
 +#if UTIL_ARCH_BIG_ENDIAN
-+         nv30_be_upload(nv30, buf, base, size);
++         nv30_be_upload(nv30, buf, vb->buffer_offset + base, size);
 +#else
           nouveau_user_buffer_upload(&nv30->base, buf, base, size);
 +#endif
        }
  
        offset = vb->buffer_offset + ve->src_offset;
-@@ -193,14 +241,21 @@
+@@ -193,14 +247,23 @@
        return;
  
  #if UTIL_ARCH_BIG_ENDIAN
@@ -208,7 +246,9 @@ diff -ruN a/src/gallium/drivers/nouveau/nv30/nv30_vbo.c b/src/gallium/drivers/no
 +   /* The GPU reads vertex words little-endian: it fetches them itself only from
 +    * byte-swapped copies (nv30_be_vbufs), and only when every element is made of
 +    * 32-bit components; otherwise the CPU pushes each vertex. */
-+   if (!vertex->be_words || !nv30_be_vbufs(nv30)) {
++   /* Off unless NV30_GPU_FETCH=1 for now: correct in benchmarks (VBO drawing at a
++    * tenth of the CPU), but glxgears' display lists still draw wrong with it. */
++   if (!vertex->be_words || !getenv("NV30_GPU_FETCH") || !nv30_be_vbufs(nv30)) {
 +      if (nv30->vbo_user)
 +         nv30_release_user_vbufs(nv30);
  #else
@@ -223,7 +263,7 @@ diff -ruN a/src/gallium/drivers/nouveau/nv30/nv30_vbo.c b/src/gallium/drivers/no
     }
  
     if (!PUSH_SPACE(push, 128))
-@@ -314,6 +369,18 @@
+@@ -314,6 +377,18 @@
          }
          so->strides[vbi] = ve->src_stride;
      }
