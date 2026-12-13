@@ -17,9 +17,12 @@ V="${1:?a version}"; D="out/release/$V"; REPO="${G4_REPO:-dwdavies1984/G4-Linux}
 if [ "${2:-}" = --update ]; then
   N="${3:?--update needs a number}"; D="out/release/$V.$N"; T="packages-$V.$N"
   [ -f "$D/update.json.sig" ] || { echo "no update in $D: bin/forge run forge/release.sh $V --update $N" >&2; exit 1; }
+  # Its notes: release-notes/VERSION.N.md when written, else a line saying what it is.
+  un="release-notes/$V.$N.md"
+  if [ -f "$un" ]; then set -- --notes-file "$un"
+  else set -- --notes "Updated packages for G4 Linux $V, signed with G4 Linux's release key: Software Update and g4 install them."; fi
   gh release view "$T" -R "$REPO" >/dev/null 2>&1 ||
-    gh release create "$T" -R "$REPO" --prerelease --title "G4 Linux $V: update $N" \
-      --notes "Updated packages for G4 Linux $V, signed with G4 Linux's release key: Software Update and g4 install them."
+    gh release create "$T" -R "$REPO" --prerelease --title "G4 Linux $V: update $N" "$@"
   (cd "$D/packages" && ls | xargs -n 40 gh release upload "$T" -R "$REPO" --clobber)
   gh release upload "$T" -R "$REPO" --clobber "$D/repos-$V.$N.tar.xz" "$D/repos-$V.$N.tar.xz.sig"
   gh release upload "v$V" -R "$REPO" --clobber "$D/update.json" "$D/update.json.sig"
