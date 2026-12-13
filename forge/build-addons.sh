@@ -8,6 +8,7 @@ set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/forge/lib.sh"
 KW="$ROOT/overlay/profiles/g4linux/powerbook-g4/package.accept_keywords"
+USEF="$ROOT/overlay/profiles/g4linux/powerbook-g4/package.use"
 L="$ROOT/out/logs/addons"; mkdir -p "$L"
 ATOMS=("$@")
 [ ${#ATOMS[@]} -gt 0 ] || ATOMS=(
@@ -28,14 +29,27 @@ for a in "${ATOMS[@]}"; do
 	grep -q "^$a " "$L/SUMMARY" 2>/dev/null && continue
 	pretend "$a" "$n"
 	if grep -qE "there are no ebuilds|nothing similar" "$L/$n.pretend"; then echo "$a not found" >> "$L/SUMMARY"; continue; fi
-	for k in "~ppc" "**"; do
-		grep -qE "masked by: .*keyword" "$L/$n.pretend" || break
-		# Accept it, and whatever it needs that is masked the same way.
-		grep -oE "^- [^ ]+::gentoo \(masked by: [^)]*keyword" "$L/$n.pretend" | awk '{print $2}' | sed 's/::gentoo//; s/-[0-9].*//' | sort -u |
-			while read -r p; do grep -qE "^<?$p(-9999)? $k" "$KW" 2>/dev/null || echo "<$p-9999 $k" >> "$KW"; done
-		grep -qE "^<?$a(-9999)? $k" "$KW" || echo "<$a-9999 $k" >> "$KW"
+	for k in "~ppc" "**" "**" "**"; do
+		# Masked by keyword: accept it, and whatever it needs that is masked the same way.
+		# (Exact lines: as a pattern, "**" matched the "~ppc" line and was never added.)
+		if grep -qE "masked by: .*keyword" "$L/$n.pretend"; then
+			{ grep -oE "^- [^ ]+::gentoo \(masked by: [^)]*keyword" "$L/$n.pretend" | awk '{print $2}' | sed 's/::gentoo//; s/-[0-9].*//'; echo "$a"; } | sort -u |
+				while read -r p; do grep -qxF "<$p-9999 $k" "$KW" 2>/dev/null || echo "<$p-9999 $k" >> "$KW"; done
+		# USE flags it needs set on something: as Portage proposes them, in the profile too
+		# (so a Mac installing it has them as well).
+		elif grep -q "The following USE changes are necessary" "$L/$n.pretend"; then
+			sed -n '/The following USE changes are necessary/,/^$/p' "$L/$n.pretend" | grep -E '^[<>=~]*[a-z0-9-]+/' |
+				while read -r atom flags; do
+					cp=$(echo "$atom" | sed -E 's/^[<>=~]+//; s/-[0-9][^:]*//; s/:.*//')
+					line="$cp $flags"
+					grep -qxF "$line" "$USEF" 2>/dev/null || { echo "# for $a"; echo "$line"; } >> "$USEF"
+				done
+		else
+			break
+		fi
 		pretend "$a" "$n"
 	done
+	if grep -qE "masked by: package.mask" "$L/$n.pretend"; then echo "$a masked by Gentoo (see $n.pretend)" >> "$L/SUMMARY"; continue; fi
 	if in_chroot "$BR" "emerge --oneshot --usepkg=n --buildpkg=y --quiet-build=y --color=n --nospinner --keep-going $a" > "$L/$n.log" 2>&1; then
 		echo "$a built" >> "$L/SUMMARY"
 	else

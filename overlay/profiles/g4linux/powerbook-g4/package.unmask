@@ -1,0 +1,4 @@
+# Gentoo masks Freedoom on big-endian as tested on little-endian only. It is game data
+# (WAD files, little-endian by design, read correctly by Chocolate Doom on PowerPC):
+# G4 Linux tests it on the 12-inch PowerBook.
+games-fps/freedoom-data
