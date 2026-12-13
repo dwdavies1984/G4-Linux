@@ -10,6 +10,7 @@
  * with another string, then 0. WDM replies with SIGUSR1 if the password is
  * wrong, and SIGTERM when it is time to go.
  */
+#include <glib/gstdio.h>
 #include <gtk/gtk.h>
 #include <gdk/gdkx.h>
 #include <glib-unix.h>
@@ -86,6 +87,15 @@ static void log_in(void)
 		g_timeout_add(700, *password ? leave : wrong, NULL);
 		return;
 	}
+	/* Shift held as you log in, as on the Mac: a basic session, without the
+	 * desktop's effects (g4-session looks for this note). */
+	GdkModifierType mods = gdk_keymap_get_modifier_state(gdk_keymap_get_for_display(gdk_display_get_default()));
+	g_autofree char *note = g_strdup_printf("/run/g4linux/basic-session-%s", who());
+	g_mkdir_with_parents("/run/g4linux", 0755);
+	if (mods & GDK_SHIFT_MASK)
+		g_file_set_contents(note, "", 0, NULL);
+	else
+		g_unlink(note);
 	put_string(who());
 	put_string(password);
 	/* The session: WDM hands "WindowMaker" to Xsession, which keeps it in

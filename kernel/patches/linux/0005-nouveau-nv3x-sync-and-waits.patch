@@ -1,0 +1,187 @@
+diff -ruN a/drivers/gpu/drm/nouveau/nouveau_bo.c b/drivers/gpu/drm/nouveau/nouveau_bo.c
+--- a/drivers/gpu/drm/nouveau/nouveau_bo.c	2026-12-13 15:51:03
++++ b/drivers/gpu/drm/nouveau/nouveau_bo.c	2026-12-13 15:51:03
+@@ -979,7 +979,7 @@
+ 	 * Without this the operation can timeout and we'll fallback to a
+ 	 * software copy, which might take several minutes to finish.
+ 	 */
+-	nouveau_fence_wait(fence, false, false);
++	nouveau_fence_wait(fence, true, false);
+ 	ret = ttm_bo_move_accel_cleanup(bo, &fence->base, evict, false,
+ 					new_reg);
+ 	nouveau_fence_unref(&fence);
+@@ -1128,7 +1128,7 @@
+ {
+ 	struct nouveau_drm *drm = nouveau_bdev(bo->bdev);
+ 	struct drm_device *dev = drm->dev;
+-	struct dma_fence *fence;
++	struct dma_fence *fence = NULL;
+ 	int ret;
+ 
+ 	ret = dma_resv_get_singleton(bo->base.resv, DMA_RESV_USAGE_WRITE,
+@@ -1138,6 +1138,7 @@
+ 				      false, MAX_SCHEDULE_TIMEOUT);
+ 
+ 	nv10_bo_put_tile_region(dev, *old_tile, fence);
++	dma_fence_put(fence);
+ 	*old_tile = new_tile;
+ }
+ 
+diff -ruN a/drivers/gpu/drm/nouveau/nouveau_dma.c b/drivers/gpu/drm/nouveau/nouveau_dma.c
+--- a/drivers/gpu/drm/nouveau/nouveau_dma.c	2026-12-13 15:51:03
++++ b/drivers/gpu/drm/nouveau/nouveau_dma.c	2026-12-13 15:51:03
+@@ -53,11 +53,9 @@
+ 		*timeout = 0;
+ 	}
+ 
+-	if ((++*timeout & 0xff) == 0) {
+-		udelay(1);
+-		if (*timeout > 100000)
+-			return -EBUSY;
+-	}
++	if (++*timeout > 2000000)
++		return -EBUSY;
++	udelay(1);
+ 
+ 	if (val < chan->push.addr ||
+ 	    val > chan->push.addr + (chan->dma.max << 2))
+diff -ruN a/drivers/gpu/drm/nouveau/nouveau_fence.c b/drivers/gpu/drm/nouveau/nouveau_fence.c
+--- a/drivers/gpu/drm/nouveau/nouveau_fence.c	2026-12-13 15:51:03
++++ b/drivers/gpu/drm/nouveau/nouveau_fence.c	2026-12-13 15:51:03
+@@ -306,17 +306,15 @@
+ 			break;
+ 		}
+ 
+-		__set_current_state(intr ?
+-				    TASK_INTERRUPTIBLE :
+-				    TASK_UNINTERRUPTIBLE);
+-
+ 		if (intr && signal_pending(current)) {
+ 			ret = -ERESTARTSYS;
+ 			break;
+ 		}
++		/* Not a pure spin: on a one-CPU G4 that starves the very programs
++		 * the GPU is working for, for up to 15 seconds. */
++		usleep_range(10, 50);
+ 	}
+ 
+-	__set_current_state(TASK_RUNNING);
+ 	return ret;
+ }
+ 
+diff -ruN a/drivers/gpu/drm/nouveau/nouveau_gem.c b/drivers/gpu/drm/nouveau/nouveau_gem.c
+--- a/drivers/gpu/drm/nouveau/nouveau_gem.c	2026-12-13 15:51:03
++++ b/drivers/gpu/drm/nouveau/nouveau_gem.c	2026-12-13 15:51:03
+@@ -731,7 +731,7 @@
+ 
+ 		lret = dma_resv_wait_timeout(nvbo->bo.base.resv,
+ 					     DMA_RESV_USAGE_BOOKKEEP,
+-					     false, 15 * HZ);
++					     true, 15 * HZ);
+ 		if (!lret)
+ 			ret = -EBUSY;
+ 		else if (lret > 0)
+diff -ruN a/drivers/gpu/drm/nouveau/nv17_fence.c b/drivers/gpu/drm/nouveau/nv17_fence.c
+--- a/drivers/gpu/drm/nouveau/nv17_fence.c	2026-12-13 15:51:03
++++ b/drivers/gpu/drm/nouveau/nv17_fence.c	2026-12-13 16:01:24
+@@ -32,6 +32,14 @@
+ 
+ #include <nvhw/class/cl176e.h>
+ 
++/* Lets a GPU channel wait for another on the GPU itself (semaphores); off, the CPU
++ * waits instead. On big-endian PowerPC (PowerBook G4, NV34) the semaphore wait
++ * never completes: the first program to share a buffer with X (a compositor, any
++ * DRI3 client) hangs both channels, silently. There, the CPU waits by default. */
++static bool nv17_gpu_sync = !IS_ENABLED(CONFIG_CPU_BIG_ENDIAN);
++module_param_named(nv17_gpu_sync, nv17_gpu_sync, bool, 0644);
++MODULE_PARM_DESC(nv17_gpu_sync, "NV17-NV4x: sync channels with GPU semaphores (default: off on big-endian)");
++
+ int
+ nv17_fence_sync(struct nouveau_fence *fence,
+ 		struct nouveau_channel *prev, struct nouveau_channel *chan)
+@@ -44,33 +52,40 @@
+ 	u32 value;
+ 	int ret;
+ 
++	if (!READ_ONCE(nv17_gpu_sync))
++		return -ENODEV;
+ 	if (!mutex_trylock(&cli->mutex))
+ 		return -EBUSY;
+ 
++	/* Room in both rings first: a semaphore value taken and then not pushed
++	 * is never released, and every later sync between any two channels waits
++	 * for it forever, with no error. Failing, say so: the caller then waits
++	 * on the CPU instead. */
++	ret = PUSH_WAIT(ppush, 5);
++	if (!ret)
++		ret = PUSH_WAIT(npush, 5);
++	if (ret)
++		goto out;
++
+ 	spin_lock(&priv->lock);
+ 	value = priv->sequence;
+ 	priv->sequence += 2;
+ 	spin_unlock(&priv->lock);
+ 
+-	ret = PUSH_WAIT(ppush, 5);
+-	if (!ret) {
+-		PUSH_MTHD(ppush, NV176E, SET_CONTEXT_DMA_SEMAPHORE, fctx->sema.handle,
+-					 SEMAPHORE_OFFSET, 0,
+-					 SEMAPHORE_ACQUIRE, value + 0,
+-					 SEMAPHORE_RELEASE, value + 1);
+-		PUSH_KICK(ppush);
+-	}
++	PUSH_MTHD(ppush, NV176E, SET_CONTEXT_DMA_SEMAPHORE, fctx->sema.handle,
++				 SEMAPHORE_OFFSET, 0,
++				 SEMAPHORE_ACQUIRE, value + 0,
++				 SEMAPHORE_RELEASE, value + 1);
++	PUSH_KICK(ppush);
+ 
+-	if (!ret && !(ret = PUSH_WAIT(npush, 5))) {
+-		PUSH_MTHD(npush, NV176E, SET_CONTEXT_DMA_SEMAPHORE, fctx->sema.handle,
+-					 SEMAPHORE_OFFSET, 0,
+-					 SEMAPHORE_ACQUIRE, value + 1,
+-					 SEMAPHORE_RELEASE, value + 2);
+-		PUSH_KICK(npush);
+-	}
+-
++	PUSH_MTHD(npush, NV176E, SET_CONTEXT_DMA_SEMAPHORE, fctx->sema.handle,
++				 SEMAPHORE_OFFSET, 0,
++				 SEMAPHORE_ACQUIRE, value + 1,
++				 SEMAPHORE_RELEASE, value + 2);
++	PUSH_KICK(npush);
++out:
+ 	mutex_unlock(&cli->mutex);
+-	return 0;
++	return ret;
+ }
+ 
+ static int
+@@ -111,7 +126,13 @@
+ {
+ 	struct nv10_fence_priv *priv = drm->fence;
+ 
+-	nouveau_bo_wr32(priv->bo, 0, priv->sequence);
++	/* The channels are idle across suspend: start again from 0, which reads
++	 * the same in either byte order (the CPU writes this word big-endian,
++	 * the GPU its own way). */
++	spin_lock(&priv->lock);
++	priv->sequence = 0;
++	spin_unlock(&priv->lock);
++	nouveau_bo_wr32(priv->bo, 0, 0);
+ }
+ 
+ int
+diff -ruN a/drivers/gpu/drm/nouveau/nvkm/engine/fifo/nv04.c b/drivers/gpu/drm/nouveau/nvkm/engine/fifo/nv04.c
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/fifo/nv04.c	2026-12-13 15:51:03
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/fifo/nv04.c	2026-12-13 15:51:03
+@@ -433,6 +433,9 @@
+ 		nvkm_wr32(device, NV03_PFIFO_INTR_0, NV_PFIFO_INTR_SEMAPHORE);
+ 
+ 		sem = nvkm_rd32(device, NV10_PFIFO_CACHE1_SEMAPHORE);
++		if (printk_ratelimit())
++			nvkm_warn(subdev, "SEMAPHORE ch %d get %08x sem %08x: method skipped\n",
++				  chid, get, sem);
+ 		nvkm_wr32(device, NV10_PFIFO_CACHE1_SEMAPHORE, sem | 0x1);
+ 
+ 		nvkm_wr32(device, NV03_PFIFO_CACHE1_GET, get + 4);

@@ -1,0 +1,1097 @@
+/*
+ * g4-compositor: the desktop drawn the way Mac OS X's Quartz Extreme drew it on the
+ * same graphics chips. Every window keeps its own picture (X's Composite), each
+ * picture is copied, only where it changed, into a texture the compositor owns
+ * (OpenGL 1.x, rectangle textures, so the GeForce FX and Radeons of the G4 laptops
+ * can do it), and the screen is put together from those in step with its refresh.
+ * Moving a window uncovers nothing that has to redraw: no trails, no tearing.
+ *
+ * And, because every window is a picture on the GPU, the effects come cheap:
+ * soft shadows, windows that fade and grow in and out, the Genie into the Dock,
+ * the desktop cube between workspaces, and (for fun) wobbly windows. Each can be
+ * switched off in ~/.config/g4linux/effects (shadows=1 fade=1 genie=1 cube=1
+ * wobbly=0); SIGUSR1 reads it again.
+ *
+ * (Not texture-from-pixmap: sharing X's own buffers with a second GPU channel
+ * deadlocked nouveau on the 12-inch's 32 MB GeForce FX Go5200. Textures the
+ * compositor owns are never waited on by X.) A watchdog ends it, and so gives
+ * the desktop back to X, if the screen stops being drawn for a few seconds.
+ *
+ * Window Maker still manages the windows; this only draws them. If anything it
+ * needs is missing it exits at once, and the desktop is drawn as before.
+ *
+ *   g4-compositor [--debug]      (G4_EFFECTS_SLOW=5 plays the effects 5 times slower)
+ */
+#define GL_GLEXT_PROTOTYPES 1
+#include <GL/gl.h>
+#include <GL/glext.h>
+#include <GL/glx.h>
+#include <GL/glxext.h>
+#include <X11/Xatom.h>
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <X11/extensions/Xcomposite.h>
+#include <X11/extensions/Xdamage.h>
+#include <X11/extensions/Xfixes.h>
+#include <X11/extensions/shape.h>
+#include <X11/extensions/XShm.h>
+#include <math.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ipc.h>
+#include <sys/select.h>
+#include <sys/shm.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#ifndef GL_TEXTURE_RECTANGLE_ARB
+#define GL_TEXTURE_RECTANGLE_ARB 0x84F5
+#endif
+#ifndef GLX_BACK_BUFFER_AGE_EXT
+#define GLX_BACK_BUFFER_AGE_EXT 0x20F4
+#endif
+
+enum { A_NONE, A_OPEN, A_CLOSE, A_MIN, A_RESTORE };
+#define SHADOW 24                 /* how far a window's shadow reaches */
+#define NODES 4                   /* a wobbly window is a 4 x 4 Bezier patch */
+
+typedef struct Win {
+	Window id, client;
+	int x, y, w, h, bw, depth, mapped, input_only, argb, override, managed;
+	long desktop;              /* the client's _NET_WM_DESKTOP; -1 on all */
+	Pixmap pixmap;
+	GLuint tex;
+	int tw, th, full;          /* the texture's size; a whole copy wanted */
+	XserverRegion pending;     /* damage not yet copied */
+	Damage damage;
+	int anim, gone, minimised, shown_once, dmg;
+	double t0, dur;
+	double hide_at;            /* > 0: unmapped, but not yet known why (closed, minimised, hidden) */
+	int icon[4];               /* where the Genie goes: the Dock icon */
+	int wob, grab;
+	float px[NODES * NODES], py[NODES * NODES], vx[NODES * NODES], vy[NODES * NODES];
+	struct Win *next;          /* bottom to top */
+} Win;
+
+static Display *dpy;
+static Window root, overlay;
+static int screen, sw, sh, damage_event, debug, dirty = 1, full_damage = 1;
+static Win *wins;
+static GLXContext ctx;
+static Pixmap root_pixmap;
+static GLuint root_tex, shadow_tex;
+static int root_full;
+static Atom atom_rootpmap, atom_esetroot, atom_wm_state, atom_icon_geom, atom_desktop, atom_cur_desktop, atom_type, atom_type_dock, atom_type_desktop;
+static XShmSegmentInfo shm;
+static XImage *shot24, *shot32; /* shared memory, a screen wide: copies come through it (24- and 32-bit windows) */
+static int heartbeat = -1;  /* to the watchdog */
+static int buffer_age;      /* GLX_EXT_buffer_age: redraw only what changed */
+static double slow = 1;
+static volatile sig_atomic_t reread = 1;
+static struct { int shadows, fade, genie, cube, wobbly; } fx;
+static long cur_desktop = -1;
+static struct { int on, dir; long from, to; double t0; } cube;
+static int box[4], ring[3][4], ring_n;   /* this frame's damage, and the frames' before it: x0 y0 x1 y1 */
+
+static void say(const char *f, ...)
+{
+	if (!debug) return;
+	va_list a; va_start(a, f); fprintf(stderr, "g4-compositor: "); vfprintf(stderr, f, a); fputc('\n', stderr); va_end(a);
+}
+
+static void die(const char *why)
+{
+	fprintf(stderr, "g4-compositor: %s: the desktop is drawn without it\n", why);
+	exit(1);
+}
+
+static int ignore_errors(Display *d, XErrorEvent *e) { (void)d; (void)e; return 0; }
+static void on_usr1(int s) { (void)s; reread = 1; }
+
+static double now(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+static double clamp01(double v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+static double ease(double t) { t = clamp01(t); return t * t * (3 - 2 * t); }
+static double ease_out(double t) { t = clamp01(t); return 1 - (1 - t) * (1 - t) * (1 - t); }
+
+/* ---- Settings ---- */
+
+static void read_effects(void)
+{
+	fx.shadows = fx.fade = fx.genie = fx.cube = 1; fx.wobbly = 0;
+	const char *home = getenv("HOME");
+	char path[512], line[128];
+	snprintf(path, sizeof path, "%s/.config/g4linux/effects", home ? home : "");
+	FILE *f = fopen(path, "r");
+	if (f) {
+		while (fgets(line, sizeof line, f)) {
+			char *eq = strchr(line, '=');
+			if (!eq) continue;
+			*eq = 0; int v = atoi(eq + 1);
+			if (!strcmp(line, "shadows")) fx.shadows = v;
+			else if (!strcmp(line, "fade")) fx.fade = v;
+			else if (!strcmp(line, "genie")) fx.genie = v;
+			else if (!strcmp(line, "cube")) fx.cube = v;
+			else if (!strcmp(line, "wobbly")) fx.wobbly = v;
+		}
+		fclose(f);
+	}
+	/* The G4 menu's older switch for the Genie alone. */
+	snprintf(path, sizeof path, "%s/.config/g4linux/no-genie", home ? home : "");
+	if (access(path, F_OK) == 0) fx.genie = 0;
+	full_damage = dirty = 1;
+	say("effects: shadows %d fade %d genie %d cube %d wobbly %d", fx.shadows, fx.fade, fx.genie, fx.cube, fx.wobbly);
+}
+
+/* ---- What changed on screen this frame ---- */
+
+static void damage_rect(int x, int y, int w, int h)
+{
+	int x1 = x + w, y1 = y + h;
+	if (x < 0) x = 0;
+	if (y < 0) y = 0;
+	if (x1 > sw) x1 = sw;
+	if (y1 > sh) y1 = sh;
+	if (x1 <= x || y1 <= y) return;
+	if (box[2] <= box[0]) { box[0] = x; box[1] = y; box[2] = x1; box[3] = y1; }
+	else {
+		if (x < box[0]) box[0] = x;
+		if (y < box[1]) box[1] = y;
+		if (x1 > box[2]) box[2] = x1;
+		if (y1 > box[3]) box[3] = y1;
+	}
+	dirty = 1;
+}
+
+static void damage_win(Win *w)
+{
+	int m = w->managed && fx.shadows ? SHADOW : 0;
+	damage_rect(w->x - m, w->y - m, w->w + 2 * w->bw + 2 * m, w->h + 2 * w->bw + 2 * m + m / 2);
+}
+
+/* ---- X properties ---- */
+
+static long prop_card(Window w, Atom a, long fallback)
+{
+	Atom type; int fmt; unsigned long n, after; unsigned char *data = NULL;
+	long v = fallback;
+	if (XGetWindowProperty(dpy, w, a, 0, 1, False, AnyPropertyType, &type, &fmt, &n, &after, &data) == Success && data && n)
+		v = fmt == 32 ? *(long *)data : fallback;
+	if (data) XFree(data);
+	return v;
+}
+
+static int has_prop(Window w, Atom a)
+{
+	Atom type = None; int fmt; unsigned long n, after; unsigned char *data = NULL;
+	XGetWindowProperty(dpy, w, a, 0, 0, False, AnyPropertyType, &type, &fmt, &n, &after, &data);
+	if (data) XFree(data);
+	return type != None;
+}
+
+/* The program's window inside a Window Maker frame: the one with WM_STATE. */
+static Window find_client(Window w, int depth)
+{
+	if (has_prop(w, atom_wm_state)) return w;
+	if (depth <= 0) return None;
+	Window r, parent, *kids = NULL, found = None;
+	unsigned int n = 0;
+	if (!XQueryTree(dpy, w, &r, &parent, &kids, &n)) return None;
+	for (unsigned int i = n; i-- > 0 && !found;) found = find_client(kids[i], depth - 1);
+	if (kids) XFree(kids);
+	return found;
+}
+
+static void learn_client(Win *w)
+{
+	/* (Window Maker's frames are override-redirect themselves: what marks a program's
+	 * window is the WM_STATE inside.) */
+	if (w->input_only) return;
+	if (!w->client) {
+		w->client = find_client(w->id, 3);
+		w->managed = w->client && w->client != w->id;
+		if (w->client) XSelectInput(dpy, w->client, PropertyChangeMask | StructureNotifyMask);
+		/* The menu bar and the Dock are framed too, but stay put: no effects for them. */
+		long type = w->client ? prop_card(w->client, atom_type, None) : None;
+		if (type == (long)atom_type_dock || type == (long)atom_type_desktop) w->managed = 0;
+	}
+	if (w->client) w->desktop = prop_card(w->client, atom_desktop, -1);
+	if ((unsigned long)w->desktop == 0xFFFFFFFFUL) w->desktop = -1;   /* on every workspace */
+}
+
+/* ---- Windows ---- */
+
+static Win *find(Window id)
+{
+	for (Win *w = wins; w; w = w->next)
+		if (w->id == id) return w;
+	return NULL;
+}
+
+static Win *find_by_client(Window c)
+{
+	for (Win *w = wins; w; w = w->next)
+		if (w->client == c) return w;
+	return NULL;
+}
+
+static void free_pixmap(Win *w)
+{
+	if (w->pixmap) { XFreePixmap(dpy, w->pixmap); w->pixmap = 0; }
+	w->full = 1;
+}
+
+static void free_picture(Win *w)
+{
+	if (w->tex) { glDeleteTextures(1, &w->tex); w->tex = 0; }
+	free_pixmap(w);
+}
+
+static void start_anim(Win *w, int kind, double dur);
+
+static void unlink_win(Win *w)
+{
+	for (Win **p = &wins; *p; p = &(*p)->next)
+		if (*p == w) { *p = w->next; return; }
+}
+
+static void insert_above(Win *w, Window above)
+{
+	Win **p = &wins;
+	if (above) {
+		for (Win **q = &wins; *q; q = &(*q)->next)
+			if ((*q)->id == above) { p = &(*q)->next; break; }
+	}
+	w->next = *p; *p = w;
+}
+
+static void add(Window id, Window above)
+{
+	if (find(id) || id == overlay) return;
+	XWindowAttributes a;
+	if (!XGetWindowAttributes(dpy, id, &a)) return;
+	Win *w = calloc(1, sizeof *w);
+	w->id = id; w->x = a.x; w->y = a.y; w->w = a.width; w->h = a.height; w->bw = a.border_width;
+	w->depth = a.depth; w->mapped = a.map_state == IsViewable; w->input_only = a.class == InputOnly;
+	w->argb = a.depth == 32; w->override = a.override_redirect; w->desktop = -1;
+	w->full = 1; w->shown_once = w->mapped;
+	if (!w->input_only) {
+		w->damage = XDamageCreate(dpy, id, XDamageReportNonEmpty);
+		w->pending = XFixesCreateRegion(dpy, NULL, 0);
+	}
+	XSelectInput(dpy, id, PropertyChangeMask);
+	if (w->mapped) learn_client(w);
+	insert_above(w, above);
+	damage_win(w);
+}
+
+static void forget(Win *w)
+{
+	unlink_win(w);
+	free_picture(w);
+	if (w->damage) XDamageDestroy(dpy, w->damage);
+	if (w->pending) XFixesDestroyRegion(dpy, w->pending);
+	free(w);
+}
+
+static void destroy(Window id)
+{
+	Win *w = find(id);
+	if (!w) return;
+	damage_win(w);
+	if (w->hide_at > 0 && fx.fade && !cube.on) {       /* closed: fade it out */
+		w->hide_at = 0;
+		start_anim(w, A_CLOSE, 0.18);
+	}
+	if (w->anim == A_CLOSE || w->anim == A_MIN) {      /* the effect ends first */
+		w->gone = 1;
+		if (w->damage) XDamageDestroy(dpy, w->damage);
+		if (w->pending) XFixesDestroyRegion(dpy, w->pending);
+		w->damage = 0; w->pending = 0;
+		return;
+	}
+	forget(w);
+}
+
+/* ---- Pictures ---- */
+
+/* Copy a rectangle of a drawable into a texture, through the shared-memory image.
+ * X's 32-bit pixels are 0xAARRGGBB words, which GL reads as BGRA 8_8_8_8_REV on
+ * either byte order. */
+static void copy_rect(Drawable from, int depth, GLuint tex, int x, int y, int w, int h)
+{
+	XImage *shot = depth == 32 && shot32 ? shot32 : shot24;
+	if (w <= 0 || h <= 0) return;
+	if (w > shot->width) w = shot->width;
+	for (int top = 0; top < h; top += shot->height) {
+		int rows = h - top < shot->height ? h - top : shot->height;
+		int ow = shot->width, oh = shot->height;
+		shot->width = w; shot->height = rows;     /* a smaller window into the same memory */
+		Bool ok = XShmGetImage(dpy, from, shot, x, y + top, AllPlanes);
+		shot->width = ow; shot->height = oh;
+		if (!ok) return;
+		glBindTexture(GL_TEXTURE_RECTANGLE_ARB, tex);
+		/* X packs the rows it returns to the width asked for, not the image's. */
+		glPixelStorei(GL_UNPACK_ROW_LENGTH, w);
+		glTexSubImage2D(GL_TEXTURE_RECTANGLE_ARB, 0, x, y + top, w, rows, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, shot->data);
+	}
+}
+
+static GLuint new_texture(int w, int h, int alpha)
+{
+	GLuint t;
+	glGenTextures(1, &t);
+	glBindTexture(GL_TEXTURE_RECTANGLE_ARB, t);
+	glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glTexImage2D(GL_TEXTURE_RECTANGLE_ARB, 0, alpha ? GL_RGBA8 : GL_RGB8, w, h, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, NULL);
+	return t;
+}
+
+/* The window's picture, brought up to date: all of it when new or resized, else
+ * just what was damaged since. While it's unmapped (an effect playing it out) the
+ * last picture stays. */
+static int picture(Win *w)
+{
+	int tw = w->w + 2 * w->bw, th = w->h + 2 * w->bw;
+	if (!w->mapped || w->hide_at > 0) return w->tex != 0;
+	if (!w->pixmap && !(w->pixmap = XCompositeNameWindowPixmap(dpy, w->id))) return w->tex != 0;
+	if (!w->tex || w->tw != tw || w->th != th) {
+		if (w->tex) glDeleteTextures(1, &w->tex);
+		w->tex = new_texture(tw, th, w->argb); w->tw = tw; w->th = th; w->full = 1;
+	}
+	if (w->full) {
+		copy_rect(w->pixmap, w->depth, w->tex, 0, 0, tw, th);
+		w->full = 0;
+		XFixesSetRegion(dpy, w->pending, NULL, 0);
+		return 1;
+	}
+	if (!w->dmg) return 1;      /* nothing new: no trip to X */
+	w->dmg = 0;
+	int n = 0;
+	XRectangle *r = XFixesFetchRegion(dpy, w->pending, &n);
+	for (int i = 0; i < n; i++)
+		copy_rect(w->pixmap, w->depth, w->tex, r[i].x, r[i].y, r[i].width, r[i].height);
+	if (r) XFree(r);
+	XFixesSetRegion(dpy, w->pending, NULL, 0);
+	return 1;
+}
+
+/* ---- The wallpaper (Esetroot's convention: _XROOTPMAP_ID) ---- */
+
+static void wallpaper(void)
+{
+	root_pixmap = 0;
+	Atom type; int fmt; unsigned long n, after; unsigned char *data = NULL;
+	if (XGetWindowProperty(dpy, root, atom_rootpmap, 0, 1, False, XA_PIXMAP, &type, &fmt, &n, &after, &data) == Success
+	    && data && n) {
+		root_pixmap = *(Pixmap *)data;
+		root_full = 1;
+	}
+	if (data) XFree(data);
+	full_damage = dirty = 1;
+}
+
+/* A soft shadow, drawn once: the alpha of a blurred rounded square, 2 * SHADOW + 1
+ * wide, stretched around each window in nine pieces. */
+static void make_shadow(void)
+{
+	int n = 2 * SHADOW + 1;
+	unsigned char *a = calloc(n * n, 1);
+	for (int y = 0; y < n; y++)
+		for (int x = 0; x < n; x++) {
+			double dx = fabs(x - SHADOW) - 0.0, dy = fabs(y - SHADOW);
+			/* Distance outside the window's edge, eased to nothing at SHADOW. */
+			double d = fmax(dx, dy) > 0 ? sqrt(fmax(0, dx - 1) * fmax(0, dx - 1) + fmax(0, dy - 1) * fmax(0, dy - 1)) : 0;
+			double v = 1 - clamp01(d / SHADOW);
+			a[y * n + x] = (unsigned char)(255 * 0.55 * v * v);
+		}
+	glGenTextures(1, &shadow_tex);
+	glBindTexture(GL_TEXTURE_RECTANGLE_ARB, shadow_tex);
+	glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	glTexImage2D(GL_TEXTURE_RECTANGLE_ARB, 0, GL_ALPHA8, n, n, 0, GL_ALPHA, GL_UNSIGNED_BYTE, a);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+	free(a);
+}
+
+/* ---- Drawing ---- */
+
+static void textured(GLuint tex)
+{
+	glEnable(GL_TEXTURE_RECTANGLE_ARB);
+	glBindTexture(GL_TEXTURE_RECTANGLE_ARB, tex);
+}
+
+static void quad(float x, float y, float w, float h, float u0, float v0, float u1, float v1)
+{
+	glTexCoord2f(u0, v0); glVertex2f(x, y);
+	glTexCoord2f(u1, v0); glVertex2f(x + w, y);
+	glTexCoord2f(u1, v1); glVertex2f(x + w, y + h);
+	glTexCoord2f(u0, v1); glVertex2f(x, y + h);
+}
+
+static void draw_shadow(float x, float y, float w, float h, float alpha)
+{
+	if (!fx.shadows || alpha <= 0.01f) return;
+	float s = SHADOW, k = SHADOW + 1;
+	y += 6;        /* light from above: the shadow falls a little lower */
+	textured(shadow_tex);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
+	glColor4f(1, 1, 1, alpha);
+	glBegin(GL_QUADS);
+	float xs[4] = {x - s, x, x + w, x + w + s}, ys[4] = {y - s, y, y + h, y + h + s};
+	float us[4] = {0, s, k, 2 * s + 1}, vs[4] = {0, s, k, 2 * s + 1};
+	for (int j = 0; j < 3; j++)
+		for (int i = 0; i < 3; i++) {
+			if (i == 1 && j == 1) continue;     /* under the window: hidden by it */
+			quad(xs[i], ys[j], xs[i + 1] - xs[i], ys[j + 1] - ys[j], us[i], vs[j], us[i + 1], vs[j + 1]);
+		}
+	glEnd();
+	glColor4f(1, 1, 1, 1);
+	glDisable(GL_BLEND);
+	glDisable(GL_TEXTURE_RECTANGLE_ARB);
+}
+
+/* The window drawn plainly, faded by alpha and grown or shrunk by scale about its middle. */
+static void draw_plain(Win *w, float alpha, float scale)
+{
+	float cx = w->x + w->tw / 2.0f, cy = w->y + w->th / 2.0f;
+	float ww = w->tw * scale, hh = w->th * scale, x = cx - ww / 2, y = cy - hh / 2;
+	if (w->managed) draw_shadow(x, y, ww, hh, alpha);
+	textured(w->tex);
+	int blend = w->argb || alpha < 0.999f;
+	if (blend) { glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); }
+	glColor4f(alpha, alpha, alpha, alpha);
+	glBegin(GL_QUADS);
+	quad(x, y, ww, hh, 0, 0, w->tw, w->th);
+	glEnd();
+	glColor4f(1, 1, 1, 1);
+	if (blend) glDisable(GL_BLEND);
+	glDisable(GL_TEXTURE_RECTANGLE_ARB);
+}
+
+/* The Genie, as Mac OS X drew it: p = 0 is the window, p = 1 is inside its Dock
+ * icon. First the sides draw in towards a funnel ending at the icon; then the
+ * window pours down through it, its lowest rows first. */
+static void draw_genie(Win *w, double p)
+{
+	const int rows = 40;
+	double x0 = w->x, y0 = w->y, W = w->tw, H = w->th;
+	double tx = w->icon[0], ty = w->icon[1], tw = w->icon[2], th = w->icon[3];
+	double a = ease(p / 0.4), b = ease((p - 0.4) / 0.6);
+	double reach = ty + th - y0;
+	if (reach < H * 0.4) { draw_plain(w, 1 - p, 1 - 0.8 * p); return; }  /* not below it: shrink instead */
+	textured(w->tex);
+	if (w->argb) { glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); }
+	glBegin(GL_QUAD_STRIP);
+	for (int i = 0; i <= rows; i++) {
+		double v = (double)i / rows;
+		/* How far this row has poured: the lowest go first. */
+		double q = ease(b * 1.6 - (1 - v) * 0.6);
+		double y = y0 + v * H + q * ((ty + v * th) - (y0 + v * H));
+		/* The funnel at this height: the window's width at its top, the icon's at the bottom. */
+		double f = ease((y - y0) / (ty - y0 > 1 ? ty - y0 : 1));
+		double fl = x0 + f * (tx - x0), fr = x0 + W + f * (tx + tw - x0 - W);
+		double l = x0 + a * (fl - x0), r = x0 + W + a * (fr - x0 - W);
+		glTexCoord2f(0, v * H); glVertex2f(l, y);
+		glTexCoord2f(W, v * H); glVertex2f(r, y);
+	}
+	glEnd();
+	if (w->argb) glDisable(GL_BLEND);
+	glDisable(GL_TEXTURE_RECTANGLE_ARB);
+}
+
+/* ---- Wobbly windows: a jelly of 4 x 4 points, held where you hold it ---- */
+
+static void wobble_rest(Win *w, float *tx, float *ty)
+{
+	for (int j = 0; j < NODES; j++)
+		for (int i = 0; i < NODES; i++) {
+			tx[j * NODES + i] = w->x + w->tw * i / (float)(NODES - 1);
+			ty[j * NODES + i] = w->y + w->th * j / (float)(NODES - 1);
+		}
+}
+
+static void wobble_start(Win *w, int px, int py)
+{
+	float tx[NODES * NODES], ty[NODES * NODES];
+	wobble_rest(w, tx, ty);
+	if (!w->wob) {
+		memcpy(w->px, tx, sizeof tx); memcpy(w->py, ty, sizeof ty);
+		memset(w->vx, 0, sizeof w->vx); memset(w->vy, 0, sizeof w->vy);
+	}
+	/* Held by the point nearest the pointer. */
+	int best = 0; float bd = 1e30f;
+	for (int k = 0; k < NODES * NODES; k++) {
+		float d = (tx[k] - px) * (tx[k] - px) + (ty[k] - py) * (ty[k] - py);
+		if (d < bd) bd = d, best = k;
+	}
+	w->grab = best; w->wob = 1;
+}
+
+/* One step of the springs; returns whether it is still moving. */
+static int wobble_step(Win *w, float dt, int held)
+{
+	float tx[NODES * NODES], ty[NODES * NODES], energy = 0;
+	wobble_rest(w, tx, ty);
+	int gi = w->grab % NODES, gj = w->grab / NODES;
+	for (int k = 0; k < NODES * NODES; k++) {
+		if (held && k == w->grab) { w->px[k] = tx[k]; w->py[k] = ty[k]; w->vx[k] = w->vy[k] = 0; continue; }
+		int i = k % NODES, j = k / NODES;
+		float far = sqrtf((float)((i - gi) * (i - gi) + (j - gj) * (j - gj)));
+		float stiff = held ? 260.0f / (1 + 1.4f * far) : 320.0f, damp = held ? 9 : 11;
+		float ax = stiff * (tx[k] - w->px[k]) - damp * w->vx[k];
+		float ay = stiff * (ty[k] - w->py[k]) - damp * w->vy[k];
+		w->vx[k] += ax * dt; w->vy[k] += ay * dt;
+		w->px[k] += w->vx[k] * dt; w->py[k] += w->vy[k] * dt;
+		energy += fabsf(tx[k] - w->px[k]) + fabsf(ty[k] - w->py[k]) + 0.02f * (fabsf(w->vx[k]) + fabsf(w->vy[k]));
+	}
+	return held || energy > 0.6f;
+}
+
+static void draw_wobbly(Win *w)
+{
+	GLfloat ctl[NODES * NODES * 3], tc[NODES * NODES * 2];
+	for (int k = 0; k < NODES * NODES; k++) {
+		ctl[k * 3] = w->px[k]; ctl[k * 3 + 1] = w->py[k]; ctl[k * 3 + 2] = 0;
+		tc[k * 2] = w->tw * (k % NODES) / (float)(NODES - 1);
+		tc[k * 2 + 1] = w->th * (k / NODES) / (float)(NODES - 1);
+	}
+	textured(w->tex);
+	if (w->argb) { glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); }
+	glMap2f(GL_MAP2_VERTEX_3, 0, 1, 3, NODES, 0, 1, NODES * 3, NODES, ctl);
+	glMap2f(GL_MAP2_TEXTURE_COORD_2, 0, 1, 2, NODES, 0, 1, NODES * 2, NODES, tc);
+	glEnable(GL_MAP2_VERTEX_3); glEnable(GL_MAP2_TEXTURE_COORD_2);
+	glMapGrid2f(14, 0, 1, 14, 0, 1);
+	glEvalMesh2(GL_FILL, 0, 14, 0, 14);
+	glDisable(GL_MAP2_VERTEX_3); glDisable(GL_MAP2_TEXTURE_COORD_2);
+	if (w->argb) glDisable(GL_BLEND);
+	glDisable(GL_TEXTURE_RECTANGLE_ARB);
+}
+
+static void draw_win(Win *w, double t)
+{
+	double p = w->anim ? clamp01((t - w->t0) / w->dur) : 1;
+	switch (w->anim) {
+	case A_OPEN: draw_plain(w, (float)ease_out(p), (float)(0.92 + 0.08 * ease_out(p))); return;
+	case A_CLOSE: draw_plain(w, (float)(1 - ease(p)), (float)(1 - 0.06 * ease(p))); return;
+	case A_MIN: draw_genie(w, p); return;
+	case A_RESTORE: draw_genie(w, 1 - p); return;
+	}
+	if (w->wob) draw_wobbly(w);
+	else draw_plain(w, 1, 1);
+}
+
+/* Which windows show: the mapped ones, and those still playing out an effect. */
+static int showing(Win *w)
+{
+	if (w->input_only || !w->tex) return 0;
+	return (w->mapped || w->hide_at > 0 || w->anim == A_CLOSE || w->anim == A_MIN);
+}
+
+static void draw_wallpaper(void)
+{
+	if (!root_pixmap) return;
+	if (!root_tex) root_tex = new_texture(sw, sh, 0);
+	if (root_full) { copy_rect(root_pixmap, 24, root_tex, 0, 0, sw, sh); root_full = 0; }
+	textured(root_tex);
+	glBegin(GL_QUADS); quad(0, 0, sw, sh, 0, 0, sw, sh); glEnd();
+	glDisable(GL_TEXTURE_RECTANGLE_ARB);
+}
+
+/* A workspace as it looked: its wallpaper and its windows (desktop d), drawn in
+ * the current transform, for a face of the cube. */
+static void draw_workspace(long d)
+{
+	draw_wallpaper();
+	for (Win *w = wins; w; w = w->next)
+		if (w->managed && w->tex && (w->desktop == d || w->desktop == -1) && !w->minimised && w->anim != A_CLOSE && w->anim != A_MIN)
+			draw_plain(w, 1, 1);
+}
+
+/* The desktop cube: the old workspace on the front, the new on the side it turns to. */
+static void draw_cube(double t)
+{
+	double p = clamp01((t - cube.t0) / (0.75 * slow)), e = ease(p);
+	glClearColor(0.05f, 0.06f, 0.08f, 1);
+	glClear(GL_COLOR_BUFFER_BIT);
+	glClearColor(0.12f, 0.14f, 0.2f, 1);
+	glMatrixMode(GL_PROJECTION); glPushMatrix(); glLoadIdentity();
+	double nearz = sw * 1.2, half = sw / 2.0;
+	glFrustum(-half / 2, half / 2, sh / 4.0, -sh / 4.0, nearz / 2, nearz * 6);
+	glMatrixMode(GL_MODELVIEW); glPushMatrix(); glLoadIdentity();
+	/* Back from the screen as it turns, so its edges show; then forward again. */
+	double back = sin(M_PI * e) * sw * 0.45;
+	glTranslated(0, 0, -nearz - back - half);
+	glRotated(-cube.dir * 90 * e, 0, 1, 0);
+	/* Draw the face turned further away first. */
+	int order[2] = {e < 0.5 ? 1 : 0, e < 0.5 ? 0 : 1};
+	for (int k = 0; k < 2; k++) {
+		int f = order[k];
+		glPushMatrix();
+		if (f == 1) glRotated(cube.dir * 90, 0, 1, 0);
+		glTranslated(-half, -sh / 2.0, half);   /* the face: screen coordinates on the cube's side */
+		draw_workspace(f ? cube.to : cube.from);
+		/* Shade the face as it turns from the light. */
+		float dark = f == 0 ? (float)(0.55 * e) : (float)(0.55 * (1 - e));
+		glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+		glColor4f(0, 0, 0, dark);
+		glBegin(GL_QUADS); glVertex2f(0, 0); glVertex2f(sw, 0); glVertex2f(sw, sh); glVertex2f(0, sh); glEnd();
+		glColor4f(1, 1, 1, 1);
+		glDisable(GL_BLEND);
+		glPopMatrix();
+	}
+	glPopMatrix();
+	glMatrixMode(GL_PROJECTION); glPopMatrix(); glMatrixMode(GL_MODELVIEW);
+	if (p >= 1) { cube.on = 0; full_damage = 1; }
+}
+
+static void start_cube(long from, long to)
+{
+	if (!fx.cube || from < 0 || to < 0 || from == to) return;
+	cube.on = 1; cube.from = from; cube.to = to; cube.t0 = now();
+	cube.dir = to > from ? 1 : -1;
+	say("cube %ld -> %ld", from, to);
+}
+
+static int animating(double t)
+{
+	if (cube.on) return 1;
+	for (Win *w = wins; w; w = w->next)
+		if (w->anim || w->wob) return 1;
+	(void)t;
+	return 0;
+}
+
+static void paint(void)
+{
+	double t = now();
+	int age = 0;
+	if (buffer_age) {
+		unsigned int a = 0;
+		glXQueryDrawable(dpy, overlay, GLX_BACK_BUFFER_AGE_EXT, &a);
+		age = (int)a;
+	}
+	/* Bring every picture up to date first. */
+	for (Win *w = wins; w; w = w->next)
+		if (!w->input_only && (w->mapped || w->tex)) picture(w);
+
+	int all = full_damage || animating(t) || age <= 0 || age > ring_n + 1 || age > 3;
+	int sc[4] = {box[0], box[1], box[2], box[3]};
+	if (!all) {
+		for (int i = 0; i < age - 1; i++) {
+			int *r = ring[i];
+			if (r[2] <= r[0]) continue;
+			if (sc[2] <= sc[0]) { memcpy(sc, r, sizeof sc); continue; }
+			if (r[0] < sc[0]) sc[0] = r[0];
+			if (r[1] < sc[1]) sc[1] = r[1];
+			if (r[2] > sc[2]) sc[2] = r[2];
+			if (r[3] > sc[3]) sc[3] = r[3];
+		}
+		if (sc[2] <= sc[0]) { dirty = 0; return; }       /* nothing to draw */
+		glEnable(GL_SCISSOR_TEST);
+		glScissor(sc[0], sh - sc[3], sc[2] - sc[0], sc[3] - sc[1]);
+	}
+
+	if (cube.on) {
+		draw_cube(t);
+		/* The Dock and menu bar stay where they are while the desktop turns. */
+		for (Win *w = wins; w; w = w->next)
+			if (showing(w) && !w->managed) draw_win(w, t);
+	} else {
+		glClear(GL_COLOR_BUFFER_BIT);
+		draw_wallpaper();
+		for (Win *w = wins; w; w = w->next)
+			if (showing(w) && !(w->x >= sw || w->y >= sh || w->x + w->tw <= 0 || w->y + w->th <= 0) || (showing(w) && w->anim))
+				draw_win(w, t);
+	}
+	glDisable(GL_SCISSOR_TEST);
+	glXSwapBuffers(dpy, overlay);
+	if (heartbeat >= 0 && write(heartbeat, "", 1) < 0) heartbeat = -1;
+
+	/* Remember this frame's damage, for buffer age. */
+	memmove(ring[1], ring[0], sizeof ring[0] * 2);
+	if (all) { ring[0][0] = 0; ring[0][1] = 0; ring[0][2] = sw; ring[0][3] = sh; }
+	else memcpy(ring[0], box, sizeof box);
+	if (ring_n < 3) ring_n++;
+	box[0] = box[1] = box[2] = box[3] = 0;
+	full_damage = 0;
+
+	/* Effects that have run their course. */
+	for (Win *w = wins, *next; w; w = next) {
+		next = w->next;
+		if (w->anim && t - w->t0 >= w->dur) {
+			int was = w->anim;
+			w->anim = A_NONE;
+			if (w->gone) { forget(w); continue; }
+			if (was == A_MIN && !w->mapped) w->minimised = 1;
+			if (was == A_CLOSE || was == A_MIN) {
+				if (!w->mapped) { free_pixmap(w); }
+			}
+			full_damage = 1;
+		}
+	}
+	dirty = animating(t);
+}
+
+/* ---- What happened to a window ---- */
+
+static void start_anim(Win *w, int kind, double dur)
+{
+	w->anim = kind; w->t0 = now(); w->dur = dur * slow;
+	full_damage = dirty = 1;
+}
+
+static void on_map(Win *w)
+{
+	w->mapped = 1;
+	free_pixmap(w);
+	learn_client(w);
+	int was_hidden = w->hide_at > 0;
+	w->hide_at = 0;
+	if (w->anim == A_MIN) {
+		/* Restored while still pouring in: pour back out from where it got to. */
+		double p = clamp01((now() - w->t0) / w->dur), dur = 0.42 * slow;
+		w->anim = A_RESTORE; w->dur = dur; w->t0 = now() - (1 - p) * dur;
+		w->minimised = 0; w->shown_once = 1;
+		damage_win(w);
+		return;
+	}
+	if (w->anim == A_CLOSE) w->anim = A_NONE;
+	if (w->managed && w->minimised && fx.genie) {
+		/* Back out of the Dock. */
+		w->minimised = 0;
+		long g[4];
+		Atom type; int fmt; unsigned long n, after; unsigned char *data = NULL;
+		if (w->client && XGetWindowProperty(dpy, w->client, atom_icon_geom, 0, 4, False, XA_CARDINAL, &type, &fmt, &n, &after, &data) == Success && data && n == 4) {
+			memcpy(g, data, sizeof g);
+			for (int i = 0; i < 4; i++) w->icon[i] = (int)g[i];
+			start_anim(w, A_RESTORE, 0.42);
+		}
+		if (data) XFree(data);
+	} else if (w->managed && !w->shown_once && fx.fade && !cube.on && !was_hidden) {
+		start_anim(w, A_OPEN, 0.22);
+	}
+	w->minimised = 0;
+	w->shown_once = 1;
+	damage_win(w);
+}
+
+/* Unmapped: closed, minimised into the Dock, or hidden on another workspace? Window
+ * Maker says which a moment later, so the window stays on screen until then. */
+static void on_unmap(Win *w)
+{
+	w->mapped = 0;
+	damage_win(w);
+	if (!w->managed || !w->tex) { free_pixmap(w); return; }
+	w->hide_at = now() + 0.05;
+}
+
+static void settle_hidden(double t)
+{
+	for (Win *w = wins; w; w = w->next) {
+		if (w->hide_at <= 0 || t < w->hide_at) continue;
+		w->hide_at = 0;
+		XWindowAttributes a;
+		int alive = w->client && XGetWindowAttributes(dpy, w->client, &a);
+		long state = alive ? prop_card(w->client, atom_wm_state, WithdrawnState) : WithdrawnState;
+		if (!alive || state == WithdrawnState) {            /* closed */
+			if (fx.fade && !cube.on) start_anim(w, A_CLOSE, 0.18);
+			w->shown_once = 0;
+			free_pixmap(w);
+			continue;
+		}
+		w->desktop = prop_card(w->client, atom_desktop, w->desktop);
+		long iconic = state;
+		if (iconic == IconicState && (cur_desktop < 0 || w->desktop == cur_desktop || w->desktop == -1 || w->desktop == 0xFFFFFFFFL)) {
+			long g[4];
+			Atom type; int fmt; unsigned long n, after; unsigned char *data = NULL;
+			int have = XGetWindowProperty(dpy, w->client, atom_icon_geom, 0, 4, False, XA_CARDINAL, &type, &fmt, &n, &after, &data) == Success && data && n == 4;
+			if (have) { memcpy(g, data, sizeof g); for (int i = 0; i < 4; i++) w->icon[i] = (int)g[i]; }
+			else { w->icon[0] = sw / 2 - 24; w->icon[1] = sh - 56; w->icon[2] = 48; w->icon[3] = 48; }
+			if (data) XFree(data);
+			if (fx.genie) start_anim(w, A_MIN, 0.48);
+			else w->minimised = 1;
+		}
+		free_pixmap(w);
+		full_damage = dirty = 1;
+	}
+}
+
+static void desktop_changed(void)
+{
+	long d = prop_card(root, atom_cur_desktop, -1);
+	if (d == cur_desktop) return;
+	long from = cur_desktop;
+	cur_desktop = d;
+	/* Windows waiting to be explained were hidden by the change. */
+	for (Win *w = wins; w; w = w->next)
+		if (w->hide_at > 0) { w->hide_at = 0; free_pixmap(w); }
+	for (Win *w = wins; w; w = w->next)
+		if (w->managed && w->client) w->desktop = prop_card(w->client, atom_desktop, w->desktop);
+	start_cube(from, d);
+	full_damage = dirty = 1;
+}
+
+/* A managed window moving with the button down is being dragged: it wobbles. */
+static void moved(Win *w)
+{
+	if (!fx.wobbly || !w->managed) return;
+	Window r, c; int rx, ry, wx, wy; unsigned int mask;
+	if (XQueryPointer(dpy, root, &r, &c, &rx, &ry, &wx, &wy, &mask) && (mask & Button1Mask)) {
+		if (!w->wob) wobble_start(w, rx, ry);
+		w->wob = 2;      /* held */
+	}
+}
+
+/* ---- Setting up ---- */
+
+static void claim_screen(void)
+{
+	char name[32];
+	snprintf(name, sizeof name, "_NET_WM_CM_S%d", screen);
+	Atom sel = XInternAtom(dpy, name, False);
+	if (XGetSelectionOwner(dpy, sel) != None) die("another compositor is running");
+	Window w = XCreateSimpleWindow(dpy, root, 0, 0, 1, 1, 0, 0, 0);
+	Xutf8SetWMProperties(dpy, w, "g4-compositor", "g4-compositor", NULL, 0, NULL, NULL, NULL);
+	XSetSelectionOwner(dpy, sel, w, CurrentTime);
+}
+
+/* The watchdog: the compositor runs as a child, telling the parent it's alive at
+ * each frame and each second. Silent for five seconds (the GPU stopped), it is
+ * killed, and X draws the desktop again by itself. */
+static void watchdog(void)
+{
+	int p[2];
+	if (pipe(p)) return;
+	pid_t child = fork();
+	if (child == 0) { close(p[0]); heartbeat = p[1]; return; }
+	close(p[1]);
+	signal(SIGUSR1, SIG_IGN);
+	for (;;) {
+		fd_set r; FD_ZERO(&r); FD_SET(p[0], &r);
+		struct timeval t = {5, 0};
+		int n = select(p[0] + 1, &r, NULL, NULL, &t);
+		char buf[64];
+		if (n > 0) { if (read(p[0], buf, sizeof buf) <= 0) break; continue; }
+		if (n < 0) continue;
+		fprintf(stderr, "g4-compositor: the screen stopped being drawn: ending, X draws it again\n");
+		kill(child, SIGKILL);
+		break;
+	}
+	int status;
+	waitpid(child, &status, 0);
+	exit(WIFEXITED(status) ? WEXITSTATUS(status) : 2);
+}
+
+int main(int argc, char **argv)
+{
+	debug = argc > 1 && !strcmp(argv[1], "--debug");
+	const char *s = getenv("G4_EFFECTS_SLOW");
+	if (s && atof(s) > 0) slow = atof(s);
+	watchdog();
+	signal(SIGUSR1, on_usr1);
+	if (!(dpy = XOpenDisplay(NULL))) die("no display");
+	screen = DefaultScreen(dpy); root = RootWindow(dpy, screen);
+	sw = DisplayWidth(dpy, screen); sh = DisplayHeight(dpy, screen);
+	int ev, er, maj = 0, min = 0;
+	if (!XCompositeQueryExtension(dpy, &ev, &er) || !XCompositeQueryVersion(dpy, &maj, &min) || (maj == 0 && min < 2))
+		die("no Composite extension");
+	if (!XDamageQueryExtension(dpy, &damage_event, &er)) die("no Damage extension");
+	if (!XFixesQueryExtension(dpy, &ev, &er)) die("no XFixes extension");
+	if (!XShmQueryExtension(dpy)) die("no MIT-SHM");
+	shot24 = XShmCreateImage(dpy, DefaultVisual(dpy, screen), 24, ZPixmap, NULL, &shm, sw, 256);
+	if (!shot24) die("no shared-memory image");
+	/* Windows with see-through pixels (32-bit, like the Dock) need an image of their own depth. */
+	XVisualInfo argb;
+	if (XMatchVisualInfo(dpy, screen, 32, TrueColor, &argb))
+		shot32 = XShmCreateImage(dpy, argb.visual, 32, ZPixmap, NULL, &shm, sw, 256);
+	shm.shmid = shmget(IPC_PRIVATE, shot24->bytes_per_line * shot24->height, IPC_CREAT | 0600);
+	shm.shmaddr = shot24->data = shmat(shm.shmid, NULL, 0);
+	if (shot32) shot32->data = shm.shmaddr;
+	shm.readOnly = False;
+	if (shm.shmid < 0 || shm.shmaddr == (char *)-1 || !XShmAttach(dpy, &shm)) die("no shared memory");
+	XSync(dpy, False);
+	shmctl(shm.shmid, IPC_RMID, NULL);
+
+	claim_screen();
+	XSetErrorHandler(ignore_errors);
+	XGrabServer(dpy);
+	XCompositeRedirectSubwindows(dpy, root, CompositeRedirectManual);
+	overlay = XCompositeGetOverlayWindow(dpy, root);
+	/* Clicks go through the overlay to the windows beneath it. */
+	XserverRegion none = XFixesCreateRegion(dpy, NULL, 0);
+	XFixesSetWindowShapeRegion(dpy, overlay, ShapeInput, 0, 0, none);
+	XFixesDestroyRegion(dpy, none);
+
+	/* OpenGL on the overlay, double-buffered, in step with the screen's refresh. */
+	int fattr[] = {GLX_DOUBLEBUFFER, True, GLX_RED_SIZE, 1, GLX_GREEN_SIZE, 1, GLX_BLUE_SIZE, 1,
+		       GLX_DRAWABLE_TYPE, GLX_WINDOW_BIT, GLX_RENDER_TYPE, GLX_RGBA_BIT, None};
+	int n = 0;
+	GLXFBConfig *fc = glXChooseFBConfig(dpy, screen, fattr, &n);
+	if (!fc || !n) { XUngrabServer(dpy); die("no double-buffered OpenGL"); }
+	ctx = glXCreateNewContext(dpy, fc[0], GLX_RGBA_TYPE, NULL, True);
+	XFree(fc);
+	if (!ctx || !glXMakeCurrent(dpy, overlay, ctx)) { XUngrabServer(dpy); die("no OpenGL context"); }
+	const char *glx = glXQueryExtensionsString(dpy, screen);
+	buffer_age = glx && strstr(glx, "GLX_EXT_buffer_age");
+	PFNGLXSWAPINTERVALMESAPROC interval = (PFNGLXSWAPINTERVALMESAPROC)glXGetProcAddress((const GLubyte *)"glXSwapIntervalMESA");
+	if (interval) interval(1);
+	const char *gl = (const char *)glGetString(GL_EXTENSIONS);
+	if (!strstr(gl, "GL_ARB_texture_rectangle") && !strstr(gl, "GL_NV_texture_rectangle")) { XUngrabServer(dpy); die("no rectangle textures"); }
+	const char *renderer = (const char *)glGetString(GL_RENDERER);
+	if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) { XUngrabServer(dpy); die("no OpenGL hardware (software only)"); }
+	glViewport(0, 0, sw, sh);
+	glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(0, sw, sh, 0, -1, 1);
+	glMatrixMode(GL_MODELVIEW); glLoadIdentity();
+	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+	glClearColor(0.12f, 0.14f, 0.2f, 1);
+	make_shadow();
+	say("renderer %s, OpenGL %s, buffer age %s", renderer, glGetString(GL_VERSION), buffer_age ? "yes" : "no");
+
+	atom_rootpmap = XInternAtom(dpy, "_XROOTPMAP_ID", False);
+	atom_esetroot = XInternAtom(dpy, "ESETROOT_PMAP_ID", False);
+	atom_wm_state = XInternAtom(dpy, "WM_STATE", False);
+	atom_icon_geom = XInternAtom(dpy, "_NET_WM_ICON_GEOMETRY", False);
+	atom_desktop = XInternAtom(dpy, "_NET_WM_DESKTOP", False);
+	atom_cur_desktop = XInternAtom(dpy, "_NET_CURRENT_DESKTOP", False);
+	atom_type = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE", False);
+	atom_type_dock = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DOCK", False);
+	atom_type_desktop = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DESKTOP", False);
+	XSelectInput(dpy, root, SubstructureNotifyMask | ExposureMask | StructureNotifyMask | PropertyChangeMask);
+	Window r, parent, *kids = NULL;
+	unsigned int nk = 0;
+	if (XQueryTree(dpy, root, &r, &parent, &kids, &nk)) {
+		for (unsigned int i = 0; i < nk; i++) add(kids[i], i ? kids[i - 1] : None);
+		if (kids) XFree(kids);
+	}
+	XUngrabServer(dpy);
+	wallpaper();
+	cur_desktop = prop_card(root, atom_cur_desktop, -1);
+
+	int fd = ConnectionNumber(dpy);
+	double last = now();
+	for (;;) {
+		if (reread) { reread = 0; read_effects(); }
+		while (XPending(dpy)) {
+			XEvent e;
+			XNextEvent(dpy, &e);
+			Win *w;
+			switch (e.type) {
+			case CreateNotify: add(e.xcreatewindow.window, 0); break;
+			case DestroyNotify: destroy(e.xdestroywindow.window); break;
+			case MapNotify: if ((w = find(e.xmap.window))) on_map(w); break;
+			case UnmapNotify: if ((w = find(e.xunmap.window))) on_unmap(w); break;
+			case ReparentNotify:
+				if (e.xreparent.parent == root) add(e.xreparent.window, 0); else destroy(e.xreparent.window);
+				break;
+			case ConfigureNotify:
+				if (e.xconfigure.window == root) { sw = e.xconfigure.width; sh = e.xconfigure.height;
+					glViewport(0, 0, sw, sh); glMatrixMode(GL_PROJECTION); glLoadIdentity();
+					glOrtho(0, sw, sh, 0, -1, 1); glMatrixMode(GL_MODELVIEW);
+					if (root_tex) { glDeleteTextures(1, &root_tex); root_tex = 0; root_full = 1; }
+					full_damage = dirty = 1; break; }
+				if ((w = find(e.xconfigure.window))) {
+					damage_win(w);
+					int resized = w->w != e.xconfigure.width || w->h != e.xconfigure.height || w->bw != e.xconfigure.border_width;
+					int moved_ = w->x != e.xconfigure.x || w->y != e.xconfigure.y;
+					if (resized) free_pixmap(w);
+					w->x = e.xconfigure.x; w->y = e.xconfigure.y; w->w = e.xconfigure.width;
+					w->h = e.xconfigure.height; w->bw = e.xconfigure.border_width;
+					unlink_win(w); insert_above(w, e.xconfigure.above);
+					if (moved_ && !resized && w->mapped) moved(w);
+					if (resized) w->wob = 0;
+					damage_win(w);
+				}
+				break;
+			case CirculateNotify:
+				if ((w = find(e.xcirculate.window))) {
+					unlink_win(w);
+					if (e.xcirculate.place == PlaceOnTop) { Win **p = &wins; while (*p) p = &(*p)->next; w->next = NULL; *p = w; }
+					else { w->next = wins; wins = w; }
+					damage_win(w);
+				}
+				break;
+			case PropertyNotify:
+				if (e.xproperty.window == root) {
+					if (e.xproperty.atom == atom_rootpmap || e.xproperty.atom == atom_esetroot) wallpaper();
+					else if (e.xproperty.atom == atom_cur_desktop) desktop_changed();
+				} else if (e.xproperty.atom == atom_desktop && (w = find_by_client(e.xproperty.window))) {
+					w->desktop = prop_card(w->client, atom_desktop, -1);
+				}
+				break;
+			case Expose:
+				full_damage = dirty = 1;
+				break;
+			default:
+				if (e.type == damage_event + XDamageNotify) {
+					XDamageNotifyEvent *d = (XDamageNotifyEvent *)&e;
+					Win *dw = find(d->drawable);
+					if (dw && dw->pending) {
+						/* (Subtract sets its region to the parts: merge them into what's pending.) */
+						static XserverRegion parts;
+						if (!parts) parts = XFixesCreateRegion(dpy, NULL, 0);
+						XDamageSubtract(dpy, d->damage, None, parts);
+						XFixesUnionRegion(dpy, dw->pending, dw->pending, parts);
+						dw->dmg = 1;
+						damage_rect(dw->x + d->area.x, dw->y + d->area.y, d->area.width, d->area.height);
+					} else {
+						XDamageSubtract(dpy, d->damage, None, None);
+					}
+					dirty = 1;
+				}
+			}
+		}
+		double t = now();
+		settle_hidden(t);
+
+		/* The jelly: springs stepped in small steps, whatever the frame rate. */
+		float dt = (float)(t - last);
+		last = t;
+		if (dt > 0.05f) dt = 0.05f;
+		int held = 0;
+		for (Win *w = wins; w; w = w->next) if (w->wob == 2) held = 1;
+		if (held) {
+			Window r2, c2; int rx, ry, wx, wy; unsigned int mask = 0;
+			XQueryPointer(dpy, root, &r2, &c2, &rx, &ry, &wx, &wy, &mask);
+			if (!(mask & Button1Mask)) for (Win *w = wins; w; w = w->next) if (w->wob == 2) w->wob = 1;
+		}
+		for (Win *w = wins; w; w = w->next)
+			if (w->wob) {
+				int still = 0;
+				for (float left = dt; left > 0; left -= 1 / 240.0f)
+					still = wobble_step(w, fminf(left, 1 / 240.0f) / (float)slow, w->wob == 2);
+				if (!still) w->wob = 0;
+				full_damage = dirty = 1;
+			}
+
+		if (dirty) {
+			paint();
+			continue;
+		}
+		fd_set rd;
+		FD_ZERO(&rd); FD_SET(fd, &rd);
+		int waiting = 0;
+		for (Win *w = wins; w; w = w->next) if (w->hide_at > 0) waiting = 1;
+		struct timeval tick = {waiting ? 0 : 1, waiting ? 10000 : 0};
+		if (select(fd + 1, &rd, NULL, NULL, &tick) == 0 && heartbeat >= 0 && write(heartbeat, "", 1) < 0) heartbeat = -1;
+		last = now();
+	}
+}

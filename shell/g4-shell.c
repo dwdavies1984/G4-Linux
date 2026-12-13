@@ -30,7 +30,8 @@
 
 #define DATA "/usr/share/g4linux"
 #define BAR 24                /* height of the menu bar */
-#define ICON 52               /* a Dock icon, with the margins the Mac's own have */
+#define ICON icon_px          /* a Dock icon, with the margins the Mac's own have (52 at first) */
+#define ICON_SRC 192          /* icons are drawn this big, and scaled: sharp when magnified */
 #define GAP 1                 /* between icons */
 #define PAD 6                 /* around them */
 #define DOCK_H (ICON + 2 * PAD)
@@ -38,6 +39,10 @@
 #define RADIUS 17
 
 static int SW, SH;            /* the screen */
+/* The Dock's size and magnification (Dock Preferences: ~/.config/g4linux/dock-size). */
+static int icon_px = 52, mag_px = 0;
+static int dock_bx, dock_head;         /* the room either side and above the bar, for magnifying */
+static double dock_px = -1, dock_last = -1, mag_amount; /* the pointer along the bar (and where it last was); how far magnified (0..1) */
 static Display *dpy;
 static Window root;
 static gboolean hardware_test; /* G4_SHELL_TEST: sample battery, Wi-Fi and volume */
@@ -272,12 +277,12 @@ static int dock_w, hover = -1, pressed = -1;
 
 static cairo_surface_t *icon_from_pixbuf(GdkPixbuf *p)
 {
-	cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ICON, ICON);
+	cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ICON_SRC, ICON_SRC);
 	cairo_t *cr = cairo_create(s);
-	double w = gdk_pixbuf_get_width(p), h = gdk_pixbuf_get_height(p), k = ICON / MAX(w, h);
-	if (k > 1)
-		k = MIN(k, 1.25);
-	cairo_translate(cr, (ICON - w * k) / 2, (ICON - h * k) / 2);
+	double w = gdk_pixbuf_get_width(p), h = gdk_pixbuf_get_height(p), k = ICON_SRC / MAX(w, h);
+	if (k * 52.0 / ICON_SRC > 1.25)
+		k = 1.25 * ICON_SRC / 52.0;   /* a small picture isn't blown up past 1.25 at the Dock's own size */
+	cairo_translate(cr, (ICON_SRC - w * k) / 2, (ICON_SRC - h * k) / 2);
 	cairo_scale(cr, k, k);
 	gdk_cairo_set_source_pixbuf(cr, p, 0, 0);
 	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
@@ -300,7 +305,7 @@ static cairo_surface_t *icon_named(const char *name)
 	else if (g_file_test(ours, G_FILE_TEST_EXISTS))
 		p = gdk_pixbuf_new_from_file(ours, NULL);
 	else
-		p = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), name, 64, GTK_ICON_LOOKUP_FORCE_SIZE, NULL);
+		p = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), name, 128, GTK_ICON_LOOKUP_FORCE_SIZE, NULL);
 	return p ? icon_from_pixbuf(p) : NULL;
 }
 
@@ -535,36 +540,101 @@ static Item *item_for(Window w)
 	return NULL;
 }
 
+/* The Dock window: the bar's width plus room each side, its height plus room above. */
+static int dock_win_x(void) { return (SW - dock_w) / 2 - dock_bx; }
+static int dock_win_y(void) { return SH - DOCK_H - DOCK_UP - dock_head; }
+static int dock_win_w(void) { return dock_w + 2 * dock_bx; }
+static int dock_win_h(void) { return DOCK_H + dock_head; }
+
+static cairo_surface_t *dock_back;   /* the wallpaper behind the whole Dock window */
+static double dock_light;
+
+/* The frosted glass, as wide as the bar can grow; the bar's outline is cut from it as drawn. */
 static void paint_dock_glass(void)
 {
-	int x = (SW - dock_w) / 2, y = SH - DOCK_H - DOCK_UP;
-	double light;
-	cairo_surface_t *f = frost(x, y, dock_w, DOCK_H, 13, &light);
+	int x = dock_win_x(), y = SH - DOCK_H - DOCK_UP, w = dock_win_w();
+	cairo_surface_t *f = frost(x, y, w, DOCK_H, 13, &dock_light);
 	if (dock_glass)
 		cairo_surface_destroy(dock_glass);
-	dock_glass = cairo_image_surface_create(CAIRO_FORMAT_RGB24, dock_w, DOCK_H);
+	dock_glass = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, DOCK_H);
 	cairo_t *cr = cairo_create(dock_glass);
-	if (wall) {
-		cairo_set_source_surface(cr, wall, -x, -y);
-		cairo_paint(cr);
-	}
-	rounded(cr, 0, 0, dock_w, DOCK_H, RADIUS);
-	cairo_clip(cr);
 	cairo_set_source_surface(cr, f, 0, 0);
 	cairo_paint(cr);
-	cairo_set_source_rgba(cr, 1, 1, 1, light < .35 ? .20 : .34);
+	cairo_set_source_rgba(cr, 1, 1, 1, dock_light < .35 ? .20 : .34);
 	cairo_paint(cr);
-	cairo_reset_clip(cr);
-	/* A dark rim, and a lit edge inside it. */
-	cairo_set_line_width(cr, 1);
-	rounded(cr, .5, .5, dock_w - 1, DOCK_H - 1, RADIUS - .5);
-	cairo_set_source_rgba(cr, 0, 0, 0, .22);
-	cairo_stroke(cr);
-	rounded(cr, 1.5, 1.5, dock_w - 3, DOCK_H - 3, RADIUS - 1.5);
-	cairo_set_source_rgba(cr, 1, 1, 1, .38);
-	cairo_stroke(cr);
 	cairo_destroy(cr);
 	cairo_surface_destroy(f);
+	if (dock_back)
+		cairo_surface_destroy(dock_back);
+	dock_back = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, dock_win_h());
+	cr = cairo_create(dock_back);
+	if (wall) {
+		cairo_set_source_surface(cr, wall, -x, -dock_win_y());
+		cairo_paint(cr);
+	}
+	cairo_destroy(cr);
+}
+
+/* Where each icon is, and how big, with the pointer at dock_px (bar coordinates):
+ * the icons near it grow to mag_px, the ones either side make way, and the one under
+ * the pointer stays under it. Also the bar's ends. */
+static void dock_geometry(double *x, double *size, double *left, double *right)
+{
+	guint n = items->len;
+	double grow = mag_px > ICON ? (mag_px - ICON) * mag_amount : 0;
+	double reach = ICON * 2.6, px = dock_px >= 0 ? dock_px : dock_last;
+	for (guint i = 0; i < n; i++) {
+		Item *it = items->pdata[i];
+		double d = grow > 0 && px >= 0 ? fabs(px - (it->x + ICON / 2.0)) : reach;
+		size[i] = ICON + (d < reach ? grow * (cos(G_PI * d / reach) + 1) / 2 : 0);
+	}
+	/* Laid out left to right keeping the rests' spacing (and the rules between groups). */
+	double at = n ? ((Item *)items->pdata[0])->x : 0;
+	for (guint i = 0; i < n; i++) {
+		Item *it = items->pdata[i];
+		if (i) at += it->x - ((Item *)items->pdata[i - 1])->x - ICON;   /* the gap, or a rule's */
+		x[i] = at;
+		at += size[i];
+	}
+	/* The point under the pointer stays put. */
+	double shift = 0;
+	if (grow > 0 && px >= 0 && n) {
+		guint k = 0;
+		while (k + 1 < n && px >= ((Item *)items->pdata[k + 1])->x) k++;
+		Item *it = items->pdata[k];
+		double t = CLAMP((px - it->x) / ICON, 0, 1);
+		shift = px - (x[k] + t * size[k]);
+	}
+	for (guint i = 0; i < n; i++) x[i] += shift;
+	*left = n ? x[0] - (((Item *)items->pdata[0])->x) : 0;
+	*right = n ? x[n - 1] + size[n - 1] + (dock_w - ((Item *)items->pdata[n - 1])->x - ICON) : dock_w;
+	if (*left < -dock_bx) *left = -dock_bx;
+	if (*right > dock_w + dock_bx) *right = dock_w + dock_bx;
+}
+
+/* The Dock window is cut to the bar and the magnified icons above it. */
+static void shape_dock(void)
+{
+	if (!gtk_widget_get_realized(dock))
+		return;
+	guint n = items->len;
+	double x[n ? n : 1], size[n ? n : 1], l, r;
+	dock_geometry(x, size, &l, &r);
+	cairo_region_t *reg = cairo_region_create();
+	int bw = (int)(r - l), h = DOCK_H, rad = RADIUS;
+	for (int y = 0; y < h; y++) {
+		double dy = y < rad ? rad - y - .5 : y >= h - rad ? y - (h - rad) + .5 : 0;
+		int in = dy > 0 ? (int)floor(rad - sqrt(rad * rad - dy * dy)) : 0;
+		cairo_rectangle_int_t q = {dock_bx + (int)l + in, dock_head + y, bw - 2 * in, 1};
+		cairo_region_union_rectangle(reg, &q);
+	}
+	for (guint i = 0; i < n; i++)
+		if (size[i] > ICON + 0.5) {
+			cairo_rectangle_int_t q = {dock_bx + (int)x[i], dock_head + PAD - 1 + ICON - (int)size[i], (int)ceil(size[i]), (int)size[i] - ICON + PAD};
+			cairo_region_union_rectangle(reg, &q);
+		}
+	gdk_window_shape_combine_region(gtk_widget_get_window(dock), reg, 0, 0);
+	cairo_region_destroy(reg);
 }
 
 static void layout_dock(void)
@@ -580,50 +650,76 @@ static void layout_dock(void)
 	}
 	(void)rules;
 	int w = x - GAP + PAD + 2;
-	gboolean resized = w != dock_w;
-	dock_w = w;
+	int bx = mag_px > ICON ? (int)((mag_px - ICON) * 2.7) : 0, head = mag_px > ICON ? mag_px - ICON + 4 : 0;
+	gboolean resized = w != dock_w || bx != dock_bx || head != dock_head;
+	dock_w = w; dock_bx = bx; dock_head = head;
 	if (resized || !dock_glass) {
 		paint_dock_glass();
-		gtk_widget_set_size_request(dock, dock_w, DOCK_H);
-		gtk_window_resize(GTK_WINDOW(dock), dock_w, DOCK_H);
-		gtk_window_move(GTK_WINDOW(dock), (SW - dock_w) / 2, SH - DOCK_H - DOCK_UP);
-		if (gtk_widget_get_realized(dock)) {
-			gdk_window_move_resize(gtk_widget_get_window(dock), (SW - dock_w) / 2,
-					       SH - DOCK_H - DOCK_UP, dock_w, DOCK_H);
-			cut(gtk_widget_get_window(dock), dock_w, DOCK_H, RADIUS);
-		}
+		gtk_widget_set_size_request(dock, dock_win_w(), dock_win_h());
+		gtk_window_resize(GTK_WINDOW(dock), dock_win_w(), dock_win_h());
+		gtk_window_move(GTK_WINDOW(dock), dock_win_x(), dock_win_y());
+		if (gtk_widget_get_realized(dock))
+			gdk_window_move_resize(gtk_widget_get_window(dock), dock_win_x(), dock_win_y(), dock_win_w(), dock_win_h());
 	}
+	shape_dock();
 	gtk_widget_queue_draw(dock);
 }
 
 static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)w; (void)u;
-	cairo_set_source_surface(cr, dock_glass, 0, 0);
+	guint n = items->len;
+	double x[n ? n : 1], size[n ? n : 1], l, r;
+	dock_geometry(x, size, &l, &r);
+	if (dock_back) {
+		cairo_set_source_surface(cr, dock_back, 0, 0);
+		cairo_paint(cr);
+	}
+	cairo_translate(cr, dock_bx, dock_head);
+	/* The bar: frosted glass, a dark rim, and a lit edge inside it. */
+	cairo_save(cr);
+	rounded(cr, l, 0, r - l, DOCK_H, RADIUS);
+	cairo_clip(cr);
+	cairo_set_source_surface(cr, dock_glass, -dock_bx, 0);
 	cairo_paint(cr);
-	for (guint i = 0; i < items->len; i++) {
+	cairo_restore(cr);
+	cairo_set_line_width(cr, 1);
+	rounded(cr, l + .5, .5, r - l - 1, DOCK_H - 1, RADIUS - .5);
+	cairo_set_source_rgba(cr, 0, 0, 0, .22);
+	cairo_stroke(cr);
+	rounded(cr, l + 1.5, 1.5, r - l - 3, DOCK_H - 3, RADIUS - 1.5);
+	cairo_set_source_rgba(cr, 1, 1, 1, .38);
+	cairo_stroke(cr);
+	for (guint i = 0; i < n; i++) {
 		Item *it = items->pdata[i];
-		int y = PAD - 1;
+		double y = PAD - 1 + ICON - size[i];
 		if (it->hop > 0)
-			y -= (int)(7 * fabs(sin(it->hop * G_PI / 10)));
+			y -= 7 * fabs(sin(it->hop * G_PI / 10)) * size[i] / ICON;
 		if (i > 0 && it->x - ((Item *)items->pdata[i - 1])->x > ICON + GAP) {
+			double rx = x[i] - (it->x - ((Item *)items->pdata[i - 1])->x - ICON) / 2;
 			cairo_set_source_rgba(cr, 0, 0, 0, .18);
-			cairo_rectangle(cr, it->x - 6, 12, 1, DOCK_H - 24);
+			cairo_rectangle(cr, rx - 1, 12, 1, DOCK_H - 24);
 			cairo_fill(cr);
 			cairo_set_source_rgba(cr, 1, 1, 1, .25);
-			cairo_rectangle(cr, it->x - 5, 12, 1, DOCK_H - 24);
+			cairo_rectangle(cr, rx, 12, 1, DOCK_H - 24);
 			cairo_fill(cr);
 		}
 		if (it->icon) {
-			cairo_set_source_surface(cr, it->icon, it->x, y);
+			double k = size[i] / ICON_SRC;
+			cairo_save(cr);
+			cairo_translate(cr, x[i], y);
+			cairo_scale(cr, k, k);
+			cairo_set_source_surface(cr, it->icon, 0, 0);
+			cairo_pattern_set_filter(cairo_get_source(cr), size[i] > ICON + 0.5 ? CAIRO_FILTER_BILINEAR : CAIRO_FILTER_GOOD);
 			cairo_paint(cr);
 			if ((int)i == pressed) {
 				cairo_set_source_rgba(cr, 0, 0, 0, .35);
-				cairo_mask_surface(cr, it->icon, it->x, y);
+				cairo_mask_surface(cr, it->icon, 0, 0);
 			}
+			cairo_restore(cr);
 		}
 		if (it->wins->len) {
-			cairo_arc(cr, it->x + ICON / 2., DOCK_H - 4.5, 2, 0, 2 * G_PI);
+			cairo_arc(cr, x[i] + size[i] / 2., DOCK_H - 4.5, 2, 0, 2 * G_PI);
 			cairo_set_source_rgba(cr, 0, 0, 0, .65);
 			cairo_fill(cr);
 		}
@@ -631,14 +727,25 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	return TRUE;
 }
 
-static int item_at(double x)
+/* The item at x across the Dock window, as it's drawn now. */
+static int item_at(double wx)
 {
-	for (guint i = 0; i < items->len; i++) {
-		Item *it = items->pdata[i];
-		if (x >= it->x - GAP / 2 && x < it->x + ICON + GAP / 2)
+	guint n = items->len;
+	double x[n ? n : 1], size[n ? n : 1], l, r, bx = wx - dock_bx;
+	dock_geometry(x, size, &l, &r);
+	for (guint i = 0; i < n; i++)
+		if (bx >= x[i] - GAP / 2. && bx < x[i] + size[i] + GAP / 2.)
 			return i;
-	}
 	return -1;
+}
+
+static double item_size_now(int i, double *xi)
+{
+	guint n = items->len;
+	double x[n ? n : 1], size[n ? n : 1], l, r;
+	dock_geometry(x, size, &l, &r);
+	if (xi) *xi = x[i];
+	return size[i];
 }
 
 static void show_tag(int i)
@@ -653,8 +760,9 @@ static void show_tag(int i)
 	gtk_widget_show_all(tag_label);
 	gtk_widget_get_preferred_size(tag, NULL, &r);
 	gtk_window_resize(GTK_WINDOW(tag), r.width, r.height);
-	int x = (SW - dock_w) / 2 + it->x + ICON / 2 - r.width / 2;
-	gtk_window_move(GTK_WINDOW(tag), CLAMP(x, 4, SW - r.width - 4), SH - DOCK_H - DOCK_UP - r.height - 7);
+	double xi, si = item_size_now(i, &xi);
+	int x = (SW - dock_w) / 2 + (int)(xi + si / 2) - r.width / 2;
+	gtk_window_move(GTK_WINDOW(tag), CLAMP(x, 4, SW - r.width - 4), SH - DOCK_H - DOCK_UP - (int)(si - ICON) - r.height - 7);
 	gtk_widget_show(tag);
 	cut(gtk_widget_get_window(tag), r.width, r.height, 7);
 }
@@ -668,7 +776,7 @@ static gboolean hop(gpointer u)
 		if (it->hop > 0) {
 			it->hop--;
 			more |= it->hop > 0;
-			gtk_widget_queue_draw_area(dock, it->x, 0, ICON, DOCK_H);
+			gtk_widget_queue_draw(dock);
 		}
 	}
 	return more;
@@ -703,11 +811,33 @@ static void click_item(Item *it)
 		activate(g_array_index(it->wins, Window, i));
 }
 
+/* Magnification eases in as the pointer arrives and out as it leaves. */
+static guint mag_timer;
+static gboolean mag_step(gpointer u)
+{
+	(void)u;
+	double want = dock_px >= 0 ? 1 : 0;
+	mag_amount += (want - mag_amount) * 0.35;
+	if (fabs(want - mag_amount) < 0.02) mag_amount = want;
+	shape_dock();
+	gtk_widget_queue_draw(dock);
+	if (hover >= 0) show_tag(hover);
+	if (mag_amount == want) { mag_timer = 0; return FALSE; }
+	return TRUE;
+}
+
 static gboolean on_dock_motion(GtkWidget *w, GdkEventMotion *e, gpointer u)
 {
 	(void)w; (void)u;
+	if (mag_px > ICON) {
+		/* Only over the bar's own height does it magnify (not the room above). */
+		dock_px = dock_last = e->x - dock_bx;
+		if (!mag_timer && mag_amount < 1) mag_timer = g_timeout_add(16, mag_step, NULL);
+		shape_dock();
+		gtk_widget_queue_draw(dock);
+	}
 	int i = item_at(e->x);
-	if (i != hover) {
+	if (i != hover || mag_px > ICON) {
 		hover = i;
 		show_tag(i);
 	}
@@ -715,9 +845,15 @@ static gboolean on_dock_motion(GtkWidget *w, GdkEventMotion *e, gpointer u)
 }
 static gboolean on_dock_leave(GtkWidget *w, GdkEventCrossing *e, gpointer u)
 {
-	(void)w; (void)e; (void)u;
+	(void)w; (void)u;
+	if (e->detail == GDK_NOTIFY_INFERIOR) return FALSE;
 	hover = -1;
 	show_tag(-1);
+	if (mag_px > ICON && dock_px >= 0) {
+		/* Shrinks back about the last point (dock_last), not jumping to the middle. */
+		dock_px = -1;
+		if (!mag_timer) mag_timer = g_timeout_add(16, mag_step, NULL);
+	}
 	return FALSE;
 }
 
@@ -741,7 +877,7 @@ static void menu_over_dock(GtkMenu *menu, gint *x, gint *y, gboolean *push, gpoi
 	GtkRequisition r;
 	gtk_widget_get_preferred_size(GTK_WIDGET(menu), NULL, &r);
 	*x = CLAMP((SW - dock_w) / 2 + it->x + ICON / 2 - r.width / 2, 4, SW - r.width - 4);
-	*y = SH - DOCK_H - DOCK_UP - r.height - 6;
+	*y = SH - DOCK_H - DOCK_UP - (mag_px > ICON ? (int)((mag_px - ICON) * mag_amount) : 0) - r.height - 6;
 	*push = FALSE;
 }
 
@@ -2034,6 +2170,169 @@ static void software_update(GtkMenuItem *m, gpointer u)
 	upd_check();
 }
 
+/* ---- Desktop effects (g4-compositor) and the Dock's size ---- */
+
+/* ~/.config/g4linux/effects: key=1 or key=0 lines, read by g4-compositor (SIGUSR1). */
+static int effect_on(const char *key, int fallback)
+{
+	g_autofree char *f = settings_file("effects"), *text = NULL;
+	if (!g_file_get_contents(f, &text, NULL, NULL))
+		return fallback;
+	g_autofree char *want = g_strconcat(key, "=", NULL);
+	for (char *l = text; l && *l;) {
+		if (g_str_has_prefix(l, want))
+			return atoi(l + strlen(want));
+		l = strchr(l, '\n');
+		if (l) l++;
+	}
+	return fallback;
+}
+
+static void set_effect(const char *key, int on)
+{
+	static const char *keys[] = {"shadows", "fade", "genie", "cube", "wobbly"};
+	static const int dflt[] = {1, 1, 1, 1, 0};
+	GString *out = g_string_new("");
+	for (guint i = 0; i < G_N_ELEMENTS(keys); i++)
+		g_string_append_printf(out, "%s=%d\n", keys[i], !strcmp(keys[i], key) ? on : effect_on(keys[i], dflt[i]));
+	g_autofree char *f = settings_file("effects"), *dir = g_path_get_dirname(f);
+	g_mkdir_with_parents(dir, 0755);
+	g_file_set_contents(f, out->str, -1, NULL);
+	g_string_free(out, TRUE);
+	run("pkill -USR1 -x g4-compositor");
+}
+
+static void on_genie(GtkMenuItem *m, gpointer want);
+static void on_effect(GtkCheckMenuItem *m, gpointer key)
+{
+	gboolean on = gtk_check_menu_item_get_active(m);
+	if (!strcmp(key, "genie")) on_genie(NULL, GINT_TO_POINTER(on));   /* Window Maker's own switch too */
+	set_effect(key, on);
+}
+
+/* Smooth effects: the compositor, on now and at each login, or off. */
+static void on_effects(GtkCheckMenuItem *m, gpointer u)
+{
+	(void)u;
+	g_autofree char *off = settings_file("no-effects"), *dir = g_path_get_dirname(off);
+	if (gtk_check_menu_item_get_active(m)) {
+		g_unlink(off);
+		run("pgrep -x g4-compositor >/dev/null || exec g4-compositor");
+	} else {
+		g_mkdir_with_parents(dir, 0755);
+		g_file_set_contents(off, "", 0, NULL);
+		run("pkill -x g4-compositor");
+	}
+}
+
+static GtkWidget *menu_check(GtkWidget *menu, const char *label, gboolean on, GCallback cb, gpointer data)
+{
+	GtkWidget *m = gtk_check_menu_item_new_with_label(label);
+	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(m), on);
+	g_signal_connect(m, "toggled", cb, data);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), m);
+	gtk_widget_show(m);
+	return m;
+}
+
+static void place_icons(void);
+
+/* The Dock's size and magnification, kept in ~/.config/g4linux/dock-size. */
+static void load_dock_size(void)
+{
+	g_autoptr(GKeyFile) k = g_key_file_new();
+	g_autofree char *f = settings_file("dock-size");
+	if (!g_key_file_load_from_file(k, f, G_KEY_FILE_NONE, NULL))
+		return;
+	int size = g_key_file_get_integer(k, "Dock", "Size", NULL), mag = g_key_file_get_integer(k, "Dock", "Magnify", NULL);
+	if (size >= 28 && size <= 96) icon_px = size;
+	mag_px = mag > icon_px ? MIN(mag, ICON_SRC) : 0;
+}
+
+static void save_dock_size(void)
+{
+	g_autoptr(GKeyFile) k = g_key_file_new();
+	g_key_file_set_integer(k, "Dock", "Size", icon_px);
+	g_key_file_set_integer(k, "Dock", "Magnify", mag_px);
+	g_autofree char *f = settings_file("dock-size"), *dir = g_path_get_dirname(f);
+	g_mkdir_with_parents(dir, 0755);
+	g_key_file_save_to_file(k, f, NULL);
+}
+
+static GtkWidget *dock_prefs, *mag_check, *mag_scale;
+static int mag_wanted = 128;
+
+static void dock_resized(void)
+{
+	if (mag_px && mag_px <= icon_px) mag_px = MIN(icon_px + 16, ICON_SRC);
+	layout_dock();
+	reserve(dock, 0, DOCK_H + DOCK_UP + 3);
+	place_icons();
+	save_dock_size();
+}
+static void on_dock_size(GtkRange *r, gpointer u) { (void)u; icon_px = (int)gtk_range_get_value(r); dock_resized(); }
+static void on_dock_mag(GtkWidget *w, gpointer u)
+{
+	(void)w; (void)u;
+	gboolean on = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(mag_check));
+	mag_wanted = (int)gtk_range_get_value(GTK_RANGE(mag_scale));
+	gtk_widget_set_sensitive(mag_scale, on);
+	mag_px = on ? MAX(mag_wanted, icon_px + 8) : 0;
+	dock_resized();
+}
+
+static GtkWidget *scale_row(GtkWidget *grid, int row, const char *label, const char *lo, const char *hi, int min, int max, int value)
+{
+	GtkWidget *l = gtk_label_new(label);
+	gtk_widget_set_halign(l, GTK_ALIGN_END);
+	GtkWidget *sc = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, min, max, 1);
+	gtk_scale_set_draw_value(GTK_SCALE(sc), FALSE);
+	gtk_range_set_value(GTK_RANGE(sc), value);
+	gtk_widget_set_size_request(sc, 260, -1);
+	GtkWidget *a = gtk_label_new(lo), *b = gtk_label_new(hi);
+	gtk_style_context_add_class(gtk_widget_get_style_context(a), "dim-label");
+	gtk_style_context_add_class(gtk_widget_get_style_context(b), "dim-label");
+	gtk_grid_attach(GTK_GRID(grid), l, 0, row, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), sc, 1, row, 2, 1);
+	gtk_widget_set_halign(a, GTK_ALIGN_START);
+	gtk_widget_set_halign(b, GTK_ALIGN_END);
+	gtk_grid_attach(GTK_GRID(grid), a, 1, row + 1, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), b, 2, row + 1, 1, 1);
+	return sc;
+}
+
+static void on_dock_prefs(GtkMenuItem *m, gpointer u)
+{
+	(void)m; (void)u;
+	if (dock_prefs) {
+		gtk_window_present(GTK_WINDOW(dock_prefs));
+		return;
+	}
+	dock_prefs = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	gtk_window_set_title(GTK_WINDOW(dock_prefs), "Dock");
+	gtk_window_set_resizable(GTK_WINDOW(dock_prefs), FALSE);
+	gtk_window_set_position(GTK_WINDOW(dock_prefs), GTK_WIN_POS_CENTER);
+	g_signal_connect(dock_prefs, "destroy", G_CALLBACK(gtk_widget_destroyed), &dock_prefs);
+	GtkWidget *grid = gtk_grid_new();
+	gtk_grid_set_row_spacing(GTK_GRID(grid), 4);
+	gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
+	g_object_set(grid, "margin", 20, NULL);
+	GtkWidget *size = scale_row(grid, 0, "Size:", "Small", "Large", 28, 96, icon_px);
+	g_signal_connect(size, "value-changed", G_CALLBACK(on_dock_size), NULL);
+	mag_check = gtk_check_button_new_with_label("Magnification:");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mag_check), mag_px > 0);
+	if (mag_px) mag_wanted = mag_px;
+	mag_scale = scale_row(grid, 2, "", "Min", "Ludicrous", 40, ICON_SRC, mag_wanted);
+	GtkWidget *empty = gtk_grid_get_child_at(GTK_GRID(grid), 0, 2);
+	gtk_container_remove(GTK_CONTAINER(grid), empty);
+	gtk_grid_attach(GTK_GRID(grid), mag_check, 0, 2, 1, 1);
+	gtk_widget_set_sensitive(mag_scale, mag_px > 0);
+	g_signal_connect(mag_check, "toggled", G_CALLBACK(on_dock_mag), NULL);
+	g_signal_connect(mag_scale, "value-changed", G_CALLBACK(on_dock_mag), NULL);
+	gtk_container_add(GTK_CONTAINER(dock_prefs), grid);
+	gtk_widget_show_all(dock_prefs);
+}
+
 /* The Genie: Window Maker draws it unless this file exists. */
 static void on_genie(GtkMenuItem *m, gpointer want)
 {
@@ -2156,14 +2455,33 @@ static void on_g4_menu(GtkWidget *menu, gpointer u)
 		menu_line(menu);
 	}
 	menu_add(menu, "Wallpaper…", G_CALLBACK(wallpapers), NULL);
-	g_autofree char *picom = g_find_program_in_path("picom");
-	if (picom) {
-		gboolean on = gdk_screen_is_composited(gdk_screen_get_default());
-		menu_add(menu, on ? "Turn Window Shadows Off" : "Turn Window Shadows On", G_CALLBACK(on_shadows), GINT_TO_POINTER(!on));
-	}
+	menu_add(menu, "Dock Preferences…", G_CALLBACK(on_dock_prefs), NULL);
+	g_autofree char *compositor = g_find_program_in_path("g4-compositor");
 	g_autofree char *no_genie = settings_file("no-genie");
 	gboolean genie = !g_file_test(no_genie, G_FILE_TEST_EXISTS);
-	menu_add(menu, genie ? "Turn Minimise Effect Off" : "Turn Minimise Effect On", G_CALLBACK(on_genie), GINT_TO_POINTER(!genie));
+	if (compositor) {
+		/* The desktop drawn on the graphics chip, and its effects one by one. */
+		GtkWidget *fx = gtk_menu_new(), *item = menu_add(menu, "Desktop Effects", NULL, NULL);
+		gtk_menu_item_set_submenu(GTK_MENU_ITEM(item), fx);
+		gboolean running = gdk_screen_is_composited(gdk_screen_get_default());
+		menu_check(fx, "Smooth Effects", running, G_CALLBACK(on_effects), NULL);
+		menu_line(fx);
+		GtkWidget *e[5];
+		e[0] = menu_check(fx, "Window Shadows", effect_on("shadows", 1), G_CALLBACK(on_effect), "shadows");
+		e[1] = menu_check(fx, "Fade Windows In and Out", effect_on("fade", 1), G_CALLBACK(on_effect), "fade");
+		e[2] = menu_check(fx, "Genie into the Dock", genie && effect_on("genie", 1), G_CALLBACK(on_effect), "genie");
+		e[3] = menu_check(fx, "Cube Between Workspaces", effect_on("cube", 1), G_CALLBACK(on_effect), "cube");
+		e[4] = menu_check(fx, "Wobbly Windows", effect_on("wobbly", 0), G_CALLBACK(on_effect), "wobbly");
+		for (int i = 0; i < 5; i++) gtk_widget_set_sensitive(e[i], running);
+		style_menu(fx);
+	} else {
+		g_autofree char *picom = g_find_program_in_path("picom");
+		if (picom) {
+			gboolean on = gdk_screen_is_composited(gdk_screen_get_default());
+			menu_add(menu, on ? "Turn Window Shadows Off" : "Turn Window Shadows On", G_CALLBACK(on_shadows), GINT_TO_POINTER(!on));
+		}
+		menu_add(menu, genie ? "Turn Minimise Effect Off" : "Turn Minimise Effect On", G_CALLBACK(on_genie), GINT_TO_POINTER(!genie));
+	}
 	menu_line(menu);
 	menu_add(menu, "Sleep", G_CALLBACK(on_run), "loginctl suspend");
 	menu_add(menu, "Restart…", G_CALLBACK(on_restart), NULL);
@@ -3221,6 +3539,7 @@ static void set_wallpaper(const char *file, gboolean remember)
 	gtk_widget_queue_draw(bar);
 	if (dock_w) {
 		paint_dock_glass();
+		shape_dock();
 		gtk_widget_queue_draw(dock);
 	}
 	if (remember) {
@@ -3232,6 +3551,7 @@ static void set_wallpaper(const char *file, gboolean remember)
 
 static void make_dock(void)
 {
+	load_dock_size();
 	items = g_ptr_array_new_with_free_func((GDestroyNotify)item_free);
 	g_autoptr(GKeyFile) k = settings("dock.conf");
 	g_auto(GStrv) groups = g_key_file_get_groups(k, NULL);
@@ -3362,8 +3682,8 @@ int main(int argc, char **argv)
 	dock_w = 0;
 	update_windows();
 	gtk_widget_show(dock);
-	gdk_window_move(gtk_widget_get_window(dock), (SW - dock_w) / 2, SH - DOCK_H - DOCK_UP);
-	cut(gtk_widget_get_window(dock), dock_w, DOCK_H, RADIUS);
+	gdk_window_move(gtk_widget_get_window(dock), dock_win_x(), dock_win_y());
+	shape_dock();
 
 	GdkWindow *rw = gdk_screen_get_root_window(screen);
 	gdk_window_set_events(rw, gdk_window_get_events(rw) | GDK_PROPERTY_CHANGE_MASK);

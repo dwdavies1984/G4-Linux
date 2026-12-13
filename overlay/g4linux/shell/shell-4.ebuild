@@ -1,5 +1,5 @@
-# G4 Linux's menu bar and Dock (g4-shell), its login screen (g4-login), and the
-# App Store (g4-store).
+# G4 Linux's menu bar and Dock (g4-shell), its login screen (g4-login), the
+# App Store (g4-store), and the compositor with its effects (g4-compositor).
 EAPI=8
 inherit toolchain-funcs
 
@@ -15,6 +15,11 @@ DEPEND="
 	x11-libs/gtk+:3[X]
 	x11-libs/cairo[X]
 	x11-libs/libX11
+	x11-libs/libXcomposite
+	x11-libs/libXdamage
+	x11-libs/libXfixes
+	x11-libs/libXext
+	media-libs/libglvnd[X]
 	media-libs/alsa-lib
 "
 RDEPEND="${DEPEND}
@@ -34,7 +39,7 @@ src_compile() {
 }
 
 src_install() {
-	dobin g4-shell g4-login g4-welcome g4-store
+	dobin g4-shell g4-login g4-welcome g4-store g4-compositor
 	insinto /usr/share/g4linux/shell
 	doins dock.conf menu.conf store.conf
 	# Programs that packages add to the Programs menu (menu.conf's form).

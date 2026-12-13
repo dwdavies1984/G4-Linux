@@ -24,7 +24,7 @@ diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/actions.c wm-mac/src/act
  #include <stdlib.h>
  #include <stdio.h>
  #include <unistd.h>
-@@ -1391,6 +1396,215 @@
+@@ -1391,6 +1396,223 @@
  }
  #endif	/* USE_ANIMATIONS */
  
@@ -88,6 +88,14 @@ diff -ruN -x '*.orig' -x '*.rej' WindowMaker-0.96.0/src/actions.c wm-mac/src/act
 +	if (wPreferences.new_style != TS_MAC || !w_global.xext.shape.supported || wwin->screen_ptr->flags.startup
 +	    || access(off, F_OK) == 0 || wwin->flags.shaded || w < 32 || h < 32 || w > 4096 || h > 4096)
 +		return NULL;
++	/* With a compositor drawing the screen (G4 Linux's draws this effect on the
++	 * GPU itself), the window just goes. */
++	{
++		char cm[32];
++		snprintf(cm, sizeof(cm), "_NET_WM_CM_S%d", wwin->screen_ptr->screen);
++		if (XGetSelectionOwner(dpy, XInternAtom(dpy, cm, False)) != None)
++			return NULL;
++	}
 +	img = XGetImage(dpy, wwin->frame->core->window, 0, 0, w, h, AllPlanes, ZPixmap);
 +	if (img && img->bits_per_pixel != 32 && img->bits_per_pixel != 16) {
 +		XDestroyImage(img);

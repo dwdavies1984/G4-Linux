@@ -1,0 +1,95 @@
+diff -ruN a/src/gallium/drivers/nouveau/nv30/nv30_miptree.c b/src/gallium/drivers/nouveau/nv30/nv30_miptree.c
+--- a/src/gallium/drivers/nouveau/nv30/nv30_miptree.c	2026-12-13 16:12:47
++++ b/src/gallium/drivers/nouveau/nv30/nv30_miptree.c	2026-12-13 16:12:47
+@@ -29,6 +29,7 @@
+ 
+ #include "nv_m2mf.xml.h"
+ #include "nv_object.xml.h"
++#include "nouveau_mm.h"
+ #include "nv30/nv30_screen.h"
+ #include "nv30/nv30_context.h"
+ #include "nv30/nv30_resource.h"
+@@ -81,6 +82,7 @@
+    struct pipe_transfer base;
+    struct nv30_rect img;
+    struct nv30_rect tmp;
++   struct nouveau_mm_allocation *mm;   /* tmp's place in the shared staging area, if there */
+    unsigned nblocksx;
+    unsigned nblocksy;
+ };
+@@ -308,17 +310,22 @@
+    define_rect(pt, level, box->z, box->x, box->y,
+                box->width, box->height, &tx->img);
+ 
+-   ret = nouveau_bo_new(dev, NOUVEAU_BO_GART | NOUVEAU_BO_MAP, 0,
+-                        tx->base.layer_stride * tx->base.box.depth, NULL,
+-                        &tx->tmp.bo);
+-   if (ret) {
++   /* Staging from the screen's shared GART area (a buffer of its own only when
++    * bigger than 2 MB): not a new buffer to create, map, zero and free for every
++    * upload, which held texture uploads to ~50 MB/s on a G4. (G4 Linux) */
++   uint32_t base = 0;
++   (void)dev;
++   tx->mm = nouveau_mm_allocate(nv30->screen->base.mm_GART,
++                                tx->base.layer_stride * tx->base.box.depth,
++                                &tx->tmp.bo, &base);
++   if (!tx->tmp.bo) {
+       pipe_resource_reference(&tx->base.resource, NULL);
+       FREE(tx);
+       return NULL;
+    }
+ 
+    tx->tmp.domain = NOUVEAU_BO_GART;
+-   tx->tmp.offset = 0;
++   tx->tmp.offset = base;
+    tx->tmp.pitch  = tx->base.stride;
+    tx->tmp.cpp    = tx->img.cpp;
+    tx->tmp.w      = tx->nblocksx;
+@@ -347,28 +354,26 @@
+       }
+       tx->img.z = z;
+       tx->img.offset = offset;
+-      tx->tmp.offset = 0;
++      tx->tmp.offset = base;
+    }
+ 
+-   if (tx->tmp.bo->map) {
+-      *ptransfer = &tx->base;
+-      return tx->tmp.bo->map;
+-   }
+-
++   /* Our part of the staging area is unused until we free it, so a write needs
++    * no wait; a read waits for the copy into it just made. */
+    if (usage & PIPE_MAP_READ)
+       access |= NOUVEAU_BO_RD;
+-   if (usage & PIPE_MAP_WRITE)
+-      access |= NOUVEAU_BO_WR;
+ 
+    ret = BO_MAP(nv30->base.screen, tx->tmp.bo, access, nv30->base.client);
+    if (ret) {
++      if (tx->mm)
++         nouveau_mm_free(tx->mm);
++      nouveau_bo_ref(NULL, &tx->tmp.bo);
+       pipe_resource_reference(&tx->base.resource, NULL);
+       FREE(tx);
+       return NULL;
+    }
+ 
+    *ptransfer = &tx->base;
+-   return tx->tmp.bo->map;
++   return (uint8_t *)tx->tmp.bo->map + base;
+ }
+ 
+ void
+@@ -396,7 +401,11 @@
+       /* Allow the copies above to finish executing before freeing the source */
+       nouveau_fence_work(nv30->base.fence,
+                          nouveau_fence_unref_bo, tx->tmp.bo);
++      if (tx->mm)
++         nouveau_fence_work(nv30->base.fence, nouveau_mm_free_work, tx->mm);
+    } else {
++      if (tx->mm)
++         nouveau_mm_free(tx->mm);
+       nouveau_bo_ref(NULL, &tx->tmp.bo);
+    }
+    pipe_resource_reference(&ptx->resource, NULL);

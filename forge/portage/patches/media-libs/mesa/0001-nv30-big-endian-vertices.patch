@@ -1,0 +1,63 @@
+diff -ruN a/src/gallium/drivers/nouveau/nv30/nv30_draw.c b/src/gallium/drivers/nouveau/nv30/nv30_draw.c
+--- a/src/gallium/drivers/nouveau/nv30/nv30_draw.c	2026-12-13 16:12:13
++++ b/src/gallium/drivers/nouveau/nv30/nv30_draw.c	2026-12-13 16:12:13
+@@ -76,9 +76,15 @@
+ 
+    if (r->offset + r->length >= render->max_vertex_buffer_bytes) {
+       pipe_resource_reference(&r->buffer, NULL);
+-      r->buffer = pipe_buffer_create(&nv30->screen->base.base,
+-                                     PIPE_BIND_VERTEX_BUFFER, PIPE_USAGE_STREAM,
+-                                     render->max_vertex_buffer_bytes);
++      /* The GPU fetches these itself: a real buffer, in GART, on any CPU. */
++      struct pipe_resource templ = {
++         .target = PIPE_BUFFER, .format = PIPE_FORMAT_R8_UNORM,
++         .bind = PIPE_BIND_VERTEX_BUFFER, .usage = PIPE_USAGE_STREAM,
++         .flags = PIPE_RESOURCE_FLAG_MAP_COHERENT,
++         .width0 = render->max_vertex_buffer_bytes,
++         .height0 = 1, .depth0 = 1, .array_size = 1,
++      };
++      r->buffer = nv30->screen->base.base.resource_create(&nv30->screen->base.base, &templ);
+       if (!r->buffer)
+          return false;
+ 
+diff -ruN a/src/gallium/drivers/nouveau/nv30/nv30_screen.c b/src/gallium/drivers/nouveau/nv30/nv30_screen.c
+--- a/src/gallium/drivers/nouveau/nv30/nv30_screen.c	2026-12-13 16:12:13
++++ b/src/gallium/drivers/nouveau/nv30/nv30_screen.c	2026-12-13 16:12:13
+@@ -500,12 +500,21 @@
+    if (ret)
+       FAIL_SCREEN_INIT("nv30_screen_init failed: %d\n", ret);
+ 
++#if UTIL_ARCH_BIG_ENDIAN
++   /* Big-endian pushes every vertex through the CPU (nv30_vbo.c), so vertex
++    * and index data is only ever read by the CPU: keep it in ordinary memory.
++    * In VRAM it cost a copy back by M2MF and a wait at each map; in GART, a
++    * read across the bus for every vertex. (G4 Linux) */
++   screen->base.vidmem_bindings &= ~(PIPE_BIND_VERTEX_BUFFER | PIPE_BIND_INDEX_BUFFER);
++   screen->base.sysmem_bindings &= ~(PIPE_BIND_VERTEX_BUFFER | PIPE_BIND_INDEX_BUFFER);
++#else
+    screen->base.vidmem_bindings |= PIPE_BIND_VERTEX_BUFFER;
+    screen->base.sysmem_bindings |= PIPE_BIND_VERTEX_BUFFER;
+    if (oclass == NV40_3D_CLASS) {
+       screen->base.vidmem_bindings |= PIPE_BIND_INDEX_BUFFER;
+       screen->base.sysmem_bindings |= PIPE_BIND_INDEX_BUFFER;
+    }
++#endif
+ 
+    screen->fs_compiler_options = nv30_base_compiler_options;
+    screen->fs_compiler_options.lower_fsat = false;
+diff -ruN a/src/gallium/drivers/nouveau/nv30/nv30_vbo.c b/src/gallium/drivers/nouveau/nv30/nv30_vbo.c
+--- a/src/gallium/drivers/nouveau/nv30/nv30_vbo.c	2026-12-13 16:12:13
++++ b/src/gallium/drivers/nouveau/nv30/nv30_vbo.c	2026-12-13 16:12:13
+@@ -278,6 +278,12 @@
+         enum pipe_format fmt = ve->src_format;
+ 
+         so->element[i].state = nv30_vtxfmt(pipe->screen, fmt)->hw;
++#if UTIL_ARCH_BIG_ENDIAN
++        /* Pushed inline, a byte or 16-bit attribute's dword is read in the
++         * other byte order (RGBA arrives as ABGR): send it as floats. */
++        if (util_format_get_component_bits(fmt, UTIL_FORMAT_COLORSPACE_RGB, 0) < 32)
++            so->element[i].state = 0;
++#endif
+         if (!so->element[i].state) {
+             switch (util_format_get_nr_components(fmt)) {
+             case 1: fmt = PIPE_FORMAT_R32_FLOAT; break;
