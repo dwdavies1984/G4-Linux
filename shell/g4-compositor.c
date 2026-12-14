@@ -81,7 +81,8 @@ typedef struct Win {
 	int round, round_tw, round_th, round_known; /* Window Maker's rounded corners: their radius (0: none), for this size */
 	double t0, dur;
 	double hide_at;            /* > 0: unmapped, but not yet known why (closed, minimised, hidden) */
-	double hold_until;         /* shown again: its last picture kept until then, while the program draws its new one */
+	double hold_until;         /* shown again: its last picture kept until then at most, while the program draws its new one */
+	double drawn_at;           /* ...and when the program first drew into the new one (0: not yet) */
 	int icon[4];               /* where the Genie goes: the Dock icon */
 	int wob, grab;
 	float px[NODES * NODES], py[NODES * NODES], vx[NODES * NODES], vy[NODES * NODES];
@@ -437,7 +438,9 @@ static GLuint new_texture(int w, int h, int alpha)
 static int picture(Win *w)
 {
 	int tw = w->w + 2 * w->bw, th = w->h + 2 * w->bw;
-	if (w->hold_until > 0 && now() >= w->hold_until) {
+	/* Held until the program has drawn its new picture (a moment after it first drew,
+	 * for the rest of the frame), or a second at most. */
+	if (w->hold_until > 0 && (now() >= w->hold_until || (w->drawn_at > 0 && now() - w->drawn_at > 0.08))) {
 		/* Held long enough: the program has drawn its new picture. */
 		w->hold_until = 0;
 		free_pixmap(w);
@@ -699,10 +702,10 @@ static void draw_corners(Win *w, float x, float y, float ww, float hh, float sca
 }
 
 /* The window drawn plainly, faded by alpha and grown or shrunk by scale about its middle. */
-static void draw_plain(Win *w, float alpha, float scale)
+/* A window drawn at (x, y), scaled, faded by alpha: plainly, or anywhere an effect wants it. */
+static void draw_at(Win *w, float x, float y, float scale, float alpha)
 {
-	float cx = w->x + w->tw / 2.0f, cy = w->y + w->th / 2.0f;
-	float ww = w->tw * scale, hh = w->th * scale, x = cx - ww / 2, y = cy - hh / 2;
+	float ww = w->tw * scale, hh = w->th * scale;
 	int r = corner_radius(w);
 	if (w->managed) draw_shadow(x, y, ww, hh, alpha, w->argb ? 0 : r);
 	textured(w->tex);
@@ -731,6 +734,13 @@ static void draw_plain(Win *w, float alpha, float scale)
 	glColor4f(1, 1, 1, 1);
 	if (blend || r) glDisable(GL_BLEND);
 	glDisable(GL_TEXTURE_RECTANGLE_ARB);
+}
+
+/* The window drawn plainly, faded by alpha and grown or shrunk by scale about its middle. */
+static void draw_plain(Win *w, float alpha, float scale)
+{
+	float cx = w->x + w->tw / 2.0f, cy = w->y + w->th / 2.0f;
+	draw_at(w, cx - w->tw * scale / 2, cy - w->th * scale / 2, scale, alpha);
 }
 
 /* The Genie, as Mac OS X drew it: p = 0 is the window, p = 1 is inside its Dock
@@ -1342,7 +1352,8 @@ static void on_map(Win *w)
 	 * picture, if it has one of this size, is the one drawn: no blank window. */
 	int tw = w->w + 2 * w->bw, th = w->h + 2 * w->bw;
 	if (w->shown_once && (tfp ? w->glxpm != 0 : w->tex != 0) && w->tw == tw && w->th == th) {
-		w->hold_until = now() + 0.2;
+		w->hold_until = now() + 1.0;
+		w->drawn_at = 0;
 		if (!tfp) { if (w->pixmap) { XFreePixmap(dpy, w->pixmap); w->pixmap = 0; } w->full = 1; }
 	} else {
 		w->hold_until = 0;
@@ -1785,6 +1796,10 @@ int main(int argc, char **argv)
 				} else if (e.type == damage_event + XDamageNotify) {
 					XDamageNotifyEvent *d = (XDamageNotifyEvent *)&e;
 					Win *dw = find(d->drawable);
+					/* (The program's own drawing: most of the window, not Window Maker's title bar.) */
+					if (dw && dw->hold_until > 0 && !dw->drawn_at &&
+					    2 * d->area.width * d->area.height >= dw->tw * dw->th)
+						dw->drawn_at = now();
 					if (dw && dw->pending) {
 						/* (Subtract sets its region to the parts: merge them into what's pending.) */
 						static XserverRegion parts;
