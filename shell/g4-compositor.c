@@ -113,6 +113,7 @@ static int subcopy;
 static PFNGLXCOPYSUBBUFFERMESAPROC copy_sub;
 static PFNGLXWAITFORMSCOMLPROC wait_msc;
 static float tint = 1;      /* the cube's shading of a face, drawn into it */
+static float face_alpha = 1; /* and how solid it is (the cube by hand is see-through) */
 static long copied_px;
 /* Zero copy (GLX_EXT_texture_from_pixmap): each window's own picture is the texture.
  * Else each change is copied out of video memory and in again, which on these Macs
@@ -848,9 +849,11 @@ static void draw_wallpaper(void)
 	if (!root_tex) root_tex = new_texture(sw, sh, 0);
 	if (root_full) { copy_rect(root_pixmap, 24, root_tex, 0, 0, sw, sh); root_full = 0; }
 	textured(root_tex);
-	glColor4f(tint, tint, tint, 1);
+	if (face_alpha < 0.999f) { glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); }
+	glColor4f(tint * face_alpha, tint * face_alpha, tint * face_alpha, face_alpha);
 	glBegin(GL_QUADS); quad(0, 0, sw, sh, 0, 0, sw, sh); glEnd();
 	glColor4f(1, 1, 1, 1);
+	glDisable(GL_BLEND);
 	glDisable(GL_TEXTURE_RECTANGLE_ARB);
 }
 
@@ -861,7 +864,7 @@ static void draw_workspace(long d)
 	draw_wallpaper();
 	for (Win *w = wins; w; w = w->next)
 		if (w->managed && w->tex && (!tfp || w->glxpm) && (w->desktop == d || w->desktop == -1) && !w->minimised && w->anim != A_CLOSE && w->anim != A_MIN)
-			draw_plain(w, 1, 1);
+			draw_plain(w, face_alpha, 1);
 }
 
 /* The desktop cube: the old workspace on the front, the new on the side it turns to. */
@@ -915,6 +918,24 @@ static void start_cube(long from, long to)
  * the one it started on, and windows on every workspace, keep playing). Let go and
  * it settles on the nearest side, and Window Maker goes to that workspace. */
 
+#define SPIN_SPEED 0.39            /* degrees the cube turns for each pixel the pointer moves */
+
+/* One end of the cube, a plain lid: lit as it faces the eye, solid as the sides are. */
+static void draw_lid(int n, double rim, int top, double p, float alpha)
+{
+	double a = 360.0 / n, y = top ? -sh / 2.0 : sh / 2.0, lit = 0.10 + 0.12 * fabs(sin(p));
+	if (alpha < 0.999f) { glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); }
+	glColor4f((float)lit * alpha, (float)(lit * 1.06) * alpha, (float)(lit * 1.25) * alpha, alpha);
+	glBegin(GL_POLYGON);
+	for (int k = 0; k < n; k++) {
+		double th = (k * a + a / 2) * M_PI / 180;
+		glVertex3d(rim * sin(th), y, rim * cos(th));
+	}
+	glEnd();
+	glColor4f(1, 1, 1, 1);
+	glDisable(GL_BLEND);
+}
+
 static void spin_start(int x, int y)
 {
 	long n = prop_card(root, atom_num_desktops, 0);
@@ -929,8 +950,8 @@ static void spin_move(int x, int y)
 {
 	if (!spin.held) return;
 	/* As if the side under the pointer were dragged: left brings the next workspace in. */
-	spin.yaw -= (x - spin.lx) * 0.3;
-	spin.pitch -= (y - spin.ly) * 0.3;
+	spin.yaw -= (x - spin.lx) * SPIN_SPEED;
+	spin.pitch -= (y - spin.ly) * SPIN_SPEED;
 	if (spin.pitch > 80) spin.pitch = 80;
 	if (spin.pitch < -80) spin.pitch = -80;
 	spin.lx = x; spin.ly = y;
@@ -980,9 +1001,13 @@ static void draw_spin(double t)
 		spin.yaw = spin.yaw_at + (spin.yaw_to - spin.yaw_at) * e;
 		spin.pitch = spin.pitch_at * (1 - e);
 	}
-	/* Back from the screen while it's held, so all of it shows; forward as it settles. */
+	/* Back from the screen while it's held, so all of it shows; forward as it settles.
+	 * And see-through while it's held (as Compiz's was), solid again as it settles. */
 	double grip = ease(clamp01((t - spin.t0) / (0.3 * slow)));
-	double back = grip * (spin.held ? 1 : spin.settled ? 0 : 1 - ease(settle)) * sw * 0.55;
+	double hold = grip * (spin.held ? 1 : spin.settled ? 0 : 1 - ease(settle));
+	double back = hold * sw * 0.55;
+	float alpha = (float)(1 - 0.4 * hold);
+	int see = alpha < 0.999f;
 	glClearColor(0.05f, 0.06f, 0.08f, 1);
 	glClear(GL_COLOR_BUFFER_BIT);
 	glClearColor(0.12f, 0.14f, 0.2f, 1);
@@ -994,29 +1019,25 @@ static void draw_spin(double t)
 	glRotated(spin.pitch, 1, 0, 0);
 	glRotated(-spin.yaw, 0, 1, 0);
 	double p = spin.pitch * M_PI / 180;
-	/* The end facing the eye (top when tipped towards it, bottom when away): a plain lid. */
-	if (fabs(spin.pitch) > 0.5) {
-		double y = -sin(p) > 0 ? -sh / 2.0 : sh / 2.0, lit = 0.10 + 0.12 * fabs(sin(p));
-		glColor4f((float)lit, (float)(lit * 1.06), (float)(lit * 1.25), 1);
-		glBegin(GL_POLYGON);
-		for (int k = 0; k < n; k++) {
-			double th = (k * a + a / 2) * M_PI / 180;
-			glVertex3d(rim * sin(th), y, rim * cos(th));
-		}
-		glEnd();
-		glColor4f(1, 1, 1, 1);
-	}
-	/* The sides facing the eye, the furthest first (the others are behind). */
+	/* Its ends, plain lids: the one facing the eye (the top when tipped towards it),
+	 * drawn first when solid (the sides don't cover it); when see-through, the far one
+	 * first and the near one last, over the sides. */
+	int near_top = -sin(p) > 0, tipped = fabs(spin.pitch) > 0.5;
+	if (see) draw_lid(n, rim, !near_top, p, alpha);
+	else if (tipped) draw_lid(n, rim, near_top, p, 1);
+	/* The sides, the furthest first: those facing the eye, or all of them when it's
+	 * see-through (the far ones seen through the near, from behind). */
 	int order[16], m = 0;
 	double facing[16];
 	for (int k = 0; k < n; k++) {
 		facing[k] = cos((k * a - spin.yaw) * M_PI / 180);
-		if (facing[k] > -0.02) order[m++] = k;
+		if (see || facing[k] > -0.02) order[m++] = k;
 	}
 	for (int i = 1; i < m; i++)
 		for (int j = i; j > 0 && facing[order[j]] < facing[order[j - 1]]; j--) {
 			int x = order[j]; order[j] = order[j - 1]; order[j - 1] = x;
 		}
+	face_alpha = alpha;
 	for (int i = 0; i < m; i++) {
 		int k = order[i];
 		glPushMatrix();
@@ -1028,6 +1049,8 @@ static void draw_spin(double t)
 		tint = 1;
 		glPopMatrix();
 	}
+	face_alpha = 1;
+	if (see && tipped) draw_lid(n, rim, near_top, p, alpha);
 	glPopMatrix();
 	glMatrixMode(GL_PROJECTION); glPopMatrix(); glMatrixMode(GL_MODELVIEW);
 	if (!spin.held && (spin.settled || settle >= 1)) spin_settled(t);
