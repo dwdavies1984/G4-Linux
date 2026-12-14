@@ -10,7 +10,7 @@
  * soft shadows, windows that fade and grow in and out, the Genie into the Dock,
  * the desktop cube between workspaces, and (for fun) wobbly windows. Each can be
  * switched off in ~/.config/g4linux/effects (shadows=1 fade=1 genie=1 cube=1
- * wobbly=0); SIGUSR1 reads it again.
+ * wobbly=0); SIGUSR1 reads it again. SIGUSR2 plays the cube by hand by itself (for films).
  *
  * (Not texture-from-pixmap: sharing X's own buffers with a second GPU channel
  * deadlocked nouveau on the 12-inch's 32 MB GeForce FX Go5200. Textures the
@@ -132,7 +132,7 @@ static long cur_desktop = -1;
 static struct { int on, dir; long from, to; double t0; } cube;
 /* The cube turned by hand: Control and a drag on the desktop turns it any way. */
 static struct {
-	int on, held, settled, n, lx, ly;
+	int on, held, settled, n, lx, ly, demo;    /* demo: turned by a script, not the pointer */
 	long base, expect;          /* the workspace it started on; the one Window Maker was asked for */
 	double yaw, pitch;          /* degrees: turned round, and tipped towards or away */
 	double t0, let_go, yaw_at, pitch_at, yaw_to;  /* started; let go, and from where to where it settles */
@@ -153,6 +153,8 @@ static void die(const char *why)
 
 static int ignore_errors(Display *d, XErrorEvent *e) { (void)d; (void)e; return 0; }
 static void on_usr1(int s) { (void)s; reread = 1; }
+static volatile sig_atomic_t demo_spin;     /* SIGUSR2: the cube by hand, played by itself (for films) */
+static void on_usr2(int s) { (void)s; demo_spin = 1; }
 
 static double now(void)
 {
@@ -962,7 +964,7 @@ static void spin_start(int x, int y)
 	long n = prop_card(root, atom_num_desktops, 0);
 	if (!fx.cube || n < 3 || n > 16 || cur_desktop < 0 || cube.on) return;
 	spin.on = spin.held = 1; spin.settled = 0; spin.n = (int)n; spin.base = cur_desktop;
-	spin.yaw = spin.pitch = 0; spin.lx = x; spin.ly = y; spin.t0 = now();
+	spin.yaw = spin.pitch = 0; spin.lx = x; spin.ly = y; spin.t0 = now(); spin.demo = 0;
 	say("cube by hand, from workspace %ld of %ld", cur_desktop, n);
 	full_damage = dirty = 1;
 }
@@ -1016,6 +1018,14 @@ static void draw_spin(double t)
 {
 	int n = spin.n;
 	double a = 360.0 / n, settle = 1;
+	if (spin.demo && spin.held) {
+		/* The film's move: a turn and a quarter, tipping up to show the lid and back,
+		 * over 7 seconds (times slow), then let go. */
+		double d = (t - spin.t0) / slow, u = clamp01(d / 7);
+		spin.yaw = 450 * ease(u);
+		spin.pitch = -28 * sin(M_PI * clamp01(d / 6.5));
+		if (u >= 1) spin_release();
+	}
 	if (!spin.held && !spin.settled) {
 		settle = clamp01((t - spin.let_go) / (0.45 * slow));
 		double e = ease(settle);
@@ -1537,6 +1547,7 @@ int main(int argc, char **argv)
 	if (s && atof(s) > 0) slow = atof(s);
 	watchdog();
 	signal(SIGUSR1, on_usr1);
+	signal(SIGUSR2, on_usr2);
 	if (!(dpy = XOpenDisplay(NULL))) die("no display");
 	screen = DefaultScreen(dpy); root = RootWindow(dpy, screen);
 	sw = DisplayWidth(dpy, screen); sh = DisplayHeight(dpy, screen);
@@ -1688,6 +1699,10 @@ int main(int argc, char **argv)
 	double last = now();
 	for (;;) {
 		if (reread) { reread = 0; read_effects(); }
+		if (demo_spin) {
+			demo_spin = 0;
+			if (!spin.on) { spin_start(sw / 2, sh / 2); spin.demo = spin.on; }
+		}
 		while (XPending(dpy)) {
 			XEvent e;
 			XNextEvent(dpy, &e);
