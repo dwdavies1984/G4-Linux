@@ -104,6 +104,24 @@
       "text": "Your Mac and its software at a glance."
     },
     {
+      "id": "sysinfo",
+      "src": "out/screens/u3/sysinfo-overview.png",
+      "title": "System Information",
+      "text": "About This Mac's More Info…: every part of your Mac, drawn rather than listed."
+    },
+    {
+      "id": "sysinfo-memory",
+      "src": "out/screens/u3/sysinfo-memory.png",
+      "title": "…its memory",
+      "text": "The modules in their slots, as Open Firmware describes them, and what's in use, cached and compressed."
+    },
+    {
+      "id": "sysinfo-storage",
+      "src": "out/screens/u3/sysinfo-storage.png",
+      "title": "…and its disks",
+      "text": "Each disk's partition map in colour, and how full every volume is."
+    },
+    {
       "id": "wallpaper",
       "src": "out/screens/art/wallpaper.png",
       "title": "Wallpaper",
