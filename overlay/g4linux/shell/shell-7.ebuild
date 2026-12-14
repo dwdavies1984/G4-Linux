@@ -1,5 +1,6 @@
 # G4 Linux's menu bar and Dock (g4-shell), its login screen (g4-login), the
-# App Store (g4-store), and the compositor with its effects (g4-compositor).
+# App Store (g4-store), the compositor with its effects (g4-compositor), and Energy
+# Saver (g4-power: the processor's and graphics core's speed for each power source).
 EAPI=8
 inherit toolchain-funcs
 
@@ -39,7 +40,7 @@ src_compile() {
 }
 
 src_install() {
-	dobin g4-shell g4-login g4-welcome g4-store g4-compositor
+	dobin g4-shell g4-login g4-welcome g4-store g4-compositor g4-power
 	insinto /usr/share/g4linux/shell
 	doins dock.conf menu.conf store.conf
 	# Programs that packages add to the Programs menu (menu.conf's form).
@@ -47,4 +48,6 @@ src_install() {
 	# The App Store installs and removes with `g4`, as root, with the owner's password.
 	insinto /usr/share/polkit-1/actions
 	doins org.g4linux.store.policy
+	# Energy Saver's settings, from the battery menu: the person at the Mac, no password.
+	doins org.g4linux.power.policy
 }

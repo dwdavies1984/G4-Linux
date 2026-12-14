@@ -121,7 +121,7 @@ settings() {
 
 	# ---- Services ----
 	for s in elogind zram-init g4-sound g4-graphics alsasound; do service "$s" boot; done
-	for s in dbus display-manager iwd dhcpcd chronyd sysklogd cronie pbbuttonsd nftables; do
+	for s in dbus display-manager iwd dhcpcd chronyd sysklogd cronie pbbuttonsd nftables g4-power; do
 		service "$s" default
 	done
 	# A quicker start: every service costs a G4 about half a second, so none runs
@@ -204,6 +204,9 @@ settings() {
 	# F1 to F12 brighten, dim, mute and change the volume, and fn with them
 	# gives F1 to F12, as Mac OS X set the PowerBook's keyboard.
 	[ -f "$R/etc/pbbuttonsd.cnf" ] && sed -i 's/^KBDMode=.*/KBDMode=fkeyslast/' "$R/etc/pbbuttonsd.cnf"
+	# Energy Saver (g4-power) sets the processor's speed for the power source: pbbuttonsd
+	# leaves its policy as it is, so only one of them does.
+	[ -f "$R/etc/pbbuttonsd.cnf" ] && sed -i 's/^\(onAC_Policy\|onBattery_Policy\)=.*/\1=nochange/' "$R/etc/pbbuttonsd.cnf"
 	if [ -f "$R/etc/pbbuttonsd.cnf" ] && ! grep -q '^\[MODULE MIXER\]' "$R/etc/pbbuttonsd.cnf"; then
 		printf '\n[MODULE MIXER]\n# G4 Linux: the desktop (g4-shell) has the volume keys, and shows the volume.\nVolumeUpKey=0\nVolumeDownKey=0\nMuteKey=0\n' >> "$R/etc/pbbuttonsd.cnf"
 	fi

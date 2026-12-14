@@ -176,7 +176,21 @@ class Agent:
             code = self.proc.returncode
         except subprocess.TimeoutExpired:
             os.killpg(self.proc.pid, signal.SIGKILL)
-            out, err = self.proc.communicate()
+            try:
+                out, err = self.proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired as late:
+                # Something it started in a session of its own (setsid) still holds its
+                # output: take what came, and don't wait for it, or the session is held.
+                out, err = getattr(late, "stdout", None) or b"", getattr(late, "stderr", None) or b""
+                for f in (self.proc.stdout, self.proc.stderr):
+                    try:
+                        f.close()
+                    except OSError:
+                        pass
+                try:
+                    self.proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
             err += ("\ng4-help-agent: stopped after %d seconds" % limit).encode()
             code = 124
         self.proc = None

@@ -1,16 +1,18 @@
 # G4 Linux's menu bar and Dock (g4-shell), login window (g4-login),
 # first-login welcome (g4-welcome), App Store (g4-store), and the desktop drawn
-# on the graphics chip with its effects (g4-compositor).
+# on the graphics chip with its effects (g4-compositor); Energy Saver (g4-power).
 PKG_CONFIG ?= pkg-config
 CFLAGS ?= -O2
 override CFLAGS += -std=gnu11 -Wall -Wextra $(shell $(PKG_CONFIG) --cflags gtk+-3.0 alsa x11)
 override LDLIBS += $(shell $(PKG_CONFIG) --libs gtk+-3.0 alsa x11) -lm
 
-all: g4-shell g4-login g4-welcome g4-store g4-compositor
+all: g4-shell g4-login g4-welcome g4-store g4-compositor g4-power
 g4-shell g4-login g4-welcome g4-store: %: %.c glass.h volume.h
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)
 g4-compositor: g4-compositor.c
 	$(CC) -O2 $(filter-out -std=gnu11,$(CFLAGS)) -std=gnu11 $(LDFLAGS) -o $@ $< $(shell $(PKG_CONFIG) --libs gl x11 xcomposite xdamage xfixes xext) -lm
+g4-power: g4-power.c
+	$(CC) -O2 $(filter-out -std=gnu11,$(CFLAGS)) -std=gnu11 $(LDFLAGS) -o $@ $< -lm
 clean:
-	rm -f g4-shell g4-login g4-welcome g4-store g4-compositor
+	rm -f g4-shell g4-login g4-welcome g4-store g4-compositor g4-power
 .PHONY: all clean

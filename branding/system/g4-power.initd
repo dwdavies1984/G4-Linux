@@ -1,0 +1,15 @@
+#!/sbin/openrc-run
+# G4 Linux: Energy Saver. g4-power sets the processor's speed (and, on the 12-inch
+# PowerBook's GeForce FX, the graphics core's) for the power source, as the battery
+# menu's Energy Saver says (/etc/g4linux/energy), and follows the power adapter
+# being plugged in or out.
+
+description="Energy Saver: the processor's and graphics' speed for the power source"
+command="/usr/bin/g4-power"
+command_background="yes"
+pidfile="/run/g4-power.pid"
+
+depend() {
+	need localmount
+	after modules
+}
