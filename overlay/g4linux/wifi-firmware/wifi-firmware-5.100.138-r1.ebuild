@@ -19,5 +19,8 @@ src_install() {
 	local d=/usr/share/g4linux/wifi-firmware
 	mkdir -p "${ED}${d}" || die
 	b43-fwcutter -w "${ED}${d}" linux/wl_apsta.o || die
+	# b43-fwcutter makes its folder root's alone (0750): readable by all, as firmware is,
+	# so the menu bar (as its owner) can see Wi-Fi's firmware is in place. (r1)
+	chmod -R u=rwX,go=rX "${ED}${d}" || die
 	[[ -e ${ED}${d}/b43/ucode5.fw ]] || die "no firmware for the BCM4306"
 }

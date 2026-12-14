@@ -59,10 +59,17 @@ start_wifi() {
 if [ -n "$root" ]; then
 	[ -d "$root$DISC/b43" ] || { echo "No Wi-Fi firmware in $root$DISC" >&2; exit 1; }
 	mkdir -p "$root$FW" "$root${SAID_YES%/*}" && cp -a "$root$DISC/b43" "$root$FW/" && touch "$root$SAID_YES" || exit 1
+	chmod -R u=rwX,go=rX "$root$FW/b43"      # readable by all, as firmware is (older CDs carried it root's alone)
 	echo "Wi-Fi firmware installed in $root."
 	exit 0
 fi
-needed || { echo "The Wi-Fi firmware is in place (or this machine needs none)."; exit 0; }
+if ! needed; then
+	# In place, but perhaps root's alone (as 2026.12.3's installer left it): readable by
+	# all, so the menu bar sees it too and stops offering to turn Wi-Fi on.
+	[ -d "$FW/b43" ] && chmod -R u=rwX,go=rX "$FW/b43"
+	echo "The Wi-Fi firmware is in place (or this machine needs none)."
+	exit 0
+fi
 # Downloading by itself (dhcpcd's hook): only once its owner has said yes.
 if [ -n "$yes" ] || [ -e "$SAID_YES" ]; then
 	:
@@ -77,6 +84,7 @@ fi
 mkdir -p "${SAID_YES%/*}" && touch "$SAID_YES"
 if [ -d "$DISC/b43" ]; then
 	mkdir -p "$FW" && cp -a "$DISC/b43" "$FW/" || exit 1
+	chmod -R u=rwX,go=rX "$FW/b43"
 	start_wifi
 	exit 0
 fi
@@ -96,4 +104,5 @@ done
 [ -n "$got" ] || { echo "Could not fetch it. Is this machine online (Ethernet, or a phone's USB tethering)?" >&2; exit 1; }
 tar -xjf "$tmp/$ARCHIVE" -C "$tmp" || exit 1
 b43-fwcutter -w "$FW" "$tmp/${ARCHIVE%.tar.bz2}/linux/wl_apsta.o" >/dev/null || exit 1
+chmod -R u=rwX,go=rX "$FW/b43"
 start_wifi
