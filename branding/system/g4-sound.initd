@@ -30,17 +30,19 @@ start() {
 		eend $?
 	fi
 
-	# The TI sound chips (TAS3001, TAS3004) of the 12-inch PowerBook and the
-	# Titaniums, under snd-powermac:
-	# - Bass and Treble run from 0 (-18 dB) to 72 (+18 dB): 36 is flat. The
-	#   driver starts them at 0, every sound with its bass and treble cut by 18 dB.
-	# - PCM and Master run from 0 (-70 dB) to 176 (+18 dB): 140 is 0 dB. Above
-	#   it is digital boost, which clips; G4 Linux used to set PCM to 176.
-	# - The TAS3004's compressor (DRC) starts at 143 of 0-239 by the driver's
-	#   choice, about -36 dB: it held every sound down to the same quiet level.
-	#   At 175 (about -24 dB) the speakers are some 8 dB louder and still clean
-	#   with the volume at +12 dB, its top there (shell/volume.h); tried by ear
-	#   on a 12-inch.
+	# The TI sound chips (TAS3001, TAS3004) of the 12-inch PowerBook, some
+	# Titaniums (snd-powermac) and some 15- and 17-inch PowerBooks and iBooks
+	# (snd-aoa):
+	# - Bass and Treble run from 0 (-18 dB) to 72 (+18 dB): 36 is flat.
+	#   snd-powermac starts them at 0, every sound cut by 18 dB at both ends.
+	# - PCM and Master run to +18 dB: 176 steps of half a dB (snd-powermac) or
+	#   177 (snd-aoa), 0 dB 36 below the top. Above it is digital boost, which
+	#   clips; G4 Linux used to set PCM to the top.
+	# - The TAS3004's compressor (DRC, 0-239) starts at 143 (snd-powermac, about
+	#   -36 dB) or 119 (snd-aoa, about -45 dB, and switched off): it held every
+	#   sound down to the same quiet level. On and at 175 (about -24 dB) the
+	#   speakers are some 8 dB louder and still clean with the volume at +12 dB,
+	#   its top there (shell/volume.h); tried by ear on a 12-inch.
 	# Levels saved otherwise (G4 Linux before 2026.12.3) are put right, once:
 	# alsasound restores them after this.
 	local state=/var/lib/alsa/asound.state
@@ -55,11 +57,14 @@ start() {
 					if (top && blk ~ /name .(Master|PCM) Playback Volume./ &&
 					    line[i] ~ /^\t\tvalue\.[01] [0-9]+$/) {
 						split(line[i], f, " ")
-						cap = blk ~ /name .Master/ && tas3004 && blk ~ /range .0 - 176./ ? 164 : 140
+						max = blk ~ /range .0 - 177./ ? 177 : 176
+						cap = max - (blk ~ /name .Master/ && tas3004 ? 12 : 36)
 						if (f[2] + 0 > cap) sub(/[0-9]+$/, cap, line[i])
 					}
-					if (blk ~ /name .DRC Range./ && blk ~ /range .0 - 239./ && line[i] ~ /^\t\tvalue 143$/)
-						sub(/143$/, "175", line[i])
+					if (blk ~ /name .DRC Range./ && blk ~ /range .0 - 239./ && line[i] ~ /^\t\tvalue (119|143)$/)
+						sub(/[0-9]+$/, "175", line[i])
+					if (tas3004 && blk ~ /name .DRC (Range )?Switch./ && line[i] ~ /^\t\tvalue false$/)
+						sub(/false$/, "true", line[i])
 					if (FNR == NR) continue
 					print line[i]
 				}
@@ -86,12 +91,14 @@ start() {
 		176|177) amixer -q -c "$c" sset PCM $((top - 36)) unmute 2>/dev/null ;;
 		*) amixer -q -c "$c" sset PCM 100% unmute 2>/dev/null ;;
 		esac
-		# The TAS3004: its compressor at about -24 dB, the volume three quarters of
-		# the way to its top of +12 dB (176 - 12 = 164). Others: 70%.
+		# The TAS3004: its compressor on (snd-powermac calls the switch DRC,
+		# snd-aoa DRC Range) at about -24 dB, the volume three quarters of the
+		# way to its top of +12 dB. Others: 70%.
 		if amixer -c "$c" sget "DRC Range" 2>/dev/null | grep -q 'Limits: 0 - 239'; then
 			amixer -q -c "$c" sset DRC on 2>/dev/null
-			amixer -q -c "$c" sset "DRC Range" 175 2>/dev/null
-			amixer -q -c "$c" sset Master 123 unmute 2>/dev/null
+			amixer -q -c "$c" sset "DRC Range" 175 on 2>/dev/null || amixer -q -c "$c" sset "DRC Range" 175 2>/dev/null
+			top=$(amixer -c "$c" sget Master 2>/dev/null | sed -n 's/.*Limits: Playback 0 - \([0-9]*\).*/\1/p')
+			amixer -q -c "$c" sset Master $(( (${top:-176} - 12) * 3 / 4 )) unmute 2>/dev/null
 		else
 			amixer -q -c "$c" sset Master 70% unmute 2>/dev/null
 		fi

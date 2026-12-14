@@ -4,10 +4,12 @@
  * The G4s' TI sound chips (TAS3001, TAS3004) go on to +18 dB of digital boost:
  * their drivers give 176 (snd-powermac) or 177 (snd-aoa) half-dB steps, 0 dB 36
  * below the top. Boost alone only clips, so the volume stops at 0 dB; but the
- * 12-inch PowerBook's TAS3004 has its compressor in front of the speakers
- * (g4-sound sets it to start at about -24 dB), and with it +12 dB was the
- * loudest that sounded clean, by ear, on the 12-inch. A driver that gives its
- * levels in dB says where 0 dB is itself.
+ * TAS3004 has its compressor in front of the speakers (g4-sound sets it to
+ * start at about -24 dB), and with it +12 dB was the loudest that sounded clean,
+ * by ear, on a 12-inch PowerBook. The same chip under snd-aoa (15- and 17-inch
+ * PowerBooks, iBooks) gets the same. The TAS3001's compressor counts otherwise:
+ * 0 dB for it until one is tried. A driver that gives its levels in dB says
+ * where 0 dB is itself.
  */
 #include <alsa/asoundlib.h>
 #include <string.h>
@@ -46,6 +48,6 @@ static long volume_top(snd_mixer_elem_t *e, long lo, long hi, int tas3004_drc)
 	    snd_mixer_selem_ask_playback_dB_vol(e, 0, -1, &v) == 0 && v > lo && v < hi)
 		return v;
 	if ((hi - lo == 176 || hi - lo == 177) && !strcmp(snd_mixer_selem_get_name(e), "Master"))
-		return hi - (hi - lo == 176 && tas3004_drc ? 12 : 36);
+		return hi - (tas3004_drc ? 12 : 36);
 	return hi;
 }
