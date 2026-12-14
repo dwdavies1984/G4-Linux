@@ -59,7 +59,13 @@ quit_check() {
 
 # ---- The disks ----
 disks() {   # NAME SIZE MODEL lines for disks one could install to
-	lsblk -dnpo NAME,SIZE,TYPE,RO,MODEL | awk '$3 == "disk" && $4 == 0 {
+	# Not the USB stick G4 Linux is running from, when it started from one.
+	# (The image fills the stick, so it is mounted whole; were it a partition, its disk.)
+	local medium parent
+	medium=$(findmnt -no SOURCE /mnt/live/cdrom 2>/dev/null) || medium=
+	parent=$(lsblk -no PKNAME "$medium" 2>/dev/null | head -n 1) || parent=
+	[ -n "$parent" ] && medium=/dev/$parent
+	lsblk -dnpo NAME,SIZE,TYPE,RO,MODEL | awk -v medium="$medium" '$3 == "disk" && $4 == 0 && $1 != medium {
 		m = ""; for (i = 5; i <= NF; i++) m = m (i > 5 ? " " : "") $i
 		print $1 "\t" $2 "\t" (m == "" ? "disk" : m) }' | grep -vE '^/dev/(zram|loop|sr)'
 }

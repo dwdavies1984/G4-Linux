@@ -1,7 +1,9 @@
 #!/bin/busybox sh
 # G4 Linux live CD: the first program the kernel runs.
 #
-# Finds the CD, mounts its compressed system (g4linux/root.sfs) read-only,
+# Finds the CD, or the USB stick the CD's image was written to (the whole stick
+# is the image, so it mounts as the CD does), mounts its compressed system
+# (g4linux/root.sfs) read-only,
 # lays a writable layer in RAM over it, and starts the real system. The CD,
 # the pristine system and the RAM layer stay reachable under /mnt/live for
 # the installer.
@@ -38,7 +40,7 @@ for try in $(seq 1 30); do
 	done
 	sleep 1
 done
-[ -n "$found" ] || rescue "no G4 Linux CD found"
+[ -n "$found" ] || rescue "no G4 Linux CD or USB stick found"
 say "found it on $found"
 
 mount -t squashfs -o loop,ro /mnt/cdrom/g4linux/root.sfs /mnt/lower ||
