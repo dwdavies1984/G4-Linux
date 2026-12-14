@@ -37,7 +37,8 @@
       "items": [
         {"name": "VLC", "atom": "media-video/vlc", "text": "With DVD menus and Winamp-style skins."},
         {"name": "mpv", "atom": "media-video/mpv", "text": "A lean, fast video player."},
-        {"name": "Audacious", "atom": "media-sound/audacious", "text": "Music: MP3, FLAC, Ogg, Opus and more."},
+        {"name": "Music", "atom": "g4linux/music", "text": "G4 Linux's own: your library with a cover view, internet radio, and CDs played and imported."},
+        {"name": "Audacious", "atom": "media-sound/audacious", "text": "A small classic player: tracker and game music too."},
         {"name": "cmus", "atom": "media-sound/cmus", "text": "Music in a terminal."},
         {"name": "FFmpeg", "atom": "media-video/ffmpeg", "text": "The codecs behind them all."},
         {"name": "dav1d", "atom": "media-libs/dav1d", "text": "Fast AV1 decoding."},

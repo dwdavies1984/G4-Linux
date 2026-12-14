@@ -13,6 +13,7 @@
   ),
   (
     "Music and video",
+    ("Music", EXEC, "g4-run apps g4-music"),
     ("Audacious", EXEC, "g4-run apps audacious"),
     ("VLC", EXEC, "g4-run media vlc"),
     ("mpv", EXEC, "g4-run apps mpv --player-operation-mode=pseudo-gui"),

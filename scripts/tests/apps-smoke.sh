@@ -17,7 +17,7 @@ PDF=$(cd "$HOME/work/preview/root" 2>/dev/null && find usr/share/doc -name '*.pd
 # NAME|COMMAND|WINDOW CLASS to wait for|seconds to allow (emulation is slow)
 APPS='browser|g4-browser https://www.gentoo.org|g4-browser|240
 vlc|vlc|vlc|180
-music|audacious|audacious|120
+music|g4-music|g4-music|120
 torrents|qbittorrent|qbittorrent|180
 files|g4-files|g4-files|60
 terminal|g4-terminal|g4-terminal|60
