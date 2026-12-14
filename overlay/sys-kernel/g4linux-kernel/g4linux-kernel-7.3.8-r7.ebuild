@@ -1,3 +1,4 @@
+# r7: the root cause of r6's oops: a fence found already passed let go of its channel (0009).
 # r6: nouveau fence sync no longer reads through a dead channel (an oops that killed X).
 # r5: no rfkill: b43 read the AirPort Extreme's (absent) hardware Wi-Fi switch as off.
 # r4: USB storage built in, so the live system starts from a USB stick.

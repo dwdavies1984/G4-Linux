@@ -1,0 +1,35 @@
+nouveau: a fence found signaled in enable_signaling lets go of its channel
+
+nouveau_fence_no_signaling() (the legacy fence ops' .enable_signaling, also
+called by the uevent one) takes a fence that has already passed off its
+channel's pending list and drops the list's reference, but leaves
+fence->channel set; nouveau_fence_signal() clears it. A fence off the
+pending list is never visited by nouveau_fence_context_kill(), so when the
+channel is torn down and freed (a GL program exiting), the fence keeps
+pointing at it, and it can live on in a shared buffer's reservation object.
+nouveau_fence_sync() walks those with dma_resv_for_each_fence(), which also
+returns signaled fences, and reads through f->channel:
+
+  Kernel access of bad area, DAR 0x30: nouveau_fence_sync+0xfc
+  <- nouveau_gem_ioctl_pushbuf (X), after GL clients exited (NV34)
+
+nouveau_fence_is_signaled() would read through it too. Clear the pointer
+as nouveau_fence_signal() does. This is the root cause behind 0008; every
+GPU with the legacy fence ops (before G84: all G4 laptops' GeForces) is
+affected. Worth sending upstream.
+
+--- a/drivers/gpu/drm/nouveau/nouveau_fence.c
++++ b/drivers/gpu/drm/nouveau/nouveau_fence.c
+@@ -498,6 +498,12 @@
+ 	 */
+ 	if (nouveau_fence_is_signaled(f)) {
+ 		list_del(&fence->head);
++		/*
++		 * As in nouveau_fence_signal(): off the pending list, the fence is
++		 * not seen by nouveau_fence_context_kill() when its channel is torn
++		 * down, so it must not keep pointing at the channel.
++		 */
++		rcu_assign_pointer(fence->channel, NULL);
+ 
+ 		dma_fence_put(&fence->base);
+ 		return false;
