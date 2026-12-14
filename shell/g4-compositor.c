@@ -57,7 +57,10 @@
 #endif
 
 enum { A_NONE, A_OPEN, A_CLOSE, A_MIN, A_RESTORE };
-#define SHADOW 24                 /* how far a window's shadow reaches */
+#define SHADOW 12                 /* how far a window's shadow reaches: a subtle one */
+#define SHADOW_DROP 3             /* light from above: it falls this much lower than the window */
+#define SHADOW_DARK 0.40          /* how dark it is at the window's edge */
+#define MAX_CORNER 24             /* the largest rounded corner drawn smooth */
 #define NODES 4                   /* a wobbly window is a 4 x 4 Bezier patch */
 #define MOVE_SETTLE 0.15          /* seconds after a window stops moving before its picture is copied again */
 
@@ -75,6 +78,7 @@ typedef struct Win {
 	double moved_at;           /* when it last moved: X calls a moved window all changed */
 	XRectangle *shape;         /* its bounding shape, in its own coordinates (NULL: a plain rectangle) */
 	int nshape;
+	int round, round_tw, round_th, round_known; /* Window Maker's rounded corners: their radius (0: none), for this size */
 	double t0, dur;
 	double hide_at;            /* > 0: unmapped, but not yet known why (closed, minimised, hidden) */
 	int icon[4];               /* where the Genie goes: the Dock icon */
@@ -89,7 +93,8 @@ static int screen, sw, sh, damage_event, shape_event, debug, dirty = 1, full_dam
 static Win *wins;
 static GLXContext ctx;
 static Pixmap root_pixmap;
-static GLuint root_tex, shadow_tex;
+static GLuint root_tex, shadow_tex[MAX_CORNER + 1], corner_tex[MAX_CORNER + 1];
+static int multitex;              /* a second texture unit: rounded corners are drawn smooth */
 static int root_full;
 static Atom atom_rootpmap, atom_esetroot, atom_wm_state, atom_icon_geom, atom_desktop, atom_cur_desktop, atom_type, atom_type_dock, atom_type_desktop;
 static XShmSegmentInfo shm;
@@ -277,7 +282,7 @@ static Win *find_by_client(Window c)
 static void learn_shape(Win *w)
 {
 	if (w->shape) { XFree(w->shape); w->shape = NULL; }
-	w->nshape = 0;
+	w->nshape = 0; w->round_known = 0;
 	if (w->input_only) return;
 	int n = 0, order;
 	Bool bounding, clip; int bx, by, cx, cy; unsigned int bw, bh, cw, ch;
@@ -475,22 +480,25 @@ static void wallpaper(void)
 	full_damage = dirty = 1;
 }
 
-/* A soft shadow, drawn once: the alpha of a blurred rounded square, 2 * SHADOW + 1
- * wide, stretched around each window in nine pieces. */
-static void make_shadow(void)
+/* A soft shadow, made once for each size of corner: the alpha of a blurred rounded
+ * square, its corners of radius r at (SHADOW, SHADOW), 2 * (SHADOW + r) + 1 wide, and
+ * stretched around each window in nine pieces. */
+static GLuint shadow_of(int r)
 {
-	int n = 2 * SHADOW + 1;
+	if (shadow_tex[r]) return shadow_tex[r];
+	int n = 2 * (SHADOW + r) + 1;
+	double c = n / 2.0;
 	unsigned char *a = calloc(n * n, 1);
 	for (int y = 0; y < n; y++)
 		for (int x = 0; x < n; x++) {
-			double dx = fabs(x - SHADOW) - 0.0, dy = fabs(y - SHADOW);
-			/* Distance outside the window's edge, eased to nothing at SHADOW. */
-			double d = fmax(dx, dy) > 0 ? sqrt(fmax(0, dx - 1) * fmax(0, dx - 1) + fmax(0, dy - 1) * fmax(0, dy - 1)) : 0;
-			double v = 1 - clamp01(d / SHADOW);
-			a[y * n + x] = (unsigned char)(255 * 0.55 * v * v);
+			/* How far outside the square this texel's middle is, around its rounded corners. */
+			double qx = fabs(x + 0.5 - c) - 0.5 - r, qy = fabs(y + 0.5 - c) - 0.5 - r;
+			double d = sqrt(fmax(qx, 0) * fmax(qx, 0) + fmax(qy, 0) * fmax(qy, 0)) + fmin(fmax(qx, qy), 0);
+			double v = d <= 0 ? 1 : 1 - clamp01(d / SHADOW);
+			a[y * n + x] = (unsigned char)(255 * SHADOW_DARK * v * v);
 		}
-	glGenTextures(1, &shadow_tex);
-	glBindTexture(GL_TEXTURE_RECTANGLE_ARB, shadow_tex);
+	glGenTextures(1, &shadow_tex[r]);
+	glBindTexture(GL_TEXTURE_RECTANGLE_ARB, shadow_tex[r]);
 	glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -500,6 +508,100 @@ static void make_shadow(void)
 	glTexImage2D(GL_TEXTURE_RECTANGLE_ARB, 0, GL_ALPHA8, n, n, 0, GL_ALPHA, GL_UNSIGNED_BYTE, a);
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 	free(a);
+	return shadow_tex[r];
+}
+
+/* ---- Rounded corners ----
+ * Window Maker rounds a window's corners with its shape, which X keeps a pixel at a
+ * time: a staircase. Here each corner is drawn instead through a mask of how much of
+ * every pixel the corner's circle covers. */
+
+/* How far in Window Maker cuts row i of a corner of radius r (framewin.c's macRound). */
+static int wm_inset(int r, int i)
+{
+	return (int) (r - sqrtf(r * r - (r - i - 0.5f) * (r - i - 0.5f)) + 0.5f);
+}
+
+/* Where row y of a window's shape starts and ends (start -1: not in it). */
+static void shape_row(Win *w, int y, int *start, int *end)
+{
+	*start = -1; *end = -1;
+	for (int i = 0; i < w->nshape; i++) {
+		XRectangle *r = &w->shape[i];
+		if (y < r->y || y >= r->y + r->height) continue;
+		if (*start < 0 || r->x < *start) *start = r->x;
+		if (r->x + r->width > *end) *end = r->x + r->width;
+	}
+}
+
+static int row_cut(Win *w, int y, int in)
+{
+	int a, b;
+	shape_row(w, y, &a, &b);
+	return a == in && b == w->tw - in;
+}
+
+/* The radius of a window's corners if Window Maker rounded it (all four alike), or 0:
+ * its shape is checked row by row against the way Window Maker cuts them. */
+static int corner_radius(Win *w)
+{
+	if (w->round_known && w->round_tw == w->tw && w->round_th == w->th) return w->round;
+	w->round_known = 1; w->round_tw = w->tw; w->round_th = w->th; w->round = 0;
+	if (!w->shape || !multitex) {
+		if (debug && w->managed) say("not rounded: 0x%lx %dx%d bw %d: %s", w->id, w->w, w->h, w->bw, w->shape ? "no multitexture" : "no shape");
+		return 0;
+	}
+	int first, last;
+	shape_row(w, 0, &first, &last);
+	if (first <= 0) return 0;
+	for (int r = 2; r <= MAX_CORNER && 2 * r < w->tw && 2 * r < w->th; r++) {
+		if (wm_inset(r, 0) != first) continue;
+		int ok = row_cut(w, r, 0) && row_cut(w, w->th - 1 - r, 0);
+		for (int i = 0; i < r && ok; i++)
+			ok = row_cut(w, i, wm_inset(r, i)) && row_cut(w, w->th - 1 - i, wm_inset(r, i));
+		if (ok) { w->round = r; break; }
+	}
+	if (debug && w->round) say("rounded: 0x%lx %dx%d, radius %d", w->id, w->tw, w->th, w->round);
+	if (debug && !w->round && w->managed) {
+		char b[400]; int o = 0;
+		for (int i = 0; i < w->nshape && i < 12 && o < 330; i++)
+			o += snprintf(b + o, sizeof b - o, " %d,%d %dx%d", w->shape[i].x, w->shape[i].y, w->shape[i].width, w->shape[i].height);
+		say("not rounded: 0x%lx %dx%d bw %d tex %dx%d, %d rects:%s", w->id, w->w, w->h, w->bw, w->tw, w->th, w->nshape, b);
+	}
+	return w->round;
+}
+
+/* The mask of a corner of radius r (the top left one; flipped for the others): how much
+ * of each pixel its circle covers. The circle is half a pixel smaller than the one Window
+ * Maker cut by, so the soft edge stays on pixels its shape keeps (beyond them the
+ * window's picture holds anything). */
+static GLuint corner_mask(int r)
+{
+	if (corner_tex[r]) return corner_tex[r];
+	unsigned char *m = calloc(r * r, 1);
+	double rho = r - 0.5;
+	for (int y = 0; y < r; y++)
+		for (int x = wm_inset(r, y); x < r; x++) {
+			int in = 0;
+			for (int j = 0; j < 8; j++)
+				for (int i = 0; i < 8; i++) {
+					double px = x + (i + 0.5) / 8 - r, py = y + (j + 0.5) / 8 - r;
+					in += px * px + py * py <= rho * rho;
+				}
+			m[y * r + x] = (unsigned char)(255 * in / 64);
+		}
+	glGenTextures(1, &corner_tex[r]);
+	glBindTexture(GL_TEXTURE_RECTANGLE_ARB, corner_tex[r]);
+	glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	glTexImage2D(GL_TEXTURE_RECTANGLE_ARB, 0, GL_INTENSITY8, r, r, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, m);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+	free(m);
+	return corner_tex[r];
 }
 
 /* ---- Drawing ---- */
@@ -518,18 +620,21 @@ static void quad(float x, float y, float w, float h, float u0, float v0, float u
 	glTexCoord2f(u0, v1); glVertex2f(x, y + h);
 }
 
-static void draw_shadow(float x, float y, float w, float h, float alpha)
+/* A window's shadow, around corners of radius r: its corner pieces reach r under the
+ * window, so its rounded corners have the shadow behind them too. */
+static void draw_shadow(float x, float y, float w, float h, float alpha, int r)
 {
 	if (!fx.shadows || alpha <= 0.01f) return;
-	float s = SHADOW, k = SHADOW + 1;
-	y += 6;        /* light from above: the shadow falls a little lower */
-	textured(shadow_tex);
+	float s = SHADOW, k = SHADOW + r;
+	float cx = fminf(r, w / 2), cy = fminf(r, h / 2);
+	y += SHADOW_DROP;
+	textured(shadow_of(r));
 	glEnable(GL_BLEND);
 	glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
 	glColor4f(1, 1, 1, alpha);
 	glBegin(GL_QUADS);
-	float xs[4] = {x - s, x, x + w, x + w + s}, ys[4] = {y - s, y, y + h, y + h + s};
-	float us[4] = {0, s, k, 2 * s + 1}, vs[4] = {0, s, k, 2 * s + 1};
+	float xs[4] = {x - s, x + cx, x + w - cx, x + w + s}, ys[4] = {y - s, y + cy, y + h - cy, y + h + s};
+	float us[4] = {0, k, k + 1, 2 * k + 1}, vs[4] = {0, k, k + 1, 2 * k + 1};
 	for (int j = 0; j < 3; j++)
 		for (int i = 0; i < 3; i++) {
 			if (i == 1 && j == 1) continue;     /* under the window: hidden by it */
@@ -541,18 +646,59 @@ static void draw_shadow(float x, float y, float w, float h, float alpha)
 	glDisable(GL_TEXTURE_RECTANGLE_ARB);
 }
 
+/* One corner, r square in the window's picture at (u, v), drawn s square at (x, y)
+ * through the corner mask, flipped (fx, fy) to face the way this corner does. */
+static void corner_quad(float x, float y, float s, float u, float v, int r, int fx, int fy)
+{
+	float m0 = fx ? r : 0, m1 = fx ? 0 : r, n0 = fy ? r : 0, n1 = fy ? 0 : r;
+	glMultiTexCoord2f(GL_TEXTURE1, m0, n0); glTexCoord2f(u, v); glVertex2f(x, y);
+	glMultiTexCoord2f(GL_TEXTURE1, m1, n0); glTexCoord2f(u + r, v); glVertex2f(x + s, y);
+	glMultiTexCoord2f(GL_TEXTURE1, m1, n1); glTexCoord2f(u + r, v + r); glVertex2f(x + s, y + s);
+	glMultiTexCoord2f(GL_TEXTURE1, m0, n1); glTexCoord2f(u, v + r); glVertex2f(x, y + s);
+}
+
+/* The four rounded corners, smooth: the picture times the mask (premultiplied, as the
+ * window's colour already is), over what's behind. */
+static void draw_corners(Win *w, float x, float y, float ww, float hh, float scale, int r)
+{
+	float R = r * scale;
+	glActiveTexture(GL_TEXTURE1);
+	glEnable(GL_TEXTURE_RECTANGLE_ARB);
+	glBindTexture(GL_TEXTURE_RECTANGLE_ARB, corner_mask(r));
+	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+	glActiveTexture(GL_TEXTURE0);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+	glBegin(GL_QUADS);
+	corner_quad(x, y, R, 0, 0, r, 0, 0);
+	corner_quad(x + ww - R, y, R, w->tw - r, 0, r, 1, 0);
+	corner_quad(x, y + hh - R, R, 0, w->th - r, r, 0, 1);
+	corner_quad(x + ww - R, y + hh - R, R, w->tw - r, w->th - r, r, 1, 1);
+	glEnd();
+	glActiveTexture(GL_TEXTURE1);
+	glDisable(GL_TEXTURE_RECTANGLE_ARB);
+	glActiveTexture(GL_TEXTURE0);
+}
+
 /* The window drawn plainly, faded by alpha and grown or shrunk by scale about its middle. */
 static void draw_plain(Win *w, float alpha, float scale)
 {
 	float cx = w->x + w->tw / 2.0f, cy = w->y + w->th / 2.0f;
 	float ww = w->tw * scale, hh = w->th * scale, x = cx - ww / 2, y = cy - hh / 2;
-	if (w->managed) draw_shadow(x, y, ww, hh, alpha);
+	int r = corner_radius(w);
+	if (w->managed) draw_shadow(x, y, ww, hh, alpha, w->argb ? 0 : r);
 	textured(w->tex);
 	int blend = w->argb || alpha < 0.999f;
 	if (blend) { glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); }
 	glColor4f(alpha * tint, alpha * tint, alpha * tint, alpha);
 	glBegin(GL_QUADS);
-	if (w->shape) {
+	if (r) {
+		/* Rounded by Window Maker: all but the corners, then the corners, smooth. */
+		float R = r * scale;
+		quad(x, y + R, ww, hh - 2 * R, 0, r, w->tw, w->th - r);
+		quad(x + R, y, ww - 2 * R, R, r, 0, w->tw - r, r);
+		quad(x + R, y + hh - R, ww - 2 * R, R, r, w->th - r, w->tw - r, w->th);
+	} else if (w->shape) {
 		/* Only within its shape: each of its rectangles, scaled with the window. */
 		for (int i = 0; i < w->nshape; i++) {
 			XRectangle *r = &w->shape[i];
@@ -563,8 +709,9 @@ static void draw_plain(Win *w, float alpha, float scale)
 		quad(x, y, ww, hh, 0, 0, w->tw, w->th);
 	}
 	glEnd();
+	if (r) draw_corners(w, x, y, ww, hh, scale, r);
 	glColor4f(1, 1, 1, 1);
-	if (blend) glDisable(GL_BLEND);
+	if (blend || r) glDisable(GL_BLEND);
 	glDisable(GL_TEXTURE_RECTANGLE_ARB);
 }
 
@@ -1286,7 +1433,13 @@ int main(int argc, char **argv)
 	glMatrixMode(GL_MODELVIEW); glLoadIdentity();
 	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 	glClearColor(0.12f, 0.14f, 0.2f, 1);
-	make_shadow();
+	{
+		/* (G4_SMOOTH_CORNERS=0 draws Window Maker's corners as its shape has them.) */
+		GLint units = 1; const char *no = getenv("G4_SMOOTH_CORNERS");
+		glGetIntegerv(GL_MAX_TEXTURE_UNITS, &units);
+		multitex = units >= 2 && !(no && !atoi(no));
+		say("rounded corners: %s (%d texture units)", multitex ? "smooth" : "as shaped", units);
+	}
 	{
 		const char *no = getenv("G4_SUBCOPY");   /* (G4_SUBCOPY=0 turns region copies off) */
 		copy_sub = (PFNGLXCOPYSUBBUFFERMESAPROC)glXGetProcAddress((const GLubyte *)"glXCopySubBufferMESA");
