@@ -45,7 +45,7 @@ src_install() {
 		doins art/wallpapers/g4/large/*.jpg
 	fi
 	insinto /usr/share/g4linux/system
-	doins system/{os-release,nftables.rules,sudoers,zram-init.conf,dhcpcd.conf,iwd.conf}
+	doins system/{os-release,nftables.rules,sudoers,zram-init.conf,dhcpcd.conf,iwd.conf,iwd.confd}
 	insinto /usr/share/g4linux/windowmaker
 	doins desktop/windowmaker/*
 

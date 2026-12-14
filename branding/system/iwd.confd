@@ -1,0 +1,7 @@
+# G4 Linux: iwd will not start without /dev/rfkill, and G4 Linux's kernel has no
+# radio switch: with one, b43 read the AirPort Extreme's hardware Wi-Fi switch, which
+# no G4 laptop has, as off, and iwd never got a device. A stand-in iwd can open, which
+# never reports a block (/dev is made afresh at every start).
+start_pre() {
+	[ -e /dev/rfkill ] || mkfifo -m 600 /dev/rfkill
+}

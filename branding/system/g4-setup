@@ -147,6 +147,7 @@ settings() {
 	# ---- Network, firewall, memory ----
 	put system/nftables.rules /var/lib/nftables/rules-save 0600
 	put system/iwd.conf /etc/iwd/main.conf
+	put system/iwd.confd /etc/conf.d/iwd
 	if [ -f "$R/etc/dhcpcd.conf" ] && ! grep -q '^# ---- G4 Linux ----' "$R/etc/dhcpcd.conf"; then
 		cat "$S/system/dhcpcd.conf" >> "$R/etc/dhcpcd.conf"
 	fi

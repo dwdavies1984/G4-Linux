@@ -1,3 +1,4 @@
+# r5: no rfkill: b43 read the AirPort Extreme's (absent) hardware Wi-Fi switch as off.
 # r4: USB storage built in, so the live system starts from a USB stick.
 # r3: nouveau fixes for the GeForce FX and GeForce4: GPU sync between programs on
 # big-endian, a retried command submission left unrelocated (GPU faults), and more.
