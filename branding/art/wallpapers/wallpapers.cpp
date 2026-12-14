@@ -11,6 +11,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+#include <thread>
+#include <atomic>
 
 typedef float f;
 struct v2 { f x, y; };
@@ -32,6 +34,7 @@ static inline f clampf(f x, f a = 0, f b = 1) { return x < a ? a : x > b ? b : x
 static inline f mix(f a, f b, f t) { return a + (b - a) * t; }
 static inline v3 mix(v3 a, v3 b, f t) { return a + (b - a) * t; }
 static inline f step(f a, f b, f x) { f t = clampf((x - a) / (b - a)); return t * t * (3 - 2 * t); }
+static inline f sq(f x) { return x * x; }
 static inline f fractf(f x) { return x - floorf(x); }
 static const f PI = 3.14159265f;
 
@@ -437,6 +440,154 @@ static f tone(f x) {  // a gentle film curve, then sRGB
 	x = clampf(x);
 	return x <= .0031308f ? 12.92f * x : 1.055f * powf(x, 1 / 2.4f) - .055f;
 }
+// ================================= Tasman =================================
+// A swell rising out of the Tasman at first light, the low sun behind it: the
+// light comes through its thin crest aqua, and deepens to blue where the water
+// is thick. Ray-marched water with the sky reflected and refracted through it,
+// the water's own colour from how far the light went through it, ripples on
+// the surface, and the near water out of focus.
+static const v3 T_SUN = norm(v3{.18f, .13f, 1});
+static v3 sky_tasman(v3 rd) {
+	f e = fmaxf(rd.y, 0);
+	v3 c = mix(v3{.92f, .80f, .56f}, v3{.56f, .66f, .84f}, step(0, .12f, e));
+	c = mix(c, v3{.16f, .36f, .76f}, step(.06f, .32f, e));
+	c = mix(c, v3{.035f, .14f, .52f}, step(.25f, .62f, e));
+	f g = fmaxf(dot(rd, T_SUN), 0);
+	c += v3{1.6f, 1.05f, .55f} * (.40f * powf(g, 90)) + v3{.55f, .40f, .25f} * (.18f * powf(g, 9));
+	// High thin cloud, lit warm on the sun's side.
+	if (rd.y > .01f) {
+		v2 q = {rd.x / (rd.y + .12f) * 1.2f, rd.z / (rd.y + .12f) * .45f};
+		f w = fbm(q * 1.5f + v2{fbm(q * .8f, 4) * 2.2f, 1.7f}, 6);
+		f cl = step(.56f, .86f, w) * step(.03f, .14f, e) * (1 - step(.35f, .65f, e));
+		c = mix(c, mix(v3{.80f, .86f, .96f}, v3{1.15f, .95f, .75f}, powf(g, 4)), cl * .30f);
+	}
+	return c;
+}
+// The sea's height: the swell, steep on the side facing us, and long low swells beyond.
+static f sea(f x, f z, bool fine) {
+	f zc = 3.1f + .34f * x + .22f * sinf(x * .65f + .3f);
+	f sz = z - zc;
+	f A = 2.05f + 1.65f * tanhf((x - .05f) * .80f);
+	f face = sz < 0 ? powf(expf(-sq(sz / (.70f + .10f * x))), 1.35f) : expf(-sq(sz / 2.6f));
+	f h = A * face
+		+ .10f * sinf(z * 1.05f + x * .35f) + .06f * sinf(z * 1.85f - x * .80f + 1.f)
+		+ .04f * sinf(x * 1.7f + z * .6f + 2.f);
+	if (fine) {
+		h += .05f * (fbm(v2{x * 1.3f, z * 1.1f}, 4) - .5f);
+		// Lines along the swell where the wind has dragged its face.
+		f u = x * .94f + z * .34f, v = -x * .34f + z * .94f;
+		h += .040f * (fbm(v2{u * 1.1f, v * 11.f}, 4) - .5f) * (.4f + face);
+	}
+	return h;
+}
+// The bottom: sand shelving away towards the swell, in ripples the waves left.
+static f bed(f x, f z) {
+	f u = x * .30f + z * .95f + .35f * fbm(v2{x * .7f, z * .7f}, 3);
+	f rip = powf(1 - fabsf(sinf(u * 7.f)), 1.6f);
+	return -.08f - .24f * fmaxf(z, 0) + .065f * rip + .03f * (fbm(v2{x * 1.5f, z * 1.5f}, 3) - .5f);
+}
+// Light on the sand, gathered into bright threads by the ripples above it.
+static f caustic(f x, f z) {
+	v2 p = {x * 3.2f, z * 3.2f};
+	f a = 1 - fabsf(noise(p + v2{fbm(p * .5f, 2), 0}) * 2 - 1);
+	f b = 1 - fabsf(noise(p * 1.9f + v2{3.1f, 7.7f}) * 2 - 1);
+	return powf(a, 7) + .6f * powf(b, 9);
+}
+static v3 sea_normal(v3 p, f t) {
+	f e = .004f + .0008f * t;
+	f h = sea(p.x, p.z, true);
+	v3 n = norm(v3{h - sea(p.x + e, p.z, true), e, h - sea(p.x, p.z + e, true)});
+	// Ripples, finer than the march can see, faded with distance.
+	f k = 1 / (1 + .25f * t);
+	v3 r1 = noised(v2{p.x * 5.5f, p.z * 7.f}), r2 = noised(v2{p.x * 15.f + 3, p.z * 19.f}), r3 = noised(v2{p.x * 41.f + 7, p.z * 47.f});
+	n = n + v3{r1.y * .018f + r2.y * .008f + r3.y * .003f, 0, r1.z * .018f + r2.z * .008f + r3.z * .003f} * (-k);
+	// Low, long swells on the water in front, catching the light in bands.
+	f calm = clampf(1 - sea(p.x, p.z, false) / .6f);
+	v3 m1 = noised(v2{p.x * 1.4f, p.z * 3.2f}), m2 = noised(v2{p.x * 2.9f + 11, p.z * 6.5f});
+	n = n + v3{m1.y * .20f + m2.y * .10f, 0, m1.z * .34f + m2.z * .18f} * (-calm * k);
+	return norm(n);
+}
+static f hit_sea(v3 ro, v3 rd, f tmax) {
+	f t = .05f, last = t;
+	for (int i = 0; i < 900 && t < tmax; i++) {
+		v3 p = ro + rd * t;
+		f h = p.y - sea(p.x, p.z, true);
+		if (h < .0004f * t) {
+			f a = last, b = t;
+			for (int k = 0; k < 10; k++) {
+				f m = .5f * (a + b);
+				v3 q = ro + rd * m;
+				if (q.y - sea(q.x, q.z, true) < .0003f * m) b = m; else a = m;
+			}
+			return b;
+		}
+		last = t;
+		t += fmaxf(.22f * h, .0015f * t + .002f);
+	}
+	return -1;
+}
+static v3 scene_tasman(v2 uv, Rng &r) {
+	const v3 eye = {0, .34f, 0};
+	v3 rd = norm(v3{uv.x, uv.y + .22f, 1.45f});
+	// Out of focus away from the crest: a lens, focused 5.4 away.
+	f focus = 3.0f, ap = .010f;
+	f ang = 2 * PI * r.next(), rad = sqrtf(r.next()) * ap;
+	v3 o = eye + v3{cosf(ang) * rad, sinf(ang) * rad, 0};
+	rd = norm(eye + rd * (focus / rd.z) - o);
+	f t = hit_sea(o, rd, 80.f);
+	if (t < 0) return sky_tasman(rd) * .86f;
+	v3 p = o + rd * t, n = sea_normal(p, t);
+	if (dot(n, rd) > 0) n = norm(n - rd * (2 * dot(n, rd)));
+	f cosi = -dot(rd, n);
+	f F = .02f + .98f * powf(1 - cosi, 5);
+	v3 rr = rd + n * (2 * cosi);
+	v3 refl;
+	// What the water in front mirrors: mostly the swell itself, else the sky.
+	f t2 = rr.y > 0 ? hit_sea(p + n * .01f, rr, 14.f) : .01f;
+	if (t2 > 0) {
+		v3 p2 = p + n * .01f + rr * t2;
+		f lit = clampf(p2.y / 2.3f);
+		refl = mix(v3{.008f, .045f, .30f}, v3{.20f, .70f, .85f}, powf(lit, 1.5f)) + v3{.02f, .05f, .08f};
+	} else {
+		refl = sky_tasman(v3{rr.x, fmaxf(rr.y, .002f), rr.z});
+		refl += v3{2.4f, 1.7f, 1.0f} * (1.2f * powf(fmaxf(dot(norm(rr), T_SUN), 0), 1200));   // the sun's glints
+	}
+	// Into the water: on until it comes out the far side of the swell (or doesn't).
+	f eta = 1 / 1.333f, k = 1 - eta * eta * (1 - cosi * cosi);
+	v3 rt = rd * eta + n * (eta * cosi - sqrtf(fmaxf(k, 0)));
+	f L = 0; bool out = false, sand = false;
+	v3 q = p;
+	for (int i = 0; i < 120; i++) {
+		f st = .012f + L * .05f;
+		q = q + rt * st; L += st;
+		if (q.y > sea(q.x, q.z, false) + .01f) { out = true; break; }
+		if (q.y < bed(q.x, q.z)) { sand = true; break; }
+		if (L > 4.5f) break;
+	}
+	const v3 sigma = {2.7f, 1.10f, .30f};     // water takes the red first, then the green
+	v3 through = out ? sky_tasman(norm(rt * .6f + rd * .4f)) : v3{0, 0, 0};
+	v3 absorb = {expf(-sigma.x * L), expf(-sigma.y * L), expf(-sigma.z * L)};
+	v3 deepc = v3{.004f, .030f, .19f} + v3{.010f, .06f, .14f} * clampf(p.y * .6f);   // light scattered back from inside
+	v3 tran = through * absorb + deepc * (v3{1, 1, 1} - absorb * (out ? 1.f : 0.f));
+	if (sand) {
+		// Down through the water to the sand, and back up to us.
+		f down = fmaxf(sea(q.x, q.z, false) - q.y, 0) + L;
+		v3 ab = {expf(-sigma.x * down), expf(-sigma.y * down), expf(-sigma.z * down)};
+		f e = .01f, b0 = bed(q.x, q.z);
+		v3 bn = norm(v3{b0 - bed(q.x + e, q.z), e, b0 - bed(q.x, q.z + e)});
+		f shade = .30f + .70f * clampf(dot(bn, norm(v3{T_SUN.x - .3f, .42f, T_SUN.z})));
+		f grain = .88f + .24f * noise(v2{q.x * 70.f, q.z * 70.f});
+		v3 sandc = v3{.95f, .80f, .56f} * (shade * grain * (.55f + 1.5f * caustic(q.x, q.z)));
+		tran = sandc * ab + deepc * (v3{1, 1, 1} - ab);
+	}
+	// The low sun shining through the thinnest water at the crest.
+	if (out) tran += v3{1.4f, 1.1f, .6f} * (.9f * expf(-L * 5.f) * powf(fmaxf(dot(rt, T_SUN), 0), 6)) * absorb;
+	v3 c = tran * (1 - F) + refl * F;
+	// Haze far off.
+	c = mix(c, sky_tasman(v3{rd.x, .01f, rd.z}), step(18.f, 75.f, t));
+	return c * .86f;   // richer: the 12-inch's screen shows it light
+}
+
 static f srgb(f x) { x = clampf(x); return x <= .0031308f ? 12.92f * x : 1.055f * powf(x, 1 / 2.4f) - .055f; }
 
 int main(int argc, char **argv) {
@@ -445,8 +596,10 @@ int main(int argc, char **argv) {
 	int W = argc > 2 ? atoi(argv[2]) : 1024, H = argc > 3 ? atoi(argv[3]) : 768, SS = argc > 4 ? atoi(argv[4]) : 4;
 	std::vector<v3> img(W * H);
 	bool flat = !strcmp(name, "six");
-#pragma omp parallel for schedule(dynamic, 4)
-	for (int y = 0; y < H; y++)
+	// Rows shared out among the processor's threads.
+	std::atomic<int> next{0};
+	auto work = [&]() {
+		for (int y; (y = next++) < H;)
 		for (int x = 0; x < W; x++) {
 			v3 s = {0, 0, 0};
 			Rng r = {(uint32_t)(x * 1973 + y * 9277 + 26699) | 1};
@@ -460,12 +613,18 @@ int main(int argc, char **argv) {
 						: !strcmp(name, "dunes") ? scene_dunes(uv, r)
 						: !strcmp(name, "silk") ? scene_silk(uv, r)
 						: !strcmp(name, "iris") ? scene_iris(uv, r)
+						: !strcmp(name, "tasman") ? scene_tasman(uv, r)
 						: scene_six(uv, r);
 					c = {fminf(c.x, 6), fminf(c.y, 6), fminf(c.z, 6)};
 					s += c;
 				}
 			img[y * W + x] = s * (1.f / (SS * SS));
 		}
+	};
+	unsigned nt = std::max(1u, std::thread::hardware_concurrency());
+	std::vector<std::thread> threads;
+	for (unsigned i = 0; i < nt; i++) threads.emplace_back(work);
+	for (auto &t : threads) t.join();
 	printf("P6\n%d %d\n255\n", W, H);
 	std::vector<unsigned char> out(W * H * 3);
 	for (int i = 0; i < W * H; i++) {
