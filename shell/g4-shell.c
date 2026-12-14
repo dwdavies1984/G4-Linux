@@ -1191,7 +1191,9 @@ static GtkWidget *machine_picture(void)
 {
 	g_autofree char *file = g_strdup_printf(DATA "/icons/models/%s.png", machine.icon);
 	GdkPixbuf *p = gdk_pixbuf_new_from_file_at_scale(file, 168, 168, TRUE, NULL);
-	if (!p)
+	/* No picture of this model: a PowerBook for a laptop; a desktop Mac (the Mac mini)
+	 * gets the icon theme's computer below. */
+	if (!p && !g_str_has_prefix(machine.id ? machine.id : "", "PowerMac"))
 		p = gdk_pixbuf_new_from_file_at_scale(DATA "/icons/powerbook.png", 168, 168, TRUE, NULL);
 	/* No picture of this model: a laptop from the icon theme (a monitor, "computer",
 	 * looks wrong for a PowerBook). */

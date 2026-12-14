@@ -19,3 +19,5 @@ PowerBook6,3|ibook-g4-12|iBook G4|Late 2003
 PowerBook6,5|ibook-g4-12|iBook G4|2004
 PowerBook6,7|ibook-g4-12|iBook G4|Mid 2005
 PowerMac3,1|computer|Power Mac G4|emulated by QEMU
+PowerMac10,1|mac-mini-g4|Mac mini G4|Early 2005
+PowerMac10,2|mac-mini-g4|Mac mini G4|Late 2005
