@@ -32,6 +32,12 @@
       "text": "About This PowerBook, Software Update, Wallpaper, the Genie, Sleep, Restart and Shut Down."
     },
     {
+      "id": "activity",
+      "src": "out/screens/u3/activity.png",
+      "title": "Activity in the menu bar",
+      "text": "The processor's load and temperature beside the battery. A click shows its speed, both temperatures, the fan, the graphics clocks, power and memory, with live graphs."
+    },
+    {
       "id": "programs",
       "src": "out/screens/art/programs.png",
       "title": "Programs",
@@ -60,6 +66,12 @@
       "src": "out/screens/apps/vlc.png",
       "title": "VLC",
       "text": "Every video format FFmpeg 8 knows, AV1 included, and DVDs with their menus."
+    },
+    {
+      "id": "watch",
+      "src": "out/screens/u3/mpv-youtube.png",
+      "title": "YouTube, in mpv",
+      "text": "A web video plays in mpv at a size the G4 plays smoothly: H.264, decoded with AltiVec, scaled by the graphics chip."
     },
     {
       "id": "music",
