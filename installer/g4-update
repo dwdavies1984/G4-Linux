@@ -152,6 +152,13 @@ emerge --depclean --with-bdeps=n --ask=n --quiet --color=n >/dev/null 2>&1
 emerge $BINARY $KEEP_LOCAL --ask=n --quiet --color=n @preserved-rebuild >/dev/null 2>&1
 rm -rf /var/db/repos/gentoo.old /var/db/repos/g4linux.old
 # The settings G4 Linux keeps in other packages' files, as this release has them.
+# A setting G4 Linux's branding provides wins over the plain default another package
+# offers for the same file (GTK's settings.ini): drop those pending copies (._cfg),
+# so Portage stops asking about them after every update.
+for c in $(find /etc -name '._cfg[0-9][0-9][0-9][0-9]_*' 2>/dev/null); do
+	t="$(dirname "$c")/$(basename "$c" | sed 's/^\._cfg[0-9]*_//')"
+	grep -qs "^obj $t " /var/db/pkg/g4linux/branding-*/CONTENTS && rm -f "$c"
+done
 /usr/libexec/g4linux/g4-setup --update >/dev/null || say "(could not reapply G4 Linux's settings: run sudo /usr/libexec/g4linux/g4-setup --update)"
 
 # Which package update this machine now has.
