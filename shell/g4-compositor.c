@@ -96,7 +96,7 @@ static Pixmap root_pixmap;
 static GLuint root_tex, shadow_tex[MAX_CORNER + 1], corner_tex[MAX_CORNER + 1];
 static int multitex;              /* a second texture unit: rounded corners are drawn smooth */
 static int root_full;
-static Atom atom_rootpmap, atom_esetroot, atom_wm_state, atom_icon_geom, atom_desktop, atom_cur_desktop, atom_type, atom_type_dock, atom_type_desktop;
+static Atom atom_rootpmap, atom_esetroot, atom_wm_state, atom_icon_geom, atom_desktop, atom_cur_desktop, atom_type, atom_type_dock, atom_type_desktop, atom_num_desktops;
 static XShmSegmentInfo shm;
 static XImage *shot24, *shot32; /* shared memory, a screen wide: copies come through it (24- and 32-bit windows) */
 static int heartbeat = -1;  /* to the watchdog */
@@ -128,6 +128,13 @@ static volatile sig_atomic_t reread = 1;
 static struct { int shadows, fade, genie, cube, wobbly; } fx;
 static long cur_desktop = -1;
 static struct { int on, dir; long from, to; double t0; } cube;
+/* The cube turned by hand: Control and a drag on the desktop turns it any way. */
+static struct {
+	int on, held, settled, n, lx, ly;
+	long base, expect;          /* the workspace it started on; the one Window Maker was asked for */
+	double yaw, pitch;          /* degrees: turned round, and tipped towards or away */
+	double t0, let_go, yaw_at, pitch_at, yaw_to;  /* started; let go, and from where to where it settles */
+} spin = {.expect = -1};
 static int box[4], ring[3][4], ring_n;   /* this frame's damage, and the frames' before it: x0 y0 x1 y1 */
 
 static void say(const char *f, ...)
@@ -895,8 +902,135 @@ static void start_cube(long from, long to)
 {
 	if (!fx.cube || from < 0 || to < 0 || from == to) return;
 	cube.on = 1; cube.from = from; cube.to = to; cube.t0 = now();
-	cube.dir = to > from ? 1 : -1;
+	/* Round the ring, as a cube turns: from the last workspace on to the first is
+	 * one more turn the same way, not three back. */
+	long n = prop_card(root, atom_num_desktops, 0), step = n > 2 ? ((to - from) % n + n) % n : 0;
+	cube.dir = step == 1 ? 1 : n > 2 && step == n - 1 ? -1 : to > from ? 1 : -1;
 	say("cube %ld -> %ld", from, to);
+}
+
+/* ---- The cube by hand ----
+ * Control and a click on the desktop takes hold of the cube: dragging turns it round
+ * and tips it towards or away, every workspace on a side of it (as each last looked;
+ * the one it started on, and windows on every workspace, keep playing). Let go and
+ * it settles on the nearest side, and Window Maker goes to that workspace. */
+
+static void spin_start(int x, int y)
+{
+	long n = prop_card(root, atom_num_desktops, 0);
+	if (!fx.cube || n < 3 || n > 16 || cur_desktop < 0 || cube.on) return;
+	spin.on = spin.held = 1; spin.settled = 0; spin.n = (int)n; spin.base = cur_desktop;
+	spin.yaw = spin.pitch = 0; spin.lx = x; spin.ly = y; spin.t0 = now();
+	say("cube by hand, from workspace %ld of %ld", cur_desktop, n);
+	full_damage = dirty = 1;
+}
+
+static void spin_move(int x, int y)
+{
+	if (!spin.held) return;
+	/* As if the side under the pointer were dragged: left brings the next workspace in. */
+	spin.yaw -= (x - spin.lx) * 0.3;
+	spin.pitch -= (y - spin.ly) * 0.3;
+	if (spin.pitch > 80) spin.pitch = 80;
+	if (spin.pitch < -80) spin.pitch = -80;
+	spin.lx = x; spin.ly = y;
+	full_damage = dirty = 1;
+}
+
+static void spin_release(void)
+{
+	if (!spin.held) return;
+	double a = 360.0 / spin.n;
+	spin.held = 0; spin.let_go = now();
+	spin.yaw_at = spin.yaw; spin.pitch_at = spin.pitch;
+	spin.yaw_to = round(spin.yaw / a) * a;
+	full_damage = dirty = 1;
+}
+
+/* Settled on a side: that workspace, from Window Maker. Until it has changed, the
+ * cube stays drawn as it settled (the side filling the screen), so nothing jumps. */
+static void spin_settled(double t)
+{
+	double a = 360.0 / spin.n;
+	long k = ((long)lround(spin.yaw_to / a) % spin.n + spin.n) % spin.n;
+	long to = (spin.base + k) % spin.n;
+	if (!spin.settled) {
+		spin.settled = 1; spin.let_go = t;
+		if (to == cur_desktop) { spin.on = 0; full_damage = dirty = 1; return; }
+		spin.expect = to;
+		XEvent ev; memset(&ev, 0, sizeof ev);
+		ev.xclient.type = ClientMessage; ev.xclient.window = root;
+		ev.xclient.message_type = atom_cur_desktop; ev.xclient.format = 32;
+		ev.xclient.data.l[0] = to; ev.xclient.data.l[1] = CurrentTime;
+		XSendEvent(dpy, root, False, SubstructureNotifyMask | SubstructureRedirectMask, &ev);
+		XFlush(dpy);
+		say("cube by hand: to workspace %ld", to);
+	} else if (t - spin.let_go > 1.0) {      /* Window Maker didn't change it */
+		spin.on = 0; spin.expect = -1; full_damage = dirty = 1;
+	}
+}
+
+static void draw_spin(double t)
+{
+	int n = spin.n;
+	double a = 360.0 / n, settle = 1;
+	if (!spin.held && !spin.settled) {
+		settle = clamp01((t - spin.let_go) / (0.45 * slow));
+		double e = ease(settle);
+		spin.yaw = spin.yaw_at + (spin.yaw_to - spin.yaw_at) * e;
+		spin.pitch = spin.pitch_at * (1 - e);
+	}
+	/* Back from the screen while it's held, so all of it shows; forward as it settles. */
+	double grip = ease(clamp01((t - spin.t0) / (0.3 * slow)));
+	double back = grip * (spin.held ? 1 : spin.settled ? 0 : 1 - ease(settle)) * sw * 0.55;
+	glClearColor(0.05f, 0.06f, 0.08f, 1);
+	glClear(GL_COLOR_BUFFER_BIT);
+	glClearColor(0.12f, 0.14f, 0.2f, 1);
+	glMatrixMode(GL_PROJECTION); glPushMatrix(); glLoadIdentity();
+	double nearz = sw * 1.2, half = sw / 2.0, ap = half / tan(M_PI / n), rim = half / sin(M_PI / n);
+	glFrustum(-half / 2, half / 2, sh / 4.0, -sh / 4.0, nearz / 2, nearz * 8);
+	glMatrixMode(GL_MODELVIEW); glPushMatrix(); glLoadIdentity();
+	glTranslated(0, 0, -nearz - back - ap);
+	glRotated(spin.pitch, 1, 0, 0);
+	glRotated(-spin.yaw, 0, 1, 0);
+	double p = spin.pitch * M_PI / 180;
+	/* The end facing the eye (top when tipped towards it, bottom when away): a plain lid. */
+	if (fabs(spin.pitch) > 0.5) {
+		double y = -sin(p) > 0 ? -sh / 2.0 : sh / 2.0, lit = 0.10 + 0.12 * fabs(sin(p));
+		glColor4f((float)lit, (float)(lit * 1.06), (float)(lit * 1.25), 1);
+		glBegin(GL_POLYGON);
+		for (int k = 0; k < n; k++) {
+			double th = (k * a + a / 2) * M_PI / 180;
+			glVertex3d(rim * sin(th), y, rim * cos(th));
+		}
+		glEnd();
+		glColor4f(1, 1, 1, 1);
+	}
+	/* The sides facing the eye, the furthest first (the others are behind). */
+	int order[16], m = 0;
+	double facing[16];
+	for (int k = 0; k < n; k++) {
+		facing[k] = cos((k * a - spin.yaw) * M_PI / 180);
+		if (facing[k] > -0.02) order[m++] = k;
+	}
+	for (int i = 1; i < m; i++)
+		for (int j = i; j > 0 && facing[order[j]] < facing[order[j - 1]]; j--) {
+			int x = order[j]; order[j] = order[j - 1]; order[j - 1] = x;
+		}
+	for (int i = 0; i < m; i++) {
+		int k = order[i];
+		glPushMatrix();
+		glRotated(k * a, 0, 1, 0);
+		glTranslated(-half, -sh / 2.0, ap);
+		/* Lit from the front: darker as it turns away (drawn darker, as the cube's are). */
+		tint = (float)(0.35 + 0.65 * fmax(0, facing[k] * cos(p)));
+		draw_workspace((spin.base + k) % n);
+		tint = 1;
+		glPopMatrix();
+	}
+	glPopMatrix();
+	glMatrixMode(GL_PROJECTION); glPopMatrix(); glMatrixMode(GL_MODELVIEW);
+	if (!spin.held && (spin.settled || settle >= 1)) spin_settled(t);
 }
 
 /* Whether the screen is lit. While it's off, a frame would wait for a refresh
@@ -926,7 +1060,7 @@ static void check_screen(void)
 
 static int animating(double t)
 {
-	if (cube.on) return 1;
+	if (cube.on || spin.on) return 1;
 	for (Win *w = wins; w; w = w->next)
 		if (w->anim || w->wob) return 1;
 	(void)t;
@@ -946,7 +1080,7 @@ static void damage_anim(Win *w)
  * (their jelly can reach anywhere). The others need only their own part. */
 static int effects_whole(void)
 {
-	if (cube.on) return 1;
+	if (cube.on || spin.on) return 1;
 	for (Win *w = wins; w; w = w->next)
 		if (w->wob) return 1;
 	return 0;
@@ -1017,8 +1151,8 @@ static void paint(void)
 		glScissor(sc[0], sh - sc[3], sc[2] - sc[0], sc[3] - sc[1]);
 	}
 
-	if (cube.on) {
-		draw_cube(t);
+	if (cube.on || spin.on) {
+		if (spin.on) draw_spin(t); else draw_cube(t);
 		/* The Dock and menu bar stay where they are while the desktop turns. */
 		for (Win *w = wins; w; w = w->next)
 			if (showing(w) && !w->managed) draw_win(w, t);
@@ -1233,7 +1367,8 @@ static void desktop_changed(void)
 		if (w->hide_at > 0) { w->hide_at = 0; if (!tfp) free_pixmap(w); }
 	for (Win *w = wins; w; w = w->next)
 		if (w->managed && w->client) w->desktop = prop_card(w->client, atom_desktop, w->desktop);
-	start_cube(from, d);
+	if (d == spin.expect) { spin.expect = -1; spin.on = 0; }   /* turned there by hand: already shown */
+	else start_cube(from, d);
 	full_damage = dirty = 1;
 }
 
@@ -1259,7 +1394,7 @@ static int bypass;
 
 static Win *fills_screen(void)
 {
-	if (cube.on) return NULL;
+	if (cube.on || spin.on) return NULL;
 	Win *top = NULL;
 	for (Win *w = wins; w; w = w->next) {
 		if (w->anim || w->wob) return NULL;
@@ -1472,7 +1607,17 @@ int main(int argc, char **argv)
 	atom_type = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE", False);
 	atom_type_dock = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DOCK", False);
 	atom_type_desktop = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DESKTOP", False);
+	atom_num_desktops = XInternAtom(dpy, "_NET_NUMBER_OF_DESKTOPS", False);
 	XSelectInput(dpy, root, SubstructureNotifyMask | ExposureMask | StructureNotifyMask | PropertyChangeMask);
+	/* Control and a click: the cube by hand, if it's on the desktop. Taken on the root
+	 * (with Caps Lock and Num Lock too) and held until it's seen where: a click on a
+	 * window is passed on to it as it was (ReplayPointer). */
+	{
+		unsigned int mods[] = {ControlMask, ControlMask | LockMask, ControlMask | Mod2Mask, ControlMask | LockMask | Mod2Mask};
+		for (unsigned int i = 0; i < sizeof mods / sizeof *mods; i++)
+			XGrabButton(dpy, Button1, mods[i], root, False, ButtonPressMask | ButtonReleaseMask | Button1MotionMask,
+				    GrabModeSync, GrabModeAsync, None, None);
+	}
 	Window r, parent, *kids = NULL;
 	unsigned int nk = 0;
 	if (XQueryTree(dpy, root, &r, &parent, &kids, &nk)) {
@@ -1538,6 +1683,22 @@ int main(int argc, char **argv)
 				break;
 			case Expose:
 				full_damage = dirty = 1;
+				break;
+			case ButtonPress:
+				/* Over the desktop itself (no window): hold on, and turn the cube. */
+				if (e.xbutton.subwindow == None && e.xbutton.button == Button1 && !spin.on) {
+					XAllowEvents(dpy, AsyncPointer, e.xbutton.time);
+					spin_start(e.xbutton.x_root, e.xbutton.y_root);
+				} else {
+					XAllowEvents(dpy, ReplayPointer, e.xbutton.time);
+				}
+				break;
+			case MotionNotify:
+				while (XCheckTypedEvent(dpy, MotionNotify, &e)) {}
+				spin_move(e.xmotion.x_root, e.xmotion.y_root);
+				break;
+			case ButtonRelease:
+				spin_release();
 				break;
 			default:
 				if (e.type == shape_event + ShapeNotify) {

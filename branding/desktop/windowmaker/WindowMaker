@@ -66,6 +66,7 @@
   MiniwindowPreviewBalloons = NO;
   WorkspaceNameDisplayPosition = none;
   DontLinkWorkspaces = YES;
+  CycleWorkspaces = YES;
   DoubleClickTime = 300;
 
   ModifierKey = Mod1;
