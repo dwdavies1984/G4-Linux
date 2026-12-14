@@ -89,6 +89,14 @@ PLACEHOLDER = re.compile(
     r"|\{(kernel|kernel_mm|kernel_compiler|cflags|g4_tuned|updated|iso)\}")
 
 
+def store_tested(text):
+    """The App Store's catalogue without the apps marked "untested = true"
+    (not tried on a real Mac yet): the website serves only the tried ones."""
+    parts = re.split(r"(?m)^(?=\[)", text)
+    keep = [p for p in parts if not re.search(r"(?m)^untested\s*=\s*true\s*$", p)]
+    return "".join(keep)
+
+
 class Page:
     def __init__(self):
         self.site = load("site.json")
@@ -163,7 +171,8 @@ class Page:
                 shutil.copyfile(src, os.path.join(OUT, dst))
                 self.urls[rel] = "/" + dst
         # The App Store's shelves, at a fixed address: Macs fetch the latest from here.
-        shutil.copyfile(os.path.join(SITE, "..", "shell", "store.conf"), os.path.join(OUT, "store.conf"))
+        with open(os.path.join(SITE, "..", "shell", "store.conf")) as f:
+            open(os.path.join(OUT, "store.conf"), "w").write(store_tested(f.read()))
 
     def url(self, rel):
         if rel not in self.urls:
