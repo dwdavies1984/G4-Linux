@@ -22,6 +22,7 @@
 #include <X11/XF86keysym.h>
 #include <cairo-xlib.h>
 #include <alsa/asoundlib.h>
+#include "volume.h"
 #include <glib/gstdio.h>
 #include <glib-unix.h>
 #include <unistd.h>
@@ -2917,6 +2918,7 @@ static void read_wifi(void)
 	}
 }
 
+static gboolean tas3004_drc;    /* the TAS3004's compressor (its DRC Range runs 0-239) */
 static snd_mixer_elem_t *mixer_elem(void)
 {
 	static snd_mixer_t *mixer;
@@ -2928,32 +2930,13 @@ static snd_mixer_elem_t *mixer_elem(void)
 			return NULL;
 		if (snd_mixer_attach(mixer, "default") < 0 || snd_mixer_selem_register(mixer, NULL, NULL) < 0 || snd_mixer_load(mixer) < 0)
 			return NULL;
-		for (snd_mixer_elem_t *e = snd_mixer_first_elem(mixer); e; e = snd_mixer_elem_next(e)) {
-			if (!snd_mixer_selem_has_playback_volume(e))
-				continue;
-			if (!elem || !strcmp(snd_mixer_selem_get_name(e), "Master"))
-				elem = e;
-		}
+		tas3004_drc = volume_has_tas3004_drc(mixer);
+		elem = volume_elem(mixer);
 	}
 	if (elem)
 		snd_mixer_handle_events(mixer);
 	return elem;
 }
-/* The top of the volume: 0 dB. The G4s' TI sound chips (TAS3001, TAS3004) go
- * on to +18 dB of digital boost, which only clips: their drivers give 176
- * (snd-powermac) or 177 (snd-aoa) half-dB steps, 0 dB 36 below the top. A
- * driver that gives its levels in dB says where 0 dB is itself. */
-static long volume_top(snd_mixer_elem_t *e, long lo, long hi)
-{
-	long min_db, max_db, v;
-	if (snd_mixer_selem_get_playback_dB_range(e, &min_db, &max_db) == 0 && max_db > 0 &&
-	    snd_mixer_selem_ask_playback_dB_vol(e, 0, -1, &v) == 0 && v > lo && v < hi)
-		return v;
-	if ((hi - lo == 176 || hi - lo == 177) && !strcmp(snd_mixer_selem_get_name(e), "Master"))
-		return hi - 36;
-	return hi;
-}
-
 static void read_sound(void)
 {
 	snd_mixer_elem_t *e = mixer_elem();
@@ -2965,7 +2948,7 @@ static void read_sound(void)
 	snd_mixer_selem_get_playback_volume_range(e, &lo, &hi);
 	if (hi <= lo || snd_mixer_selem_get_playback_volume(e, 0, &v) < 0)
 		return;
-	hi = volume_top(e, lo, hi);
+	hi = volume_top(e, lo, hi, tas3004_drc);
 	volume = MIN(1.0, (double)(v - lo) / (hi - lo));
 	int on = 1;
 	if (snd_mixer_selem_has_playback_switch(e))
@@ -2978,7 +2961,7 @@ static void set_sound(double v, int mute)
 	if (e) {
 		long lo, hi;
 		snd_mixer_selem_get_playback_volume_range(e, &lo, &hi);
-		hi = volume_top(e, lo, hi);
+		hi = volume_top(e, lo, hi, tas3004_drc);
 		if (v >= 0)
 			snd_mixer_selem_set_playback_volume_all(e, lo + CLAMP(v, 0, 1) * (hi - lo));
 		if (snd_mixer_selem_has_playback_switch(e))

@@ -18,6 +18,7 @@
 #define DATA "/usr/share/g4linux"
 static int SW, SH;
 #include "glass.h"
+#include "volume.h"
 
 static const char *WORDS[] = {
 	"Welcome", "Bienvenue", "Willkommen", "Benvenuto", "Bienvenido", "Bem-vindo",
@@ -36,6 +37,46 @@ static cairo_surface_t *desk;   /* the desktop underneath, to melt into */
 static GdkPixbuf *logo;
 static gint64 start, leaving = -1;   /* microseconds */
 static GPid music;              /* its music, which ends with it: skipped, it stops */
+
+/* Heard, however the sound was left (turned down, or muted): the welcome plays at
+ * the top of the volume, as the menu bar knows it, and puts it back after. */
+static snd_mixer_t *mixer;
+static snd_mixer_elem_t *master;
+static long was_level;
+static int was_on = 1;
+
+static void sound_up(void)
+{
+	if (snd_mixer_open(&mixer, 0) < 0) {
+		mixer = NULL;
+		return;
+	}
+	if (snd_mixer_attach(mixer, "default") < 0 || snd_mixer_selem_register(mixer, NULL, NULL) < 0 ||
+	    snd_mixer_load(mixer) < 0 || !(master = volume_elem(mixer)))
+		return;
+	long lo, hi;
+	snd_mixer_selem_get_playback_volume_range(master, &lo, &hi);
+	if (hi <= lo || snd_mixer_selem_get_playback_volume(master, 0, &was_level) < 0) {
+		master = NULL;
+		return;
+	}
+	if (snd_mixer_selem_has_playback_switch(master)) {
+		snd_mixer_selem_get_playback_switch(master, 0, &was_on);
+		snd_mixer_selem_set_playback_switch_all(master, 1);
+	}
+	snd_mixer_selem_set_playback_volume_all(master, volume_top(master, lo, hi, volume_has_tas3004_drc(mixer)));
+}
+
+static void sound_back(void)
+{
+	if (master) {
+		snd_mixer_selem_set_playback_volume_all(master, was_level);
+		if (snd_mixer_selem_has_playback_switch(master))
+			snd_mixer_selem_set_playback_switch_all(master, was_on);
+	}
+	if (mixer)
+		snd_mixer_close(mixer);
+}
 
 static double ease(double t)
 {
@@ -202,6 +243,7 @@ int main(int argc, char **argv)
 	gtk_widget_add_tick_callback(win, on_tick, NULL, NULL);
 	g_autofree char *aplay = g_find_program_in_path("aplay");
 	if (aplay && g_file_test(DATA "/sounds/welcome.wav", G_FILE_TEST_EXISTS)) {
+		sound_up();
 		char *chime[] = {aplay, "-q", DATA "/sounds/welcome.wav", NULL};
 		g_spawn_async(NULL, chime, NULL, G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
 			      NULL, NULL, &music, NULL);
@@ -211,5 +253,6 @@ int main(int argc, char **argv)
 		kill(music, SIGTERM);
 		waitpid(music, NULL, 0);
 	}
+	sound_back();
 	return 0;
 }

@@ -36,12 +36,18 @@ start() {
 	#   driver starts them at 0, every sound with its bass and treble cut by 18 dB.
 	# - PCM and Master run from 0 (-70 dB) to 176 (+18 dB): 140 is 0 dB. Above
 	#   it is digital boost, which clips; G4 Linux used to set PCM to 176.
-	# Levels saved like that (G4 Linux before 2026.12.3) are put right, once:
-	# alsasound restores them after this. (The menu bar's volume stops at 0 dB.)
+	# - The TAS3004's compressor (DRC) starts at 143 of 0-239 by the driver's
+	#   choice, about -36 dB: it held every sound down to the same quiet level.
+	#   At 175 (about -24 dB) the speakers are some 8 dB louder and still clean
+	#   with the volume at +12 dB, its top there (shell/volume.h); tried by ear
+	#   on a 12-inch.
+	# Levels saved otherwise (G4 Linux before 2026.12.3) are put right, once:
+	# alsasound restores them after this.
 	local state=/var/lib/alsa/asound.state
 	if [ -e "$state" ] && [ ! -e /var/lib/alsa/.g4-levels ]; then
-		# Each control is read whole: its range comes after its values.
-		awk 'function out(  i, top, flat) {
+		# Each control is read whole (its range comes after its values), and the
+		# file twice: first to see whether the TAS3004's compressor is there.
+		awk 'function out(  i, top, f) {
 				top = blk ~ /range .0 - 17[67]./
 				for (i = 1; i <= n; i++) {
 					if (blk ~ /name .Tone Control - (Bass|Treble)./ && line[i] ~ /^\t\tvalue 0$/)
@@ -49,15 +55,20 @@ start() {
 					if (top && blk ~ /name .(Master|PCM) Playback Volume./ &&
 					    line[i] ~ /^\t\tvalue\.[01] [0-9]+$/) {
 						split(line[i], f, " ")
-						if (f[2] + 0 > 140) sub(/[0-9]+$/, "140", line[i])
+						cap = blk ~ /name .Master/ && tas3004 && blk ~ /range .0 - 176./ ? 164 : 140
+						if (f[2] + 0 > cap) sub(/[0-9]+$/, cap, line[i])
 					}
+					if (blk ~ /name .DRC Range./ && blk ~ /range .0 - 239./ && line[i] ~ /^\t\tvalue 143$/)
+						sub(/143$/, "175", line[i])
+					if (FNR == NR) continue
 					print line[i]
 				}
+				if (FNR == NR && blk ~ /name .DRC Range./ && blk ~ /range .0 - 239./) tas3004 = 1
 				n = 0; blk = ""
 			}
 			/^\tcontrol\.[0-9]+ [{]$/ { n = 0; blk = ""; inside = 1 }
 			inside { line[++n] = $0; blk = blk "\n" $0; if ($0 ~ /^\t[}]$/) { inside = 0; out() }; next }
-			{ print }' "$state" > "$state.new" && mv "$state.new" "$state"
+			FNR != NR { print }' "$state" "$state" > "$state.new" && mv "$state.new" "$state"
 		touch /var/lib/alsa/.g4-levels
 	fi
 
@@ -75,7 +86,15 @@ start() {
 		176|177) amixer -q -c "$c" sset PCM $((top - 36)) unmute 2>/dev/null ;;
 		*) amixer -q -c "$c" sset PCM 100% unmute 2>/dev/null ;;
 		esac
-		amixer -q -c "$c" sset Master 70% unmute 2>/dev/null
+		# The TAS3004: its compressor at about -24 dB, the volume three quarters of
+		# the way to its top of +12 dB (176 - 12 = 164). Others: 70%.
+		if amixer -c "$c" sget "DRC Range" 2>/dev/null | grep -q 'Limits: 0 - 239'; then
+			amixer -q -c "$c" sset DRC on 2>/dev/null
+			amixer -q -c "$c" sset "DRC Range" 175 2>/dev/null
+			amixer -q -c "$c" sset Master 123 unmute 2>/dev/null
+		else
+			amixer -q -c "$c" sset Master 70% unmute 2>/dev/null
+		fi
 		amixer -q -c "$c" sset Speaker unmute 2>/dev/null
 		amixer -q -c "$c" sset Bass 50% 2>/dev/null
 		amixer -q -c "$c" sset Treble 50% 2>/dev/null
