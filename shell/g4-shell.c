@@ -1869,6 +1869,300 @@ static void wifi_start(void)
 		g_bus_watch_name_on_connection(c, IWD, G_BUS_NAME_WATCHER_FLAGS_NONE, on_iwd_appeared, NULL, NULL, NULL);
 }
 
+/* ---- Wi-Fi Settings: a window, not iwctl in Terminal ----
+ * Wi-Fi on or off (iwd's Device.Powered); the networks this Mac has joined (iwd's
+ * KnownNetworks), each to join by itself or forget; Join Other Network… for a hidden
+ * one (Station.ConnectHiddenNetwork: the agent above asks its password); and
+ * Advanced… (iwctl in Terminal) for what this doesn't cover, such as 802.1X. */
+static GtkWidget *ws_win, *ws_list, *ws_power;
+static char *ws_device;
+
+/* iwd's objects: { path: { interface: { property: value } } }, or NULL. */
+static GVariant *iwd_managed(void)
+{
+	GDBusConnection *c = iwd_connection();
+	if (!c)
+		return NULL;
+	g_autoptr(GVariant) objs = g_dbus_connection_call_sync(c, IWD, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects",
+							       NULL, G_VARIANT_TYPE("(a{oa{sa{sv}}})"), G_DBUS_CALL_FLAGS_NONE, 1500, NULL, NULL);
+	return objs ? g_variant_get_child_value(objs, 0) : NULL;
+}
+
+/* The first object with the interface, and (if asked) its properties. */
+static char *iwd_first(GVariant *dict, const char *iface, GVariant **props)
+{
+	GVariantIter it;
+	const char *path;
+	GVariant *ifaces;
+	g_variant_iter_init(&it, dict);
+	while (g_variant_iter_next(&it, "{&o@a{sa{sv}}}", &path, &ifaces)) {
+		GVariant *p = g_variant_lookup_value(ifaces, iface, G_VARIANT_TYPE("a{sv}"));
+		g_variant_unref(ifaces);
+		if (p) {
+			if (props)
+				*props = p;
+			else
+				g_variant_unref(p);
+			return g_strdup(path);
+		}
+	}
+	return NULL;
+}
+
+typedef struct { char *path, *name, *type, *last; gboolean autoconnect; } WifiKnown;
+static void wifi_known_free(WifiKnown *k)
+{
+	g_free(k->path);
+	g_free(k->name);
+	g_free(k->type);
+	g_free(k->last);
+	g_free(k);
+}
+static gint wifi_known_newest_first(gconstpointer a, gconstpointer b)
+{
+	return g_strcmp0((*(WifiKnown **)b)->last, (*(WifiKnown **)a)->last);
+}
+
+static void ws_set(const char *path, const char *iface, const char *prop, gboolean value)
+{
+	if (path && iwd_connection())
+		g_dbus_connection_call(iwd_connection(), IWD, path, "org.freedesktop.DBus.Properties", "Set",
+				       g_variant_new("(ssv)", iface, prop, g_variant_new_boolean(value)),
+				       NULL, G_DBUS_CALL_FLAGS_NONE, 10000, NULL, NULL, NULL);
+}
+
+static gboolean on_ws_power(GtkSwitch *s, gboolean state, gpointer u)
+{
+	(void)s; (void)u;
+	ws_set(ws_device, "net.connman.iwd.Device", "Powered", state);
+	return FALSE;
+}
+
+static void on_ws_auto(GtkToggleButton *b, gpointer u)
+{
+	(void)u;
+	ws_set(g_object_get_data(G_OBJECT(b), "path"), "net.connman.iwd.KnownNetwork", "AutoConnect",
+	       gtk_toggle_button_get_active(b));
+}
+
+static void ws_fill(void);
+static void on_ws_forgotten(GObject *src, GAsyncResult *res, gpointer u)
+{
+	(void)u;
+	g_autoptr(GVariant) r = g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, NULL);
+	ws_fill();
+}
+
+static void on_ws_forget(GtkButton *b, gpointer u)
+{
+	(void)u;
+	const char *path = g_object_get_data(G_OBJECT(b), "path");
+	const char *name = g_object_get_data(G_OBJECT(b), "name");
+	g_autofree char *q = g_strdup_printf("Forget the Wi-Fi network “%s”?", name ? name : "");
+	if (!path || !confirm(q, "This Mac won't join it by itself any more, and you'll need its password to join it again.", "Forget"))
+		return;
+	g_dbus_connection_call(iwd_connection(), IWD, path, "net.connman.iwd.KnownNetwork", "Forget", NULL, NULL,
+			       G_DBUS_CALL_FLAGS_NONE, 10000, NULL, on_ws_forgotten, NULL);
+}
+
+static void ws_fill(void)
+{
+	if (!ws_win)
+		return;
+	GList *kids = gtk_container_get_children(GTK_CONTAINER(ws_list));
+	for (GList *k = kids; k; k = k->next)
+		gtk_widget_destroy(k->data);
+	g_list_free(kids);
+	g_autoptr(GVariant) dict = iwd_managed();
+	g_clear_pointer(&ws_device, g_free);
+	gboolean powered = FALSE;
+	g_autoptr(GPtrArray) known = g_ptr_array_new_with_free_func((GDestroyNotify)wifi_known_free);
+	if (dict) {
+		GVariant *dp = NULL;
+		ws_device = iwd_first(dict, "net.connman.iwd.Device", &dp);
+		if (dp) {
+			g_variant_lookup(dp, "Powered", "b", &powered);
+			g_variant_unref(dp);
+		}
+		GVariantIter it;
+		const char *path;
+		GVariant *ifaces;
+		g_variant_iter_init(&it, dict);
+		while (g_variant_iter_next(&it, "{&o@a{sa{sv}}}", &path, &ifaces)) {
+			g_autoptr(GVariant) p = g_variant_lookup_value(ifaces, "net.connman.iwd.KnownNetwork", G_VARIANT_TYPE("a{sv}"));
+			g_variant_unref(ifaces);
+			if (!p)
+				continue;
+			WifiKnown *k = g_new0(WifiKnown, 1);
+			k->path = g_strdup(path);
+			if (!g_variant_lookup(p, "Name", "s", &k->name))
+				k->name = g_strdup("(no name)");
+			if (!g_variant_lookup(p, "Type", "s", &k->type))
+				k->type = g_strdup("psk");
+			g_variant_lookup(p, "LastConnectedTime", "s", &k->last);
+			k->autoconnect = TRUE;
+			g_variant_lookup(p, "AutoConnect", "b", &k->autoconnect);
+			g_ptr_array_add(known, k);
+		}
+	}
+	g_ptr_array_sort(known, wifi_known_newest_first);
+
+	g_signal_handlers_block_by_func(ws_power, on_ws_power, NULL);
+	gtk_switch_set_active(GTK_SWITCH(ws_power), powered);
+	g_signal_handlers_unblock_by_func(ws_power, on_ws_power, NULL);
+	gtk_widget_set_sensitive(ws_power, ws_device != NULL);
+
+	if (!known->len) {
+		GtkWidget *l = gtk_label_new(ws_device ? "No networks yet: choose one from the Wi-Fi menu in the menu bar, and this Mac remembers it."
+						       : "This Mac has no Wi-Fi card that iwd can use.");
+		gtk_label_set_line_wrap(GTK_LABEL(l), TRUE);
+		gtk_label_set_max_width_chars(GTK_LABEL(l), 44);
+		gtk_label_set_xalign(GTK_LABEL(l), 0);
+		gtk_style_context_add_class(gtk_widget_get_style_context(l), "dim-label");
+		gtk_box_pack_start(GTK_BOX(ws_list), l, FALSE, FALSE, 6);
+	}
+	for (guint i = 0; i < known->len; i++) {
+		WifiKnown *k = known->pdata[i];
+		GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+		g_autofree char *label = g_strdup_printf("%s%s", k->name, !strcmp(k->type, "open") ? "  (open)" : "");
+		GtkWidget *name = gtk_label_new(label);
+		gtk_label_set_xalign(GTK_LABEL(name), 0);
+		gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_END);
+		gtk_box_pack_start(GTK_BOX(row), name, TRUE, TRUE, 0);
+		GtkWidget *autoj = gtk_check_button_new_with_label("Join automatically");
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(autoj), k->autoconnect);
+		g_object_set_data_full(G_OBJECT(autoj), "path", g_strdup(k->path), g_free);
+		g_signal_connect(autoj, "toggled", G_CALLBACK(on_ws_auto), NULL);
+		gtk_box_pack_start(GTK_BOX(row), autoj, FALSE, FALSE, 0);
+		GtkWidget *forget = gtk_button_new_with_label("Forget");
+		g_object_set_data_full(G_OBJECT(forget), "path", g_strdup(k->path), g_free);
+		g_object_set_data_full(G_OBJECT(forget), "name", g_strdup(k->name), g_free);
+		g_signal_connect(forget, "clicked", G_CALLBACK(on_ws_forget), NULL);
+		gtk_box_pack_start(GTK_BOX(row), forget, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(ws_list), row, FALSE, FALSE, 0);
+	}
+	gtk_widget_show_all(ws_list);
+}
+
+static void on_ws_hidden_join(GtkWidget *w, gpointer entry)
+{
+	const char *name = gtk_entry_get_text(GTK_ENTRY(entry));
+	if (!*name)
+		return;
+	g_autoptr(GVariant) dict = iwd_managed();
+	g_autofree char *station = dict ? iwd_first(dict, "net.connman.iwd.Station", NULL) : NULL;
+	if (!station) {
+		notice("Wi-Fi is off", "Turn Wi-Fi on in Wi-Fi Settings, then try again.");
+		return;
+	}
+	g_dbus_connection_call(iwd_connection(), IWD, station, "net.connman.iwd.Station", "ConnectHiddenNetwork",
+			       g_variant_new("(s)", name), NULL, G_DBUS_CALL_FLAGS_NONE, 120000, NULL, on_joined, g_strdup(name));
+	gtk_widget_destroy(gtk_widget_get_toplevel(w));
+}
+
+static void on_ws_cancel_window(GtkWidget *w, gpointer u) { (void)u; gtk_widget_destroy(gtk_widget_get_toplevel(w)); }
+
+static void on_ws_other(GtkButton *b, gpointer u)
+{
+	(void)b; (void)u;
+	GtkWidget *w = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	gtk_window_set_title(GTK_WINDOW(w), "Join Other Network");
+	gtk_window_set_resizable(GTK_WINDOW(w), FALSE);
+	gtk_window_set_position(GTK_WINDOW(w), GTK_WIN_POS_CENTER);
+	gtk_window_set_keep_above(GTK_WINDOW(w), TRUE);
+	gtk_style_context_add_class(gtk_widget_get_style_context(w), "g4-about");
+	GtkWidget *col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+	gtk_container_set_border_width(GTK_CONTAINER(col), 20);
+	gtk_container_add(GTK_CONTAINER(w), col);
+	GtkWidget *t = gtk_label_new("Join a Wi-Fi network that doesn't show its name.");
+	gtk_label_set_xalign(GTK_LABEL(t), 0);
+	gtk_style_context_add_class(gtk_widget_get_style_context(t), "g4-update-title");
+	gtk_box_pack_start(GTK_BOX(col), t, FALSE, FALSE, 0);
+	GtkWidget *entry = gtk_entry_new();
+	gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "Network name");
+	gtk_entry_set_width_chars(GTK_ENTRY(entry), 32);
+	g_signal_connect(entry, "activate", G_CALLBACK(on_ws_hidden_join), entry);
+	gtk_box_pack_start(GTK_BOX(col), entry, FALSE, FALSE, 0);
+	GtkWidget *note = gtk_label_new("If it has a password, you'll be asked for it next.");
+	gtk_label_set_xalign(GTK_LABEL(note), 0);
+	gtk_style_context_add_class(gtk_widget_get_style_context(note), "dim-label");
+	gtk_box_pack_start(GTK_BOX(col), note, FALSE, FALSE, 0);
+	GtkWidget *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_widget_set_halign(buttons, GTK_ALIGN_END);
+	gtk_widget_set_margin_top(buttons, 8);
+	GtkWidget *cancel = gtk_button_new_with_label("Cancel"), *join = gtk_button_new_with_label("Join");
+	gtk_style_context_add_class(gtk_widget_get_style_context(join), "suggested-action");
+	g_signal_connect(cancel, "clicked", G_CALLBACK(on_ws_cancel_window), NULL);
+	g_signal_connect(join, "clicked", G_CALLBACK(on_ws_hidden_join), entry);
+	gtk_box_pack_start(GTK_BOX(buttons), cancel, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(buttons), join, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(col), buttons, FALSE, FALSE, 0);
+	gtk_widget_show_all(w);
+	gtk_window_present(GTK_WINDOW(w));
+}
+
+static void on_ws_advanced(GtkButton *b, gpointer u) { (void)b; (void)u; run("xfce4-terminal --title='Wi-Fi' -x iwctl"); }
+static void on_ws_closed(GtkWidget *w, gpointer u) { (void)w; (void)u; ws_win = NULL; }
+
+static void on_wifi_settings(GtkMenuItem *m, gpointer u)
+{
+	(void)m; (void)u;
+	if (ws_win) {
+		ws_fill();
+		gtk_window_present(GTK_WINDOW(ws_win));
+		return;
+	}
+	ws_win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	gtk_window_set_title(GTK_WINDOW(ws_win), "Wi-Fi");
+	gtk_window_set_default_size(GTK_WINDOW(ws_win), 520, -1);
+	gtk_window_set_position(GTK_WINDOW(ws_win), GTK_WIN_POS_CENTER);
+	gtk_style_context_add_class(gtk_widget_get_style_context(ws_win), "g4-about");
+	g_signal_connect(ws_win, "destroy", G_CALLBACK(on_ws_closed), NULL);
+	GtkWidget *col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+	gtk_container_set_border_width(GTK_CONTAINER(col), 20);
+	gtk_container_add(GTK_CONTAINER(ws_win), col);
+
+	GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+	gtk_box_pack_start(GTK_BOX(top), gtk_image_new_from_icon_name("network-wireless", GTK_ICON_SIZE_DIALOG), FALSE, FALSE, 0);
+	GtkWidget *title = gtk_label_new("Wi-Fi");
+	gtk_label_set_xalign(GTK_LABEL(title), 0);
+	gtk_style_context_add_class(gtk_widget_get_style_context(title), "g4-update-title");
+	gtk_box_pack_start(GTK_BOX(top), title, TRUE, TRUE, 0);
+	ws_power = gtk_switch_new();
+	gtk_widget_set_valign(ws_power, GTK_ALIGN_CENTER);
+	g_signal_connect(ws_power, "state-set", G_CALLBACK(on_ws_power), NULL);
+	gtk_box_pack_start(GTK_BOX(top), ws_power, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(col), top, FALSE, FALSE, 0);
+
+	GtkWidget *head = gtk_label_new("Networks this Mac has joined");
+	gtk_label_set_xalign(GTK_LABEL(head), 0);
+	gtk_style_context_add_class(gtk_widget_get_style_context(head), "dim-label");
+	gtk_box_pack_start(GTK_BOX(col), head, FALSE, FALSE, 0);
+	GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+	gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(scroll), 150);
+	gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll), TRUE);
+	gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll), 320);
+	ws_list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+	gtk_container_add(GTK_CONTAINER(scroll), ws_list);
+	gtk_box_pack_start(GTK_BOX(col), scroll, TRUE, TRUE, 0);
+
+	GtkWidget *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	GtkWidget *other = gtk_button_new_with_label("Join Other Network…"), *adv = gtk_button_new_with_label("Advanced…"),
+		  *done = gtk_button_new_with_label("Done");
+	gtk_style_context_add_class(gtk_widget_get_style_context(done), "suggested-action");
+	g_signal_connect(other, "clicked", G_CALLBACK(on_ws_other), NULL);
+	g_signal_connect(adv, "clicked", G_CALLBACK(on_ws_advanced), NULL);
+	g_signal_connect(done, "clicked", G_CALLBACK(on_ws_cancel_window), NULL);
+	gtk_box_pack_start(GTK_BOX(buttons), other, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(buttons), adv, FALSE, FALSE, 0);
+	gtk_box_pack_end(GTK_BOX(buttons), done, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(col), buttons, FALSE, FALSE, 0);
+	ws_fill();
+	gtk_widget_show_all(ws_win);
+	gtk_window_present(GTK_WINDOW(ws_win));
+}
+
 /* The Wi-Fi menu: "Get Wi-Fi Firmware" while the AirPort has none, then the
  * networks in reach, strongest first. */
 static void on_wifi_menu(GtkWidget *menu, gpointer u)
@@ -1910,7 +2204,7 @@ static void on_wifi_menu(GtkWidget *menu, gpointer u)
 		}
 		menu_line(menu);
 	}
-	menu_add(menu, "Wi-Fi Settings…", G_CALLBACK(on_run), "xfce4-terminal --title='Wi-Fi' -x iwctl");
+	menu_add(menu, "Wi-Fi Settings…", G_CALLBACK(on_wifi_settings), NULL);
 	gtk_widget_show_all(menu);
 }
 
