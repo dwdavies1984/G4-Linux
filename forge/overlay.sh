@@ -71,6 +71,8 @@ pack g4linux/radio "g4-radio-@PV@.tar.gz" "$ROOT" radio
 pack g4linux/files "g4-files-@PV@.tar.gz" "$ROOT/apps" files
 pack g4linux/terminal "g4-terminal-@PV@.tar.gz" "$ROOT/apps" terminal
 pack g4linux/music "g4-music-@PV@.tar.gz" "$ROOT/apps" music
+pack g4linux/text "g4-text-@PV@.tar.gz" "$ROOT/apps" text
+pack g4linux/pictures "g4-pictures-@PV@.tar.gz" "$ROOT/apps" pictures
 # The AirPort Extreme's firmware: cut from Broadcom's driver, as Gentoo does.
 remote g4linux/wifi-firmware https://sources.openwrt.org/broadcom-wl-5.100.138.tar.bz2
 # The kernel, as a package, from the last kernel build: a tarball of it, and

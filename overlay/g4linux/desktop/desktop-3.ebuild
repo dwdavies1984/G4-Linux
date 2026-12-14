@@ -60,7 +60,7 @@ RDEPEND="
 	media-fonts/lohit-devanagari
 	x11-themes/adwaita-icon-theme
 	x11-themes/hicolor-icon-theme
-	app-editors/mousepad
+	g4linux/text
 	media-gfx/ristretto
 	app-arch/xarchiver
 "

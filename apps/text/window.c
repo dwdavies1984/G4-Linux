@@ -1,0 +1,1967 @@
+/* Text's windows: one per document, each with its menus, the find bar and a small
+ * status line (where the cursor is, and how the file is written). */
+#include "text.h"
+
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+/* Big files are shown plainly (no colours, wrapping or line numbers: each costs every
+ * line some work, which a G4 feels at tens of thousands of lines). Files past
+ * READ_AHEAD are read in the background, and put in the window a piece at a time, so
+ * the window is up at once and stays responsive. */
+#define BIG_FILE (1024 * 1024)
+#define BIG_LINES 20000
+#define READ_AHEAD (256 * 1024)
+#define PIECE (192 * 1024)
+#define LONG_LINE 20000         /* past this, the column counts characters, not tab stops */
+
+typedef struct Load Load;
+
+typedef struct {
+	GtkWindow *win;
+	GtkSourceView *view;
+	GtkSourceBuffer *buf;
+	GtkSourceSearchContext *search;
+	GtkWidget *find, *find_entry, *find_count, *replace_row, *replace_entry, *replace_check, *case_check;
+	GtkWidget *info, *info_label;           /* "changed by another program" */
+	GtkWidget *status_left, *status_right;
+	GtkWidget *m_undo, *m_redo, *m_revert, *m_recent;
+	GtkWidget *m_mono, *m_wrap, *m_numbers, *m_colours;
+	GtkWidget *m_tab[3], *m_eol[EOL_COUNT], *m_enc[ENC_COUNT];
+	char *path;                             /* NULL: not saved yet */
+	char *name;                             /* "Untitled 2", or the file's name */
+	Format fmt;
+	gboolean exists;                        /* the file is on disk */
+	gboolean readonly, big, syncing, asking;
+	gboolean loading, dying;
+	gboolean replaced;                      /* the find bar says how many were replaced */
+	GtkWidget *menubar;
+	gint64 mtime;                           /* the file's, when read or last saved */
+	guint lang_id, feed_id;
+	char *feed;                             /* a big file's text, going into the window */
+	gsize feed_len, feed_at;
+	int feed_line;                          /* where the cursor goes once it's in */
+	Load *pending;                          /* a big file being read */
+	gint64 load_started;
+	int last_line, last_col;
+} Doc;
+
+static GtkSourceStyleScheme *scheme;
+static GtkCssProvider *font_css;
+static char *last_dir;
+
+static void doc_title(Doc *d);
+static void doc_status(Doc *d);
+static void doc_apply(Doc *d);
+static gboolean doc_save(Doc *d);
+static void cmd_open(Doc *d);
+
+/* ---- Finding documents ---- */
+
+static Doc *doc_of(gpointer win)
+{
+	return win ? g_object_get_data(G_OBJECT(win), "text-doc") : NULL;
+}
+
+/* Every document, the one used last first. */
+static GList *all_docs(void)
+{
+	GList *out = NULL;
+	for (GList *l = gtk_application_get_windows(text_app); l; l = l->next)
+		if (doc_of(l->data))
+			out = g_list_append(out, doc_of(l->data));
+	return out;
+}
+
+static Doc *front_doc(void)
+{
+	GList *docs = all_docs();
+	Doc *d = docs ? docs->data : NULL;
+	g_list_free(docs);
+	return d;
+}
+
+static GtkTextBuffer *tb(Doc *d) { return GTK_TEXT_BUFFER(d->buf); }
+static gboolean edited(Doc *d) { return gtk_text_buffer_get_modified(tb(d)); }
+
+/* A new window with nothing typed in it, which a file opened next can take over. */
+static gboolean untouched(Doc *d)
+{
+	return d && !d->path && !edited(d) && gtk_text_buffer_get_char_count(tb(d)) == 0 &&
+	       !gtk_source_buffer_can_undo(d->buf);
+}
+
+static char *untitled_name(void)
+{
+	for (int n = 1;; n++) {
+		char *s = n == 1 ? g_strdup("Untitled") : g_strdup_printf("Untitled %d", n);
+		gboolean used = FALSE;
+		GList *docs = all_docs();
+		for (GList *l = docs; l && !used; l = l->next)
+			used = !((Doc *)l->data)->path && !g_strcmp0(((Doc *)l->data)->name, s);
+		g_list_free(docs);
+		if (!used)
+			return s;
+		g_free(s);
+	}
+}
+
+static gint64 file_mtime(const char *path)
+{
+	struct stat st;
+	if (!path || stat(path, &st) != 0)
+		return 0;
+	return (gint64)st.st_mtim.tv_sec * 1000000 + st.st_mtim.tv_nsec / 1000;
+}
+
+/* ---- Messages ---- */
+
+static void tell(GtkWindow *parent, const char *what, const char *why)
+{
+	GtkWidget *m = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+					      GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "%s", what);
+	if (why)
+		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "%s", why);
+	gtk_window_set_title(GTK_WINDOW(m), "Text");
+	gtk_dialog_run(GTK_DIALOG(m));
+	gtk_widget_destroy(m);
+}
+
+/* A question with buttons (label, response, ...; NULL): the response, or CANCEL. */
+static int ask(GtkWindow *parent, const char *what, const char *why, ...)
+{
+	GtkWidget *m = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+					      GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "%s", what);
+	if (why)
+		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "%s", why);
+	gtk_window_set_title(GTK_WINDOW(m), "Text");
+	va_list ap;
+	va_start(ap, why);
+	const char *label;
+	int last = GTK_RESPONSE_CANCEL;
+	while ((label = va_arg(ap, const char *))) {
+		last = va_arg(ap, int);
+		gtk_dialog_add_button(GTK_DIALOG(m), label, last);
+	}
+	va_end(ap);
+	gtk_dialog_set_default_response(GTK_DIALOG(m), last);
+	int r = gtk_dialog_run(GTK_DIALOG(m));
+	gtk_widget_destroy(m);
+	return r == GTK_RESPONSE_DELETE_EVENT ? GTK_RESPONSE_CANCEL : r;
+}
+
+/* ---- Recent documents ---- */
+
+static void add_recent(const char *path)
+{
+	g_autofree char *uri = g_filename_to_uri(path, NULL, NULL);
+	if (!uri)
+		return;
+	GtkRecentData rd = {
+		.mime_type = (char *)"text/plain",
+		.app_name = (char *)"g4-text",
+		.app_exec = (char *)"g4-text %f",
+	};
+	gtk_recent_manager_add_full(gtk_recent_manager_get_default(), uri, &rd);
+}
+
+static gint newest_first(gconstpointer a, gconstpointer b)
+{
+	time_t ta = gtk_recent_info_get_modified((GtkRecentInfo *)a);
+	time_t tb_ = gtk_recent_info_get_modified((GtkRecentInfo *)b);
+	return ta < tb_ ? 1 : ta > tb_ ? -1 : 0;
+}
+
+static void on_recent(GtkMenuItem *i, gpointer data)
+{
+	(void)data;
+	const char *path = g_object_get_data(G_OBJECT(i), "path");
+	g_autoptr(GFile) f = g_file_new_for_path(path);
+	text_open(f);
+}
+
+static void on_clear_recent(GtkMenuItem *i, gpointer data)
+{
+	(void)i; (void)data;
+	GtkRecentManager *rm = gtk_recent_manager_get_default();
+	GList *items = gtk_recent_manager_get_items(rm);
+	for (GList *l = items; l; l = l->next)
+		if (gtk_recent_info_has_application(l->data, "g4-text"))
+			gtk_recent_manager_remove_item(rm, gtk_recent_info_get_uri(l->data), NULL);
+	g_list_free_full(items, (GDestroyNotify)gtk_recent_info_unref);
+}
+
+/* Made afresh each time the File menu opens (reading the list then, not at start). */
+static void fill_recent(GtkWidget *file_menu, Doc *d)
+{
+	(void)file_menu;
+	GtkWidget *menu = gtk_menu_new();
+	GList *items = g_list_sort(gtk_recent_manager_get_items(gtk_recent_manager_get_default()), newest_first);
+	int n = 0;
+	for (GList *l = items; l && n < 12; l = l->next) {
+		GtkRecentInfo *ri = l->data;
+		if (!gtk_recent_info_has_application(ri, "g4-text"))
+			continue;
+		g_autofree char *path = g_filename_from_uri(gtk_recent_info_get_uri(ri), NULL, NULL);
+		if (!path || !g_file_test(path, G_FILE_TEST_IS_REGULAR))
+			continue;
+		g_autofree char *name = g_filename_display_basename(path);
+		GtkWidget *i = gtk_menu_item_new_with_label(name);
+		g_autofree char *tip = g_filename_display_name(path);
+		gtk_widget_set_tooltip_text(i, tip);
+		g_object_set_data_full(G_OBJECT(i), "path", g_strdup(path), g_free);
+		g_signal_connect(i, "activate", G_CALLBACK(on_recent), NULL);
+		gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
+		n++;
+	}
+	g_list_free_full(items, (GDestroyNotify)gtk_recent_info_unref);
+	if (n)
+		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+	GtkWidget *clear = gtk_menu_item_new_with_label("Clear Menu");
+	gtk_widget_set_sensitive(clear, n > 0);
+	g_signal_connect(clear, "activate", G_CALLBACK(on_clear_recent), NULL);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), clear);
+	gtk_widget_show_all(menu);
+	gtk_menu_item_set_submenu(GTK_MENU_ITEM(d->m_recent), menu);
+}
+
+/* ---- Looks ---- */
+
+/* The desktop's own font family, for "" (Inter, or what the user chose). */
+static char *desktop_family(void)
+{
+	g_autofree char *name = NULL;
+	g_object_get(gtk_settings_get_default(), "gtk-font-name", &name, NULL);
+	PangoFontDescription *fd = pango_font_description_from_string(name ? name : "Sans");
+	const char *fam = pango_font_description_get_family(fd);
+	char *out = g_strdup(fam && *fam ? fam : "Sans");
+	pango_font_description_free(fd);
+	return out;
+}
+
+static char *current_family(void)
+{
+	if (settings.mono)
+		return g_strdup(settings.mono_font);
+	return *settings.font ? g_strdup(settings.font) : desktop_family();
+}
+
+static void font_css_update(void)
+{
+	g_autofree char *fam = current_family();
+	GString *q = g_string_new(NULL);
+	for (const char *p = fam; *p; p++) {
+		if (*p == '"' || *p == '\\')
+			g_string_append_c(q, '\\');
+		g_string_append_c(q, *p);
+	}
+	g_autofree char *css = g_strdup_printf(
+		"textview.g4text-view { font-family: \"%s\", %s; font-size: %dpt; }\n",
+		q->str, settings.mono ? "monospace" : "sans-serif", settings.font_size);
+	g_string_free(q, TRUE);
+	gtk_css_provider_load_from_data(font_css, css, -1, NULL);
+}
+
+/* What kind of file it is, for its colours. A few of G4 Linux's own (Portage's
+ * settings, the desktop's .conf files) are named here; the rest are guessed. */
+static GtkSourceLanguage *guess_language(Doc *d)
+{
+	GtkSourceLanguageManager *lm = gtk_source_language_manager_get_default();
+	g_autofree char *base = g_path_get_basename(d->path);
+	const char *dot = strrchr(base, '.');
+	const char *id = NULL;
+	if (!strcmp(base, "make.conf") || strstr(d->path, "/etc/portage/") || g_str_has_suffix(base, ".bashrc") ||
+	    !strcmp(base, ".profile") || !strcmp(base, "bashrc"))
+		id = "sh";
+	else if (dot && (!strcmp(dot, ".conf") || !strcmp(dot, ".cfg") || !strcmp(dot, ".list") ||
+			 !strcmp(dot, ".ini") || !strcmp(dot, ".service") || !strcmp(dot, ".rules")))
+		id = "ini";
+	else if (dot && (!strcmp(dot, ".ebuild") || !strcmp(dot, ".eclass")))
+		id = "gentoo";
+	if (id)
+		return gtk_source_language_manager_get_language(lm, id);
+
+	GtkTextIter s, e;
+	gtk_text_buffer_get_start_iter(tb(d), &s);
+	e = s;
+	gtk_text_iter_forward_chars(&e, 2048);
+	g_autofree char *head = gtk_text_buffer_get_text(tb(d), &s, &e, TRUE);
+	gboolean uncertain = FALSE;
+	g_autofree char *ct = g_content_type_guess(base, (const guchar *)head, strlen(head), &uncertain);
+	if (ct && g_content_type_equals(ct, "text/plain"))
+		g_clear_pointer(&ct, g_free);
+	return gtk_source_language_manager_guess_language(lm, base, ct);
+}
+
+static gboolean set_language(gpointer data)
+{
+	Doc *d = data;
+	d->lang_id = 0;
+	GtkSourceLanguage *l = NULL;
+	if (settings.colours && d->path && !d->big)
+		l = guess_language(d);
+	gtk_source_buffer_set_language(d->buf, l);
+	gtk_source_buffer_set_highlight_matching_brackets(d->buf, l != NULL);
+	doc_status(d);
+	return G_SOURCE_REMOVE;
+}
+
+/* After the window is up: reading the languages' list takes a moment on a G4. */
+static void language_later(Doc *d)
+{
+	if (!d->lang_id)
+		d->lang_id = g_idle_add(set_language, d);
+}
+
+static void doc_apply(Doc *d)
+{
+	d->syncing = TRUE;
+	/* A big file shows plainly, whatever the settings: its menu items say so. */
+	gboolean wrap = settings.wrap && !d->big, numbers = settings.line_numbers && !d->big;
+	gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(d->view), wrap ? GTK_WRAP_WORD_CHAR : GTK_WRAP_NONE);
+	gtk_source_view_set_show_line_numbers(d->view, numbers);
+	gtk_source_view_set_tab_width(d->view, (guint)settings.tab_width);
+	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(d->m_mono), settings.mono);
+	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(d->m_wrap), wrap);
+	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(d->m_numbers), numbers);
+	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(d->m_colours), settings.colours && !d->big);
+	gtk_widget_set_sensitive(d->m_wrap, !d->big);
+	gtk_widget_set_sensitive(d->m_numbers, !d->big);
+	gtk_widget_set_sensitive(d->m_colours, !d->big);
+	static const int tabs[3] = {2, 4, 8};
+	for (int i = 0; i < 3; i++)
+		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(d->m_tab[i]), settings.tab_width == tabs[i]);
+	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(d->m_eol[d->fmt.eol]), TRUE);
+	Enc e = d->fmt.enc == ENC_UTF16BE ? ENC_UTF16LE : d->fmt.enc;
+	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(d->m_enc[e]), TRUE);
+	d->syncing = FALSE;
+}
+
+/* The settings changed (in any window): every window follows. */
+static void settings_changed(void)
+{
+	settings_save();
+	font_css_update();
+	GList *docs = all_docs();
+	for (GList *l = docs; l; l = l->next) {
+		Doc *d = l->data;
+		doc_apply(d);
+		gboolean want = settings.colours && d->path && !d->big;
+		if (want != (gtk_source_buffer_get_language(d->buf) != NULL))
+			language_later(d);
+	}
+	g_list_free(docs);
+}
+
+/* ---- The title and the status line ---- */
+
+static void doc_title(Doc *d)
+{
+	gboolean e = edited(d) && !d->loading;
+	/* The dot: changes not yet saved, as the Mac's Window menu shows them. */
+	g_autofree char *t = g_strdup_printf("%s%s", e ? "• " : "", d->name);
+	gtk_window_set_title(d->win, t);
+	gtk_widget_set_sensitive(d->m_revert, d->exists && e);
+}
+
+static void doc_status(Doc *d)
+{
+	if (d->loading) {
+		char s[64];
+		int pc = d->feed_len ? (int)(d->feed_at * 100 / d->feed_len) : 0;
+		if (d->feed_len)
+			g_snprintf(s, sizeof s, "Opening…  %d%%", pc);
+		else
+			g_snprintf(s, sizeof s, "Opening…");
+		gtk_label_set_text(GTK_LABEL(d->status_left), s);
+		return;
+	}
+	GString *s = g_string_new(NULL);
+	GtkSourceLanguage *l = gtk_source_buffer_get_language(d->buf);
+	if (l)
+		g_string_append_printf(s, "%s  ·  ", gtk_source_language_get_name(l));
+	g_string_append_printf(s, "%s  ·  %s", enc_short(d->fmt.enc), eol_short(d->fmt.eol));
+	if (d->readonly)
+		g_string_append(s, "  ·  Read Only");
+	gtk_label_set_text(GTK_LABEL(d->status_left), s->str);
+	g_string_free(s, TRUE);
+}
+
+static void doc_position(Doc *d)
+{
+	GtkTextIter it;
+	gtk_text_buffer_get_iter_at_mark(tb(d), &it, gtk_text_buffer_get_insert(tb(d)));
+	int line = gtk_text_iter_get_line(&it) + 1;
+	int off = gtk_text_iter_get_line_offset(&it);
+	int col = (off > LONG_LINE ? off : (int)gtk_source_view_get_visual_column(d->view, &it)) + 1;
+	if (line == d->last_line && col == d->last_col)
+		return;
+	d->last_line = line;
+	d->last_col = col;
+	char s[64];
+	g_snprintf(s, sizeof s, "Line %d, Column %d", line, col);
+	gtk_label_set_text(GTK_LABEL(d->status_right), s);
+}
+
+static void on_mark_set(GtkTextBuffer *b, GtkTextIter *it, GtkTextMark *m, Doc *d)
+{
+	(void)it;
+	if (m == gtk_text_buffer_get_insert(b))
+		doc_position(d);
+}
+
+static void on_changed(GtkTextBuffer *b, Doc *d) { (void)b; doc_position(d); }
+static void on_modified(GtkTextBuffer *b, Doc *d) { (void)b; doc_title(d); }
+
+static void on_can_undo(GObject *o, GParamSpec *p, Doc *d)
+{
+	(void)o; (void)p;
+	gtk_widget_set_sensitive(d->m_undo, gtk_source_buffer_can_undo(d->buf));
+	gtk_widget_set_sensitive(d->m_redo, gtk_source_buffer_can_redo(d->buf));
+}
+
+/* ---- Reading and saving ---- */
+
+static void set_path(Doc *d, const char *path)
+{
+	g_free(d->path);
+	g_free(d->name);
+	d->path = g_strdup(path);
+	d->name = g_filename_display_basename(path);
+	g_free(last_dir);
+	last_dir = g_path_get_dirname(path);
+}
+
+static void set_text(Doc *d, const char *text, gsize len)
+{
+	gtk_source_buffer_begin_not_undoable_action(d->buf);
+	gtk_text_buffer_set_text(tb(d), text, (gint)len);
+	gtk_source_buffer_end_not_undoable_action(d->buf);
+	GtkTextIter start;
+	gtk_text_buffer_get_start_iter(tb(d), &start);
+	gtk_text_buffer_place_cursor(tb(d), &start);
+	gtk_text_buffer_set_modified(tb(d), FALSE);
+}
+
+static gboolean is_big(const char *text, gsize len)
+{
+	if (len > BIG_FILE)
+		return TRUE;
+	gsize lines = 0;
+	for (const char *p = text, *end = text + len; (p = memchr(p, '\n', (size_t)(end - p))); p++)
+		if (++lines > BIG_LINES)
+			return TRUE;
+	return FALSE;
+}
+
+/* Read the file into the document; FALSE (and a message) if it can't be. */
+static gboolean doc_read(Doc *d, const char *path, Enc force, GtkWindow *parent)
+{
+	g_autoptr(GError) err = NULL;
+	gsize len = 0;
+	Format fmt;
+	gint64 t0 = g_get_monotonic_time();
+	g_autofree char *text = file_load(path, force, &len, &fmt, &err);
+	if (!text) {
+		g_autofree char *name = g_filename_display_basename(path);
+		g_autofree char *what = g_strdup_printf("The document “%s” couldn't be opened.", name);
+		tell(parent, what, err->message);
+		return FALSE;
+	}
+	gint64 t1 = g_get_monotonic_time();
+	d->fmt = fmt;
+	d->big = is_big(text, len);
+	set_text(d, text, len);
+	set_path(d, path);
+	d->exists = TRUE;
+	d->mtime = file_mtime(path);
+	d->readonly = access(path, W_OK) != 0;
+	if (g_getenv("G4_TEXT_TIMING"))
+		g_printerr("g4-text: %s: %lu bytes read in %d ms, shown in %d ms\n", path, (unsigned long)len,
+			   (int)((t1 - t0) / 1000), (int)((g_get_monotonic_time() - t1) / 1000));
+	return TRUE;
+}
+
+/* ---- Big files: read in the background, then put in a piece at a time ---- */
+
+struct Load {
+	Doc *d;                 /* NULL once the window has closed */
+	char *path;
+	Enc force;
+	char *text;
+	gsize len;
+	Format fmt;
+	gboolean big, fresh, was_untitled;
+	gint64 started;
+};
+
+static void load_free(gpointer data)
+{
+	Load *l = data;
+	if (l->d)
+		l->d->pending = NULL;
+	g_free(l->path);
+	g_free(l->text);
+	g_free(l);
+}
+
+static void load_thread(GTask *task, gpointer src, gpointer data, GCancellable *c)
+{
+	(void)src; (void)c;
+	Load *l = data;
+	GError *err = NULL;
+	l->text = file_load(l->path, l->force, &l->len, &l->fmt, &err);
+	if (!l->text) {
+		g_task_return_error(task, err);
+		return;
+	}
+	l->big = is_big(l->text, l->len);
+	g_task_return_boolean(task, TRUE);
+}
+
+static void loading(Doc *d, gboolean on)
+{
+	d->loading = on;
+	gtk_text_view_set_editable(GTK_TEXT_VIEW(d->view), !on);
+	gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(d->view), !on);
+	GdkWindow *w = gtk_widget_get_window(GTK_WIDGET(d->win));
+	if (w) {
+		GdkCursor *c = on ? gdk_cursor_new_from_name(gdk_window_get_display(w), "progress") : NULL;
+		gdk_window_set_cursor(w, c);
+		if (c)
+			g_object_unref(c);
+	}
+}
+
+static void feed_done(Doc *d)
+{
+	d->feed_id = 0;
+	g_clear_pointer(&d->feed, g_free);
+	gtk_source_buffer_end_not_undoable_action(d->buf);
+	loading(d, FALSE);
+	GtkTextIter it;
+	gtk_text_buffer_get_iter_at_line(tb(d), &it, MAX(d->feed_line, 0));
+	gtk_text_buffer_place_cursor(tb(d), &it);
+	if (d->feed_line > 0)
+		gtk_text_view_scroll_to_mark(GTK_TEXT_VIEW(d->view), gtk_text_buffer_get_insert(tb(d)), 0.2, FALSE, 0, 0);
+	gtk_text_buffer_set_modified(tb(d), FALSE);
+	d->last_line = -1;
+	doc_position(d);
+	doc_title(d);
+	doc_status(d);
+	language_later(d);
+	if (g_getenv("G4_TEXT_TIMING"))
+		g_printerr("g4-text: %s: %lu bytes in the window %d ms after opening began\n", d->path,
+			   (unsigned long)d->feed_len, (int)((g_get_monotonic_time() - d->load_started) / 1000));
+}
+
+/* One piece, ending after a line (so no character is split), between the window's
+ * redraws: it keeps up with the mouse and keys while a big file goes in. */
+static gboolean feed_step(gpointer data)
+{
+	Doc *d = data;
+	gsize left = d->feed_len - d->feed_at, n = MIN(left, PIECE);
+	if (n < left) {
+		const char *nl = memchr(d->feed + d->feed_at + n, '\n', left - n);
+		n = nl ? (gsize)(nl - (d->feed + d->feed_at)) + 1 : left;
+	}
+	GtkTextIter end;
+	gtk_text_buffer_get_end_iter(tb(d), &end);
+	gtk_text_buffer_insert(tb(d), &end, d->feed + d->feed_at, (gint)n);
+	if (d->feed_at == 0) {
+		GtkTextIter start;
+		gtk_text_buffer_get_start_iter(tb(d), &start);
+		gtk_text_buffer_place_cursor(tb(d), &start);
+	}
+	d->feed_at += n;
+	if (d->feed_at < d->feed_len) {
+		doc_status(d);
+		return G_SOURCE_CONTINUE;
+	}
+	feed_done(d);
+	return G_SOURCE_REMOVE;
+}
+
+static void load_done(GObject *src, GAsyncResult *res, gpointer data)
+{
+	(void)src; (void)data;
+	Load *l = g_task_get_task_data(G_TASK(res));
+	g_autoptr(GError) err = NULL;
+	gboolean ok = g_task_propagate_boolean(G_TASK(res), &err);
+	Doc *d = l->d;
+	if (!d)
+		return;         /* its window closed while it was read */
+	d->pending = NULL;
+	l->d = NULL;
+	if (!ok) {
+		loading(d, FALSE);
+		g_autofree char *name = g_filename_display_basename(l->path);
+		g_autofree char *what = g_strdup_printf("The document “%s” couldn't be opened.", name);
+		tell(d->win, what, err->message);
+		if (l->fresh) {
+			gtk_widget_destroy(GTK_WIDGET(d->win));
+			return;
+		}
+		if (l->was_untitled) {
+			g_clear_pointer(&d->path, g_free);
+			g_free(d->name);
+			d->name = untitled_name();
+			d->exists = FALSE;
+		}
+		doc_title(d);
+		doc_status(d);
+		return;
+	}
+	d->fmt = l->fmt;
+	d->big = l->big;
+	doc_apply(d);
+	gtk_source_buffer_set_language(d->buf, NULL);
+	gtk_source_buffer_begin_not_undoable_action(d->buf);
+	gtk_text_buffer_set_text(tb(d), "", 0);
+	d->feed = g_steal_pointer(&l->text);
+	d->feed_len = l->len;
+	d->feed_at = 0;
+	d->load_started = l->started;
+	d->feed_id = g_idle_add_full(GDK_PRIORITY_REDRAW + 2, feed_step, d, NULL);
+	doc_status(d);
+}
+
+/* Read a file into the document: now, or a big one in the background while the window
+ * shows "Opening…". The cursor goes to LINE (from 0). FALSE if it couldn't be read
+ * (and the reason was shown). */
+static gboolean doc_open(Doc *d, const char *path, Enc force, int line, gboolean fresh, GtkWindow *parent)
+{
+	if (d->loading)
+		return TRUE;
+	struct stat st;
+	if (stat(path, &st) != 0 || st.st_size < READ_AHEAD) {
+		if (!doc_read(d, path, force, parent))
+			return FALSE;
+		if (line > 0) {
+			GtkTextIter it;
+			gtk_text_buffer_get_iter_at_line(tb(d), &it, line);
+			gtk_text_buffer_place_cursor(tb(d), &it);
+			gtk_text_view_scroll_to_mark(GTK_TEXT_VIEW(d->view), gtk_text_buffer_get_insert(tb(d)), 0.2, FALSE, 0, 0);
+		}
+		doc_apply(d);
+		doc_title(d);
+		doc_status(d);
+		language_later(d);
+		return TRUE;
+	}
+	Load *l = g_new0(Load, 1);
+	l->d = d;
+	l->path = g_strdup(path);
+	l->force = force;
+	l->fresh = fresh;
+	l->was_untitled = d->path == NULL;
+	l->started = g_get_monotonic_time();
+	d->pending = l;
+	set_path(d, path);
+	d->exists = TRUE;
+	d->mtime = file_mtime(path);
+	d->readonly = access(path, W_OK) != 0;
+	d->feed_line = line;
+	d->feed_len = d->feed_at = 0;
+	loading(d, TRUE);
+	doc_title(d);
+	doc_status(d);
+	GTask *t = g_task_new(NULL, NULL, load_done, NULL);
+	g_task_set_task_data(t, l, load_free);
+	g_task_run_in_thread(t, load_thread);
+	g_object_unref(t);
+	return TRUE;
+}
+
+static gboolean doc_write(Doc *d, const char *path)
+{
+	GtkTextIter s, e;
+	gtk_text_buffer_get_bounds(tb(d), &s, &e);
+	g_autofree char *text = gtk_text_buffer_get_text(tb(d), &s, &e, TRUE);
+	for (;;) {
+		g_autoptr(GError) err = NULL;
+		if (file_save(path, text, strlen(text), &d->fmt, &err))
+			break;
+		g_autofree char *name = g_filename_display_basename(path);
+		if (g_error_matches(err, G_CONVERT_ERROR, G_CONVERT_ERROR_ILLEGAL_SEQUENCE)) {
+			g_autofree char *what = g_strdup_printf("“%s” has characters %s can't hold.", name,
+								enc_name(d->fmt.enc));
+			g_autofree char *why = g_strdup_printf("%s Save it as Unicode (UTF-8) instead? "
+							       "Newer programs all read it.", err->message);
+			if (ask(d->win, what, why, "Cancel", GTK_RESPONSE_CANCEL, "Save as UTF-8", GTK_RESPONSE_ACCEPT,
+				NULL) != GTK_RESPONSE_ACCEPT)
+				return FALSE;
+			d->fmt.enc = ENC_UTF8;
+			d->fmt.bom = FALSE;
+			continue;
+		}
+		g_autofree char *what = g_strdup_printf("The document “%s” couldn't be saved.", name);
+		tell(d->win, what, err->message);
+		return FALSE;
+	}
+	gtk_text_buffer_set_modified(tb(d), FALSE);
+	d->exists = TRUE;
+	d->mtime = file_mtime(path);
+	d->readonly = access(path, W_OK) != 0;
+	add_recent(path);
+	doc_apply(d);
+	doc_status(d);
+	return TRUE;
+}
+
+/* GTK opens its file dialogs at the size last used, which can be more than a 1024x768
+ * screen holds (the title bar then sits off the top): bring such a one back on. */
+static gboolean fit_screen(GtkWidget *w, GdkEvent *e, gpointer data)
+{
+	(void)e; (void)data;
+	GdkWindow *gw = gtk_widget_get_window(w);
+	if (!gw)
+		return FALSE;
+	GdkRectangle wa;
+	gdk_monitor_get_workarea(gdk_display_get_monitor_at_window(gdk_window_get_display(gw), gw), &wa);
+	int width, height;
+	gtk_window_get_size(GTK_WINDOW(w), &width, &height);
+	if (width <= wa.width - 40 && height <= wa.height - 40)
+		return FALSE;
+	width = MIN(width, wa.width * 85 / 100);
+	height = MIN(height, wa.height * 85 / 100);
+	gtk_window_resize(GTK_WINDOW(w), width, height);
+	gtk_window_move(GTK_WINDOW(w), wa.x + (wa.width - width) / 2, wa.y + (wa.height - height) / 3);
+	return FALSE;
+}
+
+static char *documents_dir(void)
+{
+	const char *docs = g_get_user_special_dir(G_USER_DIRECTORY_DOCUMENTS);
+	if (docs && g_file_test(docs, G_FILE_TEST_IS_DIR))
+		return g_strdup(docs);
+	return g_strdup(g_get_home_dir());
+}
+
+static gboolean doc_save_as(Doc *d)
+{
+	if (d->loading)
+		return FALSE;
+	GtkWidget *dlg = gtk_file_chooser_dialog_new("Save As", d->win, GTK_FILE_CHOOSER_ACTION_SAVE,
+						     "_Cancel", GTK_RESPONSE_CANCEL, "_Save", GTK_RESPONSE_ACCEPT, NULL);
+	GtkFileChooser *fc = GTK_FILE_CHOOSER(dlg);
+	g_signal_connect(dlg, "map-event", G_CALLBACK(fit_screen), NULL);
+	gtk_file_chooser_set_do_overwrite_confirmation(fc, TRUE);
+	gtk_file_chooser_set_local_only(fc, TRUE);
+	gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_ACCEPT);
+	if (d->path && d->exists) {
+		gtk_file_chooser_set_filename(fc, d->path);
+	} else {
+		g_autofree char *dir = d->path ? g_path_get_dirname(d->path) : last_dir ? g_strdup(last_dir) : documents_dir();
+		gtk_file_chooser_set_current_folder(fc, dir);
+		g_autofree char *name = d->path ? g_strdup(d->name) : g_strconcat(d->name, ".txt", NULL);
+		gtk_file_chooser_set_current_name(fc, name);
+	}
+	gboolean ok = FALSE;
+	if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
+		g_autofree char *path = gtk_file_chooser_get_filename(fc);
+		gtk_widget_hide(dlg);
+		if (path && doc_write(d, path)) {
+			set_path(d, path);
+			d->big = gtk_text_buffer_get_char_count(tb(d)) > BIG_FILE;
+			doc_title(d);
+			doc_status(d);
+			language_later(d);
+			ok = TRUE;
+		}
+	}
+	gtk_widget_destroy(dlg);
+	return ok;
+}
+
+static gboolean doc_save(Doc *d)
+{
+	if (d->loading)
+		return FALSE;
+	if (!d->path)
+		return doc_save_as(d);
+	return doc_write(d, d->path);
+}
+
+/* May the window close? Asks about unsaved changes: Save, Don't Save or Cancel. */
+static gboolean doc_may_close(Doc *d)
+{
+	if (d->loading || !edited(d) || (!d->path && gtk_text_buffer_get_char_count(tb(d)) == 0))
+		return TRUE;
+	if (d->asking)
+		return FALSE;
+	gtk_window_present(d->win);
+	g_autofree char *what = g_strdup_printf("Do you want to save the changes you made in “%s”?", d->name);
+	d->asking = TRUE;
+	int r = ask(d->win, what, "Your changes will be lost if you don't save them.",
+		    "_Don't Save", GTK_RESPONSE_REJECT, "_Cancel", GTK_RESPONSE_CANCEL, "_Save", GTK_RESPONSE_ACCEPT,
+		    NULL);
+	d->asking = FALSE;
+	if (r == GTK_RESPONSE_REJECT)
+		return TRUE;
+	if (r == GTK_RESPONSE_ACCEPT)
+		return doc_save(d);
+	return FALSE;
+}
+
+static void remember_size(Doc *d)
+{
+	if (gtk_window_is_maximized(d->win))
+		return;
+	int w, h;
+	gtk_window_get_size(d->win, &w, &h);
+	if (w != settings.width || h != settings.height) {
+		settings.width = w;
+		settings.height = h;
+		settings_save();
+	}
+}
+
+static gboolean on_delete(GtkWidget *w, GdkEvent *e, Doc *d)
+{
+	(void)w; (void)e;
+	if (!doc_may_close(d))
+		return TRUE;
+	remember_size(d);
+	return FALSE;
+}
+
+/* ---- Changed by another program ---- */
+
+static void reload(Doc *d)
+{
+	GtkTextIter it;
+	gtk_text_buffer_get_iter_at_mark(tb(d), &it, gtk_text_buffer_get_insert(tb(d)));
+	g_autofree char *path = g_strdup(d->path);
+	doc_open(d, path, ENC_AUTO, gtk_text_iter_get_line(&it), FALSE, d->win);
+	gtk_widget_hide(d->info);
+}
+
+static void on_info(GtkInfoBar *bar, int response, Doc *d)
+{
+	(void)bar;
+	if (response == 1)
+		reload(d);
+	else
+		d->mtime = file_mtime(d->path);   /* keep this version: don't ask again for this change */
+	gtk_widget_hide(d->info);
+}
+
+static void on_active(GObject *o, GParamSpec *p, Doc *d)
+{
+	(void)o; (void)p;
+	if (!gtk_window_is_active(d->win) || !d->path || !d->exists || d->asking || d->loading)
+		return;
+	gint64 now = file_mtime(d->path);
+	if (!now || now == d->mtime)
+		return;
+	if (!edited(d)) {
+		reload(d);
+		return;
+	}
+	g_autofree char *msg = g_strdup_printf("“%s” was changed by another program.", d->name);
+	gtk_label_set_text(GTK_LABEL(d->info_label), msg);
+	gtk_widget_show(d->info);
+}
+
+/* ---- Find and replace ---- */
+
+static void find_count(Doc *d)
+{
+	if (d->replaced)
+		return;
+	const char *text = gtk_entry_get_text(GTK_ENTRY(d->find_entry));
+	if (!*text) {
+		gtk_label_set_text(GTK_LABEL(d->find_count), "");
+		return;
+	}
+	int n = gtk_source_search_context_get_occurrences_count(d->search);
+	GtkTextIter s, e;
+	gtk_text_buffer_get_selection_bounds(tb(d), &s, &e);
+	int at = n > 0 ? gtk_source_search_context_get_occurrence_position(d->search, &s, &e) : 0;
+	char buf[64] = "";
+	if (n == 0)
+		g_snprintf(buf, sizeof buf, "Not found");
+	else if (n > 0 && at > 0)
+		g_snprintf(buf, sizeof buf, "%d of %d", at, n);
+	else if (n > 0)
+		g_snprintf(buf, sizeof buf, "%d found", n);
+	gtk_label_set_text(GTK_LABEL(d->find_count), buf);
+}
+
+static void on_count(GObject *o, GParamSpec *p, Doc *d) { (void)o; (void)p; find_count(d); }
+
+static void find_settings(Doc *d)
+{
+	GtkSourceSearchSettings *ss = gtk_source_search_context_get_settings(d->search);
+	const char *text = gtk_entry_get_text(GTK_ENTRY(d->find_entry));
+	if (g_strcmp0(gtk_source_search_settings_get_search_text(ss), *text ? text : NULL))
+		gtk_source_search_settings_set_search_text(ss, *text ? text : NULL);
+	gtk_source_search_settings_set_case_sensitive(ss,
+		gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(d->case_check)));
+	gtk_source_search_settings_set_wrap_around(ss, TRUE);
+}
+
+/* The next (or previous) match, selected and shown. Typing in the field looks from
+ * the start of the selection, so the match grows with what's typed. */
+static gboolean find_run(Doc *d, gboolean back, gboolean typing)
+{
+	d->replaced = FALSE;
+	find_settings(d);
+	GtkStyleContext *sc = gtk_widget_get_style_context(d->find_entry);
+	if (!*gtk_entry_get_text(GTK_ENTRY(d->find_entry))) {
+		gtk_style_context_remove_class(sc, "error");
+		find_count(d);
+		return FALSE;
+	}
+	GtkTextIter s, e, ms, me;
+	gboolean wrapped = FALSE, found;
+	gtk_text_buffer_get_selection_bounds(tb(d), &s, &e);
+	if (back)
+		found = gtk_source_search_context_backward(d->search, &s, &ms, &me, &wrapped);
+	else
+		found = gtk_source_search_context_forward(d->search, typing ? &s : &e, &ms, &me, &wrapped);
+	if (found) {
+		gtk_text_buffer_select_range(tb(d), &ms, &me);
+		gtk_text_view_scroll_to_mark(GTK_TEXT_VIEW(d->view), gtk_text_buffer_get_insert(tb(d)), 0.15, FALSE, 0, 0);
+		gtk_style_context_remove_class(sc, "error");
+	} else {
+		gtk_style_context_add_class(sc, "error");
+	}
+	find_count(d);
+	return found;
+}
+
+static void find_show(Doc *d, gboolean replace)
+{
+	gtk_source_search_context_set_highlight(d->search, TRUE);
+	gtk_widget_show(d->find);
+	if (replace)
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(d->replace_check), TRUE);
+	/* Selected text (on one line) is what to look for. */
+	GtkTextIter s, e;
+	if (gtk_text_buffer_get_selection_bounds(tb(d), &s, &e) && gtk_text_iter_get_line(&s) == gtk_text_iter_get_line(&e)) {
+		g_autofree char *sel = gtk_text_buffer_get_text(tb(d), &s, &e, TRUE);
+		if (strlen(sel) < 200)
+			gtk_entry_set_text(GTK_ENTRY(d->find_entry), sel);
+	}
+	find_settings(d);
+	gtk_widget_grab_focus(d->find_entry);
+	gtk_editable_select_region(GTK_EDITABLE(d->find_entry), 0, -1);
+	find_count(d);
+}
+
+static void find_hide(Doc *d)
+{
+	gtk_widget_hide(d->find);
+	gtk_source_search_context_set_highlight(d->search, FALSE);
+	gtk_widget_grab_focus(GTK_WIDGET(d->view));
+}
+
+static void find_next(Doc *d, gboolean back)
+{
+	if (!*gtk_entry_get_text(GTK_ENTRY(d->find_entry))) {
+		find_show(d, FALSE);
+		return;
+	}
+	find_run(d, back, FALSE);
+}
+
+static void use_selection(Doc *d)
+{
+	GtkTextIter s, e;
+	if (!gtk_text_buffer_get_selection_bounds(tb(d), &s, &e))
+		return;
+	g_autofree char *sel = gtk_text_buffer_get_text(tb(d), &s, &e, TRUE);
+	gtk_entry_set_text(GTK_ENTRY(d->find_entry), sel);
+	find_settings(d);
+	find_count(d);
+}
+
+static void replace_one(Doc *d)
+{
+	if (d->loading)
+		return;
+	find_settings(d);
+	GtkTextIter s, e, ms, me;
+	gboolean wrapped;
+	gtk_text_buffer_get_selection_bounds(tb(d), &s, &e);
+	/* Replace the selection if it is a match; then on to the next. */
+	if (gtk_source_search_context_forward(d->search, &s, &ms, &me, &wrapped) &&
+	    gtk_text_iter_equal(&ms, &s) && gtk_text_iter_equal(&me, &e)) {
+		const char *with = gtk_entry_get_text(GTK_ENTRY(d->replace_entry));
+		g_autoptr(GError) err = NULL;
+		if (gtk_source_search_context_replace(d->search, &ms, &me, with, -1, &err))
+			gtk_text_buffer_select_range(tb(d), &me, &me);
+	}
+	find_run(d, FALSE, FALSE);
+}
+
+static void replace_all(Doc *d)
+{
+	if (d->loading)
+		return;
+	find_settings(d);
+	if (!*gtk_entry_get_text(GTK_ENTRY(d->find_entry)))
+		return;
+	g_autoptr(GError) err = NULL;
+	guint n = gtk_source_search_context_replace_all(d->search, gtk_entry_get_text(GTK_ENTRY(d->replace_entry)),
+							-1, &err);
+	char buf[64];
+	g_snprintf(buf, sizeof buf, n == 1 ? "Replaced 1" : "Replaced %u", n);
+	gtk_label_set_text(GTK_LABEL(d->find_count), n ? buf : "Not found");
+	d->replaced = n > 0;
+}
+
+static void on_find_changed(GtkSearchEntry *e, Doc *d) { (void)e; find_run(d, FALSE, TRUE); }
+static void on_find_prev(GtkButton *b, Doc *d) { (void)b; find_run(d, TRUE, FALSE); }
+static void on_find_next(GtkButton *b, Doc *d) { (void)b; find_run(d, FALSE, FALSE); }
+static void on_find_done(GtkButton *b, Doc *d) { (void)b; find_hide(d); }
+static void on_replace(GtkButton *b, Doc *d) { (void)b; replace_one(d); }
+static void on_replace_all(GtkButton *b, Doc *d) { (void)b; replace_all(d); }
+static void on_case(GtkToggleButton *b, Doc *d) { (void)b; find_settings(d); find_count(d); }
+
+static void on_replace_toggled(GtkToggleButton *b, Doc *d)
+{
+	gtk_widget_set_visible(d->replace_row, gtk_toggle_button_get_active(b));
+}
+
+static gboolean on_find_key(GtkWidget *wd, GdkEventKey *e, Doc *d)
+{
+	if (e->keyval == GDK_KEY_Escape) {
+		find_hide(d);
+		return TRUE;
+	}
+	if (e->keyval == GDK_KEY_Return || e->keyval == GDK_KEY_KP_Enter) {
+		if (wd == d->replace_entry)
+			replace_one(d);
+		else
+			find_run(d, (e->state & GDK_SHIFT_MASK) != 0, FALSE);
+		return TRUE;
+	}
+	return FALSE;
+}
+
+static GtkWidget *small_button(const char *label, const char *tip, GCallback cb, Doc *d)
+{
+	GtkWidget *b = gtk_button_new_with_label(label);
+	if (tip)
+		gtk_widget_set_tooltip_text(b, tip);
+	g_signal_connect(b, "clicked", cb, d);
+	return b;
+}
+
+static GtkWidget *find_bar(Doc *d)
+{
+	GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+	gtk_style_context_add_class(gtk_widget_get_style_context(bar), "find-bar");
+	GtkSizeGroup *ends = gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL);
+
+	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	d->replace_check = gtk_check_button_new_with_label("Replace");
+	g_signal_connect(d->replace_check, "toggled", G_CALLBACK(on_replace_toggled), d);
+	d->case_check = gtk_check_button_new_with_label("Match Case");
+	g_signal_connect(d->case_check, "toggled", G_CALLBACK(on_case), d);
+	gtk_box_pack_start(GTK_BOX(row), d->replace_check, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(row), d->case_check, FALSE, FALSE, 0);
+	d->find_entry = gtk_search_entry_new();
+	gtk_entry_set_width_chars(GTK_ENTRY(d->find_entry), 18);
+	gtk_entry_set_placeholder_text(GTK_ENTRY(d->find_entry), "Find");
+	g_signal_connect(d->find_entry, "search-changed", G_CALLBACK(on_find_changed), d);
+	g_signal_connect(d->find_entry, "key-press-event", G_CALLBACK(on_find_key), d);
+	d->find_count = gtk_label_new("");
+	gtk_label_set_width_chars(GTK_LABEL(d->find_count), 10);
+	gtk_label_set_xalign(GTK_LABEL(d->find_count), 1);
+	gtk_style_context_add_class(gtk_widget_get_style_context(d->find_count), "find-count");
+	GtkWidget *ends1 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	GtkWidget *pair = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	gtk_style_context_add_class(gtk_widget_get_style_context(pair), "linked");
+	gtk_box_pack_start(GTK_BOX(pair), small_button("◀", "Previous (Shift-Return)", G_CALLBACK(on_find_prev), d),
+			   FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(pair), small_button("▶", "Next (Return)", G_CALLBACK(on_find_next), d),
+			   FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(ends1), pair, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(ends1), small_button("Done", NULL, G_CALLBACK(on_find_done), d), FALSE, FALSE, 0);
+	gtk_size_group_add_widget(ends, ends1);
+	gtk_box_pack_end(GTK_BOX(row), ends1, FALSE, FALSE, 0);
+	gtk_box_pack_end(GTK_BOX(row), d->find_entry, FALSE, FALSE, 0);
+	gtk_box_pack_end(GTK_BOX(row), d->find_count, FALSE, FALSE, 4);
+	gtk_box_pack_start(GTK_BOX(bar), row, FALSE, FALSE, 0);
+
+	d->replace_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	d->replace_entry = gtk_entry_new();
+	gtk_entry_set_width_chars(GTK_ENTRY(d->replace_entry), 18);
+	gtk_entry_set_placeholder_text(GTK_ENTRY(d->replace_entry), "Replace with");
+	g_signal_connect(d->replace_entry, "key-press-event", G_CALLBACK(on_find_key), d);
+	GtkWidget *ends2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	gtk_box_pack_start(GTK_BOX(ends2), small_button("Replace", "Replace this one, and find the next (Return)",
+							G_CALLBACK(on_replace), d), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(ends2), small_button("All", "Replace every one", G_CALLBACK(on_replace_all), d),
+			   FALSE, FALSE, 0);
+	gtk_size_group_add_widget(ends, ends2);
+	g_object_unref(ends);
+	gtk_box_pack_end(GTK_BOX(d->replace_row), ends2, FALSE, FALSE, 0);
+	gtk_box_pack_end(GTK_BOX(d->replace_row), d->replace_entry, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(bar), d->replace_row, FALSE, FALSE, 0);
+
+	gtk_widget_show_all(bar);
+	gtk_widget_hide(d->replace_row);
+	gtk_widget_set_no_show_all(bar, TRUE);
+	gtk_widget_set_no_show_all(d->replace_row, TRUE);
+	gtk_widget_hide(bar);
+	return bar;
+}
+
+/* ---- Go to Line ---- */
+
+static void go_to_line(Doc *d, int line)
+{
+	GtkTextIter it;
+	gtk_text_buffer_get_iter_at_line(tb(d), &it, MAX(line - 1, 0));
+	gtk_text_buffer_place_cursor(tb(d), &it);
+	gtk_text_view_scroll_to_mark(GTK_TEXT_VIEW(d->view), gtk_text_buffer_get_insert(tb(d)), 0.25, TRUE, 0, 0.3);
+	gtk_widget_grab_focus(GTK_WIDGET(d->view));
+}
+
+static void cmd_goto(Doc *d)
+{
+	GtkWidget *dlg = gtk_dialog_new_with_buttons("Go to Line", d->win,
+						     GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+						     "_Cancel", GTK_RESPONSE_CANCEL, "_Go", GTK_RESPONSE_ACCEPT, NULL);
+	gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_ACCEPT);
+	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	g_object_set(box, "margin", 12, NULL);
+	int lines = gtk_text_buffer_get_line_count(tb(d));
+	g_autofree char *label = g_strdup_printf("Line (1 to %d):", lines);
+	GtkWidget *entry = gtk_entry_new();
+	gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
+	gtk_entry_set_width_chars(GTK_ENTRY(entry), 8);
+	gtk_box_pack_start(GTK_BOX(box), gtk_label_new(label), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(box), entry, TRUE, TRUE, 0);
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), box);
+	gtk_widget_show_all(box);
+	if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
+		int n = atoi(gtk_entry_get_text(GTK_ENTRY(entry)));
+		if (n > 0)
+			go_to_line(d, n);
+	}
+	gtk_widget_destroy(dlg);
+}
+
+/* ---- Commands ---- */
+
+static void cmd_new(Doc *d) { (void)d; text_new_window(); }
+
+static void cmd_close(Doc *d)
+{
+	if (doc_may_close(d)) {
+		remember_size(d);
+		gtk_widget_destroy(GTK_WIDGET(d->win));
+	}
+}
+
+static void cmd_save(Doc *d) { doc_save(d); }
+static void cmd_save_as(Doc *d) { doc_save_as(d); }
+
+static void cmd_revert(Doc *d)
+{
+	if (!d->exists || !edited(d))
+		return;
+	g_autofree char *what = g_strdup_printf("Revert “%s” to the version last saved?", d->name);
+	if (ask(d->win, what, "Your current changes will be lost.", "_Cancel", GTK_RESPONSE_CANCEL, "_Revert",
+		GTK_RESPONSE_ACCEPT, NULL) == GTK_RESPONSE_ACCEPT)
+		reload(d);
+}
+
+/* Quit: every document with changes asks first; Cancel stops quitting. */
+static void cmd_quit(Doc *d)
+{
+	(void)d;
+	GList *docs = all_docs();
+	for (GList *l = docs; l; l = l->next)
+		if (!doc_may_close(l->data)) {
+			g_list_free(docs);
+			return;
+		}
+	if (docs)
+		remember_size(docs->data);
+	for (GList *l = docs; l; l = l->next)
+		gtk_widget_destroy(GTK_WIDGET(((Doc *)l->data)->win));
+	g_list_free(docs);
+}
+
+static void cmd_undo(Doc *d)
+{
+	if (gtk_source_buffer_can_undo(d->buf)) {
+		gtk_source_buffer_undo(d->buf);
+		gtk_text_view_scroll_to_mark(GTK_TEXT_VIEW(d->view), gtk_text_buffer_get_insert(tb(d)), 0.1, FALSE, 0, 0);
+	}
+}
+
+static void cmd_redo(Doc *d)
+{
+	if (gtk_source_buffer_can_redo(d->buf)) {
+		gtk_source_buffer_redo(d->buf);
+		gtk_text_view_scroll_to_mark(GTK_TEXT_VIEW(d->view), gtk_text_buffer_get_insert(tb(d)), 0.1, FALSE, 0, 0);
+	}
+}
+
+/* Cut, Copy, Paste and Select All act where the typing goes: the text or a field. */
+static void clip(Doc *d, const char *signal)
+{
+	GtkWidget *f = gtk_window_get_focus(d->win);
+	if (f && (GTK_IS_ENTRY(f) || GTK_IS_TEXT_VIEW(f)))
+		g_signal_emit_by_name(f, signal);
+}
+
+static void cmd_cut(Doc *d) { clip(d, "cut-clipboard"); }
+static void cmd_copy(Doc *d) { clip(d, "copy-clipboard"); }
+static void cmd_paste(Doc *d) { clip(d, "paste-clipboard"); }
+
+static void cmd_select_all(Doc *d)
+{
+	GtkWidget *f = gtk_window_get_focus(d->win);
+	if (f && GTK_IS_ENTRY(f))
+		gtk_editable_select_region(GTK_EDITABLE(f), 0, -1);
+	else
+		g_signal_emit_by_name(d->view, "select-all", TRUE);
+}
+
+static void cmd_find(Doc *d) { find_show(d, FALSE); }
+static void cmd_replace(Doc *d) { find_show(d, TRUE); }
+static void cmd_find_next(Doc *d) { find_next(d, FALSE); }
+static void cmd_find_prev(Doc *d) { find_next(d, TRUE); }
+static void cmd_use_selection(Doc *d) { use_selection(d); }
+
+static gboolean mono_only(const PangoFontFamily *family, const PangoFontFace *face, gpointer data)
+{
+	(void)face; (void)data;
+	return pango_font_family_is_monospace((PangoFontFamily *)family);
+}
+
+static void cmd_font(Doc *d)
+{
+	GtkWidget *dlg = gtk_font_chooser_dialog_new(settings.mono ? "Fixed-Width Font" : "Font", d->win);
+	GtkFontChooser *fc = GTK_FONT_CHOOSER(dlg);
+	gtk_font_chooser_set_level(fc, GTK_FONT_CHOOSER_LEVEL_FAMILY | GTK_FONT_CHOOSER_LEVEL_SIZE);
+	if (settings.mono)
+		gtk_font_chooser_set_filter_func(fc, mono_only, NULL, NULL);
+	g_autofree char *fam = current_family();
+	g_autofree char *cur = g_strdup_printf("%s %d", fam, settings.font_size);
+	gtk_font_chooser_set_font(fc, cur);
+	if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_OK) {
+		PangoFontDescription *fd = gtk_font_chooser_get_font_desc(fc);
+		if (fd) {
+			const char *f = pango_font_description_get_family(fd);
+			int size = pango_font_description_get_size(fd) / PANGO_SCALE;
+			if (f && *f) {
+				char **slot = settings.mono ? &settings.mono_font : &settings.font;
+				g_free(*slot);
+				*slot = g_strdup(f);
+			}
+			if (size >= 6 && size <= 72)
+				settings.font_size = size;
+			pango_font_description_free(fd);
+			settings_changed();
+		}
+	}
+	gtk_widget_destroy(dlg);
+}
+
+static void zoom(int step)
+{
+	static const int sizes[] = {8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64, 72};
+	int n = G_N_ELEMENTS(sizes), now = settings.font_size, to = now;
+	if (step == 0)
+		to = DEFAULT_SIZE;
+	else if (step > 0) {
+		for (int i = 0; i < n && to == now; i++)
+			if (sizes[i] > now)
+				to = sizes[i];
+	} else {
+		for (int i = n - 1; i >= 0 && to == now; i--)
+			if (sizes[i] < now)
+				to = sizes[i];
+	}
+	if (to != now) {
+		settings.font_size = to;
+		settings_changed();
+	}
+}
+
+static void cmd_bigger(Doc *d) { (void)d; zoom(1); }
+static void cmd_smaller(Doc *d) { (void)d; zoom(-1); }
+static void cmd_actual(Doc *d) { (void)d; zoom(0); }
+
+static void on_toggle(GtkCheckMenuItem *i, Doc *d)
+{
+	if (d->syncing)
+		return;
+	gboolean on = gtk_check_menu_item_get_active(i);
+	GtkWidget *w = GTK_WIDGET(i);
+	if (w == d->m_mono)
+		settings.mono = on;
+	else if (w == d->m_wrap)
+		settings.wrap = on;
+	else if (w == d->m_numbers)
+		settings.line_numbers = on;
+	else if (w == d->m_colours)
+		settings.colours = on;
+	settings_changed();
+}
+
+static void on_tab_width(GtkCheckMenuItem *i, Doc *d)
+{
+	if (d->syncing || !gtk_check_menu_item_get_active(i))
+		return;
+	settings.tab_width = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(i), "value"));
+	settings_changed();
+}
+
+/* Line endings and the encoding to save in: this document's, so it counts as a change. */
+static void on_eol(GtkCheckMenuItem *i, Doc *d)
+{
+	if (d->syncing || d->loading || !gtk_check_menu_item_get_active(i))
+		return;
+	Eol e = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(i), "value"));
+	if (e == d->fmt.eol)
+		return;
+	d->fmt.eol = e;
+	gtk_text_buffer_set_modified(tb(d), TRUE);
+	doc_status(d);
+}
+
+static void on_enc(GtkCheckMenuItem *i, Doc *d)
+{
+	if (d->syncing || d->loading || !gtk_check_menu_item_get_active(i))
+		return;
+	Enc e = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(i), "value"));
+	if (e == d->fmt.enc || (e == ENC_UTF16LE && d->fmt.enc == ENC_UTF16BE))
+		return;
+	d->fmt.enc = e;
+	d->fmt.bom = e == ENC_UTF16LE;
+	gtk_text_buffer_set_modified(tb(d), TRUE);
+	doc_status(d);
+}
+
+/* Read the file again as another encoding: for an old file Text guessed wrong. */
+static void on_reopen(GtkMenuItem *i, Doc *d)
+{
+	if (!d->path || !d->exists || d->loading)
+		return;
+	if (edited(d)) {
+		g_autofree char *what = g_strdup_printf("Reopen “%s” in another encoding?", d->name);
+		if (ask(d->win, what, "Your changes since it was saved will be lost.", "_Cancel", GTK_RESPONSE_CANCEL,
+			"_Reopen", GTK_RESPONSE_ACCEPT, NULL) != GTK_RESPONSE_ACCEPT)
+			return;
+	}
+	Enc e = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(i), "value"));
+	g_autofree char *path = g_strdup(d->path);
+	doc_open(d, path, e, 0, FALSE, d->win);
+}
+
+/* ---- Menus ---- */
+
+static GtkWidget *item(GtkWidget *menu, const char *label, guint key, GdkModifierType mods, void (*cmd)(Doc *),
+		       Doc *d)
+{
+	GtkWidget *i = gtk_menu_item_new_with_mnemonic(label);
+	if (key)
+		gtk_accel_label_set_accel(GTK_ACCEL_LABEL(gtk_bin_get_child(GTK_BIN(i))), key, mods);
+	if (cmd)
+		g_signal_connect_swapped(i, "activate", G_CALLBACK(cmd), d);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
+	return i;
+}
+
+static GtkWidget *check(GtkWidget *menu, const char *label, Doc *d)
+{
+	GtkWidget *i = gtk_check_menu_item_new_with_mnemonic(label);
+	g_signal_connect(i, "toggled", G_CALLBACK(on_toggle), d);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
+	return i;
+}
+
+static GSList *radio(GtkWidget *menu, GSList *group, const char *label, int value, GCallback cb, Doc *d,
+		     GtkWidget **out)
+{
+	GtkWidget *i = gtk_radio_menu_item_new_with_label(group, label);
+	g_object_set_data(G_OBJECT(i), "value", GINT_TO_POINTER(value));
+	g_signal_connect(i, "toggled", cb, d);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
+	if (out)
+		*out = i;
+	return gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(i));
+}
+
+static void line(GtkWidget *menu) { gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new()); }
+
+static GtkWidget *submenu(GtkWidget *menu, const char *label)
+{
+	GtkWidget *i = gtk_menu_item_new_with_mnemonic(label);
+	GtkWidget *sub = gtk_menu_new();
+	gtk_menu_item_set_submenu(GTK_MENU_ITEM(i), sub);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
+	return sub;
+}
+
+#define C GDK_CONTROL_MASK
+#define CS (GDK_CONTROL_MASK | GDK_SHIFT_MASK)
+
+static GtkWidget *menus(Doc *d)
+{
+	GtkWidget *bar = gtk_menu_bar_new();
+
+	GtkWidget *m = submenu(bar, "_File");
+	g_signal_connect(m, "show", G_CALLBACK(fill_recent), d);
+	item(m, "New", GDK_KEY_n, C, cmd_new, d);
+	item(m, "Open…", GDK_KEY_o, C, cmd_open, d);
+	d->m_recent = item(m, "Open Recent", 0, 0, NULL, d);
+	gtk_menu_item_set_submenu(GTK_MENU_ITEM(d->m_recent), gtk_menu_new());
+	line(m);
+	item(m, "Close", GDK_KEY_w, C, cmd_close, d);
+	item(m, "Save", GDK_KEY_s, C, cmd_save, d);
+	item(m, "Save As…", GDK_KEY_s, CS, cmd_save_as, d);
+	d->m_revert = item(m, "Revert to Saved", 0, 0, cmd_revert, d);
+	line(m);
+	item(m, "Quit Text", GDK_KEY_q, C, cmd_quit, d);
+
+	m = submenu(bar, "_Edit");
+	d->m_undo = item(m, "Undo", GDK_KEY_z, C, cmd_undo, d);
+	d->m_redo = item(m, "Redo", GDK_KEY_z, CS, cmd_redo, d);
+	line(m);
+	item(m, "Cut", GDK_KEY_x, C, cmd_cut, d);
+	item(m, "Copy", GDK_KEY_c, C, cmd_copy, d);
+	item(m, "Paste", GDK_KEY_v, C, cmd_paste, d);
+	item(m, "Select All", GDK_KEY_a, C, cmd_select_all, d);
+	line(m);
+	item(m, "Find…", GDK_KEY_f, C, cmd_find, d);
+	item(m, "Find and Replace…", GDK_KEY_h, C, cmd_replace, d);
+	item(m, "Find Next", GDK_KEY_g, C, cmd_find_next, d);
+	item(m, "Find Previous", GDK_KEY_g, CS, cmd_find_prev, d);
+	item(m, "Use Selection for Find", GDK_KEY_e, C, cmd_use_selection, d);
+	line(m);
+	item(m, "Go to Line…", GDK_KEY_l, C, cmd_goto, d);
+
+	m = submenu(bar, "F_ormat");
+	item(m, "Font…", GDK_KEY_t, C, cmd_font, d);
+	d->m_mono = check(m, "Fixed-Width Font", d);
+	d->m_wrap = check(m, "Wrap to Window", d);
+	GtkWidget *sub = submenu(m, "Tab Width");
+	static const int tabs[3] = {2, 4, 8};
+	GSList *g = NULL;
+	for (int i = 0; i < 3; i++) {
+		char label[32];
+		g_snprintf(label, sizeof label, "%d Spaces", tabs[i]);
+		g = radio(sub, g, label, tabs[i], G_CALLBACK(on_tab_width), d, &d->m_tab[i]);
+	}
+	line(m);
+	sub = submenu(m, "Line Endings");
+	g = NULL;
+	for (int i = 0; i < EOL_COUNT; i++)
+		g = radio(sub, g, eol_name(i), i, G_CALLBACK(on_eol), d, &d->m_eol[i]);
+	sub = submenu(m, "Text Encoding");
+	g = NULL;
+	for (int i = 0; i <= ENC_UTF16LE; i++)
+		g = radio(sub, g, enc_name(i), i, G_CALLBACK(on_enc), d, &d->m_enc[i]);
+	sub = submenu(m, "Reopen with Encoding");
+	for (int i = 0; i <= ENC_MAC_ROMAN; i++) {
+		GtkWidget *r = item(sub, enc_name(i), 0, 0, NULL, d);
+		g_object_set_data(G_OBJECT(r), "value", GINT_TO_POINTER(i));
+		g_signal_connect(r, "activate", G_CALLBACK(on_reopen), d);
+	}
+
+	m = submenu(bar, "_View");
+	item(m, "Bigger", GDK_KEY_plus, C, cmd_bigger, d);
+	item(m, "Smaller", GDK_KEY_minus, C, cmd_smaller, d);
+	item(m, "Actual Size", GDK_KEY_0, C, cmd_actual, d);
+	line(m);
+	d->m_numbers = check(m, "Line Numbers", d);
+	d->m_colours = check(m, "Syntax Colours", d);
+
+	gtk_widget_show_all(bar);
+	return bar;
+}
+
+/* ---- Keys: Control, or Command (the Mac's key, Super here), as on the Mac ---- */
+
+/* The key's own symbol: what it types without Shift (Ctrl-Shift-= is "=" here). */
+static guint plain_key(GdkEventKey *e)
+{
+	guint kv = 0;
+	GdkKeymap *km = gdk_keymap_get_for_display(gdk_window_get_display(e->window));
+	if (!gdk_keymap_translate_keyboard_state(km, e->hardware_keycode, 0, e->group, &kv, NULL, NULL, NULL))
+		kv = e->keyval;
+	return gdk_keyval_to_lower(kv);
+}
+
+static gboolean on_key(GtkWidget *wd, GdkEventKey *e, Doc *d)
+{
+	(void)wd;
+	GdkModifierType m = e->state;
+	gboolean cmd = (m & (GDK_SUPER_MASK | GDK_MOD4_MASK)) != 0;
+	gboolean ctrl = (m & GDK_CONTROL_MASK) != 0, shift = (m & GDK_SHIFT_MASK) != 0;
+	if (!(cmd || ctrl) || (m & GDK_MOD1_MASK))
+		return FALSE;
+	GtkWidget *focus = gtk_window_get_focus(d->win);
+	gboolean in_field = focus && GTK_IS_ENTRY(focus);
+	guint k = plain_key(e);
+	if (e->keyval == GDK_KEY_KP_Add)
+		k = GDK_KEY_plus;
+	else if (e->keyval == GDK_KEY_KP_Subtract)
+		k = GDK_KEY_minus;
+
+	switch (k) {
+	case GDK_KEY_n: cmd_new(d); break;
+	case GDK_KEY_o: cmd_open(d); break;
+	case GDK_KEY_s: shift ? cmd_save_as(d) : cmd_save(d); break;
+	case GDK_KEY_w: cmd_close(d); break;
+	case GDK_KEY_q: cmd_quit(d); break;
+	case GDK_KEY_z:
+		if (in_field)
+			return FALSE;
+		shift ? cmd_redo(d) : cmd_undo(d);
+		break;
+	case GDK_KEY_y:
+		if (in_field || shift)
+			return FALSE;
+		cmd_redo(d);
+		break;
+	case GDK_KEY_f: cmd_find(d); break;
+	case GDK_KEY_h: cmd_replace(d); break;
+	case GDK_KEY_g: find_next(d, shift); break;
+	case GDK_KEY_e: use_selection(d); break;
+	case GDK_KEY_l: cmd_goto(d); break;
+	case GDK_KEY_t: cmd_font(d); break;
+	case GDK_KEY_equal:
+	case GDK_KEY_plus: zoom(1); break;
+	case GDK_KEY_minus: zoom(-1); break;
+	case GDK_KEY_0: zoom(0); break;
+	/* Control's own: GTK's. Command's: the same, here. */
+	case GDK_KEY_x:
+	case GDK_KEY_c:
+	case GDK_KEY_v:
+	case GDK_KEY_a:
+		if (!cmd || ctrl || shift)
+			return FALSE;
+		if (k == GDK_KEY_x)
+			cmd_cut(d);
+		else if (k == GDK_KEY_c)
+			cmd_copy(d);
+		else if (k == GDK_KEY_v)
+			cmd_paste(d);
+		else
+			cmd_select_all(d);
+		break;
+	default:
+		return FALSE;
+	}
+	return TRUE;
+}
+
+/* ---- Windows ---- */
+
+static void doc_free(gpointer data, GObject *gone)
+{
+	(void)gone;
+	Doc *d = data;
+	if (d->lang_id)
+		g_source_remove(d->lang_id);
+	if (d->feed_id)
+		g_source_remove(d->feed_id);
+	if (d->pending)
+		d->pending->d = NULL;
+	g_free(d->feed);
+	g_clear_object(&d->search);
+	g_clear_object(&d->buf);
+	g_free(d->path);
+	g_free(d->name);
+	g_free(d);
+}
+
+static gboolean on_first_draw(GtkWidget *w, cairo_t *cr, gpointer data)
+{
+	(void)cr; (void)data;
+	g_signal_handlers_disconnect_by_func(w, on_first_draw, data);
+	if (g_getenv("G4_TEXT_TIMING"))
+		g_printerr("g4-text: first window drawn %d ms after starting\n",
+			   (int)((g_get_monotonic_time() - text_started) / 1000));
+	return FALSE;
+}
+
+static Doc *doc_new(void)
+{
+	Doc *d = g_new0(Doc, 1);
+	d->fmt.enc = ENC_UTF8;
+	d->fmt.eol = EOL_LF;
+	d->name = untitled_name();
+	GtkWidget *win = gtk_application_window_new(text_app);
+	d->win = GTK_WINDOW(win);
+	g_object_set_data(G_OBJECT(win), "text-doc", d);
+	g_object_weak_ref(G_OBJECT(win), doc_free, d);
+	gtk_application_window_set_show_menubar(GTK_APPLICATION_WINDOW(win), FALSE);
+	gtk_style_context_add_class(gtk_widget_get_style_context(win), "g4text");
+	gtk_window_set_default_size(d->win, settings.width, settings.height);
+
+	d->buf = gtk_source_buffer_new(NULL);
+	if (scheme)
+		gtk_source_buffer_set_style_scheme(d->buf, scheme);
+	gtk_source_buffer_set_highlight_matching_brackets(d->buf, FALSE);
+	d->view = GTK_SOURCE_VIEW(gtk_source_view_new_with_buffer(d->buf));
+	GtkTextView *tv = GTK_TEXT_VIEW(d->view);
+	gtk_style_context_add_class(gtk_widget_get_style_context(GTK_WIDGET(d->view)), "g4text-view");
+	/* Room at the sides, and above the first line as a border that stays put. Not
+	 * set_top_margin: with it GTK 3 lays out every line of a long file on the first
+	 * draw (seconds on a G4), as it measures the screen without the margin. */
+	gtk_text_view_set_left_margin(tv, 10);
+	gtk_text_view_set_right_margin(tv, 10);
+	gtk_text_view_set_border_window_size(tv, GTK_TEXT_WINDOW_TOP, 6);
+	gtk_text_view_set_pixels_below_lines(tv, 1);
+	gtk_source_view_set_auto_indent(d->view, TRUE);
+	gtk_source_view_set_smart_home_end(d->view, GTK_SOURCE_SMART_HOME_END_BEFORE);
+	d->search = gtk_source_search_context_new(d->buf, NULL);
+	gtk_source_search_context_set_highlight(d->search, FALSE);
+
+	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	d->menubar = menus(d);
+	gtk_box_pack_start(GTK_BOX(box), d->menubar, FALSE, FALSE, 0);
+	d->find = find_bar(d);
+	gtk_box_pack_start(GTK_BOX(box), d->find, FALSE, FALSE, 0);
+
+	d->info = gtk_info_bar_new_with_buttons("_Reload", 1, "_Keep Mine", 2, NULL);
+	gtk_info_bar_set_message_type(GTK_INFO_BAR(d->info), GTK_MESSAGE_INFO);
+	d->info_label = gtk_label_new("");
+	gtk_label_set_xalign(GTK_LABEL(d->info_label), 0);
+	gtk_container_add(GTK_CONTAINER(gtk_info_bar_get_content_area(GTK_INFO_BAR(d->info))), d->info_label);
+	g_signal_connect(d->info, "response", G_CALLBACK(on_info), d);
+	gtk_widget_show_all(d->info);
+	gtk_widget_set_no_show_all(d->info, TRUE);
+	gtk_widget_hide(d->info);
+	gtk_box_pack_start(GTK_BOX(box), d->info, FALSE, FALSE, 0);
+
+	GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
+	gtk_container_add(GTK_CONTAINER(sw), GTK_WIDGET(d->view));
+	gtk_box_pack_start(GTK_BOX(box), sw, TRUE, TRUE, 0);
+
+	GtkWidget *status = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_style_context_add_class(gtk_widget_get_style_context(status), "status");
+	d->status_left = gtk_label_new("");
+	d->status_right = gtk_label_new("");
+	gtk_label_set_ellipsize(GTK_LABEL(d->status_left), PANGO_ELLIPSIZE_END);
+	gtk_label_set_xalign(GTK_LABEL(d->status_left), 0);
+	gtk_box_pack_start(GTK_BOX(status), d->status_left, TRUE, TRUE, 0);
+	gtk_box_pack_end(GTK_BOX(status), d->status_right, FALSE, FALSE, 0);
+	gtk_box_pack_end(GTK_BOX(box), status, FALSE, FALSE, 0);
+	gtk_container_add(GTK_CONTAINER(win), box);
+
+	g_signal_connect(d->buf, "mark-set", G_CALLBACK(on_mark_set), d);
+	g_signal_connect(d->buf, "changed", G_CALLBACK(on_changed), d);
+	g_signal_connect(d->buf, "modified-changed", G_CALLBACK(on_modified), d);
+	g_signal_connect(d->buf, "notify::can-undo", G_CALLBACK(on_can_undo), d);
+	g_signal_connect(d->buf, "notify::can-redo", G_CALLBACK(on_can_undo), d);
+	g_signal_connect(d->search, "notify::occurrences-count", G_CALLBACK(on_count), d);
+	g_signal_connect(win, "key-press-event", G_CALLBACK(on_key), d);
+	g_signal_connect(win, "delete-event", G_CALLBACK(on_delete), d);
+	g_signal_connect(win, "notify::is-active", G_CALLBACK(on_active), d);
+	static gboolean first = TRUE;
+	if (first)
+		g_signal_connect(win, "draw", G_CALLBACK(on_first_draw), NULL);
+	first = FALSE;
+
+	gtk_widget_show_all(box);
+	doc_apply(d);
+	on_can_undo(NULL, NULL, d);
+	gtk_widget_grab_focus(GTK_WIDGET(d->view));
+	return d;
+}
+
+/* A new window steps down and right from the front one, as on the Mac, back to the
+ * top left when it would run off the screen. */
+static void cascade(Doc *d)
+{
+	GList *docs = all_docs();
+	Doc *front = NULL;
+	for (GList *l = docs; l && !front; l = l->next)
+		if (l->data != d && gtk_widget_get_visible(GTK_WIDGET(((Doc *)l->data)->win)))
+			front = l->data;
+	g_list_free(docs);
+	GdkWindow *gw = front ? gtk_widget_get_window(GTK_WIDGET(front->win)) : NULL;
+	if (!gw)
+		return;
+	GdkRectangle wa;
+	gdk_monitor_get_workarea(gdk_display_get_monitor_at_window(gdk_window_get_display(gw), gw), &wa);
+	int x, y, w, h;
+	gtk_window_get_position(front->win, &x, &y);
+	gtk_window_get_default_size(d->win, &w, &h);
+	x += 24;
+	y += 24;
+	if (x + w > wa.x + wa.width || y + h > wa.y + wa.height) {
+		x = wa.x + 40;
+		y = wa.y + 30;
+	}
+	gtk_window_move(d->win, x, y);
+}
+
+static void doc_show(Doc *d)
+{
+	if (!gtk_widget_get_visible(GTK_WIDGET(d->win)))
+		cascade(d);
+	doc_title(d);
+	doc_status(d);
+	d->last_line = -1;
+	doc_position(d);
+	gtk_window_present(d->win);
+	if (d->loading)
+		loading(d, TRUE);       /* the busy pointer, now there's a window for it */
+}
+
+void text_new_window(void)
+{
+	Doc *d = doc_new();
+	doc_show(d);
+}
+
+static void cmd_open(Doc *d)
+{
+	GtkWidget *dlg = gtk_file_chooser_dialog_new("Open", d ? d->win : NULL, GTK_FILE_CHOOSER_ACTION_OPEN,
+						     "_Cancel", GTK_RESPONSE_CANCEL, "_Open", GTK_RESPONSE_ACCEPT, NULL);
+	GtkFileChooser *fc = GTK_FILE_CHOOSER(dlg);
+	g_signal_connect(dlg, "map-event", G_CALLBACK(fit_screen), NULL);
+	gtk_file_chooser_set_select_multiple(fc, TRUE);
+	gtk_file_chooser_set_local_only(fc, TRUE);
+	gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_ACCEPT);
+	g_autofree char *dir = d && d->path ? g_path_get_dirname(d->path) : last_dir ? g_strdup(last_dir) : documents_dir();
+	gtk_file_chooser_set_current_folder(fc, dir);
+	GSList *files = NULL;
+	if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT)
+		files = gtk_file_chooser_get_files(fc);
+	gtk_widget_destroy(dlg);
+	for (GSList *l = files; l; l = l->next)
+		text_open(l->data);
+	g_slist_free_full(files, g_object_unref);
+}
+
+/* Open a file: in its window if it's open already; in the front window if that's a new
+ * one nothing has been typed in; else in a window of its own. A file that doesn't
+ * exist yet is a new document by that name. */
+void text_open(GFile *file)
+{
+	g_autofree char *path = g_file_get_path(file);
+	Doc *front = front_doc();
+	if (!path) {
+		g_autofree char *uri = g_file_get_uri(file);
+		tell(front ? front->win : NULL, "Text opens files on this computer only.", uri);
+		return;
+	}
+	GList *docs = all_docs();
+	for (GList *l = docs; l; l = l->next) {
+		Doc *d = l->data;
+		if (d->path && !strcmp(d->path, path)) {
+			g_list_free(docs);
+			gtk_window_present(d->win);
+			return;
+		}
+	}
+	g_list_free(docs);
+
+	if (g_file_test(path, G_FILE_TEST_IS_DIR)) {
+		g_autofree char *name = g_filename_display_basename(path);
+		g_autofree char *what = g_strdup_printf("“%s” is a folder.", name);
+		tell(front ? front->win : NULL, what, "Text opens files: choose one in the folder.");
+		return;
+	}
+	Doc *d = untouched(front) ? front : NULL;
+	gboolean fresh = d == NULL;
+	if (fresh)
+		d = doc_new();
+	if (!g_file_test(path, G_FILE_TEST_EXISTS)) {
+		set_path(d, path);
+		d->exists = FALSE;
+		doc_apply(d);
+		language_later(d);
+	} else if (!doc_open(d, path, ENC_AUTO, 0, fresh, front ? front->win : NULL)) {
+		if (fresh)
+			gtk_widget_destroy(GTK_WIDGET(d->win));
+		return;
+	} else {
+		add_recent(path);
+	}
+	doc_show(d);
+}
+
+/* ---- G4_TEXT_TEST: commands, one every second and a half, on the front window
+ * (for testing where nothing can press the keys): type=TEXT, find=TEXT, with=TEXT
+ * (the replacement), replace, all, next, prev, done, save, saveas=PATH, close,
+ * quit, answer=save|discard|cancel, mono, wrap, numbers, colours, bigger, smaller,
+ * actual, goto=N, end, undo, redo, crlf, latin1, open=PATH, forget (Open Recent),
+ * menu=N (open the Nth menu), nomenu, saveasdlg, opendlg. ---- */
+
+static char **test_steps;
+static int test_at;
+
+static gboolean later_close(gpointer d) { cmd_close(d); return G_SOURCE_REMOVE; }
+static gboolean later_quit(gpointer d) { cmd_quit(d); return G_SOURCE_REMOVE; }
+static gboolean later_save(gpointer d) { cmd_save(d); return G_SOURCE_REMOVE; }
+static gboolean later_save_as(gpointer d) { cmd_save_as(d); return G_SOURCE_REMOVE; }
+static gboolean later_open_dialog(gpointer d) { cmd_open(d); return G_SOURCE_REMOVE; }
+
+static gboolean later_open(gpointer path)
+{
+	g_autoptr(GFile) f = g_file_new_for_path(path);
+	g_free(path);
+	text_open(f);
+	return G_SOURCE_REMOVE;
+}
+
+static void toggle(GtkWidget *i) { gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(i), !gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(i))); }
+
+static void answer(const char *how)
+{
+	int r = !strcmp(how, "save") ? GTK_RESPONSE_ACCEPT : !strcmp(how, "discard") ? GTK_RESPONSE_REJECT : GTK_RESPONSE_CANCEL;
+	GList *tops = gtk_window_list_toplevels();
+	for (GList *l = tops; l; l = l->next)
+		if (GTK_IS_DIALOG(l->data) && gtk_widget_get_visible(l->data))
+			gtk_dialog_response(GTK_DIALOG(l->data), r);
+	g_list_free(tops);
+}
+
+static gboolean test_step(gpointer data)
+{
+	(void)data;
+	Doc *d = front_doc();
+	const char *s = test_steps ? test_steps[test_at] : NULL;
+	if (!s) {
+		g_strfreev(test_steps);
+		test_steps = NULL;
+		return G_SOURCE_REMOVE;
+	}
+	test_at++;
+	g_printerr("g4-text: test: %s\n", s);
+	if (g_str_has_prefix(s, "answer=")) {
+		answer(s + 7);
+		return G_SOURCE_CONTINUE;
+	}
+	if (g_str_has_prefix(s, "open=")) {
+		g_idle_add(later_open, g_strdup(s + 5));
+		return G_SOURCE_CONTINUE;
+	}
+	if (!d)
+		return G_SOURCE_CONTINUE;
+	if (g_str_has_prefix(s, "type=")) {
+		g_autofree char *t = g_strcompress(s + 5);
+		gtk_text_buffer_insert_interactive_at_cursor(tb(d), t, -1, TRUE);
+	} else if (g_str_has_prefix(s, "find=")) {
+		find_show(d, FALSE);
+		gtk_entry_set_text(GTK_ENTRY(d->find_entry), s + 5);
+		find_run(d, FALSE, TRUE);
+	} else if (g_str_has_prefix(s, "with=")) {
+		find_show(d, TRUE);
+		gtk_entry_set_text(GTK_ENTRY(d->replace_entry), s + 5);
+	} else if (!strcmp(s, "replace"))
+		replace_one(d);
+	else if (!strcmp(s, "all"))
+		replace_all(d);
+	else if (!strcmp(s, "next"))
+		find_next(d, FALSE);
+	else if (!strcmp(s, "prev"))
+		find_next(d, TRUE);
+	else if (!strcmp(s, "done"))
+		find_hide(d);
+	else if (!strcmp(s, "save"))
+		g_idle_add(later_save, d);
+	else if (g_str_has_prefix(s, "saveas=")) {
+		set_path(d, s + 7);
+		g_idle_add(later_save, d);
+	} else if (!strcmp(s, "close"))
+		g_idle_add(later_close, d);
+	else if (!strcmp(s, "quit"))
+		g_idle_add(later_quit, d);
+	else if (!strcmp(s, "mono"))
+		toggle(d->m_mono);
+	else if (!strcmp(s, "wrap"))
+		toggle(d->m_wrap);
+	else if (!strcmp(s, "numbers"))
+		toggle(d->m_numbers);
+	else if (!strcmp(s, "colours"))
+		toggle(d->m_colours);
+	else if (!strcmp(s, "bigger"))
+		zoom(1);
+	else if (!strcmp(s, "smaller"))
+		zoom(-1);
+	else if (!strcmp(s, "actual"))
+		zoom(0);
+	else if (g_str_has_prefix(s, "goto="))
+		go_to_line(d, atoi(s + 5));
+	else if (!strcmp(s, "end"))
+		g_signal_emit_by_name(d->view, "move-cursor", GTK_MOVEMENT_BUFFER_ENDS, 1, FALSE);
+	else if (!strcmp(s, "undo"))
+		cmd_undo(d);
+	else if (!strcmp(s, "redo"))
+		cmd_redo(d);
+	else if (!strcmp(s, "crlf"))
+		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(d->m_eol[EOL_CRLF]), TRUE);
+	else if (g_str_has_prefix(s, "menu=")) {
+		GList *tops = gtk_container_get_children(GTK_CONTAINER(d->menubar));
+		GtkWidget *top = g_list_nth_data(tops, (guint)atoi(s + 5));
+		if (top)
+			gtk_menu_shell_select_item(GTK_MENU_SHELL(d->menubar), top);
+		g_list_free(tops);
+	} else if (!strcmp(s, "nomenu"))
+		gtk_menu_shell_deactivate(GTK_MENU_SHELL(d->menubar));
+	else if (!strcmp(s, "saveasdlg"))
+		g_idle_add(later_save_as, d);
+	else if (!strcmp(s, "opendlg"))
+		g_idle_add(later_open_dialog, d);
+	else if (!strcmp(s, "forget"))
+		on_clear_recent(NULL, NULL);
+	else if (!strcmp(s, "latin1"))
+		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(d->m_enc[ENC_WIN_LATIN1]), TRUE);
+	return G_SOURCE_CONTINUE;
+}
+
+/* ---- Starting ---- */
+
+static const char base_css[] =
+	".g4text menubar { padding: 0; box-shadow: none; border-bottom: 1px solid #d0d0d4; }\n"
+	".g4text menubar > menuitem { padding: 2px 9px; }\n"
+	".g4text .find-bar { padding: 5px 8px; background-color: #ececef; border-bottom: 1px solid #c4c4c8; }\n"
+	".g4text .find-bar entry.error { color: #c4261d; }\n"
+	".g4text .find-count { color: #6e6e73; }\n"
+	".g4text .status { padding: 2px 10px 3px; background-color: #f2f2f4; border-top: 1px solid #d6d6da; }\n"
+	".g4text .status label { color: #6e6e73; font-size: 8.5pt; }\n";
+
+void text_startup(void)
+{
+	settings_load();
+	gtk_source_init();
+	/* WM_CLASS g4-text.Text: the menu bar calls it Text. */
+	gdk_set_program_class("Text");
+	gtk_window_set_default_icon_name("g4-editor");
+
+	GtkSourceStyleSchemeManager *sm = gtk_source_style_scheme_manager_get_default();
+	const char *data = g_getenv("G4_TEXT_DATA");    /* testing: the colours beside the program */
+	if (data)
+		gtk_source_style_scheme_manager_prepend_search_path(sm, data);
+	scheme = gtk_source_style_scheme_manager_get_scheme(sm, "g4linux");
+	if (!scheme)
+		scheme = gtk_source_style_scheme_manager_get_scheme(sm, "classic");
+
+	GtkCssProvider *css = gtk_css_provider_new();
+	gtk_css_provider_load_from_data(css, base_css, -1, NULL);
+	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
+						  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+	g_object_unref(css);
+	font_css = gtk_css_provider_new();
+	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(font_css),
+						  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+	font_css_update();
+
+	const char *test = g_getenv("G4_TEXT_TEST");
+	if (test && *test) {
+		test_steps = g_strsplit(test, ",", -1);
+		g_timeout_add(1500, test_step, NULL);
+	}
+}

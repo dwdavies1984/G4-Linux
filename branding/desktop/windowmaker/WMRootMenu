@@ -22,7 +22,7 @@
   (
     "Writing and tools",
     ("Geany (code)", EXEC, "g4-run apps geany"),
-    ("Mousepad (text)", EXEC, "mousepad"),
+    ("Text", EXEC, "g4-text"),
     ("Pictures (Ristretto)", EXEC, "ristretto"),
     ("Archives (Xarchiver)", EXEC, "xarchiver"),
     ("Calculator", EXEC, "g4-run apps galculator")

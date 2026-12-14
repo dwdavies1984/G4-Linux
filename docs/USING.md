@@ -114,7 +114,7 @@ Everything is on the disc and in the Applications folder:
 
 - **Browser**: G4 Linux's WebKit browser, with tabs and an ad and tracker blocker. Middle-click a
   link to open it in a new tab; downloads go to your Downloads folder.
-- **Files**, **Terminal**, **Text Editor**, **Pictures**, **Calculator**.
+- **Files**, **Terminal**, **Text**, **Pictures**, **Calculator**.
 - **Claude**: G4 Linux's own Claude client. The first time, it asks for a
   Claude Console API key (console.anthropic.com, Settings ▸ API keys).
 - **Music**: Audacious, in its classic skinned look. **VLC** plays videos and

@@ -63,7 +63,7 @@ iMac (macOS) ── Lima VM "velocity-forge" (Debian 13)
 | Music and video | Audacious (MP3, AAC, FLAC, Ogg, Opus, tracker and game music), VLC with DVD playback, mpv, cmus; FFmpeg 8 with AV1 (dav1d); AVIF and HEIC pictures |
 | Downloads | qBittorrent with its search engine; curl with HTTP/3 and Encrypted Client Hello; yt-dlp |
 | Chat | WeeChat (IRC) |
-| Documents | MuPDF, Mousepad, Geany, a calculator |
+| Documents | MuPDF, Text (G4 Linux's own), Geany, a calculator |
 | System | Linux 7.3, GCC 16, OpenSSL 4.1 with post-quantum TLS 1.3, iwd Wi-Fi, an nftables firewall, zram swap, Software Update with signed packages, fastfetch |
 
 ## Getting started

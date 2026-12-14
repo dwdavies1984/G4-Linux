@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- G4 Linux: Text's colours for code and settings. Light and calm: keywords in
+     plum, strings in brick red, comments in green, numbers in blue, after the
+     colours programmers on the Mac have long known. -->
+<style-scheme id="g4linux" name="G4 Linux" version="1.0" parent-scheme="classic">
+  <author>G4 Linux</author>
+  <description>Text's colours: light and easy to read</description>
+
+  <color name="plum"   value="#9b2393"/>
+  <color name="brick"  value="#c41a16"/>
+  <color name="green"  value="#3d7a1d"/>
+  <color name="blue"   value="#1c00cf"/>
+  <color name="brown"  value="#78492a"/>
+  <color name="teal"   value="#0f68a0"/>
+  <color name="purple" value="#5c2699"/>
+  <color name="grey"   value="#8a8a8e"/>
+
+  <style name="line-numbers"        foreground="#a3a3a8" background="#f7f7f8"/>
+  <style name="current-line"        background="#f2f6fc"/>
+  <style name="current-line-number" foreground="#5a5a5f" background="#eef1f6"/>
+  <style name="bracket-match"       background="#fbec9d"/>
+  <style name="bracket-mismatch"    foreground="#ffffff" background="#d64541"/>
+  <style name="search-match"        background="#fde66c"/>
+  <style name="right-margin"        foreground="#000000" background="#000000"/>
+
+  <style name="def:comment"         foreground="green"/>
+  <style name="def:shebang"         foreground="green" bold="true"/>
+  <style name="def:doc-comment-element" foreground="green" bold="true"/>
+  <style name="def:constant"        foreground="blue"/>
+  <style name="def:string"          foreground="brick"/>
+  <style name="def:special-char"    foreground="purple"/>
+  <style name="def:number"          foreground="blue"/>
+  <style name="def:boolean"         foreground="plum" bold="true"/>
+  <style name="def:identifier"      foreground="teal"/>
+  <style name="def:statement"       foreground="plum" bold="true"/>
+  <style name="def:keyword"         foreground="plum" bold="true"/>
+  <style name="def:type"            foreground="purple"/>
+  <style name="def:function"        foreground="teal"/>
+  <style name="def:preprocessor"    foreground="brown"/>
+  <style name="def:builtin"         foreground="purple"/>
+  <style name="def:heading"         foreground="teal" bold="true"/>
+  <style name="def:emphasis"        italic="true"/>
+  <style name="def:strong-emphasis" bold="true"/>
+  <style name="def:inline-code"     foreground="brick"/>
+  <style name="def:link-text"       foreground="teal"/>
+  <style name="def:link-destination" foreground="grey" underline="true"/>
+  <style name="def:list-marker"     foreground="plum" bold="true"/>
+  <style name="def:preformatted-section" foreground="brick"/>
+  <style name="def:error"           foreground="#d64541" underline="error"/>
+  <style name="def:note"            foreground="teal" bold="true"/>
+  <style name="def:net-address"     foreground="teal" underline="true"/>
+
+  <style name="diff:added-line"     foreground="#2d7d1f"/>
+  <style name="diff:removed-line"   foreground="#c41a16"/>
+  <style name="diff:location"       foreground="purple" bold="true"/>
+  <style name="sh:variable"         foreground="teal"/>
+  <style name="xml:tags"            foreground="plum"/>
+  <style name="xml:attribute-name"  foreground="brown"/>
+</style-scheme>

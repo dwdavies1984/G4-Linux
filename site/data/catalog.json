@@ -50,7 +50,7 @@
       "title": "Documents and pictures",
       "items": [
         {"name": "MuPDF", "atom": "app-text/mupdf", "text": "PDFs and e-books, quickly."},
-        {"name": "Mousepad", "atom": "app-editors/mousepad", "text": "The text editor."},
+        {"name": "Text", "atom": "g4linux/text", "text": "G4 Linux's own text editor: one window per document, find and replace, and old Mac files read right."},
         {"name": "Geany", "atom": "dev-util/geany", "text": "An editor for programmers."},
         {"name": "Ristretto", "atom": "media-gfx/ristretto", "text": "The picture viewer."},
         {"name": "libheif", "atom": "media-libs/libheif", "text": "HEIC photos from iPhones."},

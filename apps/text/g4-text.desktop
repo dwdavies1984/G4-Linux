@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=Text
+GenericName=Text Editor
+Comment=Write and edit plain text
+Exec=g4-text %F
+Icon=g4-editor
+Terminal=false
+StartupNotify=true
+StartupWMClass=Text
+Categories=GTK;Utility;TextEditor;
+MimeType=text/plain;text/x-log;text/markdown;text/x-markdown;text/x-readme;text/x-changelog;text/x-copying;text/x-authors;text/x-install;text/csv;text/x-csv;text/tab-separated-values;text/x-csrc;text/x-chdr;text/x-c++src;text/x-c++hdr;text/x-python;text/x-python3;application/x-python;text/x-shellscript;application/x-shellscript;text/x-makefile;text/x-cmake;text/x-meson;text/x-patch;text/x-diff;text/x-perl;application/x-perl;text/x-ruby;application/x-ruby;text/x-lua;text/x-go;text/rust;text/x-rust;text/x-java;text/x-sql;text/x-tex;text/x-bibtex;text/css;text/javascript;application/javascript;application/json;application/xml;text/xml;application/x-yaml;application/yaml;text/x-yaml;application/toml;text/x-gettext-translation;text/x-po;text/x-systemd-unit;application/x-zerosize;
+Keywords=text;editor;plain;notes;write;txt;code;config;
+Actions=new-document;
+
+[Desktop Action new-document]
+Name=New Document
+Exec=g4-text
