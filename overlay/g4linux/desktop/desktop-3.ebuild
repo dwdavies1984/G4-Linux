@@ -6,6 +6,7 @@ LICENSE="metapackage"
 SLOT="0"
 KEYWORDS="ppc"
 
+# desktop-3: x11-apps/mesa-progs (glxinfo, glxgears), to see what the graphics chip runs.
 # desktop-2: media-libs/mesa-amber, 3D for the chips today's Mesa dropped (Radeon
 # 7500/9000/9200, GeForce4 Go); g4-graphics points X at it on those Macs.
 RDEPEND="
@@ -29,6 +30,7 @@ RDEPEND="
 	x11-apps/xrdb
 	media-libs/mesa
 	media-libs/mesa-amber
+	x11-apps/mesa-progs
 	x11-wm/windowmaker
 	x11-misc/wdm
 	g4linux/shell

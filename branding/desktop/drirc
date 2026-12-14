@@ -1,0 +1,10 @@
+<?xml version="1.0" standalone="yes"?>
+<!-- G4 Linux's Mesa settings. glxgears shows what the graphics chip can do,
+     not the screen's 60 Hz: it draws without waiting for the refresh. -->
+<driconf>
+    <device>
+        <application name="glxgears" executable="glxgears">
+            <option name="vblank_mode" value="0" />
+        </application>
+    </device>
+</driconf>

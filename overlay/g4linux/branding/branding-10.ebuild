@@ -48,6 +48,9 @@ src_install() {
 	doins system/{os-release,nftables.rules,sudoers,zram-init.conf,dhcpcd.conf,iwd.conf,iwd.confd}
 	insinto /usr/share/g4linux/windowmaker
 	doins desktop/windowmaker/*
+	# Mesa's settings (branding-10): glxgears without waiting for the refresh.
+	insinto /usr/share/drirc.d
+	newins desktop/drirc 90-g4linux.conf
 
 	# The look: G4 Linux's GTK theme, its icon theme (the Mac's icons when a
 	# personal build has them), and the Mac pointer by default.
