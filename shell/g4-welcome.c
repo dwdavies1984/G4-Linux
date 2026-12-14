@@ -3,7 +3,8 @@
  * languages G4 Linux's fonts can write, over their wallpaper, frosted, as
  * Mac OS X once greeted its owners. It ends on "Kia ora", from where G4 Linux
  * was made, then the rainbow G4, and melts into the desktop. A click or a key
- * skips it. Its chime is G4 Linux's own (branding/sounds/make-welcome.py).
+ * skips it. Its music was made for G4 Linux with ElevenLabs, timed to the
+ * greetings (branding/sounds/welcome-music.json).
  *
  *   g4-welcome            (g4-shell runs it once, at the first login, and
  *                          again from the G4 menu's Welcome to G4 Linux)
