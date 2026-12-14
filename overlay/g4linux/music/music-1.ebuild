@@ -20,11 +20,15 @@ DEPEND="
 	net-libs/libsoup:3.0
 	media-libs/libglvnd[X]
 "
-# (FFmpeg's decoders, gst-plugins-libav, play mp3, aac and flac too.)
+# (FFmpeg's decoders, gst-plugins-libav, play mp3, aac, alac, flac and wma too; cdparanoia
+# reads audio CDs, and opus, vorbis, lame and flac encode them when a CD is imported.)
 RDEPEND="${DEPEND}
 	media-plugins/gst-plugins-soup:1.0
 	media-plugins/gst-plugins-libav:1.0
 	media-plugins/gst-plugins-opus:1.0
+	media-plugins/gst-plugins-cdparanoia:1.0
+	media-plugins/gst-plugins-lame:1.0
+	media-plugins/gst-plugins-flac:1.0
 "
 BDEPEND="virtual/pkgconfig"
 
