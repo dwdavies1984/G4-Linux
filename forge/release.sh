@@ -292,7 +292,8 @@ n=$(ls "$OUT/packages" | wc -l)
 # ---- 3. The package settings they were built with ----
 log "Packing the package settings"
 REPOS="repos-$VERSION${UPDATE:+.$UPDATE}.tar.xz"
-sudo tar -C "$BR/var/db/repos" --exclude=.git --exclude=distfiles -cf - gentoo g4linux | xz -T0 -6 > "$OUT/$REPOS"
+# (Not the forge's scratch folders in G4 Linux's repository: overlay/.shchk and the like.)
+sudo tar -C "$BR/var/db/repos" --exclude=.git --exclude=distfiles --exclude='g4linux/.*' -cf - gentoo g4linux | xz -T0 -6 > "$OUT/$REPOS"
 sign "$OUT/$REPOS"
 
 # ---- 4. What Software Update reads ----

@@ -9,6 +9,9 @@
 /personal/
 
 # Programs built in the source tree, and scratch files
+# (the forge's scratch folders in the package repository, such as overlay/.shchk,
+# which bin/forge br runs as /var/db/repos/g4linux/.shchk/*.sh: never published)
+/overlay/.*/
 *.o
 *.ppm
 __pycache__/

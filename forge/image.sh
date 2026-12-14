@@ -111,7 +111,8 @@ sudo rsync -aHAX --numeric-ids --one-file-system --delete --delete-excluded \
 
 # G4 Linux's own package repository, as plain files rather than a bind mount,
 # and the sources of its local packages so they can be rebuilt on the machine.
-sudo rsync -a --delete "$ROOT/overlay/" "$IMG/var/db/repos/g4linux/"
+# (Not the forge's scratch folders in it, overlay/.shchk and the like.)
+sudo rsync -a --delete --delete-excluded --exclude='/.*' "$ROOT/overlay/" "$IMG/var/db/repos/g4linux/"
 # (Never the personal extras' sources: they are Apple's and Broadcom's.)
 for f in "$WORK"/distfiles/claude-g4-*.tar.gz "$WORK"/distfiles/g4-*.tar.gz; do
   case "$(basename "$f")" in g4-personal-*) continue ;; esac
