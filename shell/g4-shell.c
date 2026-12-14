@@ -1054,6 +1054,14 @@ static void on_menu_size(GtkWidget *menu, GdkRectangle *a, gpointer u)
 static void style_menu(GtkWidget *menu)
 {
 	gtk_menu_set_reserve_toggle_size(GTK_MENU(menu), FALSE);
+	/* A window with transparency (32-bit), so that with the compositor running the
+	 * rounded corners show what's behind them. GTK gives menus made before the
+	 * compositor starts (the menu bar's, at login) an opaque one, which drew the
+	 * corners black. (Without a compositor, on_menu_size cuts the corners instead.) */
+	GdkVisual *rgba = gdk_screen_get_rgba_visual(gtk_widget_get_screen(menu));
+	GtkWidget *top = gtk_widget_get_toplevel(menu);
+	if (rgba && GTK_IS_WINDOW(top) && !gtk_widget_get_realized(top))
+		gtk_widget_set_visual(top, rgba);
 	g_signal_connect(menu, "size-allocate", G_CALLBACK(on_menu_size), NULL);
 	gtk_widget_show_all(menu);
 }
