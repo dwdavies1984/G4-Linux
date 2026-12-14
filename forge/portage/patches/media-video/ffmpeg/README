@@ -1,0 +1,12 @@
+AltiVec for FFmpeg 8.1.3 on the G4, from PowerPC Ports (MacPorts for PowerPC),
+by Sergey Fedorov (barracuda156) and contributors:
+https://codeberg.org/macos-powerpc/powerpc-ports (multimedia/ffmpeg8/files)
+Taken as published, under FFmpeg's own licence (LGPL 2.1+/GPL). Each patch keeps
+its author. Checked with FFmpeg's checkasm against the C code before shipping.
+
+Checked 2026-12-14: checkasm, all 1251 tests passed (emulated 7447A). On a
+12-inch PowerBook G4 (1 GHz 7447A), one thread, 10 s Big Buck Bunny clips,
+every frame identical (framemd5) to unpatched 8.1.3:
+  VP9 360p   6.98 s -> 4.54 s (1.54x)    H.264 360p  4.44 s -> 3.69 s (1.20x)
+  AV1 360p  17.19 s -> 14.23 s (1.21x, with the dav1d patches)
+  H.264 720p 12.65 s -> 11.49 s (1.10x)

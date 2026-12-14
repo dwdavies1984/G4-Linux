@@ -1,0 +1,8 @@
+Plain-AltiVec (G4/G5, big-endian) kernels for dav1d, from PowerPC Ports, by
+Sergey Fedorov (barracuda156): https://codeberg.org/macos-powerpc/powerpc-ports
+(multimedia/dav1d/files). Published for dav1d 1.5.5; dav1d's BSD licence.
+Checked with dav1d's checkasm against the C code before shipping.
+
+Checked 2026-12-14: dav1d's checkasm (built with -Dtrim_dsp=false), all 658
+AltiVec tests passed (emulated 7447A); AV1 360p decodes 1.21x faster on a
+12-inch PowerBook G4, every frame identical to unpatched dav1d 1.5.4.
