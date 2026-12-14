@@ -72,8 +72,10 @@ pack g4linux/radio "g4-radio-@PV@.tar.gz" "$ROOT" radio
 remote g4linux/wifi-firmware https://sources.openwrt.org/broadcom-wl-5.100.138.tar.bz2
 # The kernel, as a package, from the last kernel build: a tarball of it, and
 # an ebuild for its version (copied from the newest one) if there is none yet.
+# Its name gives the package's version: 7.3.8-g4linux-r7 is g4linux-kernel-7.3.8-r7.
 if [ -f "$ROOT/out/kernel/current/release" ]; then
   kv="$(cat "$ROOT/out/kernel/current/release")"; kpv="${kv%%-*}"
+  case "$kv" in *-g4linux-r[0-9]*) kpv="$kpv-${kv##*-g4linux-}" ;; esac
   kdir="$ROOT/overlay/sys-kernel/g4linux-kernel"
   [ -f "$kdir/g4linux-kernel-$kpv.ebuild" ] ||
     cp "$(ls "$kdir"/*.ebuild | sort -V | tail -n 1)" "$kdir/g4linux-kernel-$kpv.ebuild"

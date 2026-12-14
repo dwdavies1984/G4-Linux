@@ -135,11 +135,13 @@ verify-signature = true
 EOF
 
 # 3. Keep the kernel that is running, besides the newest, until next time.
+#    Its name gives its package's slot: 7.3.8-g4linux-r7 is 7.3.8-r7; a kernel from
+#    before revisions had names (7.3.8-g4linux) is in slot 7.3.8, whatever its revision.
 running="$(uname -r)"; slot="${running%%-*}"
+case "$running" in *-g4linux-r[0-9]*) slot="$slot-${running##*-g4linux-}" ;; esac
 emerge --deselect sys-kernel/g4linux-kernel >/dev/null 2>&1
 kernels() { ls -d /var/db/pkg/sys-kernel/g4linux-kernel-* 2>/dev/null | sed 's|.*/g4linux-kernel-||' | sort -V; }
-# (Its package may carry a revision, 7.3.8-r3, which uname -r does not.)
-kernels | grep -qxE "$(printf '%s' "$slot" | sed 's/\./\\./g')(-r[0-9]+)?" && emerge --noreplace --quiet "sys-kernel/g4linux-kernel:$slot" >/dev/null 2>&1
+grep -qsxF "$slot" /var/db/pkg/sys-kernel/g4linux-kernel-*/SLOT && emerge --noreplace --quiet "sys-kernel/g4linux-kernel:$slot" >/dev/null 2>&1
 
 before="$(kernels)"
 

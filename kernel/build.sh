@@ -77,7 +77,9 @@ export ARCH=powerpc
 export CROSS_COMPILE="$TCDIR/bin/powerpc-linux-"
 export KBUILD_BUILD_USER=g4linux KBUILD_BUILD_HOST=forge
 export CCACHE_DIR="$WORK/ccache"
-KMAKE=(make -C "$SRC" O="$BUILD" -j"$(nproc)" CC="ccache ${CROSS_COMPILE}gcc")
+# The revision, after the config's -g4linux: 7.3.8-g4linux-r7 (kernel.env).
+KREV=""; [ "${KERNEL_REVISION:-0}" = 0 ] || KREV="-r$KERNEL_REVISION"
+KMAKE=(make -C "$SRC" O="$BUILD" -j"$(nproc)" CC="ccache ${CROSS_COMPILE}gcc" LOCALVERSION="$KREV")
 
 # ---- 2 + 3. Configure, then prove the configuration is what we asked for ----
 log "Configuring: pmac32_defconfig + kernel/config/*.config"
