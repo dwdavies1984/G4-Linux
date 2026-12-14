@@ -69,9 +69,9 @@
     },
     {
       "id": "terminal",
-      "src": "out/screens/shot/fetch-4.png",
+      "src": "out/screens/u3/terminal.png",
       "title": "Terminal",
-      "text": "The system at a glance, on an emulated G4: Linux 7.3, GCC 16, OpenSSL 4.1 and post-quantum TLS, on a PowerPC with AltiVec."
+      "text": "G4 Linux's own: the rainbow on graphite, tabs, profiles, and the system at a glance with fastfetch."
     },
     {
       "id": "vlc",
