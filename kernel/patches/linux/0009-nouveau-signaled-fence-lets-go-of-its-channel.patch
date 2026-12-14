@@ -16,7 +16,12 @@ returns signaled fences, and reads through f->channel:
 nouveau_fence_is_signaled() would read through it too. Clear the pointer
 as nouveau_fence_signal() does. This is the root cause behind 0008; every
 GPU with the legacy fence ops (before G84: all G4 laptops' GeForces) is
-affected. Worth sending upstream.
+affected.
+
+Upstream has the same fix, found independently: 91b0c2dc7d3b ("drm/nouveau:
+Clear fence channel in no-signaling path", Beomseok Kim; Fixes: 29ba89b2371d,
+Cc: stable), in mainline since 2026-12-05. Not in 7.3.9: drop this patch when
+a stable release carries it.
 
 --- a/drivers/gpu/drm/nouveau/nouveau_fence.c
 +++ b/drivers/gpu/drm/nouveau/nouveau_fence.c
