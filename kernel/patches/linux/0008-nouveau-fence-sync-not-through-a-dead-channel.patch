@@ -1,0 +1,17 @@
+--- a/drivers/gpu/drm/nouveau/nouveau_fence.c
++++ b/drivers/gpu/drm/nouveau/nouveau_fence.c
+@@ -372,7 +372,13 @@
+ 
+ 				rcu_read_lock();
+ 				prev = rcu_dereference(f->channel);
+-				local = prev && prev->cli->drm == chan->cli->drm;
++				/* Not through prev: a channel can be torn down while its last
++				 * fence is still looked at here, its client with it, and
++				 * prev->cli read NULL (seen on a PowerBook G4: an oops in X, the
++				 * screen dead). The fence is nouveau's (nouveau_local_fence), and
++				 * a G4 laptop has one GPU: set, the channel is this device's.
++				 * (G4 Linux) */
++				local = prev != NULL;
+ 				if (local && (prev == chan ||
+ 					      fctx->sync(f, prev, chan) == 0))
+ 					must_wait = false;
