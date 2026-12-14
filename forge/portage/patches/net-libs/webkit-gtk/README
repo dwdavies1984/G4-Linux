@@ -7,5 +7,10 @@ WebKitGTK 2.52.6 for G4 Linux (big-endian 32-bit PowerPC, Cairo, no JIT, no WebA
 0005-0016    security fixes from 2.54 (WSA-2026-0007, Safari 27.2) that reach our build,
              each from its WebKit commit (named in the file); "-2.52" ones are ported by
              hand to 2.52's code, the others apply as published.
+0017         C_LOOP lowering for store2ia/load2ia. The branch's 7c914e1b9d66 ("Only use
+             concurrent JIT when we can atomically write 64-bits") stores 32-bit JSValues
+             with store2ia (ARMv7 strd), which cloop.rb never had: every 32-bit no-JIT
+             build of the branch head fails in offlineasm. Lowered as one native 64-bit
+             store of (tag << 32 | payload), right in either byte order. Upstreamable.
 Nine of the twelve are ported by hand ("-2.52"). Triage of all 258 CVEs in WSA-2026-0006/0007:
 233 don't reach this build (Skia, ANGLE with WebGL off, JIT, WebAssembly, Apple-only).

@@ -1,0 +1,20 @@
+diff --git a/Source/JavaScriptCore/offlineasm/cloop.rb b/Source/JavaScriptCore/offlineasm/cloop.rb
+index 3af22959..8a8d1e2a 100644
+--- a/Source/JavaScriptCore/offlineasm/cloop.rb
++++ b/Source/JavaScriptCore/offlineasm/cloop.rb
+@@ -686,6 +686,15 @@ class Instruction
+             $asm.putc "#{operands[1].int64MemRef} = #{operands[0].clValue(:int64)};"
+         when "storep"
+             $asm.putc "#{operands[1].intptrMemRef} = #{operands[0].clValue(:intptr)};"
++        # A JSValue's payload and tag as a pair (ARMv7's strd/ldrd: the first register
++        # at the lower address, little-endian). As one native 64-bit access of
++        # (tag << 32 | payload) each half lands where JSValue's layout has it in either
++        # byte order. 32-bit C_LOOP builds (big-endian PowerPC among them) need these
++        # since the LLInt stores JSValues with store2ia. (G4 Linux)
++        when "store2ia"
++            $asm.putc "#{operands[2].uint64MemRef} = (uint64_t(#{operands[1].clValue(:uint32)}) << 32) | uint64_t(#{operands[0].clValue(:uint32)});"
++        when "load2ia"
++            $asm.putc "{ uint64_t pair = #{operands[0].uint64MemRef}; #{operands[1].clLValue(:uint32)} = uint32_t(pair); #{operands[2].clLValue(:uint32)} = uint32_t(pair >> 32); }"
+         when "loadb"
+             $asm.putc "#{operands[1].clLValue(:intptr)} = #{operands[0].uint8MemRef};"
+         when "loadbsi"
