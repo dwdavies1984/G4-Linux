@@ -81,6 +81,7 @@ typedef struct Win {
 	int round, round_tw, round_th, round_known; /* Window Maker's rounded corners: their radius (0: none), for this size */
 	double t0, dur;
 	double hide_at;            /* > 0: unmapped, but not yet known why (closed, minimised, hidden) */
+	double hold_until;         /* shown again: its last picture kept until then, while the program draws its new one */
 	int icon[4];               /* where the Genie goes: the Dock icon */
 	int wob, grab;
 	float px[NODES * NODES], py[NODES * NODES], vx[NODES * NODES], vy[NODES * NODES];
@@ -434,9 +435,15 @@ static GLuint new_texture(int w, int h, int alpha)
 static int picture(Win *w)
 {
 	int tw = w->w + 2 * w->bw, th = w->h + 2 * w->bw;
+	if (w->hold_until > 0 && now() >= w->hold_until) {
+		/* Held long enough: the program has drawn its new picture. */
+		w->hold_until = 0;
+		free_pixmap(w);
+		damage_win(w);
+	}
 	if (tfp) {
 		/* Zero copy: the window's pixmap, named while mapped and kept while an
-		 * effect plays it out after. */
+		 * effect plays it out after (and while it's minimised, for coming back). */
 		if (!w->tex) glGenTextures(1, &w->tex);
 		if (w->glxpm) return 1;
 		if (!w->mapped || w->hide_at > 0) return 0;
@@ -447,7 +454,7 @@ static int picture(Win *w)
 		w->tw = tw; w->th = th;
 		return w->glxpm != 0;
 	}
-	if (!w->mapped || w->hide_at > 0) return w->tex != 0;
+	if (!w->mapped || w->hide_at > 0 || w->hold_until > 0) return w->tex != 0;
 	if (!w->pixmap && !(w->pixmap = XCompositeNameWindowPixmap(dpy, w->id))) return w->tex != 0;
 	if (!w->tex || w->tw != tw || w->th != th) {
 		if (w->tex) glDeleteTextures(1, &w->tex);
@@ -836,6 +843,20 @@ static void draw_win(Win *w, double t)
 	else draw_plain(w, 1, 1);
 }
 
+/* On the workspace shown, or on all of them. Window Maker maps the next workspace's
+ * windows a moment before it says the workspace has changed: until then (and the cube
+ * that turns to them) they aren't drawn over this one. */
+static int here(Win *w)
+{
+	return !w->managed || w->desktop < 0 || cur_desktop < 0 || w->desktop == cur_desktop;
+}
+
+/* Bound as its texture this frame (zero copy): not while it sits minimised in the Dock. */
+static int bound(Win *w)
+{
+	return w->glxpm && !(w->minimised && !w->anim);
+}
+
 /* Which windows show: the mapped ones, and those still playing out an effect. */
 static int showing(Win *w)
 {
@@ -1085,7 +1106,7 @@ static int animating(double t)
 {
 	if (cube.on || spin.on) return 1;
 	for (Win *w = wins; w; w = w->next)
-		if (w->anim || w->wob) return 1;
+		if (w->anim || w->wob || w->hold_until > 0) return 1;
 	(void)t;
 	return 0;
 }
@@ -1129,7 +1150,7 @@ static void paint(void)
 	/* Zero copy: every picture bound as its texture for the frame. */
 	if (tfp)
 		for (Win *w = wins; w; w = w->next)
-			if (w->glxpm) {
+			if (bound(w)) {
 				glBindTexture(GL_TEXTURE_RECTANGLE_ARB, w->tex);
 				bind_tex(dpy, w->glxpm, GLX_FRONT_LEFT_EXT, NULL);
 				glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -1201,7 +1222,7 @@ static void paint(void)
 			}
 		}
 		for (Win *w = wins; w; w = w->next)
-			if (showing(w) && !(w->x >= sw || w->y >= sh || w->x + w->tw <= 0 || w->y + w->th <= 0) || (showing(w) && w->anim))
+			if (showing(w) && here(w) && (w->anim || !(w->x >= sw || w->y >= sh || w->x + w->tw <= 0 || w->y + w->th <= 0)))
 				draw_win(w, t);
 	}
 	glDisable(GL_SCISSOR_TEST);
@@ -1230,7 +1251,7 @@ static void paint(void)
 	}
 	if (tfp)
 		for (Win *w = wins; w; w = w->next)
-			if (w->glxpm) {
+			if (bound(w)) {
 				glBindTexture(GL_TEXTURE_RECTANGLE_ARB, w->tex);
 				release_tex(dpy, w->glxpm, GLX_FRONT_LEFT_EXT);
 			}
@@ -1287,7 +1308,8 @@ static void paint(void)
 			if (w->gone) { forget(w); continue; }
 			if (was == A_MIN && !w->mapped) w->minimised = 1;
 			if (was == A_CLOSE || was == A_MIN) {
-				if (!w->mapped) { free_pixmap(w); }
+				/* (Minimised, a zero-copy picture is kept: it's what comes back out.) */
+				if (!w->mapped && !(was == A_MIN && tfp && w->minimised)) free_pixmap(w);
 			}
 		}
 	}
@@ -1305,7 +1327,17 @@ static void start_anim(Win *w, int kind, double dur)
 static void on_map(Win *w)
 {
 	w->mapped = 1;
-	free_pixmap(w);
+	/* Shown again (back from the Dock, or its workspace come round): X gives it a new,
+	 * empty picture, which the program fills a moment later. Until then its last
+	 * picture, if it has one of this size, is the one drawn: no blank window. */
+	int tw = w->w + 2 * w->bw, th = w->h + 2 * w->bw;
+	if (w->shown_once && (tfp ? w->glxpm != 0 : w->tex != 0) && w->tw == tw && w->th == th) {
+		w->hold_until = now() + 0.2;
+		if (!tfp) { if (w->pixmap) { XFreePixmap(dpy, w->pixmap); w->pixmap = 0; } w->full = 1; }
+	} else {
+		w->hold_until = 0;
+		free_pixmap(w);
+	}
 	learn_client(w);
 	int was_hidden = w->hide_at > 0;
 	w->hide_at = 0;
@@ -1329,7 +1361,7 @@ static void on_map(Win *w)
 			start_anim(w, A_RESTORE, 0.42);
 		}
 		if (data) XFree(data);
-	} else if (w->managed && !w->shown_once && fx.fade && !cube.on && !was_hidden) {
+	} else if (w->managed && !w->shown_once && fx.fade && !cube.on && !was_hidden && here(w)) {
 		start_anim(w, A_OPEN, 0.22);
 	}
 	w->minimised = 0;
@@ -1374,7 +1406,8 @@ static void settle_hidden(double t)
 			if (fx.genie) start_anim(w, A_MIN, 0.48);
 			else w->minimised = 1;
 		}
-		if (!tfp || !w->anim) free_pixmap(w);
+		/* (Minimised without the Genie, a zero-copy picture is kept too, for coming back.) */
+		if ((!tfp || !w->anim) && !(tfp && w->minimised)) free_pixmap(w);
 		full_damage = dirty = 1;
 	}
 }
