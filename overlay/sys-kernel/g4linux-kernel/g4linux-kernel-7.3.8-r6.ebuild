@@ -1,3 +1,4 @@
+# r6: nouveau fence sync no longer reads through a dead channel (an oops that killed X).
 # r5: no rfkill: b43 read the AirPort Extreme's (absent) hardware Wi-Fi switch as off.
 # r4: USB storage built in, so the live system starts from a USB stick.
 # r3: nouveau fixes for the GeForce FX and GeForce4: GPU sync between programs on
