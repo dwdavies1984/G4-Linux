@@ -30,17 +30,35 @@ start() {
 		eend $?
 	fi
 
-	# Bass and Treble run from 0 (-18 dB) to 72 (+18 dB): 36 is flat. The
-	# drivers start them at 0, every sound with its bass and treble cut by 18 dB.
-	# Levels saved like that (G4 Linux before 2026.12.3) are made flat, once:
-	# alsasound restores them after this.
+	# The TI sound chips (TAS3001, TAS3004) of the 12-inch PowerBook and the
+	# Titaniums, under snd-powermac:
+	# - Bass and Treble run from 0 (-18 dB) to 72 (+18 dB): 36 is flat. The
+	#   driver starts them at 0, every sound with its bass and treble cut by 18 dB.
+	# - PCM and Master run from 0 (-70 dB) to 176 (+18 dB): 140 is 0 dB. Above
+	#   it is digital boost, which clips; G4 Linux used to set PCM to 176.
+	# Levels saved like that (G4 Linux before 2026.12.3) are put right, once:
+	# alsasound restores them after this. (The menu bar's volume stops at 0 dB.)
 	local state=/var/lib/alsa/asound.state
-	if [ -e "$state" ] && [ ! -e /var/lib/alsa/.g4-tone-flat ]; then
-		awk '/^\tcontrol\.[0-9]+ \{/ { tone = 0 }
-			/^\t\tname .Tone Control - (Bass|Treble).$/ { tone = 1 }
-			tone && /^\t\tvalue 0$/ { sub(/0$/, "36") }
+	if [ -e "$state" ] && [ ! -e /var/lib/alsa/.g4-levels ]; then
+		# Each control is read whole: its range comes after its values.
+		awk 'function out(  i, top, flat) {
+				top = blk ~ /range .0 - 17[67]./
+				for (i = 1; i <= n; i++) {
+					if (blk ~ /name .Tone Control - (Bass|Treble)./ && line[i] ~ /^\t\tvalue 0$/)
+						sub(/0$/, "36", line[i])
+					if (top && blk ~ /name .(Master|PCM) Playback Volume./ &&
+					    line[i] ~ /^\t\tvalue\.[01] [0-9]+$/) {
+						split(line[i], f, " ")
+						if (f[2] + 0 > 140) sub(/[0-9]+$/, "140", line[i])
+					}
+					print line[i]
+				}
+				n = 0; blk = ""
+			}
+			/^\tcontrol\.[0-9]+ [{]$/ { n = 0; blk = ""; inside = 1 }
+			inside { line[++n] = $0; blk = blk "\n" $0; if ($0 ~ /^\t[}]$/) { inside = 0; out() }; next }
 			{ print }' "$state" > "$state.new" && mv "$state.new" "$state"
-		touch /var/lib/alsa/.g4-tone-flat
+		touch /var/lib/alsa/.g4-levels
 	fi
 
 	# The first start, before any levels were saved: the drivers begin with
@@ -50,12 +68,18 @@ start() {
 	for c in /proc/asound/card[0-9]*; do
 		[ -d "$c" ] || continue
 		c=${c##*card}
+		# 0 dB for PCM where its top is boost (a TI chip's 176 or 177 steps).
+		local top
+		top=$(amixer -c "$c" sget PCM 2>/dev/null | sed -n 's/.*Limits: Playback 0 - \([0-9]*\).*/\1/p')
+		case "$top" in
+		176|177) amixer -q -c "$c" sset PCM $((top - 36)) unmute 2>/dev/null ;;
+		*) amixer -q -c "$c" sset PCM 100% unmute 2>/dev/null ;;
+		esac
 		amixer -q -c "$c" sset Master 70% unmute 2>/dev/null
-		amixer -q -c "$c" sset PCM 100% unmute 2>/dev/null
 		amixer -q -c "$c" sset Speaker unmute 2>/dev/null
 		amixer -q -c "$c" sset Bass 50% 2>/dev/null
 		amixer -q -c "$c" sset Treble 50% 2>/dev/null
 	done
-	touch /var/lib/alsa/.g4-tone-flat
+	touch /var/lib/alsa/.g4-levels
 	return 0
 }

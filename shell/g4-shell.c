@@ -2939,6 +2939,21 @@ static snd_mixer_elem_t *mixer_elem(void)
 		snd_mixer_handle_events(mixer);
 	return elem;
 }
+/* The top of the volume: 0 dB. The G4s' TI sound chips (TAS3001, TAS3004) go
+ * on to +18 dB of digital boost, which only clips: their drivers give 176
+ * (snd-powermac) or 177 (snd-aoa) half-dB steps, 0 dB 36 below the top. A
+ * driver that gives its levels in dB says where 0 dB is itself. */
+static long volume_top(snd_mixer_elem_t *e, long lo, long hi)
+{
+	long min_db, max_db, v;
+	if (snd_mixer_selem_get_playback_dB_range(e, &min_db, &max_db) == 0 && max_db > 0 &&
+	    snd_mixer_selem_ask_playback_dB_vol(e, 0, -1, &v) == 0 && v > lo && v < hi)
+		return v;
+	if ((hi - lo == 176 || hi - lo == 177) && !strcmp(snd_mixer_selem_get_name(e), "Master"))
+		return hi - 36;
+	return hi;
+}
+
 static void read_sound(void)
 {
 	snd_mixer_elem_t *e = mixer_elem();
@@ -2950,7 +2965,8 @@ static void read_sound(void)
 	snd_mixer_selem_get_playback_volume_range(e, &lo, &hi);
 	if (hi <= lo || snd_mixer_selem_get_playback_volume(e, 0, &v) < 0)
 		return;
-	volume = (double)(v - lo) / (hi - lo);
+	hi = volume_top(e, lo, hi);
+	volume = MIN(1.0, (double)(v - lo) / (hi - lo));
 	int on = 1;
 	if (snd_mixer_selem_has_playback_switch(e))
 		snd_mixer_selem_get_playback_switch(e, 0, &on);
@@ -2962,6 +2978,7 @@ static void set_sound(double v, int mute)
 	if (e) {
 		long lo, hi;
 		snd_mixer_selem_get_playback_volume_range(e, &lo, &hi);
+		hi = volume_top(e, lo, hi);
 		if (v >= 0)
 			snd_mixer_selem_set_playback_volume_all(e, lo + CLAMP(v, 0, 1) * (hi - lo));
 		if (snd_mixer_selem_has_playback_switch(e))
