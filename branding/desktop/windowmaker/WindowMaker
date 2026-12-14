@@ -80,5 +80,5 @@
   NextWorkspaceKey = "Control+Right";
   PrevWorkspaceKey = "Control+Left";
   RootMenuKey = F12;
-  WindowListKey = F11;
+  WindowListKey = None;
 }

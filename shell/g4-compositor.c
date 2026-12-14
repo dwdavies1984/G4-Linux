@@ -1097,6 +1097,225 @@ static void draw_spin(double t)
 	if (!spin.held && (spin.settled || settle >= 1)) spin_settled(t);
 }
 
+/* ---- All Windows, the front program's windows, the desktop (F9, F10, F11) ----
+ * As Mac OS X 10.3 drew it on the same graphics chips: every window of the workspace
+ * flies out of the way into a grid, smaller, so all can be seen at once, over a dimmed
+ * desktop; the one under the pointer is lit, and a click brings them all back with that
+ * one in front (F9 or Escape: as they were). F10: only the front program's windows, the
+ * others fading away. F11: the windows slide off to the screen's edges, showing the
+ * desktop, and back. Shift with the key plays it slowly, as Mac OS X did. */
+#define EXPO_MAX 48
+enum { EX_ALL = 1, EX_APP, EX_DESKTOP };
+static struct {
+	int on, mode, closing, hover, n;
+	double t0, slow;
+	Win *w[EXPO_MAX], *pick;
+	float tx[EXPO_MAX], ty[EXPO_MAX], ts[EXPO_MAX], ta[EXPO_MAX];   /* where each goes, how big, how solid */
+} expo = {.hover = -1};
+static Atom atom_active;
+
+static int same_program(Window a, Window b)
+{
+	XClassHint ha = {0}, hb = {0};
+	int same = XGetClassHint(dpy, a, &ha) && XGetClassHint(dpy, b, &hb) && ha.res_class && hb.res_class &&
+		   !strcmp(ha.res_class, hb.res_class);
+	if (ha.res_name) XFree(ha.res_name);
+	if (ha.res_class) XFree(ha.res_class);
+	if (hb.res_name) XFree(hb.res_name);
+	if (hb.res_class) XFree(hb.res_class);
+	return same;
+}
+
+static double expo_dur(void) { return 0.35 * expo.slow * slow; }
+
+/* 0: where they are; 1: laid out. */
+static double expo_p(double t)
+{
+	double p = ease(clamp01((t - expo.t0) / expo_dur()));
+	return expo.closing ? 1 - p : p;
+}
+
+static void expo_layout(void)
+{
+	int in[EXPO_MAX], m = 0;
+	for (int i = 0; i < expo.n; i++) {
+		Win *w = expo.w[i];
+		expo.tx[i] = w->x; expo.ty[i] = w->y; expo.ts[i] = 1; expo.ta[i] = 0;
+		if (expo.mode == EX_DESKTOP) {
+			/* Off to the nearest edge, a sliver still showing. */
+			float cx = w->x + w->tw / 2.0f - sw / 2.0f, cy = w->y + w->th / 2.0f - sh / 2.0f;
+			if (fabsf(cx) / sw > fabsf(cy) / sh) expo.tx[i] = cx < 0 ? 24 - w->tw : sw - 24;
+			else expo.ty[i] = cy < 0 ? 24 - w->th : sh - 24;
+			expo.ta[i] = 1;
+		} else {
+			in[m++] = i;
+		}
+	}
+	if (expo.mode == EX_DESKTOP || !m) return;
+	/* In reading order of where they are now, so each moves the least. */
+	for (int a = 1; a < m; a++)
+		for (int b = a; b > 0; b--) {
+			Win *p = expo.w[in[b - 1]], *q = expo.w[in[b]];
+			float py = p->y + p->th / 2.0f, qy = q->y + q->th / 2.0f;
+			if (qy < py - sh / 6.0f || (fabsf(qy - py) <= sh / 6.0f && q->x + q->tw / 2 < p->x + p->tw / 2)) {
+				int t = in[b]; in[b] = in[b - 1]; in[b - 1] = t;
+			} else break;
+		}
+	/* The number of columns that keeps the smallest window largest. */
+	float ax = 40, ay = 24 + 36, aw = sw - 80, ah = sh - ay - 104;
+	int cols = 1; float best = -1;
+	for (int c = 1; c <= m; c++) {
+		int r = (m + c - 1) / c;
+		float cw = aw / c, ch = ah / r, worst = 1;
+		for (int k = 0; k < m; k++) {
+			Win *w = expo.w[in[k]];
+			worst = fminf(worst, fminf(cw * .88f / w->tw, ch * .82f / w->th));
+		}
+		if (worst > best) { best = worst; cols = c; }
+	}
+	int rows = (m + cols - 1) / cols;
+	float cw = aw / cols, ch = ah / rows;
+	for (int k = 0; k < m; k++) {
+		int i = in[k], row = k / cols, col = k % cols, inrow = row == rows - 1 ? m - row * cols : cols;
+		Win *w = expo.w[i];
+		float sc = fminf(1, fminf(cw * .88f / w->tw, ch * .82f / w->th));
+		float cx = ax + (cols - inrow) * cw / 2 + (col + .5f) * cw, cy = ay + (row + .5f) * ch;
+		expo.tx[i] = cx - w->tw * sc / 2; expo.ty[i] = cy - w->th * sc / 2; expo.ts[i] = sc; expo.ta[i] = 1;
+	}
+}
+
+static void expo_start(int mode, int shift)
+{
+	if (expo.on || cube.on || spin.on) return;
+	Win *front = NULL;
+	if (mode == EX_APP) {
+		Window a = (Window)prop_card(root, atom_active, 0);
+		for (Win *w = wins; w && a; w = w->next) if (w->client == a) front = w;
+		if (!front) mode = EX_ALL;
+	}
+	expo.n = 0;
+	for (Win *w = wins; w && expo.n < EXPO_MAX; w = w->next) {
+		if (!w->managed || !w->mapped || w->minimised || !here(w) || !w->tex || (tfp && !w->glxpm) || !w->client) continue;
+		expo.w[expo.n++] = w;
+	}
+	if (!expo.n) return;
+	expo.on = 1; expo.mode = mode; expo.closing = 0; expo.hover = -1; expo.pick = NULL;
+	expo.slow = shift ? 5 : 1; expo.t0 = now();
+	expo_layout();
+	if (mode == EX_APP)    /* only the front program's: the others fade where they are */
+		for (int i = 0; i < expo.n; i++)
+			if (expo.w[i] != front && !same_program(expo.w[i]->client, front->client)) {
+				expo.tx[i] = expo.w[i]->x; expo.ty[i] = expo.w[i]->y; expo.ts[i] = 1; expo.ta[i] = 0;
+			}
+	if (mode == EX_APP) {   /* and the grid for just those */
+		Win *keep[EXPO_MAX]; float a[EXPO_MAX]; int n = expo.n;
+		for (int i = 0; i < n; i++) { keep[i] = expo.w[i]; a[i] = expo.ta[i]; }
+		int m = 0;
+		for (int i = 0; i < n; i++) if (a[i] > 0) expo.w[m++] = keep[i];
+		int laid = m;
+		for (int i = 0; i < n; i++) if (a[i] == 0) expo.w[m++] = keep[i];
+		expo.n = laid; expo.mode = EX_ALL; expo_layout(); expo.mode = EX_APP;
+		for (int i = laid; i < m; i++) { Win *w = expo.w[i]; expo.tx[i] = w->x; expo.ty[i] = w->y; expo.ts[i] = 1; expo.ta[i] = 0; }
+		expo.n = m;
+	}
+	XGrabPointer(dpy, root, False, ButtonPressMask | ButtonReleaseMask | PointerMotionMask, GrabModeAsync, GrabModeAsync,
+		     None, None, CurrentTime);
+	XGrabKeyboard(dpy, root, False, GrabModeAsync, GrabModeAsync, CurrentTime);
+	say("overview %d: %d windows", mode, expo.n);
+	full_damage = dirty = 1;
+}
+
+static void expo_close(void)
+{
+	if (!expo.on || expo.closing) return;
+	double u = clamp01((now() - expo.t0) / expo_dur());
+	expo.closing = 1;
+	expo.t0 = now() - (1 - u) * expo_dur();     /* back from wherever it got to */
+	full_damage = dirty = 1;
+}
+
+static void expo_end(void)
+{
+	expo.on = 0;
+	XUngrabPointer(dpy, CurrentTime);
+	XUngrabKeyboard(dpy, CurrentTime);
+	if (expo.pick && expo.pick->client) {        /* the one chosen: to the front */
+		XEvent ev; memset(&ev, 0, sizeof ev);
+		ev.xclient.type = ClientMessage; ev.xclient.window = expo.pick->client;
+		ev.xclient.message_type = atom_active; ev.xclient.format = 32;
+		ev.xclient.data.l[0] = 2; ev.xclient.data.l[1] = CurrentTime;
+		XSendEvent(dpy, root, False, SubstructureNotifyMask | SubstructureRedirectMask, &ev);
+	}
+	expo.pick = NULL;
+	full_damage = dirty = 1;
+}
+
+/* A window going away while they're laid out: the overview ends there. */
+static void expo_forget(Win *w)
+{
+	for (int i = 0; expo.on && i < expo.n; i++)
+		if (expo.w[i] == w) { expo.pick = NULL; expo_end(); }
+}
+
+static void expo_motion(int x, int y)
+{
+	if (!expo.on || expo.closing || expo.mode == EX_DESKTOP) return;
+	int h = -1;
+	for (int i = expo.n - 1; i >= 0 && h < 0; i--) {
+		Win *w = expo.w[i];
+		if (expo.ta[i] > 0 && x >= expo.tx[i] && y >= expo.ty[i] &&
+		    x < expo.tx[i] + w->tw * expo.ts[i] && y < expo.ty[i] + w->th * expo.ts[i])
+			h = i;
+	}
+	if (h != expo.hover) { expo.hover = h; full_damage = dirty = 1; }
+}
+
+static void expo_click(int x, int y)
+{
+	if (!expo.on || expo.closing) return;
+	expo_motion(x, y);
+	expo.pick = expo.hover >= 0 ? expo.w[expo.hover] : NULL;
+	expo_close();
+}
+
+static void fill_rounded(float x, float y, float w, float h, float r)
+{
+	glBegin(GL_POLYGON);
+	for (int c = 0; c < 4; c++) {
+		float cx = c == 0 || c == 3 ? x + r : x + w - r, cy = c < 2 ? y + r : y + h - r;
+		for (int k = 0; k <= 6; k++) {
+			double a = M_PI + c * M_PI / 2 + k * M_PI / 12;
+			glVertex2f(cx + r * (float)cos(a), cy + r * (float)sin(a));
+		}
+	}
+	glEnd();
+}
+
+static void draw_expo(double t)
+{
+	double p = expo_p(t);
+	tint = expo.mode == EX_DESKTOP ? 1 : (float)(1 - 0.45 * p);   /* the desktop dimmed behind */
+	draw_wallpaper();
+	tint = 1;
+	for (int pass = 0; pass < 2; pass++)          /* the chosen one last: in front as it returns */
+		for (int i = 0; i < expo.n; i++) {
+			Win *w = expo.w[i];
+			if ((w == expo.pick) != (pass == 1)) continue;
+			float x = w->x + (expo.tx[i] - w->x) * (float)p, y = w->y + (expo.ty[i] - w->y) * (float)p;
+			float sc = 1 + (expo.ts[i] - 1) * (float)p, a = 1 + (expo.ta[i] - 1) * (float)p;
+			if (a < 0.01f) continue;
+			if (i == expo.hover && !expo.closing) {  /* lit under the pointer */
+				float lit = (float)p, r = 10 * sc + 5;
+				glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+				glColor4f(0.25f * lit * .8f, 0.55f * lit * .8f, 1.0f * lit * .8f, lit * .8f);
+				fill_rounded(x - 5, y - 5, w->tw * sc + 10, w->th * sc + 10, r);
+				glColor4f(1, 1, 1, 1); glDisable(GL_BLEND);
+			}
+			draw_at(w, x, y, sc, a);
+		}
+	if (expo.closing && t - expo.t0 >= expo_dur()) expo_end();
+}
+
 /* Whether the screen is lit. While it's off, a frame would wait for a refresh
  * that never comes: so nothing is drawn, and all of it is when it wakes. */
 static int screen_lit(void)
@@ -1124,7 +1343,7 @@ static void check_screen(void)
 
 static int animating(double t)
 {
-	if (cube.on || spin.on) return 1;
+	if (cube.on || spin.on || expo.on) return 1;
 	for (Win *w = wins; w; w = w->next)
 		if (w->anim || w->wob || w->hold_until > 0) return 1;
 	(void)t;
@@ -1144,7 +1363,7 @@ static void damage_anim(Win *w)
  * (their jelly can reach anywhere). The others need only their own part. */
 static int effects_whole(void)
 {
-	if (cube.on || spin.on) return 1;
+	if (cube.on || spin.on || expo.on) return 1;
 	for (Win *w = wins; w; w = w->next)
 		if (w->wob) return 1;
 	return 0;
@@ -1215,8 +1434,8 @@ static void paint(void)
 		glScissor(sc[0], sh - sc[3], sc[2] - sc[0], sc[3] - sc[1]);
 	}
 
-	if (cube.on || spin.on) {
-		if (spin.on) draw_spin(t); else draw_cube(t);
+	if (cube.on || spin.on || expo.on) {
+		if (expo.on) draw_expo(t); else if (spin.on) draw_spin(t); else draw_cube(t);
 		/* The Dock and menu bar stay where they are while the desktop turns. */
 		for (Win *w = wins; w; w = w->next)
 			if (showing(w) && !w->managed) draw_win(w, t);
@@ -1394,6 +1613,7 @@ static void on_map(Win *w)
  * Maker says which a moment later, so the window stays on screen until then. */
 static void on_unmap(Win *w)
 {
+	expo_forget(w);
 	w->mapped = 0;
 	damage_win(w);
 	if (!w->managed || !w->tex) { free_pixmap(w); return; }
@@ -1471,7 +1691,7 @@ static int bypass;
 
 static Win *fills_screen(void)
 {
-	if (cube.on || spin.on) return NULL;
+	if (cube.on || spin.on || expo.on) return NULL;
 	Win *top = NULL;
 	for (Win *w = wins; w; w = w->next) {
 		if (w->anim || w->wob) return NULL;
@@ -1689,6 +1909,16 @@ int main(int argc, char **argv)
 	atom_type_dock = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DOCK", False);
 	atom_type_desktop = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DESKTOP", False);
 	atom_num_desktops = XInternAtom(dpy, "_NET_NUMBER_OF_DESKTOPS", False);
+	atom_active = XInternAtom(dpy, "_NET_ACTIVE_WINDOW", False);
+	/* F9, F10, F11: the windows laid out (with Shift: slowly). With Caps and Num Lock too. */
+	{
+		KeySym keys[] = {XK_F9, XK_F10, XK_F11};
+		unsigned int mods[] = {0, LockMask, Mod2Mask, LockMask | Mod2Mask,
+				       ShiftMask, ShiftMask | LockMask, ShiftMask | Mod2Mask, ShiftMask | LockMask | Mod2Mask};
+		for (unsigned int k = 0; k < 3; k++)
+			for (unsigned int m = 0; m < sizeof mods / sizeof *mods; m++)
+				XGrabKey(dpy, XKeysymToKeycode(dpy, keys[k]), mods[m], root, False, GrabModeAsync, GrabModeAsync);
+	}
 	XSelectInput(dpy, root, SubstructureNotifyMask | ExposureMask | StructureNotifyMask | PropertyChangeMask);
 	/* Control and a click: the cube by hand, if it's on the desktop. Taken on the root
 	 * (with Caps Lock and Num Lock too) and held until it's seen where: a click on a
@@ -1769,7 +1999,20 @@ int main(int argc, char **argv)
 			case Expose:
 				full_damage = dirty = 1;
 				break;
+			case KeyPress: {
+				KeySym k = XLookupKeysym(&e.xkey, 0);
+				if (k == XK_F9 || k == XK_F10 || k == XK_F11) {
+					if (expo.on) expo_close();
+					else expo_start(k == XK_F9 ? EX_ALL : k == XK_F10 ? EX_APP : EX_DESKTOP, e.xkey.state & ShiftMask);
+				} else if (expo.on && k == XK_Escape) {
+					expo.pick = NULL; expo_close();
+				} else if (expo.on && (k == XK_Return || k == XK_KP_Enter)) {
+					expo.pick = expo.hover >= 0 ? expo.w[expo.hover] : NULL; expo_close();
+				}
+				break;
+			}
 			case ButtonPress:
+				if (expo.on) { expo_click(e.xbutton.x_root, e.xbutton.y_root); break; }
 				/* Over the desktop itself (no window): hold on, and turn the cube. */
 				if (e.xbutton.subwindow == None && e.xbutton.button == Button1 && !spin.on) {
 					XAllowEvents(dpy, AsyncPointer, e.xbutton.time);
@@ -1780,6 +2023,7 @@ int main(int argc, char **argv)
 				break;
 			case MotionNotify:
 				while (XCheckTypedEvent(dpy, MotionNotify, &e)) {}
+				if (expo.on) expo_motion(e.xmotion.x_root, e.xmotion.y_root);
 				spin_move(e.xmotion.x_root, e.xmotion.y_root);
 				break;
 			case ButtonRelease:
