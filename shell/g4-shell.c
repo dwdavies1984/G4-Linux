@@ -35,7 +35,7 @@
 
 #define DATA "/usr/share/g4linux"
 #define BAR 24                /* height of the menu bar */
-#define ICON icon_px          /* a Dock icon, with the margins the Mac's own have (52 at first) */
+#define ICON icon_px          /* a Dock icon, with the margins the Mac's own have (37 at first) */
 #define ICON_SRC 192          /* icons are drawn this big, and scaled: sharp when magnified */
 #define GAP 1                 /* between icons */
 #define PAD 6                 /* around them */
@@ -44,8 +44,9 @@
 #define RADIUS 17
 
 static int SW, SH;            /* the screen */
-/* The Dock's size and magnification (Dock Preferences: ~/.config/g4linux/dock-size). */
-static int icon_px = 52, mag_px = 0;
+/* The Dock's size and magnification (Dock Preferences: ~/.config/g4linux/dock-size).
+ * At first a small Dock that magnifies the icon under the pointer to 75. */
+static int icon_px = 37, mag_px = 75;
 static int dock_bx, dock_head;         /* the room either side and above the bar, for magnifying */
 static double dock_px = -1, dock_last = -1, mag_amount; /* the pointer along the bar (and where it last was); how far magnified (0..1) */
 static Display *dpy;
