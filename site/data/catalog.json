@@ -52,7 +52,7 @@
         {"name": "MuPDF", "atom": "app-text/mupdf", "text": "PDFs and e-books, quickly."},
         {"name": "Text", "atom": "g4linux/text", "text": "G4 Linux's own text editor: one window per document, find and replace, and old Mac files read right."},
         {"name": "Geany", "atom": "dev-util/geany", "text": "An editor for programmers."},
-        {"name": "Ristretto", "atom": "media-gfx/ristretto", "text": "The picture viewer."},
+        {"name": "Pictures", "atom": "g4linux/pictures", "text": "G4 Linux's own picture viewer: slideshows, zoom, turning, and the camera's details."},
         {"name": "libheif", "atom": "media-libs/libheif", "text": "HEIC photos from iPhones."},
         {"name": "libjxl", "atom": "media-libs/libjxl", "text": "JPEG XL pictures."},
         {"name": "libavif", "atom": "media-libs/libavif", "text": "AVIF pictures."},

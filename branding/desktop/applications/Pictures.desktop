@@ -2,6 +2,6 @@
 Type=Application
 Name=Pictures
 Comment=Look at pictures
-Exec=ristretto %F
+Exec=g4-pictures %F
 Icon=g4-pictures
 Terminal=false

@@ -23,7 +23,7 @@
     "Writing and tools",
     ("Geany (code)", EXEC, "g4-run apps geany"),
     ("Text", EXEC, "g4-text"),
-    ("Pictures (Ristretto)", EXEC, "ristretto"),
+    ("Pictures", EXEC, "g4-pictures"),
     ("Archives (Xarchiver)", EXEC, "xarchiver"),
     ("Calculator", EXEC, "g4-run apps galculator")
   ),
