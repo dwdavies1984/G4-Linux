@@ -20,9 +20,10 @@ DEPEND="
 	net-libs/libsoup:3.0
 	media-libs/libglvnd[X]
 "
+# (FFmpeg's decoders, gst-plugins-libav, play mp3, aac and flac too.)
 RDEPEND="${DEPEND}
 	media-plugins/gst-plugins-soup:1.0
-	media-plugins/gst-plugins-libav:1.0 # (mp3, aac and flac too)
+	media-plugins/gst-plugins-libav:1.0
 	media-plugins/gst-plugins-opus:1.0
 "
 BDEPEND="virtual/pkgconfig"
