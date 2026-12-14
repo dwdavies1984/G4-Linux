@@ -102,7 +102,12 @@ src_install() {
 	insinto /etc/gtk-3.0
 	doins desktop/settings.ini
 	insinto /etc/xdg/xfce4/xfconf/xfce-perchannel-xml
-	doins desktop/thunar-volman.xml desktop/thunar.xml desktop/xfce4-terminal.xml
+	doins desktop/thunar-volman.xml desktop/thunar.xml
+	# Thunar's "Open Terminal Here" and the like: G4 Linux's Terminal.
+	insinto /usr/share/xfce4/helpers
+	doins desktop/xfce4/g4-terminal.desktop
+	insinto /etc/xdg/xfce4
+	doins desktop/xfce4/helpers.rc
 	insinto /etc/X11/xorg.conf.d
 	doins desktop/20-g4-input.conf desktop/30-g4-fonts.conf
 	# Text drawn as Mac OS X drew it on an LCD, and the desktop's fonts for any

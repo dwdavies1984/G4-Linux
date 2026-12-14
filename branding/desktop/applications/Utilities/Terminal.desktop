@@ -2,6 +2,6 @@
 Type=Application
 Name=Terminal
 Comment=Use the command line
-Exec=xfce4-terminal
+Exec=g4-terminal
 Icon=g4-terminal
 Terminal=false

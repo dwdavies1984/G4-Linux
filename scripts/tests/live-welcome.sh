@@ -38,7 +38,7 @@ if [ -n "$w" ]; then
   started=""
   for _ in $(seq 1 40); do
     for p in $(ours); do
-      tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null | grep -q "xfce4-terminal.*--role=g4-install" && started=yes
+      tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null | grep -q "g4-terminal.*--role=g4-install" && started=yes
     done
     [ -n "$started" ] && break; sleep 3
   done

@@ -2,6 +2,6 @@
 Type=Application
 Name=Claude
 Comment=Talk with Claude
-Exec=xfce4-terminal --title=Claude --role=claude --geometry=90x30 -x claude-g4
+Exec=g4-terminal --title=Claude --role=claude --geometry=90x30 -x claude-g4
 Icon=g4-claude
 Terminal=false

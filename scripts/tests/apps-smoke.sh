@@ -20,14 +20,14 @@ vlc|vlc|vlc|180
 music|audacious|audacious|120
 torrents|qbittorrent|qbittorrent|180
 files|thunar|thunar|60
-terminal|xfce4-terminal|xfce4-terminal|60
+terminal|g4-terminal|g4-terminal|60
 editor|mousepad|mousepad|60
 pictures|ristretto /usr/share/g4linux/wallpapers/PowerBook-G4.jpg|ristretto|60
 pdf|mupdf /PDF_FILE|mupdf|60
 netsurf|netsurf-gtk3|netsurf-gtk3|120
 calculator|galculator|galculator|60
-claude|xfce4-terminal --title=Claude --role=claude -x claude-g4|xfce4-terminal|60
-chat|xfce4-terminal --title=WeeChat --role=weechat -x weechat|xfce4-terminal|60
+claude|g4-terminal --title=Claude --role=claude -x claude-g4|g4-terminal|60
+chat|g4-terminal --title=WeeChat --role=weechat -x weechat|g4-terminal|60
 geany|geany|geany|90
 store|env G4_STORE_OFFLINE=1 g4-store|g4-store|120
 help|g4-help|g4-help|120'

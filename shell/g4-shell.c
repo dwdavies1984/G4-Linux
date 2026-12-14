@@ -396,7 +396,7 @@ static void learn(const char *path, GKeyFile *k)
 	(void)path;
 	g_autofree char *exec = g_key_file_get_string(k, "Desktop Entry", "Exec", NULL);
 	char *prog = program_of(exec);
-	if (!prog || !strcmp(prog, "xfce4-terminal") || g_hash_table_contains(known, prog)) {
+	if (!prog || !strcmp(prog, "g4-terminal") || !strcmp(prog, "xfce4-terminal") || g_hash_table_contains(known, prog)) {
 		g_free(prog);
 		return;
 	}
@@ -1137,11 +1137,9 @@ static void about_row(GtkWidget *grid, int row, const char *key, const char *val
 static void on_more_info(GtkButton *b, gpointer u)
 {
 	(void)b; (void)u;
-	/* System Information; fastfetch in a Terminal where it isn't installed. (Not with
-	 * --hold: xfce4-terminal then says "The child process exited normally" over it.
-	 * It waits, without a cursor, until the window is closed.) */
-	run("g4-sysinfo || xfce4-terminal --title='About This PowerBook' --geometry=98x26 "
-	    "-x sh -c 'fastfetch; printf \"\\033[?25l\"; exec sleep 2147483647'");
+	/* System Information; fastfetch in a Terminal where it isn't installed (held open,
+	 * quietly: g4-terminal has no "the child process exited" bar). */
+	run("g4-sysinfo || g4-terminal --title='About This PowerBook' --geometry=98x26 --hold -x fastfetch");
 }
 
 /* Which G4 this is, from Open Firmware and models.txt. */
@@ -2116,7 +2114,7 @@ static void on_ws_other(GtkButton *b, gpointer u)
 	gtk_window_present(GTK_WINDOW(w));
 }
 
-static void on_ws_advanced(GtkButton *b, gpointer u) { (void)b; (void)u; run("xfce4-terminal --title='Wi-Fi' -x iwctl"); }
+static void on_ws_advanced(GtkButton *b, gpointer u) { (void)b; (void)u; run("g4-terminal --title='Wi-Fi' -x iwctl"); }
 static void on_ws_closed(GtkWidget *w, gpointer u) { (void)w; (void)u; ws_win = NULL; }
 
 static void on_wifi_settings(GtkMenuItem *m, gpointer u)
@@ -2193,7 +2191,7 @@ static void on_wifi_menu(GtkWidget *menu, gpointer u)
 			 NULL, NULL, NULL, NULL, &needed, NULL) && g_spawn_check_wait_status(needed, NULL)) {
 		gboolean carried = g_file_test(DATA "/wifi-firmware/b43", G_FILE_TEST_IS_DIR);
 		menu_add(menu, carried ? "Turn On Wi-Fi…" : "Get Wi-Fi Firmware…", G_CALLBACK(on_run),
-			 "xfce4-terminal --title='Wi-Fi' --hold -x g4-wifi-firmware");
+			 "g4-terminal --title='Wi-Fi' --hold -x g4-wifi-firmware");
 		menu_line(menu);
 	}
 	g_autofree char *station = NULL;
@@ -2420,7 +2418,7 @@ static void upd_line(GObject *src, GAsyncResult *res, gpointer u)
 
 static void upd_in_terminal(void)
 {
-	run("xfce4-terminal --title='Software Update' --geometry=90x26 --hold -x sudo g4-update");
+	run("g4-terminal --title='Software Update' --geometry=90x26 --hold -x sudo g4-update");
 }
 
 static void upd_done(GObject *src, GAsyncResult *res, gpointer u)
@@ -2751,7 +2749,7 @@ static void install_now(void)
 	if (it)
 		click_item(it);
 	else
-		run("xfce4-terminal --title='Install G4 Linux' --role=g4-install --geometry=96x30 -x sudo g4-install");
+		run("g4-terminal --title='Install G4 Linux' --role=g4-install --geometry=96x30 -x sudo g4-install");
 }
 static void on_install(GtkMenuItem *m, gpointer u) { (void)m; (void)u; install_now(); }
 

@@ -13,7 +13,7 @@
         {"name": "GTK", "atom": "x11-libs/gtk+", "text": "The toolkit, with a light Mac-like theme."},
         {"name": "picom", "atom": "x11-misc/picom", "text": "Soft window shadows."},
         {"name": "Files (Thunar)", "atom": "xfce-base/thunar", "text": "USB drives mount by themselves."},
-        {"name": "Terminal", "atom": "x11-terms/xfce4-terminal", "text": "With the rainbow G4 system summary (fastfetch)."},
+        {"name": "Terminal", "atom": "g4linux/terminal", "text": "G4 Linux's own, with tabs and profiles, and the rainbow G4 system summary (fastfetch)."},
         {"name": "Inter", "atom": "media-fonts/inter", "text": "The typeface of G4 Linux’s own look."}
       ]
     },
