@@ -193,6 +193,9 @@ ask_dvd() {
 ask_wifi() {
 	WIFI=none
 	[ -d "$LIVE/usr/share/g4linux/wifi-firmware/b43" ] || return
+	# Discs from 2026.12.4 on carry it active, as the personal edition does: nothing to
+	# ask, but the networks joined on the disc are still remembered (WIFI=yes).
+	[ -e "$LIVE/lib/firmware/b43/ucode5.fw" ] && { WIFI=yes; return; }
 	grep -qs '^MODALIAS=ssb:v4243id0812' /sys/bus/ssb/devices/*/uevent || [ -n "${G4_INSTALL_AIRPORT:-}" ] || return
 	WIFI=yes
 	[ "$auto" = 1 ] && return

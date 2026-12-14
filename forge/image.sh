@@ -181,7 +181,7 @@ if [ "$EDITION" = public ]; then
   for d in usr/share/fonts/apple-sf usr/share/icons/G4-Mac usr/share/g4linux/icons/mac usr/share/fonts/g4-mac-look; do
     if sudo test -d "$IMG/$d"; then sudo find "$IMG/$d" -depth -type d -empty -delete; fi
   done
-  for d in usr/share/fonts/apple-sf usr/share/icons/G4-Mac usr/share/g4linux/icons/mac lib/firmware/b43 \
+  for d in usr/share/fonts/apple-sf usr/share/icons/G4-Mac usr/share/g4linux/icons/mac \
            usr/share/fonts/g4-mac-look var/lib/g4linux/mac-look.files; do
     sudo test -e "$IMG/$d" && left="$left /$d"
   done
@@ -206,6 +206,18 @@ log "Removing documentation and translations other than English"
 sudo find "$IMG/usr/share/doc" -mindepth 1 -maxdepth 1 ! -name 'claude-g4-*' -exec rm -rf {} +
 sudo rm -rf "$IMG"/usr/share/info/* "$IMG"/usr/share/gtk-doc/*
 sudo find "$IMG/usr/share/locale" -mindepth 1 -maxdepth 1 -type d ! -name en ! -name 'en_*' -exec rm -rf {} +
+
+# The AirPort Extreme's firmware active from the start, as on the personal edition
+# (Gentoo's b43-firmware puts it in /lib/firmware/b43): the same Broadcom files the
+# disc carries in /usr/share/g4linux/wifi-firmware, readable by all. Switched off
+# until the installer copied it in, Wi-Fi never came up on the public discs.
+if sudo test -d "$IMG/usr/share/g4linux/wifi-firmware/b43"; then
+  sudo mkdir -p "$IMG/lib/firmware"
+  sudo rm -rf "$IMG/lib/firmware/b43"
+  sudo cp -a "$IMG/usr/share/g4linux/wifi-firmware/b43" "$IMG/lib/firmware/b43"
+  sudo chmod -R u=rwX,go=rX "$IMG/lib/firmware/b43" "$IMG/usr/share/g4linux/wifi-firmware"
+  sudo mkdir -p "$IMG/var/lib/g4linux" && sudo touch "$IMG/var/lib/g4linux/wifi-firmware-yes"
+fi
 
 # ---- 4. Kernel and modules ----
 # The kernel package (sys-kernel/g4linux-kernel) put them in place; make sure.
