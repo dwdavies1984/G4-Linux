@@ -167,7 +167,7 @@
     },
     {
       "title": "A desktop in under 5,000 lines of C",
-      "text": "g4-shell draws the menu bar and Dock with GTK 3; its frosted glass is the wallpaper, blurred once when you choose it, so it costs no CPU afterwards. g4-login replaces WDM’s greeter by speaking WDM’s own pipe protocol, and g4-welcome greets new users with orchestral music made for it with ElevenLabs, timed to its greetings.",
+      "text": "g4-shell draws the menu bar and Dock with GTK 3; its frosted glass is the wallpaper, blurred once when you choose it, so it costs no CPU afterwards. g4-login replaces WDM’s greeter by speaking WDM’s own pipe protocol, and g4-welcome greets new users with music made for it with ElevenLabs, timed to its greetings.",
       "sources": [
         "shell/g4-shell.c",
         "shell/g4-login.c",

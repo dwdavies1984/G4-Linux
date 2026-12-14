@@ -1,22 +1,20 @@
 {
- "_about": "The welcome's music (welcome.wav): made for G4 Linux with ElevenLabs Music, model music_v2_5, from this composition plan (POST /v1/music, mp3_44100_192, then 16-bit 44.1 kHz WAV). 26.2 seconds: quiet under the first greetings (8 s), building through the rest (14.5 s), arriving as the G4 appears (3.7 s) and fading with the melt into the desktop. Chosen 2026-12-14 from three versions.",
+ "_about": "The welcome's music (welcome.wav): made for G4 Linux with ElevenLabs Music, model music_v2_5, from this composition plan (POST /v1/music, mp3_44100_192, then 16-bit 44.1 kHz WAV). 26.2 seconds: quiet under the first greetings (8 s), building through the rest (14.5 s), arriving as the G4 appears (3.7 s) and fading with the melt into the desktop. Chosen 2026-12-14 from three versions (orchestral, airy, epic): the airy one.",
  "model_id": "music_v2_5",
  "composition_plan": {
   "chunks": [
    {
-    "text": "[Intro] {soft shimmering strings and harp arpeggios, a sense of wonder}",
+    "text": "[Intro] {warm ambient pads and gentle piano, airy and calm}",
     "duration_ms": 8000,
     "positive_styles": [
-     "cinematic orchestral",
+     "cinematic ambient",
      "instrumental",
-     "uplifting",
-     "majestic",
-     "shimmering high strings",
-     "harp arpeggios",
-     "celesta",
-     "D major",
-     "76 BPM",
-     "lush hall reverb",
+     "warm analog pads",
+     "gentle grand piano",
+     "airy",
+     "E major",
+     "72 BPM",
+     "spacious reverb",
      "pristine studio recording"
     ],
     "negative_styles": [
@@ -32,16 +30,15 @@
     "context_adherence": "high"
    },
    {
-    "text": "[Rise] {strings swell, French horns enter, timpani roll builds}",
+    "text": "[Rise] {strings join the piano, the sound opens up and lifts}",
     "duration_ms": 14500,
     "positive_styles": [
      "instrumental",
-     "swelling strings",
-     "warm French horns",
-     "rising melody",
-     "timpani roll",
-     "growing anticipation",
-     "hopeful"
+     "legato strings",
+     "piano motif",
+     "opening up",
+     "uplifting",
+     "emotional build"
     ],
     "negative_styles": [
      "vocals",
@@ -56,14 +53,13 @@
     "context_adherence": "high"
    },
    {
-    "text": "[Arrival] {triumphant full orchestra resolves on a bright major chord, then glows and fades}",
+    "text": "[Arrival] {a wide, bright chord blooms with soft brass, then fades to silence}",
     "duration_ms": 3700,
     "positive_styles": [
      "instrumental",
-     "triumphant full orchestra",
-     "bright major resolution",
-     "cymbal swell",
-     "glowing sustain",
+     "wide bright major chord",
+     "soft brass",
+     "bloom",
      "gentle fade out"
     ],
     "negative_styles": [
