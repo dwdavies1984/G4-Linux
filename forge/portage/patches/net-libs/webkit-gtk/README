@@ -7,6 +7,5 @@ WebKitGTK 2.52.6 for G4 Linux (big-endian 32-bit PowerPC, Cairo, no JIT, no WebA
 0005-0016    security fixes from 2.54 (WSA-2026-0007, Safari 27.2) that reach our build,
              each from its WebKit commit (named in the file); "-2.52" ones are ported by
              hand to 2.52's code, the others apply as published.
-Still to port: CVE-2026-112637 (3a00795fa43b, canvas FontProxy) and CVE-2026-112640
-(b7b1b483d440, FontRanges), both refactors. Triage of all 258 CVEs in WSA-2026-0006/0007:
+Nine of the twelve are ported by hand ("-2.52"). Triage of all 258 CVEs in WSA-2026-0006/0007:
 233 don't reach this build (Skia, ANGLE with WebGL off, JIT, WebAssembly, Apple-only).
