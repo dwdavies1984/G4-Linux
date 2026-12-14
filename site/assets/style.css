@@ -545,3 +545,29 @@ kbd {
 .made-list li { padding: 14px 18px; border-radius: 12px; background: rgba(0, 0, 0, .035); line-height: 1.5; }
 .made-list li strong { display: block; margin-bottom: 2px; }
 .made-list li a { white-space: nowrap; margin-left: 4px; }
+
+/* ------------------------------------------------------------- releases */
+
+.releases-page h1 { font-size: clamp(2.2rem, 1.4rem + 3vw, 3.6rem); letter-spacing: -.035em; }
+.rels { position: relative; display: grid; gap: 22px; margin-top: 10px; padding-left: 26px; }
+.rels::before { content: ""; position: absolute; left: 6px; top: 12px; bottom: 12px; width: 2px; border-radius: 2px; background: var(--line-strong); }
+.rel { position: relative; padding: 26px 28px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); }
+.rel::before {
+  content: ""; position: absolute; left: -26px; top: 32px; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--blue); box-shadow: 0 0 0 4px var(--bg);
+}
+.rel:has(.rel-kind.upd)::before { background: var(--green); width: 10px; height: 10px; left: -24px; top: 34px; }
+.rel header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
+.rel h2 { font-size: 1.5rem; letter-spacing: -.025em; }
+.rel-kind { display: inline-block; padding: .18em .65em; border-radius: 999px; font-size: .78rem; font-weight: 650; background: rgba(0, 157, 220, .14); color: var(--blue); }
+.rel-kind.upd { background: rgba(97, 187, 70, .16); color: var(--green); }
+.rel-when { flex-basis: 100%; color: var(--muted); font: 600 .85rem var(--mono); }
+.rel-notes { margin-top: 14px; color: var(--muted); line-height: 1.6; }
+.rel-notes p { margin-top: 10px; }
+.rel-notes > p:first-child { color: var(--text); font-size: 1.05rem; }
+.rel-notes h3 { margin: 20px 0 6px; font-size: 1.05rem; color: var(--text); letter-spacing: -.01em; }
+.rel-notes ul { margin: 6px 0 0; padding-left: 1.2em; }
+.rel-notes li { margin-top: 6px; }
+.rel-notes strong { color: var(--text); }
+.rel-notes code { font-size: .86em; padding: .05em .35em; border-radius: 5px; background: var(--bg-alt); overflow-wrap: anywhere; }
+.rel-link { margin-top: 16px; font-size: .92rem; }

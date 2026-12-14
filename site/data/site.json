@@ -75,6 +75,10 @@
       "Guide"
     ],
     [
+      "/releases",
+      "Releases"
+    ],
+    [
       "community",
       "Community"
     ]
@@ -263,5 +267,25 @@
     "licence": "G4 Linux’s own software is under the GNU General Public License, version 2, and its artwork under Creative Commons BY-SA 4.0. The programs it installs keep their own licences.",
     "trademarks": "G4 Linux is an independent project, not affiliated with Apple, Anthropic or the Gentoo Foundation. Mac, PowerBook, iBook and AltiVec are Apple’s trademarks; Claude is made by Anthropic; Gentoo is a trademark of the Gentoo Foundation.",
     "privacy": "This site sets no cookies and runs no trackers or analytics."
+  },
+  "releases": {
+    "title": "Releases",
+    "eyebrow": "Releases",
+    "headline": "Every release, as it went out.",
+    "pace": "{releases} release{s_r} and {updates} update{s_u} since {since}: something new about every {every}.",
+    "intro": "Each one is built from source for the G4, signed with G4 Linux's release key, and reaches installed Macs through Software Update. Times are New Zealand time, where G4 Linux is made.",
+    "timezone": "Pacific/Auckland",
+    "release_label": "Release",
+    "update_label": "Software Update",
+    "github_link": "This release on GitHub",
+    "skip_sections": [
+      "Installing and updating",
+      "Installing",
+      "Updating"
+    ],
+    "skip_paras": [
+      "G4 Linux is built on Gentoo Linux and thousands"
+    ],
+    "all_link": "All releases"
   }
 }

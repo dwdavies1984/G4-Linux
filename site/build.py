@@ -89,6 +89,64 @@ PLACEHOLDER = re.compile(
     r"|\{(kernel|kernel_mm|kernel_compiler|cflags|g4_tuned|updated|iso)\}")
 
 
+def md_inline(t):
+    """`code`, **bold**, [text](url) and bare https:// links, on escaped text."""
+    t = esc(t)
+    codes = []
+    def keep(m):
+        codes.append("<code>%s</code>" % m.group(1)); return "\x00%d\x00" % (len(codes) - 1)
+    t = re.sub(r"`([^`]+)`", keep, t)
+    t = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", t)
+    t = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r'<a href="\2">\1</a>', t)
+    t = re.sub(r'(?<!href=")(?<!">)(https?://[^\s<]+[^\s<.,;:)])', r'<a href="\1">\1</a>', t)
+    return re.sub(r"\x00(\d+)\x00", lambda m: codes[int(m.group(1))], t)
+
+
+def md_html(text, skip_sections=(), skip_paras=()):
+    """The release notes' Markdown: paragraphs, ## headings, - lists (nested by indent).
+    Sections whose heading is in skip_sections, and paragraphs starting with one of
+    skip_paras, are left out (they repeat on every release)."""
+    out, para, stack, skipping = [], [], [], False
+    def flush_para():
+        if para:
+            t = " ".join(para)
+            if not any(t.startswith(x) for x in skip_paras):
+                out.append("<p>%s</p>" % md_inline(t))
+            para.clear()
+    def close_lists(depth=0):
+        while len(stack) > depth:
+            out.append("</li></ul>"); stack.pop()
+    for raw in text.replace("\r", "").split("\n"):
+        line = raw.rstrip()
+        h = re.match(r"^#{1,6}\s+(.*)", line)
+        if h:
+            flush_para(); close_lists()
+            skipping = h.group(1).strip() in skip_sections
+            if not skipping:
+                out.append("<h3>%s</h3>" % md_inline(h.group(1).strip()))
+            continue
+        if skipping:
+            continue
+        li = re.match(r"^(\s*)[-*]\s+(.*)", line)
+        if li:
+            flush_para()
+            depth = len(li.group(1).expandtabs(2)) // 2 + 1
+            if depth > len(stack):
+                while len(stack) < depth:
+                    out.append("<ul><li>"); stack.append(1)
+            else:
+                close_lists(depth); out.append("</li><li>")
+            out.append(md_inline(li.group(2)))
+            continue
+        if not line.strip():
+            flush_para(); close_lists(); continue
+        if stack:                          # a list item's continuation line
+            out.append(" " + md_inline(line.strip())); continue
+        para.append(line.strip())
+    flush_para(); close_lists()
+    return "\n".join(out).replace("<ul><li></li><li>", "<ul><li>")
+
+
 def store_tested(text):
     """The App Store's catalogue without the apps marked "untested = true"
     (not tried on a real Mac yet): the website serves only the tried ones."""
@@ -227,19 +285,22 @@ class Page:
 """ % {"title": title, "desc": desc, "url": url,
        "css": self.url("style.css"), "js": self.url("site.js")}
 
-    def header_html(self):
+    def header_html(self, home=""):
+        """home="" on the home page; "/" on another page, so the anchors lead back to it."""
         s = self.site
-        # An anchor on this page, or a full address elsewhere (the guide).
-        links = "".join('<a href="%s">%s</a>' % (esc(i if "://" in i else "#" + i), esc(t)) for i, t in s["nav"])
+        # An anchor on the home page, a page of the site (/releases), or a full address (the guide).
+        def href(i):
+            return i if ("://" in i or i.startswith("/")) else home + "#" + i
+        links = "".join('<a href="%s">%s</a>' % (esc(href(i)), esc(t)) for i, t in s["nav"])
         return """<a class="skip" href="#main">Skip to the content</a>
 <header class="site-header">
   <div class="wrap bar">
-    <a class="brand" href="#top"><img src="%s" alt="" width="38" height="21"><span>G4 Linux</span></a>
+    <a class="brand" href="%s#top"><img src="%s" alt="" width="38" height="21"><span>G4 Linux</span></a>
     <nav class="nav" aria-label="On this page">%s</nav>
-    <a class="button small primary" href="#download">Download</a>
+    <a class="button small primary" href="%s#download">Download</a>
   </div>
 </header>
-""" % (self.url("img/g4.svg"), links)
+""" % (home, self.url("img/g4.svg"), links, home)
 
     def release_note(self, pending):
         latest = self.release.get("latest")
@@ -251,8 +312,10 @@ class Page:
         iso = latest.get("iso")
         if iso and iso.get("size"):
             bits.append("ISO, " + human_size(iso["size"]))
-        return ('<p class="release-note is-out"><span class="dot" aria-hidden="true"></span>%s'
-                '<span class="downloads" data-downloads hidden></span></p>' % " · ".join(bits))
+        allrel = (' · <a href="/releases">%s</a>' % esc(self.site["releases"]["all_link"])
+                  if self.release.get("history") else "")
+        return ('<p class="release-note is-out"><span class="dot" aria-hidden="true"></span><span>%s'
+                '<span class="downloads" data-downloads hidden></span>%s</span></p>' % (" · ".join(bits), allrel))
 
     def figure_version(self, f, full=False):
         ver, status = self.pkg(f["atom"])
@@ -666,7 +729,7 @@ class Page:
     <p>%s</p>
     <p>%s</p>
     <p>%s</p>
-    <p class="meta">Packages updated %s · <a href="%s">G4 Linux on GitHub</a> · <a href="%s">Discussions</a> · <a href="%s">Report a bug</a></p>
+    <p class="meta">Packages updated %s · <a href="/releases">Releases</a> · <a href="%s">G4 Linux on GitHub</a> · <a href="%s">Discussions</a> · <a href="%s">Report a bug</a></p>
   </div>
 </footer>
 """ % (self.url("img/g4.svg"), f["tagline"], esc(f.get("made_by", "")), f["licence"], f["trademarks"], f["privacy"],
@@ -682,6 +745,72 @@ class Page:
             self.tuned_html(), self.engineering_html(), self.packages_html(), self.macs_html(),
             self.dream_html(), self.roadmap_html(), self.get_html(), self.community_html(),
             "</main>\n", self.footer_html(), "</body>\n</html>\n"])
+
+    def releases_page(self):
+        """Every release and update as it went out, newest first, with its notes:
+        from GitHub (data/release.json's history, written by tools/release.py)."""
+        r = self.site["releases"]
+        hist = self.release.get("history") or []
+        try:
+            from zoneinfo import ZoneInfo
+            tz = ZoneInfo(r.get("timezone", "Pacific/Auckland"))
+        except Exception:
+            tz = datetime.timezone.utc
+        def when(iso):
+            t = datetime.datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(tz)
+            hour = t.strftime("%I").lstrip("0")
+            return t, "%s %d %s %d, %s:%s %s" % (t.strftime("%A"), t.day, t.strftime("%B"), t.year,
+                                               hour, t.strftime("%M"), t.strftime("%p").lower())
+        items = []
+        for h in hist:
+            t, shown = when(h["published"])
+            if h["kind"] == "update":
+                title = "%s, update %d" % (h["version"], h["update"])
+                badge = '<span class="rel-kind upd">%s</span>' % esc(r["update_label"])
+            else:
+                title = "G4 Linux %s" % h["version"]
+                badge = '<span class="rel-kind">%s</span>' % esc(r["release_label"])
+            notes = md_html(h.get("notes", ""), skip_sections=tuple(r.get("skip_sections", [])),
+                            skip_paras=tuple(r.get("skip_paras", [])))
+            items.append("""<article class="rel" id="v%(id)s">
+  <header><h2>%(title)s</h2>%(badge)s
+    <p class="rel-when"><time datetime="%(iso)s">%(shown)s</time> %(tzname)s</p></header>
+  <div class="rel-notes">%(notes)s</div>
+  <p class="rel-link"><a href="%(url)s">%(more)s <span aria-hidden="true">→</span></a></p>
+</article>""" % {"id": esc(h["version"] + ("-%d" % h["update"] if h["update"] else "")), "title": esc(title),
+                  "badge": badge, "iso": esc(h["published"]), "shown": esc(shown), "tzname": esc(t.strftime("%Z")),
+                  "notes": notes, "url": esc(h.get("url") or self.site["repo"]), "more": esc(r["github_link"])})
+        rels = [h for h in hist if h["kind"] == "release"]
+        ups = [h for h in hist if h["kind"] == "update"]
+        pace = ""
+        if len(hist) >= 2:
+            first, _ = when(hist[-1]["published"]); last, _ = when(hist[0]["published"])
+            hours = (last - first).total_seconds() / 3600
+            every = hours / (len(hist) - 1)
+            gap = ("%d hours" % round(every)) if every < 48 else ("%d days" % round(every / 24))
+            pace = r["pace"].format(releases=len(rels), updates=len(ups),
+                                    s_r="" if len(rels) == 1 else "s", s_u="" if len(ups) == 1 else "s",
+                                    since="%d %s %d" % (first.day, first.strftime("%B"), first.year), every=gap)
+        body = """<body>
+%(header)s<main id="main">
+<section class="section releases-page">
+  <div class="wrap narrow">
+    <header class="section-head"><p class="eyebrow">%(eyebrow)s</p><h1>%(headline)s</h1>
+      <p class="intro">%(pace)s %(intro)s</p></header>
+    <div class="rels">%(items)s</div>
+  </div>
+</section>
+</main>
+%(footer)s</body>
+</html>
+""" % {"header": self.header_html("/"), "eyebrow": r["eyebrow"], "headline": r["headline"],
+       "pace": esc(pace), "intro": self.fill(r["intro"]), "items": "\n".join(items),
+       "footer": self.footer_html()}
+        head = self.head_html().replace("<title>", "<title>%s · " % esc(r["title"]), 1)
+        url = self.site["url"].rstrip("/")
+        head = head.replace('href="%s/"' % url, 'href="%s/releases"' % url).replace(
+            'content="%s/"' % url, 'content="%s/releases"' % url)
+        return head + body
 
     def not_found(self):
         return (self.head_html().replace("<title>", "<title>Not found · ", 1)
@@ -701,12 +830,15 @@ class Page:
     def build(self):
         self.publish_assets()
         pages = {"index.html": self.index(), "404.html": self.not_found()}
+        if self.release.get("history"):
+            pages["releases.html"] = self.releases_page()
         url = self.site["url"].rstrip("/")
         pages["robots.txt"] = "User-agent: *\nAllow: /\nSitemap: %s/sitemap.xml\n" % url
         pages["sitemap.xml"] = ('<?xml version="1.0" encoding="UTF-8"?>\n'
                                 '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-                                '<url><loc>%s/</loc><lastmod>%s</lastmod></url></urlset>\n'
-                                % (esc(url), esc(self.pk.get("generated", ""))))
+                                '<url><loc>%s/</loc><lastmod>%s</lastmod></url>'
+                                '<url><loc>%s/releases</loc></url></urlset>\n'
+                                % (esc(url), esc(self.pk.get("generated", "")), esc(url)))
         for name, text in pages.items():
             with open(os.path.join(OUT, name), "w", encoding="utf-8") as f:
                 f.write(text)

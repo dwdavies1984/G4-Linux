@@ -10,11 +10,44 @@ be reached, it leaves release.json as it was.
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 
 REPO = "dwdavies1984/G4-Linux"
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "release.json")
+
+
+def history():
+    """Every release (vVERSION) and package update (packages-VERSION.N) as it went out:
+    GitHub's own publish time and notes, newest first, for the Releases page. A held
+    release (still a pre-release) isn't out yet, so it isn't listed."""
+    try:
+        p = subprocess.run(["gh", "api", "repos/%s/releases?per_page=100" % REPO],
+                           capture_output=True, text=True, timeout=60)
+        rels = json.loads(p.stdout) if p.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        rels = None
+    if rels is None:      # GitHub unreachable: keep what the last run found
+        try:
+            return json.load(open(OUT, encoding="utf-8")).get("history", [])
+        except (OSError, ValueError):
+            return []
+    out = []
+    for r in rels:
+        tag = r.get("tag_name", "")
+        m = re.match(r"^v(\d{4}\.\d+\.\d+)$", tag)
+        u = re.match(r"^packages-(\d{4}\.\d+\.\d+)\.(\d+)$", tag)
+        if r.get("draft") or not r.get("published_at") or not (m or u):
+            continue
+        if m and r.get("prerelease"):
+            continue
+        out.append({"kind": "release" if m else "update",
+                    "version": (m or u).group(1), "update": int(u.group(2)) if u else None,
+                    "name": r.get("name") or tag, "published": r["published_at"],
+                    "url": r.get("html_url"), "notes": r.get("body") or ""})
+    out.sort(key=lambda x: x["published"], reverse=True)
+    return out
 
 
 def main():
@@ -44,7 +77,7 @@ def main():
             "prerelease": bool(r.get("isPrerelease")),
             "iso": {"name": iso["name"], "size": iso.get("size", 0), "url": iso.get("url")} if iso else None,
         }
-    data = {"checked": datetime.date.today().isoformat(), "latest": latest}
+    data = {"checked": datetime.date.today().isoformat(), "latest": latest, "history": history()}
     with open(OUT, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=1)
         f.write("\n")
