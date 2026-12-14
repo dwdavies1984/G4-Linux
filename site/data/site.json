@@ -134,7 +134,26 @@
     "eyebrow": "Which Macs",
     "headline": "Made for Apple’s G4 laptops.",
     "intro": "The installer and the desktop work out which Mac they’re on from its firmware, and the screen size from the panel itself, 1024 × 768 to 1680 × 1050.",
-    "note": "One CD for every G4 laptop: it recognises the model and brings the right graphics, Wi-Fi and sound for it. G4 Linux is developed on a 12-inch PowerBook G4 (1 GHz)."
+    "note": "One CD for every G4 laptop: it recognises the model and brings the right graphics, Wi-Fi and sound for it. G4 Linux is developed on a 12-inch PowerBook G4 (1 GHz).",
+    "gl_labels": {
+      "yes": "Yes",
+      "ready": "Ready",
+      "coming": "Coming",
+      "none": "Desktop only"
+    },
+    "status_labels": {
+      "tested": "Tested",
+      "help": "Help us test"
+    },
+    "columns": [
+      "Mac",
+      "Years",
+      "Graphics",
+      "3D",
+      "Status"
+    ],
+    "help": "Got a Mac marked <strong>Help us test</strong>? Start G4 Linux from a CD or a USB stick, which changes nothing on your Mac, and <a href=\"https://github.com/dwdavies1984/G4-Linux/issues/new?template=hardware-report.yml\">tell us how it runs</a>. Every report helps tune G4 Linux for that model.",
+    "gl_note": "<strong>3D:</strong> <em>Ready</em> means the drivers are in place and waiting for a first report. <em>Coming</em> means its 3D driver, which modern Mesa dropped in 2022, is being brought back. The desktop runs on every one of them."
   },
   "dream": {
     "eyebrow": "The dream",

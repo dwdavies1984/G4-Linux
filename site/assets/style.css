@@ -410,6 +410,38 @@ kbd {
 .mac h3 { font-size: 1.32rem; letter-spacing: -.025em; }
 .gpu { font-size: .95rem; }
 .mac-note { margin-top: auto; padding-top: 4px; color: var(--muted); font-size: .9rem; }
+/* Every model: one row per graphics chip, with its 3D and test status. */
+.models-wrap { overflow-x: auto; border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface); }
+.models { width: 100%; border-collapse: collapse; font-size: .95rem; }
+.models th, .models td { padding: 14px 18px; text-align: left; vertical-align: top; border-top: 1px solid var(--line); }
+.models thead th { border-top: 0; color: var(--muted); font: 600 .78rem var(--mono); text-transform: uppercase; letter-spacing: .06em; }
+.models tbody th { font-weight: 650; min-width: 15em; }
+.models .model { display: block; }
+.models .model-note { display: block; margin-top: 4px; color: var(--muted); font-weight: 400; font-size: .86rem; }
+.models .yrs { color: var(--muted); font-family: var(--mono); font-size: .85rem; white-space: nowrap; }
+.gl, .status { display: inline-block; padding: .2em .65em; border-radius: 999px; font-size: .82rem; font-weight: 600; white-space: nowrap; }
+.gl-yes { background: rgba(97, 187, 70, .16); color: var(--green); }
+.gl-ready { background: rgba(0, 157, 220, .14); color: var(--blue); }
+.gl-coming { background: rgba(150, 61, 151, .15); color: #b45fb5; }
+.gl-none { background: var(--bg-alt); color: var(--muted); }
+.st-tested { background: var(--green); color: #fff; }
+.st-help { background: rgba(245, 130, 31, .16); color: var(--orange); }
+@media (max-width: 720px) {
+  .models thead { display: none; }
+  .models, .models tbody { display: block; }
+  .models tr {
+    display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 6px 10px;
+    padding: 16px 18px; border-top: 1px solid var(--line);
+  }
+  .models tbody tr:first-child { border-top: 0; }
+  .models th, .models td { padding: 0; border: 0; }
+  .models tbody th { min-width: 0; grid-column: 1 / -1; }
+  .models td.yrs, .models td:nth-child(3) { grid-column: 1 / -1; }
+  .models td:nth-child(3) { color: var(--muted); font-size: .9rem; }
+  .models td:nth-child(4)::before { content: "3D "; color: var(--muted); font-size: .82rem; }
+  .models td:nth-child(5) { justify-self: start; }
+}
+.models-help { max-width: 82ch; margin-top: 22px; font-size: 1.02rem; }
 .fine { max-width: 82ch; margin-top: 26px; color: var(--muted); font-size: .93rem; }
 
 /* ----------------------------------------------------------------- dream */

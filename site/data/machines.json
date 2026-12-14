@@ -1,5 +1,5 @@
 {
- "_help": "The supported Macs, as in the README's \"Which Macs\" table.",
+ "_help": "Every G4 laptop, one row per graphics chip (what decides drivers and 3D). status: tested (run on real hardware by the team) or help (ready to try: owners' reports wanted). gl: yes, ready (drivers in place, not yet seen on a real one), coming (3D driver being brought back), none.",
  "machines": [
   {
    "name": "PowerBook G4 12-inch",
@@ -25,6 +25,81 @@
    "years": "2001–2002",
    "graphics": "ATI Rage 128 (framebuffer), or Radeon 7500 or 9000 (radeon)",
    "notes": "Online through Ethernet or a USB Wi-Fi stick (later models: AirPort Extreme)."
+  }
+ ],
+ "models": [
+  {
+   "name": "PowerBook G4 12-inch, 1–1.5 GHz",
+   "years": "2003–2005",
+   "graphics": "NVIDIA GeForce FX Go5200",
+   "gl": "yes",
+   "status": "tested",
+   "note": "G4 Linux is developed on the 1 GHz model."
+  },
+  {
+   "name": "PowerBook G4 15-inch aluminium",
+   "years": "2003–2005",
+   "graphics": "ATI Mobility Radeon 9600 or 9700",
+   "gl": "ready",
+   "status": "help"
+  },
+  {
+   "name": "PowerBook G4 17-inch",
+   "years": "2003–2005",
+   "graphics": "ATI Mobility Radeon 9600 or 9700",
+   "gl": "ready",
+   "status": "help"
+  },
+  {
+   "name": "iBook G4, mid 2005",
+   "years": "2005",
+   "graphics": "ATI Mobility Radeon 9550",
+   "gl": "ready",
+   "status": "help"
+  },
+  {
+   "name": "iBook G4",
+   "years": "2003–2004",
+   "graphics": "ATI Mobility Radeon 9200",
+   "gl": "coming",
+   "status": "help"
+  },
+  {
+   "name": "PowerBook G4 12-inch, 867 MHz",
+   "years": "2003",
+   "graphics": "NVIDIA GeForce4 420 Go",
+   "gl": "coming",
+   "status": "help"
+  },
+  {
+   "name": "PowerBook G4 17-inch, first model",
+   "years": "2003",
+   "graphics": "NVIDIA GeForce4 440 Go",
+   "gl": "coming",
+   "status": "help"
+  },
+  {
+   "name": "PowerBook G4 Titanium, 867 MHz–1 GHz",
+   "years": "2002",
+   "graphics": "ATI Mobility Radeon 9000",
+   "gl": "coming",
+   "status": "help"
+  },
+  {
+   "name": "PowerBook G4 Titanium, 550–800 MHz",
+   "years": "2001–2002",
+   "graphics": "ATI Mobility Radeon or Radeon 7500",
+   "gl": "coming",
+   "status": "help",
+   "note": "The first AirPort card has no Linux driver: Ethernet or a USB Wi-Fi stick."
+  },
+  {
+   "name": "PowerBook G4 Titanium, 400–500 MHz",
+   "years": "2001",
+   "graphics": "ATI Rage 128 Mobility",
+   "gl": "none",
+   "status": "help",
+   "note": "The first AirPort card has no Linux driver: Ethernet or a USB Wi-Fi stick."
   }
  ]
 }

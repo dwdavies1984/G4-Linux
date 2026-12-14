@@ -537,23 +537,34 @@ class Page:
        self.fill(p["all_intro"]), "".join(sets))
 
     def macs_html(self):
+        """Every G4 laptop, one row per graphics chip: its 3D and whether the team has
+        run it (Tested) or owners' reports are wanted (Help us test)."""
         p = self.site["macs"]
-        cards = []
-        for m in self.machines["machines"]:
-            cards.append("""<article class="mac%s">
-  <p class="years">%s</p>
-  <h3>%s</h3>
-  <p class="gpu">%s</p>%s
-</article>""" % (" lead" if m.get("lead") else "", m["years"], m["name"], m["graphics"],
-                 '<p class="mac-note">%s</p>' % m["notes"] if m.get("notes") else ""))
+        gl, st = p["gl_labels"], p["status_labels"]
+        rows = []
+        for m in self.machines["models"]:
+            note = '<span class="model-note">%s</span>' % m["note"] if m.get("note") else ""
+            rows.append("""<tr class="is-%s">
+  <th scope="row"><span class="model">%s</span>%s</th>
+  <td class="yrs">%s</td>
+  <td>%s</td>
+  <td><span class="gl gl-%s">%s</span></td>
+  <td><span class="status st-%s">%s</span></td>
+</tr>""" % (m["status"], m["name"], note, m["years"], m["graphics"], m["gl"], gl[m["gl"]], m["status"], st[m["status"]]))
+        heads = "".join('<th scope="col">%s</th>' % c for c in p["columns"])
         return """<section class="section alt" id="macs">
   <div class="wrap">
     %s
-    <div class="macs">%s</div>
+    <div class="models-wrap"><table class="models">
+      <thead><tr>%s</tr></thead>
+      <tbody>%s</tbody>
+    </table></div>
+    <p class="models-help">%s</p>
+    <p class="fine">%s</p>
     <p class="fine">%s</p>
   </div>
 </section>
-""" % (self.section_head("macs"), "".join(cards), self.fill(p["note"]))
+""" % (self.section_head("macs"), heads, "".join(rows), self.fill(p["help"]), self.fill(p["gl_note"]), self.fill(p["note"]))
 
     def dream_html(self):
         d = self.site["dream"]
