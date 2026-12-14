@@ -21,7 +21,7 @@ A session ends when its owner presses Stop, when the team ends it, or after four
 until then it carries on if the Mac restarts. What the owner is shown (its state, the
 team's notes, and every command run) stays in /var/lib/g4-help until the next session.
 """
-import base64, hashlib, json, os, signal, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import base64, hashlib, json, os, re, signal, subprocess, sys, tempfile, time, urllib.error, urllib.request
 
 KEY = os.environ.get("G4_HELP_KEY", "/usr/share/g4linux/keys/g4linux-help.pub")
 DIR = os.environ.get("G4_HELP_DIR", "/var/lib/g4-help")
@@ -157,6 +157,13 @@ class Agent:
         return request(method, path, secret=self.s["secret"], **kw)
 
     def run(self, command):
+        # Three minutes at most, so one command stuck on a frozen screen can't hold the
+        # session; the team asks for longer with a first line "# timeout=SECONDS" (an hour
+        # at most). Anything longer runs in the background (nohup) and is looked at later.
+        limit = 180
+        m = re.match(r"#\s*timeout=(\d+)\s*\n", command)
+        if m:
+            limit = max(10, min(3600, int(m.group(1))))
         start = time.time()
         env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root",
                "LANG": "en_NZ.UTF-8", "TERM": "dumb", "G4_HELP_SESSION": self.s["id"]}
@@ -165,12 +172,12 @@ class Agent:
         self.proc = subprocess.Popen(["/bin/bash", "-c", command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, cwd="/root", env=env, start_new_session=True)
         try:
-            out, err = self.proc.communicate(timeout=900)
+            out, err = self.proc.communicate(timeout=limit)
             code = self.proc.returncode
         except subprocess.TimeoutExpired:
             os.killpg(self.proc.pid, signal.SIGKILL)
             out, err = self.proc.communicate()
-            err += b"\ng4-help-agent: stopped after 15 minutes"
+            err += ("\ng4-help-agent: stopped after %d seconds" % limit).encode()
             code = 124
         self.proc = None
         dec = lambda b: b.decode("utf-8", "replace")[-256 * 1024:]

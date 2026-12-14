@@ -5,7 +5,8 @@
 //   g4-remote sessions                     the sessions running now
 //   g4-remote wait                         wait for a new one to start, and use it
 //   g4-remote use ID                       work with session ID from now on
-//   g4-remote run [ID] 'COMMAND'           run it on the Mac, as root; prints its output
+//   g4-remote run [ID] [--timeout S] 'COMMAND'  run it on the Mac, as root (3 minutes, or S
+//                                          seconds); prints its output
 //   g4-remote note [ID] found|fixed|info TEXT    show TEXT to the Mac's owner
 //   g4-remote put [ID] FILE DEST [MODE]    copy FILE to DEST on the Mac
 //   g4-remote get [ID] PATH FILE           copy PATH on the Mac to FILE here
@@ -101,7 +102,12 @@ switch (cmd) {
     fs.writeFileSync(CURRENT, rest[0] + "\n", { mode: 0o600 });
     break;
   case "run": {
-    const [id, [command]] = session(rest);
+    // --timeout SECONDS: let the command run longer than the Mac's 3 minutes (an hour at most)
+    let limit = null;
+    const ti = rest.indexOf("--timeout");
+    if (ti >= 0) { limit = parseInt(rest[ti + 1], 10); rest.splice(ti, 2); }
+    let [id, [command]] = session(rest);
+    if (limit) command = `# timeout=${limit}\n` + command;
     const out = await result(id, await send(id, "run", command));
     process.stdout.write(out.stdout);
     process.stderr.write(out.stderr);
