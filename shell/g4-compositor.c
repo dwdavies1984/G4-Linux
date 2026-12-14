@@ -1523,7 +1523,10 @@ static void watchdog(void)
 	pid_t child = fork();
 	if (child == 0) { close(p[0]); heartbeat = p[1]; return; }
 	close(p[1]);
+	/* (The signals are the compositor's: the watchdog, also called g4-compositor, is
+	 * signalled too by pkill and must outlive them.) */
 	signal(SIGUSR1, SIG_IGN);
+	signal(SIGUSR2, SIG_IGN);
 	for (;;) {
 		fd_set r; FD_ZERO(&r); FD_SET(p[0], &r);
 		struct timeval t = {5, 0};
