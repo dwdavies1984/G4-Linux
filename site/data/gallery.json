@@ -26,6 +26,12 @@
       "text": "The menu bar along the top and the Dock along the bottom."
     },
     {
+      "id": "cube",
+      "src": "out/screens/u3/cube.png",
+      "title": "The cube, by hand",
+      "text": "Hold Control and drag the desktop: every workspace on a see-through cube, turned any way you like."
+    },
+    {
       "id": "menu",
       "src": "out/screens/art/menu.png",
       "title": "The G4 menu",
@@ -36,6 +42,12 @@
       "src": "out/screens/u3/activity.png",
       "title": "Activity in the menu bar",
       "text": "The processor's load and temperature beside the battery. A click shows its speed, both temperatures, the fan, the graphics clocks, power and memory, with live graphs."
+    },
+    {
+      "id": "energy",
+      "src": "out/screens/u3/energy-saver.png",
+      "title": "Energy Saver",
+      "text": "Highest, Automatic or Reduced, for the power adapter and the battery, as on the Mac."
     },
     {
       "id": "programs",
