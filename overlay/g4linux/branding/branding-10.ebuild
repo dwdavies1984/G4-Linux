@@ -1,6 +1,7 @@
 # G4 Linux's look and settings: the artwork and wallpapers, the GTK theme,
 # the fetch, Window Maker's settings, and the system's defaults.
 EAPI=8
+inherit gnome2-utils
 
 DESCRIPTION="G4 Linux's artwork, desktop session and system settings"
 SRC_URI="g4-${P}.tar.gz"
@@ -101,13 +102,6 @@ src_install() {
 	newins system/polkit.rules 40-g4linux.rules
 	insinto /etc/gtk-3.0
 	doins desktop/settings.ini
-	insinto /etc/xdg/xfce4/xfconf/xfce-perchannel-xml
-	doins desktop/thunar-volman.xml desktop/thunar.xml
-	# Thunar's "Open Terminal Here" and the like: G4 Linux's Terminal.
-	insinto /usr/share/xfce4/helpers
-	doins desktop/xfce4/g4-terminal.desktop
-	insinto /etc/xdg/xfce4
-	doins desktop/xfce4/helpers.rc
 	insinto /etc/X11/xorg.conf.d
 	doins desktop/20-g4-input.conf desktop/30-g4-fonts.conf
 	# Text drawn as Mac OS X drew it on an LCD, and the desktop's fonts for any
@@ -137,11 +131,19 @@ src_install() {
 	# for the password to come back.
 	insinto /etc/skel
 	newins desktop/xscreensaver .xscreensaver
+	# File dialogs that fit the 12-inch's screen.
+	insinto /usr/share/glib-2.0/schemas
+	doins desktop/90-g4linux.gschema.override
 }
 
 pkg_postinst() {
+	gnome2_schemas_update
 	elog "G4 Linux's settings for the parts of the system other packages own"
 	elog "(services, locale, login screen, Window Maker) are applied by"
 	elog "    /usr/libexec/g4linux/g4-setup --image"
 	elog "which the system image runs once. Run it again to restore them."
+}
+
+pkg_postrm() {
+	gnome2_schemas_update
 }
