@@ -44,9 +44,9 @@ diff -ruN a/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewPrototype.cpp b
          };
  
 diff -ruN a/Source/WTF/wtf/SIMDHelpers.h b/Source/WTF/wtf/SIMDHelpers.h
---- a/Source/WTF/wtf/SIMDHelpers.h	2026-12-11 22:14:10.129445978 +1300
-+++ b/Source/WTF/wtf/SIMDHelpers.h	2026-12-11 22:14:10.191108398 +1300
-@@ -615,6 +615,19 @@
+--- a/Source/WTF/wtf/SIMDHelpers.h
++++ b/Source/WTF/wtf/SIMDHelpers.h
+@@ -626,6 +626,19 @@
      return end;
  }
  
@@ -66,17 +66,17 @@ diff -ruN a/Source/WTF/wtf/SIMDHelpers.h b/Source/WTF/wtf/SIMDHelpers.h
  template<typename CharacterType, size_t threshold = SIMD::stride<CharacterType> * 2>
  requires(sizeof(CharacterType) == 2)
  ALWAYS_INLINE const CharacterType* findInterleaved(std::span<const CharacterType> span, const auto& vectorMatch, const auto& scalarMatch)
-@@ -625,11 +638,11 @@
-     const auto* end = span.data() + span.size();
-     if (span.size() >= threshold) {
-         for (; cursor + stride <= end; cursor += stride) {
--            if (auto index = vectorMatch(simde_vld2q_u8(std::bit_cast<const uint8_t*>(cursor))))
-+            if (auto index = vectorMatch(loadInterleavedCharacters(std::bit_cast<const uint8_t*>(cursor))))
-                 return cursor + index.value();
-         }
-         if (cursor < end) {
--            if (auto index = vectorMatch(simde_vld2q_u8(std::bit_cast<const uint8_t*>(end - stride))))
-+            if (auto index = vectorMatch(loadInterleavedCharacters(std::bit_cast<const uint8_t*>(end - stride))))
-                 return end - stride + index.value();
-         }
-         return end;
+@@ -637,11 +650,11 @@
+     if constexpr (isHardwareAccelerated) {
+         if (span.size() >= threshold) {
+             for (; cursor + stride <= end; cursor += stride) {
+-                if (auto index = vectorMatch(simde_vld2q_u8(std::bit_cast<const uint8_t*>(cursor))))
++                if (auto index = vectorMatch(loadInterleavedCharacters(std::bit_cast<const uint8_t*>(cursor))))
+                     return cursor + index.value();
+             }
+             if (cursor < end) {
+-                if (auto index = vectorMatch(simde_vld2q_u8(std::bit_cast<const uint8_t*>(end - stride))))
++                if (auto index = vectorMatch(loadInterleavedCharacters(std::bit_cast<const uint8_t*>(end - stride))))
+                     return end - stride + index.value();
+             }
+             return end;

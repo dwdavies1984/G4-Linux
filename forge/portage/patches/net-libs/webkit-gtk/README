@@ -1,0 +1,12 @@
+WebKitGTK 2.52.6 for G4 Linux (big-endian 32-bit PowerPC, Cairo, no JIT, no WebAssembly).
+
+0000         the webkitglib/2.52 branch from the 2.52.6 tag to 94b52db277 (9 Dec 2026):
+             109 commits of security and 32-bit fixes, Source/ only, filtered to the
+             files the release tarball has (11 Apple/WPE/libwebrtc files dropped).
+0001-0004    G4 Linux's big-endian fixes (0001 rebased onto the branch's SIMDHelpers.h).
+0005-0016    security fixes from 2.54 (WSA-2026-0007, Safari 27.2) that reach our build,
+             each from its WebKit commit (named in the file); "-2.52" ones are ported by
+             hand to 2.52's code, the others apply as published.
+Still to port: CVE-2026-112637 (3a00795fa43b, canvas FontProxy) and CVE-2026-112640
+(b7b1b483d440, FontRanges), both refactors. Triage of all 258 CVEs in WSA-2026-0006/0007:
+233 don't reach this build (Skia, ANGLE with WebGL off, JIT, WebAssembly, Apple-only).
