@@ -26,6 +26,9 @@ RDEPEND="
 	x11-apps/xmodmap
 	x11-apps/xrdb
 	media-libs/mesa
+	# 3D for the chips today's Mesa dropped (Radeon 7500/9000/9200, GeForce4 Go):
+	# g4-graphics points X at it on those Macs (desktop-2).
+	media-libs/mesa-amber
 	x11-wm/windowmaker
 	x11-misc/wdm
 	g4linux/shell

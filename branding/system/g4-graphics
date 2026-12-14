@@ -50,13 +50,32 @@ case "$drv" in
 	*) driver="" ;;
 esac
 
+# Which Mesa draws in 3D for it. Today's Mesa has no 3D driver for the chips before
+# the Radeon 9500 and the GeForce FX (it dropped r100, r200 and nouveau_vieux in 2022);
+# Mesa Amber (media-libs/mesa-amber, beside today's Mesa through libglvnd) still has
+# them: the Radeon 7500 and 9000 Titaniums, the Radeon 9200 iBook G4s, the GeForce4
+# 12- and 17-inch. The kernel names the chip's family as it starts it.
+family() {
+	${G4_DMESG:-dmesg} 2>/dev/null | sed -n \
+		-e 's/.*initializing kernel modesetting (\([A-Z0-9]*\) .*/\1/p' \
+		-e 's/.*NVIDIA \(NV[0-9A-F][0-9A-F]\) .*/\1/p' | head -n 1
+}
+fam=$(family)
+gl=mesa
+case "$driver:$fam" in
+	nouveau:NV1?|nouveau:NV2?) gl=amber ;;
+	radeon:R100|radeon:RV100|radeon:RS100|radeon:RV200|radeon:RS200|radeon:R200|radeon:RV250|radeon:RV280|radeon:RS300) gl=amber ;;
+esac
+# Without Amber installed, such a chip draws 3D in software, as it always has.
+[ "$gl" = amber ] && [ ! -e "${G4_ROOT:-}/usr/lib/libGLX_amber.so.0" ] && gl=software
+
 if [ -z "$driver" ]; then
 	[ "${1:-}" = --show ] && echo "graphics: ${found:-no display controller}: left to X"
 	rm -f "$OUT"
 	exit 0
 fi
 conf="# Written by g4-graphics at start-up: this Mac's graphics chip ($ids,
-# the kernel's $drv) and the driver X uses for it.
+# the kernel's $drv${fam:+, $fam}), the driver X uses for it, and its 3D ($gl).
 Section \"Device\"
 	Identifier \"G4 graphics\"
 	Driver \"$driver\""
@@ -65,8 +84,13 @@ Section \"Device\"
 # DRI3: today's Mesa reaches the chip only through it, and falls back to software
 # drawing without it (measured on the 12-inch: 0.2 frames a second in softpipe,
 # 21 on the GeForce FX).
-case "$driver" in nouveau|radeon) conf="$conf
+# Mesa Amber's drivers speak only DRI2; X hands their programs Amber's GL library.
+if [ "$gl" = amber ]; then conf="$conf
+	Option \"DRI\" \"2\"
+	Option \"GlxVendorLibrary\" \"amber\""
+else case "$driver" in nouveau|radeon) conf="$conf
 	Option \"DRI\" \"3\"" ;; esac
+fi
 # No page flipping: a full-screen GL window (the compositor) is copied to the screen
 # instead. Flipped, a compositor that stops with the screen asleep left the panel
 # showing its last frame for good (seen on the 12-inch); the copy costs the GPU
