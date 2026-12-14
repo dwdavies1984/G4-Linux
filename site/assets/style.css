@@ -457,6 +457,28 @@ kbd {
 .release-note.is-out .dot { background: var(--green); box-shadow: 0 0 0 4px rgba(97, 187, 70, .2); animation: none; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 8px rgba(245, 130, 31, .04); } }
 
+/* The ways to start it: a CD or a USB stick, as numbered steps. */
+.get-guide { margin-top: 18px; }
+.guide-head { grid-column: 1 / -1; padding: 30px 4px 6px; }
+.guide-head h3 { font-size: 1.7rem; letter-spacing: -.03em; }
+.guide-head p { max-width: 64ch; margin-top: 8px; color: var(--muted); }
+.steps {
+  counter-reset: step; list-style: none; width: 100%; margin: 0; padding: 0;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px;
+}
+.steps li { position: relative; min-width: 0; padding-left: 46px; counter-increment: step; }
+.steps li::before {
+  content: counter(step); position: absolute; left: 0; top: -.1em; display: grid; place-items: center;
+  width: 30px; height: 30px; border-radius: 50%; background: var(--bg-alt); border: 1px solid var(--line-strong);
+  font-weight: 650; font-size: .9rem; color: var(--text);
+}
+.steps li p { line-height: 1.55; }
+.steps li p strong { color: var(--text); }
+.steps .commands { margin-top: 12px; }
+.steps p code, .keys { white-space: nowrap; }
+.method-note { font-size: .92rem; }
+.guide-after { grid-column: 1 / -1; max-width: 72ch; padding: 6px 4px 0; color: var(--muted); }
+
 /* ---------------------------------------------------------------- footer */
 
 .site-footer { position: relative; padding: 56px 0 64px; color: var(--muted); font-size: .88rem; }

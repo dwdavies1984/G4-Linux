@@ -86,7 +86,7 @@ def major_minor(ver):
 
 PLACEHOLDER = re.compile(
     r"\{(v|mm|maj):([A-Za-z0-9+_.-]+/[A-Za-z0-9+_.-]+|kernel)\}"
-    r"|\{(kernel|kernel_mm|kernel_compiler|cflags|g4_tuned|updated)\}")
+    r"|\{(kernel|kernel_mm|kernel_compiler|cflags|g4_tuned|updated|iso)\}")
 
 
 class Page:
@@ -132,6 +132,7 @@ class Page:
                 "cflags": self.pk.get("cflags", ""),
                 "g4_tuned": "{:,}".format(self.pk.get("counts", {}).get("g4_tuned", 0)),
                 "updated": nice_date(self.pk.get("generated", "")),
+                "iso": esc(((self.release.get("latest") or {}).get("iso") or {}).get("name") or "g4linux.iso"),
             }[m.group(3)]
         out = PLACEHOLDER.sub(sub, text or "")
         left = re.findall(r"\{[a-z_]+(?::[^}]*)?\}", out)
@@ -598,13 +599,41 @@ class Page:
         <a class="button large" href="%(repo)s">%(sbutton)s <span aria-hidden="true">→</span></a>
       </article>
     </div>
+    %(guide)s
   </div>
 </section>
 """ % {"eyebrow": g["eyebrow"], "headline": g["headline"], "dt": g["download_title"],
        "dtext": self.fill(g["download_text"]), "download": esc(s["download"]),
        "dbutton": g["download_button"], "note": self.release_note(g["pending"]),
        "st": g["source_title"], "stext": self.fill(g["source_text"]), "cmds": cmds,
-       "repo": esc(s["repo"]), "sbutton": g["source_button"]}
+       "repo": esc(s["repo"]), "sbutton": g["source_button"], "guide": self.guide_html(g)}
+
+    def guide_html(self, g):
+        """The ways to start G4 Linux (a CD, a USB stick), each as numbered steps.
+        A step is text, or {"text": ..., "commands": [...]} with Terminal commands under it."""
+        if not g.get("methods"):
+            return ""
+        cards = []
+        for m in g["methods"]:
+            steps = []
+            for st in m["steps"]:
+                if isinstance(st, str):
+                    st = {"text": st}
+                cmds = ""
+                if st.get("commands"):
+                    cmds = '<pre class="commands"><code>%s</code></pre>' % "\n".join(
+                        '<span class="prompt">$</span> %s' % self.fill(esc(c)) for c in st["commands"])
+                steps.append("<li><p>%s</p>%s</li>" % (self.fill(st["text"]), cmds))
+            note = '<p class="method-note">%s</p>' % self.fill(m["note"]) if m.get("note") else ""
+            cards.append('<article class="get-card method" id="%s">\n        <h3>%s</h3>\n'
+                         '        <ol class="steps">%s</ol>\n        %s\n      </article>'
+                         % (esc(m["id"]), m["title"], "".join(steps), note))
+        after = '<p class="guide-after">%s</p>' % self.fill(g["guide_after"]) if g.get("guide_after") else ""
+        return """<div class="get get-guide">
+      <header class="guide-head"><h3>%s</h3><p>%s</p></header>
+      %s
+      %s
+    </div>""" % (g["guide_title"], self.fill(g["guide_text"]), "\n      ".join(cards), after)
 
     def footer_html(self):
         f, s = self.site["footer"], self.site

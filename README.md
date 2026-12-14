@@ -109,6 +109,24 @@ bin/forge qemu-cd         # boot it interactively: watch at vnc://localhost:5901
 5. Restart, holding the trackpad button so the CD comes out. G4 Linux starts at
    a graphical login.
 
+### From a USB stick instead of a CD
+
+The same ISO starts from a USB stick of 1 GB or more (it erases the stick).
+On the Mac, with the stick plugged in (`diskN` is the stick in `diskutil list`;
+if macOS asks to let Terminal use removable volumes, allow it):
+
+```sh
+diskutil list
+diskutil unmountDisk /dev/diskN
+sudo dd if=out/g4linux.iso of=/dev/rdiskN bs=4m
+```
+
+Plug the stick into the PowerBook, hold **⌘⌥OF** as it chimes, and at Open
+Firmware's prompt type `boot ud:,\\:tbxi`. If it can't open `ud`, `devalias`
+lists the USB ports: boot the one the stick is in, such as
+`boot usb1/disk@1:,\\:tbxi`. The same menu appears, and the installer leaves
+the stick alone (the kernel has USB storage built in for this).
+
 If the PowerBook doesn't start G4 Linux by itself, hold **Option** as it chimes
 and pick the disk. The installer says so when it couldn't set this up for you.
 

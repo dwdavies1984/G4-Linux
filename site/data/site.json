@@ -1,5 +1,5 @@
 {
-  "_help": "The words on the page. Text may use simple HTML (<strong>, <em>, <code>, <a>). Placeholders: {kernel} {kernel_mm} {kernel_compiler} {cflags} {g4_tuned} {updated}, {v:CATEGORY/PACKAGE} (its version), {mm:CATEGORY/PACKAGE} (major.minor) and {maj:CATEGORY/PACKAGE} (major). site/build.py fills them in from packages.json.",
+  "_help": "The words on the page. Text may use simple HTML (<strong>, <em>, <code>, <a>). Placeholders: {kernel} {kernel_mm} {kernel_compiler} {cflags} {g4_tuned} {updated} {iso} (the latest release's ISO file), {v:CATEGORY/PACKAGE} (its version), {mm:CATEGORY/PACKAGE} (major.minor) and {maj:CATEGORY/PACKAGE} (major). site/build.py fills them in from packages.json.",
   "name": "G4 Linux",
   "url": "https://g4linux.com",
   "repo": "https://github.com/dwdavies1984/G4-Linux",
@@ -193,9 +193,40 @@
     "eyebrow": "Get G4 Linux",
     "headline": "Try it, install it, or build it.",
     "download_title": "Download",
-    "download_text": "One ISO for every G4 laptop. Burn it to a CD-R or DVD-R, put it in the Mac and hold <kbd>C</kbd> as it chimes, then try G4 Linux from the disc or install it, beside Mac OS X if you like.",
+    "download_text": "One ISO for every G4 laptop. Start it from a CD or a USB stick, try G4 Linux straight away, then install it, beside Mac OS X if you like.",
     "download_button": "Download the ISO",
     "pending": "The first release is coming. When it’s out, this button takes you straight to it.",
+    "guide_title": "Start it from a CD or a USB stick",
+    "guide_text": "Both start the same G4 Linux, ready to use. Installing is one click in the dock.",
+    "methods": [
+      {
+        "id": "cd",
+        "title": "From a CD",
+        "steps": [
+          "<strong>Burn the ISO</strong> to a CD-R, or a DVD-R if it is over 700&nbsp;MB. On the G4 itself, Mac OS X’s Disk Utility burns it; on any Mac with a burner, so does <code>hdiutil burn</code> in Terminal.",
+          "<strong>Put the disc in the G4</strong> and restart it, holding <kbd>C</kbd> as it chimes.",
+          "<strong>Choose “try it”</strong> in the menu. G4 Linux starts from the disc, with Install in the dock."
+        ]
+      },
+      {
+        "id": "usb",
+        "title": "From a USB stick",
+        "steps": [
+          {
+            "text": "<strong>Write the ISO to a USB stick</strong> of 1&nbsp;GB or more; this erases the stick. <a href=\"https://etcher.balena.io\">balenaEtcher</a> does it on a Mac, a PC or Linux. In Terminal on a Mac, <code>diskN</code> is the stick in <code>diskutil list</code>; if macOS asks to let Terminal use removable volumes, allow it:",
+            "commands": [
+              "diskutil list",
+              "diskutil unmountDisk /dev/diskN",
+              "sudo dd if={iso} of=/dev/rdiskN bs=4m"
+            ]
+          },
+          "<strong>Plug the stick into the G4</strong> and restart it, holding <span class=\"keys\"><kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>O</kbd> <kbd>F</kbd></span> as it chimes. At Open Firmware’s prompt, type <code>boot ud:,\\\\:tbxi</code> and press <kbd>Return</kbd>.",
+          "<strong>Choose “try it”</strong> in the menu. G4 Linux starts from the stick, with Install in the dock."
+        ],
+        "note": "If Open Firmware answers that it can’t open <code>ud</code>, type <code>devalias</code> to see the USB ports, and boot from the one the stick is in, such as <code>boot usb1/disk@1:,\\\\:tbxi</code>. The CD always works too."
+      }
+    ],
+    "guide_after": "The installer asks for a disk (all of it, or the free space beside Mac OS X), your name and password, the keyboard and the time zone, and changes nothing until you confirm. It leaves the CD or stick alone. Restart when it’s done, and G4 Linux starts by itself.",
     "source_title": "Build it yourself",
     "source_text": "Everything is on GitHub: the build VM, the kernel configuration, the Gentoo overlay and G4 Linux’s own programs. A Linux VM on a Mac builds it all and makes the CD; the README explains the one-time setup.",
     "source_commands": [

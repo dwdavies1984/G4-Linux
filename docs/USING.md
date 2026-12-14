@@ -7,6 +7,12 @@ A short guide to G4 Linux on a PowerBook G4 or iBook G4.
 - **From the disc:** put it in and hold **C** as the Mac chimes. Choose **Try
   it** to run G4 Linux from the disc (the Dock's first icon installs it), or
   **Install G4 Linux** for the installer straight away.
+- **From a USB stick:** write the CD's ISO to a stick of 1 GB or more
+  (balenaEtcher, or `sudo dd if=g4linux-VERSION.iso of=/dev/rdiskN bs=4m` in
+  Terminal on a Mac, where `diskN` is the stick in `diskutil list`). Plug it
+  into the G4, hold **⌘⌥OF** as it chimes, and type `boot ud:,\\:tbxi`. If
+  Open Firmware can't open `ud`, `devalias` lists the USB ports: boot the one
+  the stick is in, such as `boot usb1/disk@1:,\\:tbxi`. The same menu appears.
 - **Installing** asks for a disk (erase one, or use free space beside Mac OS
   X), your name, login and password, the keyboard and the time zone. Nothing
   changes until you confirm. A disc from a newer release **upgrades** an
