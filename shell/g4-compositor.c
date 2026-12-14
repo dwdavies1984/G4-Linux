@@ -491,9 +491,10 @@ static GLuint shadow_of(int r)
 	unsigned char *a = calloc(n * n, 1);
 	for (int y = 0; y < n; y++)
 		for (int x = 0; x < n; x++) {
-			/* How far outside the square this texel's middle is, around its rounded corners. */
-			double qx = fabs(x + 0.5 - c) - 0.5 - r, qy = fabs(y + 0.5 - c) - 0.5 - r;
-			double d = sqrt(fmax(qx, 0) * fmax(qx, 0) + fmax(qy, 0) * fmax(qy, 0)) + fmin(fmax(qx, qy), 0);
+			/* How far outside the rounded square this texel's middle is: the distance from
+			 * its straight middle (half a texel either side of c), less the corners' radius. */
+			double qx = fabs(x + 0.5 - c) - 0.5, qy = fabs(y + 0.5 - c) - 0.5;
+			double d = sqrt(fmax(qx, 0) * fmax(qx, 0) + fmax(qy, 0) * fmax(qy, 0)) + fmin(fmax(qx, qy), 0) - r;
 			double v = d <= 0 ? 1 : 1 - clamp01(d / SHADOW);
 			a[y * n + x] = (unsigned char)(255 * SHADOW_DARK * v * v);
 		}
