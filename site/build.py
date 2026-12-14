@@ -164,6 +164,12 @@ class Page:
         self.machines = load("machines.json")
         self.pk = load("packages.json")
         self.release = load("release.json", {"latest": None})
+        # Package updates staged on GitHub but never offered on their own (their changes
+        # went out in the next update, whose notes include them): left off the site.
+        never = set(self.site.get("releases", {}).get("never_out", []))
+        if self.release.get("history"):
+            self.release["history"] = [h for h in self.release["history"] if not (
+                h["kind"] == "update" and "%s.%d" % (h["version"], h["update"]) in never)]
         self.urls = {}
         self.warnings = []
 
@@ -302,6 +308,16 @@ class Page:
 </header>
 """ % (home, self.url("img/g4.svg"), links, home)
 
+    def local_date(self, iso):
+        """A GitHub time as the date in New Zealand, where G4 Linux is made."""
+        try:
+            from zoneinfo import ZoneInfo
+            t = datetime.datetime.fromisoformat(iso.replace("Z", "+00:00"))
+            t = t.astimezone(ZoneInfo(self.site["releases"].get("timezone", "Pacific/Auckland")))
+            return "%d %s %d" % (t.day, MONTHS[t.month - 1], t.year)
+        except Exception:
+            return nice_date(iso)
+
     def release_note(self, pending):
         latest = self.release.get("latest")
         if not latest:
@@ -309,6 +325,14 @@ class Page:
         bits = [esc(latest.get("name") or latest.get("tag") or "Latest release")]
         if latest.get("published"):
             bits.append(esc(nice_date(latest["published"])))
+        # The newest Software Update for this release, if it has had one: a link to its notes.
+        ups = [h for h in self.release.get("history") or []
+               if h["kind"] == "update" and "v" + h["version"] == latest.get("tag")]
+        if ups:
+            u = max(ups, key=lambda h: h["update"])
+            bits.append('<a href="/releases#v%s-%d">%s</a>' % (
+                esc(u["version"]), u["update"], esc(self.site["releases"]["latest_update"].format(
+                    n=u["update"], date=self.local_date(u["published"])))))
         iso = latest.get("iso")
         if iso and iso.get("size"):
             bits.append("ISO, " + human_size(iso["size"]))

@@ -286,6 +286,10 @@
     "skip_paras": [
       "G4 Linux is built on Gentoo Linux and thousands"
     ],
-    "all_link": "All releases"
+    "all_link": "All releases",
+    "latest_update": "Update {n}, {date}",
+    "never_out": [
+      "2026.12.4.1"
+    ]
   }
 }
