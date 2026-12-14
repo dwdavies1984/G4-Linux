@@ -12,13 +12,19 @@ KEYWORDS="ppc"
 RESTRICT="fetch mirror"
 
 DEPEND="
+	>=dev-libs/glib-2.70:2
 	x11-libs/gtk+:3[X]
-	dev-libs/glib:2
-	media-libs/libglvnd[X]
+	x11-libs/cairo[X]
+	x11-libs/pango
+	x11-libs/gdk-pixbuf:2[jpeg]
 "
+# Its own thumbnails and volume handling: no Tumbler or thunar-volman. mutool (mupdf)
+# for a PDF's first page in Quick View.
 RDEPEND="${DEPEND}
-	gnome-base/gvfs
-	xfce-base/tumbler
+	gnome-base/gvfs[udisks]
+	gnome-base/librsvg
+	media-fonts/inter
+	app-text/mupdf
 "
 BDEPEND="virtual/pkgconfig"
 

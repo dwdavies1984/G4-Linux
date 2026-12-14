@@ -2,6 +2,6 @@
 Type=Application
 Name=Files
 Comment=Browse your files
-Exec=thunar %U
+Exec=g4-files %U
 Icon=g4-files
 Terminal=false

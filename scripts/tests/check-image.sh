@@ -137,7 +137,7 @@ release="$(cat "$ROOT/out/kernel/current/release" 2>/dev/null)"
 [ -f "$IMG/boot/vmlinux-$release" ] || bad "no kernel /boot/vmlinux-$release"
 [ -d "$IMG/lib/modules/$release" ] || [ -d "$IMG/usr/lib/modules/$release" ] || bad "no modules for $release"
 programs="g4-session g4-install g4-splash g4-get g4-run g4-update g4-wifi-firmware
-          g4-shell g4-login g4-welcome claude-g4 fastfetch wmaker wdm startx xterm g4-terminal thunar iwctl dhcpcd
+          g4-shell g4-login g4-welcome claude-g4 fastfetch wmaker wdm startx xterm g4-terminal g4-files iwctl dhcpcd
           nft sudo grub-install grub-mkconfig parted hformat rsync dialog ntfs-3g udisksctl gcc openssl gpgv
           b43-fwcutter aplay curl"
 files="/etc/skel/.config/audacious/plugin-registry /etc/skel/.config/gtk-3.0/bookmarks"

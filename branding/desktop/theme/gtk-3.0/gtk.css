@@ -148,17 +148,6 @@ placessidebar row { margin: 0 6px; border-radius: 6px; padding: 2px 4px; }
 placessidebar row:hover { background-color: #dcdfe6; }
 paned > separator.sidebar { background-color: #d5d7dd; }
 
-/* ---- The file manager ---- */
-.thunar toolbar { padding: 5px 8px; }
-.thunar toolbar entry { border-radius: 7px; background-color: #e7e7ea; border-color: #e7e7ea; }
-.thunar toolbar entry:focus { background-color: #ffffff; border-color: #0a78f0; }
-.thunar toolbar .path-bar button, .thunar .path-bar-button { border-radius: 6px; border: none; background-color: transparent; padding: 3px 8px; font-weight: 500; }
-.thunar .sidebar .view { padding: 2px; }
-.thunar scrolledwindow.sidebar { border: none; }
-.thunar .standard-view { background-color: #ffffff; }
-.thunar .standard-view .view:selected { background-color: #0a78f0; color: #ffffff; border-radius: 5px; }
-.thunar statusbar { min-height: 18px; }
-
 /* ---- The terminal ---- */
 terminal-window notebook, vte-terminal { background-color: #16181d; }
 vte-terminal { padding: 4px 7px; }

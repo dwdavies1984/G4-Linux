@@ -1,0 +1,2431 @@
+/* The window: toolbar (back and forward, the four views, Quick View, the action menu,
+ * search), the sidebar (DEVICES and PLACES), the views, the path bar and the status
+ * line; and going places, choosing, opening and the keyboard.
+ */
+#include "files.h"
+#include <stdlib.h>
+#include <string.h>
+
+#define CMD_MASK (GDK_CONTROL_MASK | GDK_MOD4_MASK | GDK_SUPER_MASK)
+
+static GVolumeMonitor *vm;
+static GFileMonitor *trash_monitor;
+static gboolean trash_full;
+int first_window_size(int *w, int *h);
+
+static void sidebar_build(Win *w);
+static void sidebar_sync(Win *w);
+static void pathbar_update(Win *w);
+static void try_select_after(Win *w);
+static void update_nav_buttons(Win *w);
+
+Win *win_for_widget(GtkWidget *wid)
+{
+	GtkWidget *top = gtk_widget_get_toplevel(wid);
+	return top ? g_object_get_data(G_OBJECT(top), "win") : NULL;
+}
+
+/* ---- List view (also the list under Covers) ---- */
+
+static void name_icon_data(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m, GtkTreeIter *it, gpointer d)
+{
+	(void)c;
+	(void)d;
+	Entry *e = row_entry(m, it);
+	if (!e || e->dummy)
+		g_object_set(r, "pixbuf", NULL, NULL);
+	else
+		g_object_set(r, "pixbuf", icon_pixbuf(e->icon, 16), NULL);
+}
+
+static void name_text_data(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m, GtkTreeIter *it, gpointer d)
+{
+	(void)c;
+	(void)d;
+	Entry *e = row_entry(m, it);
+	if (!e) {
+		g_object_set(r, "text", "", NULL);
+		return;
+	}
+	g_object_set(r, "text", e->name, "foreground", e->dummy || e->hidden ? "#8e8e93" : NULL,
+		     "style", e->dummy ? PANGO_STYLE_ITALIC : PANGO_STYLE_NORMAL, NULL);
+}
+
+static void date_data(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m, GtkTreeIter *it, gpointer d)
+{
+	(void)c;
+	(void)d;
+	Entry *e = row_entry(m, it);
+	if (!e || e->dummy) {
+		g_object_set(r, "text", "", NULL);
+		return;
+	}
+	char *s = format_date(e->mtime);
+	g_object_set(r, "text", s, NULL);
+	g_free(s);
+}
+
+static void size_data(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m, GtkTreeIter *it, gpointer d)
+{
+	(void)c;
+	(void)d;
+	Entry *e = row_entry(m, it);
+	if (!e || e->dummy) {
+		g_object_set(r, "text", "", NULL);
+		return;
+	}
+	if (e->is_dir) {
+		g_object_set(r, "text", "--", NULL);
+		return;
+	}
+	char *s = g_format_size(e->size);
+	g_object_set(r, "text", s, NULL);
+	g_free(s);
+}
+
+static void kind_data(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m, GtkTreeIter *it, gpointer d)
+{
+	(void)c;
+	(void)d;
+	Entry *e = row_entry(m, it);
+	g_object_set(r, "text", e && !e->dummy ? e->kind : "", NULL);
+}
+
+static void sync_sort_headers(Win *w);
+
+static void win_sort(Win *w, int sort)
+{
+	if (w->sort == sort)
+		w->order = w->order == GTK_SORT_ASCENDING ? GTK_SORT_DESCENDING : GTK_SORT_ASCENDING;
+	else {
+		w->sort = sort;
+		/* Newest and biggest first, as the Mac does. */
+		w->order = sort == SORT_DATE || sort == SORT_SIZE ? GTK_SORT_DESCENDING : GTK_SORT_ASCENDING;
+	}
+	if (w->store)
+		store_set_sort(w->store, w->sort, w->order);
+	sync_sort_headers(w);
+}
+
+static void on_header(GtkTreeViewColumn *c, Win *w)
+{
+	win_sort(w, GPOINTER_TO_INT(g_object_get_data(G_OBJECT(c), "sort")));
+}
+
+static void sync_sort_headers(Win *w)
+{
+	GtkTreeView *tvs[2] = {GTK_TREE_VIEW(w->list), w->covers ? covers_list(w->covers) : NULL};
+	for (int t = 0; t < 2; t++) {
+		if (!tvs[t])
+			continue;
+		for (int i = 0; i < 4; i++) {
+			GtkTreeViewColumn *c = gtk_tree_view_get_column(tvs[t], i);
+			if (!c)
+				continue;
+			int s = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(c), "sort"));
+			gtk_tree_view_column_set_sort_indicator(c, s == w->sort);
+			/* GTK draws ascending as an upward arrow; the Mac's points down for A to Z. */
+			gtk_tree_view_column_set_sort_order(c, w->order == GTK_SORT_ASCENDING ? GTK_SORT_DESCENDING : GTK_SORT_ASCENDING);
+		}
+	}
+}
+
+/* Leopard's stripes, drawn under the rows and on down to the bottom. */
+static gboolean list_stripes(GtkWidget *tvw, cairo_t *cr, gpointer u)
+{
+	(void)u;
+	GtkTreeView *tv = GTK_TREE_VIEW(tvw);
+	int W = gtk_widget_get_allocated_width(tvw), H = gtk_widget_get_allocated_height(tvw);
+	cairo_set_source_rgb(cr, 1, 1, 1);
+	cairo_paint(cr);
+	GdkRectangle vis;
+	gtk_tree_view_get_visible_rect(tv, &vis);
+	int rh = 20;
+	GtkTreeModel *m = gtk_tree_view_get_model(tv);
+	GtkTreeIter it;
+	if (m && gtk_tree_model_get_iter_first(m, &it)) {
+		GtkTreePath *p = gtk_tree_path_new_first();
+		GdkRectangle br;
+		gtk_tree_view_get_background_area(tv, p, NULL, &br);
+		gtk_tree_path_free(p);
+		if (br.height > 4)
+			rh = br.height;
+	}
+	int ox, oy;
+	gtk_tree_view_convert_bin_window_to_widget_coords(tv, 0, 0, &ox, &oy);
+	for (int k = vis.y / rh;; k++) {
+		int y = k * rh - vis.y + oy;
+		if (y > H)
+			break;
+		if (k % 2) {
+			cairo_rectangle(cr, 0, MAX(y, oy), W, rh - MAX(0, oy - y));
+			set_rgb(cr, 0xf1f5fa, 1);
+			cairo_fill(cr);
+		}
+	}
+	return FALSE;
+}
+
+static gboolean list_select_fn(GtkTreeSelection *s, GtkTreeModel *m, GtkTreePath *p, gboolean cur, gpointer d)
+{
+	(void)s;
+	Win *w = d;
+	if (w->list_defer)
+		return FALSE;
+	GtkTreeIter it;
+	if (!cur && gtk_tree_model_get_iter(m, &it, p)) {
+		Entry *e = row_entry(m, &it);
+		if (!e || e->dummy)
+			return FALSE;
+	}
+	return TRUE;
+}
+
+gboolean list_button_press(GtkWidget *tvw, GdkEventButton *ev, Win *w)
+{
+	GtkTreeView *tv = GTK_TREE_VIEW(tvw);
+	if (ev->window != gtk_tree_view_get_bin_window(tv))
+		return FALSE;
+	if (ev->state & (GDK_MOD4_MASK | GDK_SUPER_MASK))
+		ev->state |= GDK_CONTROL_MASK;  /* Cmd-click adds to the selection, as Ctrl-click does */
+	GtkTreePath *p = NULL;
+	gtk_tree_view_get_path_at_pos(tv, (int)ev->x, (int)ev->y, &p, NULL, NULL, NULL);
+	GtkTreeSelection *sel = gtk_tree_view_get_selection(tv);
+	gtk_widget_grab_focus(tvw);
+	if (ev->button == 3 && ev->type == GDK_BUTTON_PRESS) {
+		if (p && !gtk_tree_selection_path_is_selected(sel, p)) {
+			gtk_tree_selection_unselect_all(sel);
+			gtk_tree_selection_select_path(sel, p);
+		} else if (!p)
+			gtk_tree_selection_unselect_all(sel);
+		win_popup_menu(w, (GdkEvent *)ev, p != NULL);
+		gtk_tree_path_free(p);
+		return TRUE;
+	}
+	if (ev->button == 1 && ev->type == GDK_BUTTON_PRESS) {
+		if (!p) {
+			if (!(ev->state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK)))
+				gtk_tree_selection_unselect_all(sel);
+		} else if (!(ev->state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) && gtk_tree_selection_path_is_selected(sel, p) &&
+			   gtk_tree_selection_count_selected_rows(sel) > 1) {
+			/* Pressing on one of several chosen rows may start dragging them all. */
+			w->list_defer = TRUE;
+			if (w->list_defer_path)
+				gtk_tree_path_free(w->list_defer_path);
+			w->list_defer_path = p;
+			p = NULL;
+		}
+	}
+	gtk_tree_path_free(p);
+	return FALSE;
+}
+
+gboolean list_button_release(GtkWidget *tvw, GdkEventButton *ev, Win *w)
+{
+	(void)ev;
+	if (w->list_defer) {
+		w->list_defer = FALSE;
+		if (w->list_defer_path) {
+			GtkTreeView *tv = GTK_TREE_VIEW(tvw);
+			GtkTreeSelection *sel = gtk_tree_view_get_selection(tv);
+			gtk_tree_selection_unselect_all(sel);
+			gtk_tree_selection_select_path(sel, w->list_defer_path);
+			gtk_tree_view_set_cursor(tv, w->list_defer_path, NULL, FALSE);
+			gtk_tree_path_free(w->list_defer_path);
+			w->list_defer_path = NULL;
+		}
+	}
+	return FALSE;
+}
+
+static GList *tree_selected(GtkTreeView *tv)
+{
+	GtkTreeModel *m;
+	GList *rows = gtk_tree_selection_get_selected_rows(gtk_tree_view_get_selection(tv), &m), *out = NULL;
+	for (GList *r = rows; r; r = r->next) {
+		GtkTreeIter it;
+		if (gtk_tree_model_get_iter(m, &it, r->data)) {
+			Entry *e = row_entry(m, &it);
+			if (e && !e->dummy)
+				out = g_list_prepend(out, e);
+		}
+	}
+	g_list_free_full(rows, (GDestroyNotify)gtk_tree_path_free);
+	return g_list_reverse(out);
+}
+
+static void tree_select(GtkTreeView *tv, GList *files, gboolean scroll)
+{
+	GtkTreeSelection *sel = gtk_tree_view_get_selection(tv);
+	GtkTreeModel *m = gtk_tree_view_get_model(tv);
+	gtk_tree_selection_unselect_all(sel);
+	if (!m || !files)
+		return;
+	GPtrArray *found = g_ptr_array_new_with_free_func((GDestroyNotify)gtk_tree_path_free);
+	GtkTreeIter it;
+	gboolean ok = gtk_tree_model_get_iter_first(m, &it);
+	while (ok) {
+		Entry *e = row_entry(m, &it);
+		if (e && !e->dummy)
+			for (GList *f = files; f; f = f->next)
+				if (g_file_equal(f->data, e->file)) {
+					g_ptr_array_add(found, gtk_tree_model_get_path(m, &it));
+					break;
+				}
+		ok = gtk_tree_model_iter_next(m, &it);
+	}
+	if (found->len) {
+		gtk_tree_view_set_cursor(tv, found->pdata[0], NULL, FALSE);
+		for (guint i = 1; i < found->len; i++)
+			gtk_tree_selection_select_path(sel, found->pdata[i]);
+		if (scroll)
+			gtk_tree_view_scroll_to_cell(tv, found->pdata[0], NULL, FALSE, 0, 0);
+	}
+	g_ptr_array_unref(found);
+}
+
+static void on_tree_sel_changed(GtkTreeSelection *s, Win *w)
+{
+	(void)s;
+	win_selection_changed(w);
+}
+
+static void on_row_activated(GtkTreeView *tv, GtkTreePath *p, GtkTreeViewColumn *c, Win *w)
+{
+	(void)c;
+	GtkTreeModel *m = gtk_tree_view_get_model(tv);
+	GtkTreeIter it;
+	if (!gtk_tree_model_get_iter(m, &it, p))
+		return;
+	Entry *e = row_entry(m, &it);
+	if (!e || e->dummy)
+		return;
+	GList *sel = tree_selected(tv);
+	if (!g_list_find(sel, e)) {
+		g_list_free(sel);
+		sel = g_list_prepend(NULL, e);
+	}
+	win_open(w, sel, FALSE);
+	g_list_free(sel);
+}
+
+/* A folder opened with its triangle is read when first opened. */
+static gboolean on_test_expand(GtkTreeView *tv, GtkTreeIter *it, GtkTreePath *p, Win *w)
+{
+	(void)p;
+	GtkTreeModel *m = gtk_tree_view_get_model(tv);
+	Entry *e = row_entry(m, it);
+	if (!e || e->dummy || !e->is_dir || !e->owner)
+		return FALSE;
+	if (g_hash_table_lookup(e->owner->kids, e->base))
+		return FALSE;
+	Loader *k = loader_new(e->file, e->owner->store, &e->iter, w->show_hidden, NULL, NULL, w);
+	g_hash_table_insert(e->owner->kids, g_strdup(e->base), k);
+	return FALSE;
+}
+
+static void on_name_edited(GtkCellRendererText *r, char *path, char *text, Win *w)
+{
+	g_object_set(r, "editable", FALSE, NULL);
+	GtkTreeView *tv = g_object_get_data(G_OBJECT(r), "tv");
+	GtkTreeModel *m = gtk_tree_view_get_model(tv);
+	GtkTreeIter it;
+	if (!m || !gtk_tree_model_get_iter_from_string(m, &it, path))
+		return;
+	Entry *e = row_entry(m, &it);
+	if (e && !e->dummy && text && *text && strcmp(text, e->name)) {
+		GFile *f = g_object_ref(e->file);
+		ops_rename(GTK_WINDOW(w->window), f, text);
+		g_object_unref(f);
+	}
+}
+
+static void on_name_canceled(GtkCellRenderer *r, gpointer u)
+{
+	(void)u;
+	g_object_set(r, "editable", FALSE, NULL);
+}
+
+static gboolean select_stem_idle(gpointer p)
+{
+	GtkEntry *en = p;
+	const char *t = gtk_entry_get_text(en);
+	const char *dot = strrchr(t, '.');
+	gtk_editable_select_region(GTK_EDITABLE(en), 0, dot && dot != t ? (int)g_utf8_pointer_to_offset(t, dot) : -1);
+	g_object_unref(en);
+	return G_SOURCE_REMOVE;
+}
+
+static void on_editing_started(GtkCellRenderer *r, GtkCellEditable *ed, char *path, gpointer u)
+{
+	(void)r;
+	(void)path;
+	(void)u;
+	if (GTK_IS_ENTRY(ed))
+		g_idle_add(select_stem_idle, g_object_ref(ed));
+}
+
+static void tree_drag_begin(GtkWidget *tv, GdkDragContext *ctx, Win *w)
+{
+	(void)ctx;
+	w->list_defer = FALSE;
+	if (w->list_defer_path) {
+		gtk_tree_path_free(w->list_defer_path);
+		w->list_defer_path = NULL;
+	}
+	g_list_free_full(dnd_own, g_object_unref);
+	dnd_own = NULL;
+	GList *sel = tree_selected(GTK_TREE_VIEW(tv));
+	for (GList *l = sel; l; l = l->next)
+		dnd_own = g_list_append(dnd_own, g_object_ref(((Entry *)l->data)->file));
+	g_list_free(sel);
+}
+
+static void tree_drag_get(GtkWidget *tv, GdkDragContext *ctx, GtkSelectionData *data, guint info, guint time, Win *w)
+{
+	(void)ctx;
+	(void)info;
+	(void)time;
+	(void)w;
+	g_signal_stop_emission_by_name(tv, "drag-data-get");
+	GList *sel = tree_selected(GTK_TREE_VIEW(tv)), *files = NULL;
+	for (GList *l = sel; l; l = l->next)
+		files = g_list_append(files, ((Entry *)l->data)->file);
+	dnd_set_uris(data, files);
+	g_list_free(files);
+	g_list_free(sel);
+}
+
+static void tree_drag_end(GtkWidget *tv, GdkDragContext *ctx, Win *w)
+{
+	(void)tv;
+	(void)ctx;
+	(void)w;
+	g_list_free_full(dnd_own, g_object_unref);
+	dnd_own = NULL;
+}
+
+static GFile *tree_drop_dest(GtkWidget *tvw, int x, int y, gpointer data)
+{
+	Win *w = data;
+	GtkTreeView *tv = GTK_TREE_VIEW(tvw);
+	int bx, by;
+	gtk_tree_view_convert_widget_to_bin_window_coords(tv, x, y, &bx, &by);
+	GtkTreePath *p = NULL;
+	GFile *dest = NULL;
+	if (by >= 0 && gtk_tree_view_get_path_at_pos(tv, bx, by, &p, NULL, NULL, NULL)) {
+		GtkTreeModel *m = gtk_tree_view_get_model(tv);
+		GtkTreeIter it;
+		if (gtk_tree_model_get_iter(m, &it, p)) {
+			Entry *e = row_entry(m, &it);
+			if (e && !e->dummy) {
+				if (e->is_dir && !(dnd_own && gtk_tree_selection_iter_is_selected(gtk_tree_view_get_selection(tv), &it)))
+					dest = g_object_ref(e->file);
+				else if (e->owner)
+					dest = g_object_ref(e->owner->dir);
+			}
+		}
+		gtk_tree_path_free(p);
+	}
+	GFile *dir = g_object_get_data(G_OBJECT(tvw), "dir");
+	if (!dest && dir)
+		dest = g_object_ref(dir);
+	if (!dest && w->location)
+		dest = g_object_ref(w->location);
+	return dest;
+}
+
+static void tree_drop_hl(GtkWidget *tvw, int x, int y, gboolean on, gpointer data)
+{
+	(void)data;
+	GtkTreeView *tv = GTK_TREE_VIEW(tvw);
+	GtkTreePath *p = NULL;
+	if (on) {
+		int bx, by;
+		gtk_tree_view_convert_widget_to_bin_window_coords(tv, x, y, &bx, &by);
+		if (by >= 0 && gtk_tree_view_get_path_at_pos(tv, bx, by, &p, NULL, NULL, NULL)) {
+			GtkTreeModel *m = gtk_tree_view_get_model(tv);
+			GtkTreeIter it;
+			Entry *e = gtk_tree_model_get_iter(m, &it, p) ? row_entry(m, &it) : NULL;
+			if (!e || e->dummy || !e->is_dir) {
+				gtk_tree_path_free(p);
+				p = NULL;
+			}
+		}
+	}
+	gtk_tree_view_set_drag_dest_row(tv, p, GTK_TREE_VIEW_DROP_INTO_OR_AFTER);
+	gtk_tree_path_free(p);
+}
+
+void list_attach_dnd(Win *w, GtkWidget *tv)
+{
+	gtk_tree_view_enable_model_drag_source(GTK_TREE_VIEW(tv), GDK_BUTTON1_MASK, uri_targets, n_uri_targets, GDK_ACTION_COPY | GDK_ACTION_MOVE);
+	g_signal_connect(tv, "drag-begin", G_CALLBACK(tree_drag_begin), w);
+	g_signal_connect(tv, "drag-data-get", G_CALLBACK(tree_drag_get), w);
+	g_signal_connect(tv, "drag-end", G_CALLBACK(tree_drag_end), w);
+	drop_setup(tv, tree_drop_dest, tree_drop_hl, w);
+}
+
+static GtkTreeViewColumn *text_column(GtkTreeView *tv, const char *title, int sort, int width, float xalign, GtkTreeCellDataFunc f, Win *w)
+{
+	GtkCellRenderer *r = gtk_cell_renderer_text_new();
+	g_object_set(r, "xalign", xalign, "ellipsize", PANGO_ELLIPSIZE_END, "foreground", "#4a4a4f", NULL);
+	GtkTreeViewColumn *c = gtk_tree_view_column_new();
+	gtk_tree_view_column_set_title(c, title);
+	gtk_tree_view_column_pack_start(c, r, TRUE);
+	gtk_tree_view_column_set_cell_data_func(c, r, f, NULL, NULL);
+	gtk_tree_view_column_set_sizing(c, GTK_TREE_VIEW_COLUMN_FIXED);
+	gtk_tree_view_column_set_fixed_width(c, width);
+	gtk_tree_view_column_set_resizable(c, TRUE);
+	gtk_tree_view_column_set_clickable(c, TRUE);
+	g_object_set_data(G_OBJECT(c), "sort", GINT_TO_POINTER(sort));
+	g_signal_connect(c, "clicked", G_CALLBACK(on_header), w);
+	gtk_tree_view_append_column(tv, c);
+	return c;
+}
+
+void list_columns_add(Win *w, GtkTreeView *tv, gboolean expanders)
+{
+	GtkTreeViewColumn *c = gtk_tree_view_column_new();
+	gtk_tree_view_column_set_title(c, "Name");
+	GtkCellRenderer *ri = gtk_cell_renderer_pixbuf_new();
+	g_object_set(ri, "xpad", 2, NULL);
+	gtk_tree_view_column_pack_start(c, ri, FALSE);
+	gtk_tree_view_column_set_cell_data_func(c, ri, name_icon_data, NULL, NULL);
+	GtkCellRenderer *rt = gtk_cell_renderer_text_new();
+	g_object_set(rt, "ellipsize", PANGO_ELLIPSIZE_MIDDLE, NULL);
+	gtk_tree_view_column_pack_start(c, rt, TRUE);
+	gtk_tree_view_column_set_cell_data_func(c, rt, name_text_data, NULL, NULL);
+	g_object_set_data(G_OBJECT(rt), "tv", tv);
+	g_signal_connect(rt, "edited", G_CALLBACK(on_name_edited), w);
+	g_signal_connect(rt, "editing-canceled", G_CALLBACK(on_name_canceled), w);
+	g_signal_connect(rt, "editing-started", G_CALLBACK(on_editing_started), w);
+	gtk_tree_view_column_set_sizing(c, GTK_TREE_VIEW_COLUMN_FIXED);
+	gtk_tree_view_column_set_fixed_width(c, 280);
+	gtk_tree_view_column_set_resizable(c, TRUE);
+	gtk_tree_view_column_set_expand(c, TRUE);
+	gtk_tree_view_column_set_clickable(c, TRUE);
+	g_object_set_data(G_OBJECT(c), "sort", GINT_TO_POINTER(SORT_NAME));
+	g_object_set_data(G_OBJECT(c), "cell", rt);
+	g_signal_connect(c, "clicked", G_CALLBACK(on_header), w);
+	gtk_tree_view_append_column(tv, c);
+	text_column(tv, "Date Modified", SORT_DATE, 170, 0, date_data, w);
+	text_column(tv, "Size", SORT_SIZE, 76, 1, size_data, w);
+	text_column(tv, "Kind", SORT_KIND, 150, 0, kind_data, w);
+	gtk_tree_view_set_fixed_height_mode(tv, TRUE);
+	gtk_tree_view_set_enable_search(tv, FALSE);
+	gtk_tree_view_set_rubber_banding(tv, TRUE);
+	gtk_tree_view_set_show_expanders(tv, expanders);
+	gtk_tree_view_set_level_indentation(tv, expanders ? 4 : 0);
+	GtkTreeSelection *sel = gtk_tree_view_get_selection(tv);
+	gtk_tree_selection_set_mode(sel, GTK_SELECTION_MULTIPLE);
+	gtk_tree_selection_set_select_function(sel, list_select_fn, w, NULL);
+	g_signal_connect(sel, "changed", G_CALLBACK(on_tree_sel_changed), w);
+	g_signal_connect(tv, "row-activated", G_CALLBACK(on_row_activated), w);
+	g_signal_connect(tv, "test-expand-row", G_CALLBACK(on_test_expand), w);
+	g_signal_connect(tv, "button-press-event", G_CALLBACK(list_button_press), w);
+	g_signal_connect(tv, "button-release-event", G_CALLBACK(list_button_release), w);
+	g_signal_connect(tv, "draw", G_CALLBACK(list_stripes), w);
+	list_attach_dnd(w, GTK_WIDGET(tv));
+}
+
+static GtkTreeView *active_tree(Win *w)
+{
+	if (w->mode == VIEW_LIST)
+		return GTK_TREE_VIEW(w->list);
+	if (w->mode == VIEW_COVERS)
+		return covers_list(w->covers);
+	return NULL;
+}
+
+/* ---- Choosing ---- */
+
+GList *win_selected(Win *w)
+{
+	switch (w->mode) {
+	case VIEW_ICONS:
+		return grid_selected(w->grid);
+	case VIEW_LIST:
+	case VIEW_COVERS:
+		return tree_selected(active_tree(w));
+	case VIEW_COLUMNS:
+		return columns_selected(w->columns);
+	}
+	return NULL;
+}
+
+GList *win_selected_files(Win *w)
+{
+	GList *sel = win_selected(w), *files = NULL;
+	for (GList *l = sel; l; l = l->next)
+		files = g_list_append(files, g_object_ref(((Entry *)l->data)->file));
+	g_list_free(sel);
+	return files;
+}
+
+GFile *win_target_dir(Win *w)
+{
+	if (w->mode == VIEW_COLUMNS) {
+		GFile *d = columns_dir(w->columns);
+		if (d)
+			return d;
+	}
+	return w->location;
+}
+
+void win_select_files(Win *w, GList *files, gboolean scroll)
+{
+	switch (w->mode) {
+	case VIEW_ICONS:
+		grid_select(w->grid, files, scroll);
+		break;
+	case VIEW_LIST:
+	case VIEW_COVERS:
+		tree_select(active_tree(w), files, scroll);
+		break;
+	case VIEW_COLUMNS:
+		columns_select(w->columns, files);
+		break;
+	}
+}
+
+static void select_all(Win *w)
+{
+	switch (w->mode) {
+	case VIEW_ICONS:
+		grid_select_all(w->grid);
+		break;
+	case VIEW_LIST:
+	case VIEW_COVERS:
+		gtk_tree_selection_select_all(gtk_tree_view_get_selection(active_tree(w)));
+		break;
+	case VIEW_COLUMNS:
+		columns_select_all(w->columns);
+		break;
+	}
+}
+
+void win_rename(Win *w)
+{
+	GList *sel = win_selected(w);
+	if (g_list_length(sel) != 1) {
+		g_list_free(sel);
+		return;
+	}
+	Entry *e = sel->data;
+	g_list_free(sel);
+	if (e->is_app || file_is_trash(e->file))
+		return;
+	if (w->mode == VIEW_ICONS)
+		grid_rename(w->grid);
+	else if (w->mode == VIEW_COLUMNS)
+		columns_rename(w->columns);
+	else {
+		GtkTreeView *tv = active_tree(w);
+		GtkTreeModel *m;
+		GList *rows = gtk_tree_selection_get_selected_rows(gtk_tree_view_get_selection(tv), &m);
+		if (rows) {
+			GtkTreeViewColumn *c = gtk_tree_view_get_column(tv, 0);
+			GtkCellRenderer *r = g_object_get_data(G_OBJECT(c), "cell");
+			g_object_set(r, "editable", TRUE, NULL);
+			gtk_tree_view_set_cursor_on_cell(tv, rows->data, c, r, TRUE);
+		}
+		g_list_free_full(rows, (GDestroyNotify)gtk_tree_path_free);
+	}
+}
+
+static guint sel_idle;
+
+static gboolean selection_changed_idle(gpointer p)
+{
+	Win *w = p;
+	w->status_id = 0;
+	win_update_status(w);
+	pathbar_update(w);
+	quickview_update(w);
+	return G_SOURCE_REMOVE;
+}
+
+void win_selection_changed(Win *w)
+{
+	(void)sel_idle;
+	if (w->closing)
+		return;
+	/* At most every 80 ms: holding an arrow key, or Covers gliding along, changes the
+	 * choice many times a second, and the path bar and Quick View need not follow
+	 * each one. */
+	if (!w->status_id)
+		w->status_id = g_timeout_add(80, selection_changed_idle, w);
+}
+
+/* ---- Status line ---- */
+
+static int view_count(Win *w)
+{
+	GtkTreeModel *m = w->model;
+	if (w->mode == VIEW_COLUMNS) {
+		GFile *d = columns_dir(w->columns);
+		if (d && w->location && !g_file_equal(d, w->location))
+			m = NULL;
+	}
+	if (!m)
+		return -1;
+	return gtk_tree_model_iter_n_children(m, NULL);
+}
+
+void win_update_status(Win *w)
+{
+	if (!w->status_label)
+		return;
+	GList *sel = win_selected(w);
+	int n = view_count(w), s = g_list_length(sel);
+	g_list_free(sel);
+	GString *t = g_string_new(NULL);
+	if (w->loader && !w->loader->loaded)
+		g_string_append(t, "Loading…");
+	else if (n < 0) {
+		if (s)
+			g_string_append_printf(t, "%d selected", s);
+	} else if (s)
+		g_string_append_printf(t, "%d of %d selected", s, n);
+	else
+		g_string_append_printf(t, n == 1 ? "%d item" : "%d items", n);
+	if (w->have_free && !file_is_trash(w->location)) {
+		char *f = g_format_size(w->free_space);
+		g_string_append_printf(t, "%s%s available", t->len ? ", " : "", f);
+		g_free(f);
+	}
+	gtk_label_set_text(GTK_LABEL(w->status_label), t->str);
+	g_string_free(t, TRUE);
+}
+
+static void on_fs_info(GObject *src, GAsyncResult *res, gpointer p)
+{
+	GError *err = NULL;
+	GFileInfo *i = g_file_query_filesystem_info_finish(G_FILE(src), res, &err);
+	if (!i) {
+		g_error_free(err);
+		return;
+	}
+	Win *w = p;
+	if (g_list_find(windows, w) && w->location && g_file_equal(w->location, G_FILE(src))) {
+		w->have_free = g_file_info_has_attribute(i, G_FILE_ATTRIBUTE_FILESYSTEM_FREE);
+		w->free_space = g_file_info_get_attribute_uint64(i, G_FILE_ATTRIBUTE_FILESYSTEM_FREE);
+		win_update_status(w);
+	}
+	g_object_unref(i);
+}
+
+static void query_free(Win *w)
+{
+	if (w->fs_cancel) {
+		g_cancellable_cancel(w->fs_cancel);
+		g_object_unref(w->fs_cancel);
+	}
+	w->fs_cancel = g_cancellable_new();
+	w->have_free = FALSE;
+	g_file_query_filesystem_info_async(w->location, G_FILE_ATTRIBUTE_FILESYSTEM_FREE, G_PRIORITY_DEFAULT, w->fs_cancel, on_fs_info, w);
+}
+
+/* ---- Going places ---- */
+
+static gboolean match_search(GtkTreeModel *m, GtkTreeIter *it, gpointer p)
+{
+	Win *w = p;
+	Entry *e = row_entry(m, it);
+	if (!e || e->dummy || !w->search_fold || e->owner != w->loader)
+		return TRUE;
+	return strstr(e->fold, w->search_fold) != NULL;
+}
+
+static void set_views_model(Win *w)
+{
+	GtkTreeModel *m = GTK_TREE_MODEL(w->store);
+	GtkTreeModel *old = w->model;
+	if (w->search_fold && w->store) {
+		m = gtk_tree_model_filter_new(GTK_TREE_MODEL(w->store), NULL);
+		gtk_tree_model_filter_set_visible_func(GTK_TREE_MODEL_FILTER(m), match_search, w, NULL);
+	} else if (m)
+		g_object_ref(m);
+	w->model = m;
+	grid_set_model(w->grid, m);
+	gtk_tree_view_set_model(GTK_TREE_VIEW(w->list), m);
+	covers_set_model(w->covers, m);
+	if (w->mode == VIEW_COLUMNS)
+		columns_set_root(w->columns, m, w->location);
+	else
+		columns_set_root(w->columns, NULL, NULL);
+	if (old)
+		g_object_unref(old);
+}
+
+static void on_loaded(Loader *l, gpointer p);
+static void on_changed(Loader *l, gpointer p);
+
+static void start_load(Win *w)
+{
+	GtkTreeStore *store = store_new(w->sort, w->order);
+	Loader *l = loader_new(w->location, store, NULL, w->show_hidden, on_loaded, on_changed, w);
+	g_object_unref(store);
+	if (w->nav_cancel)
+		g_cancellable_cancel(w->nav_cancel);
+	/* Until it is read, the old folder stays in view; the status line says Loading. */
+	g_object_set_data_full(G_OBJECT(w->window), "pending-loader", l, (GDestroyNotify)loader_free);
+	win_update_status(w);
+	gtk_label_set_text(GTK_LABEL(w->status_label), "Loading…");
+}
+
+static void on_loaded(Loader *l, gpointer p)
+{
+	Win *w = p;
+	if (g_object_get_data(G_OBJECT(w->window), "pending-loader") != l)
+		return;
+	g_object_steal_data(G_OBJECT(w->window), "pending-loader");
+	if (l->error) {
+		char *name = file_display_name(l->dir);
+		char *msg = g_strdup_printf("The folder “%s” can’t be opened.", name);
+		show_error(GTK_WINDOW(w->window), msg, l->error->message);
+		g_free(msg);
+		g_free(name);
+		/* Back to where it was showing. */
+		if (w->loader && !g_file_equal(w->loader->dir, w->location)) {
+			g_object_unref(w->location);
+			w->location = g_object_ref(w->loader->dir);
+			if (w->back) {
+				g_object_unref(w->back->data);
+				w->back = g_list_delete_link(w->back, w->back);
+			}
+			char *t = file_display_name(w->location);
+			gtk_window_set_title(GTK_WINDOW(w->window), t);
+			g_free(t);
+			update_nav_buttons(w);
+			sidebar_sync(w);
+		}
+		loader_free(l);
+		win_update_status(w);
+		pathbar_update(w);
+		return;
+	}
+	gint64 t0 = g_get_monotonic_time();
+	Loader *old = w->loader;
+	GtkTreeStore *old_store = w->store ? g_object_ref(w->store) : NULL;
+	w->loader = l;
+	g_clear_object(&w->store);
+	w->store = g_object_ref(l->store);
+	set_views_model(w);
+	/* The views hold the new rows now: the old ones can go. */
+	loader_free(old);
+	g_clear_object(&old_store);
+	if (debug_fps) {
+		char *p = g_file_get_parse_name(l->dir);
+		g_printerr("folder %s: %u items read and sorted in %.0f ms, shown in %.0f ms more\n", p, g_hash_table_size(l->entries), l->took / 1000.0,
+			   (g_get_monotonic_time() - t0) / 1000.0);
+		g_free(p);
+	}
+	query_free(w);
+	try_select_after(w);
+	win_update_status(w);
+	pathbar_update(w);
+	if (w->quickview_after) {
+		w->quickview_after = FALSE;
+		quickview_open(w);
+	}
+}
+
+static void on_changed(Loader *l, gpointer p)
+{
+	(void)l;
+	Win *w = p;
+	try_select_after(w);
+	win_selection_changed(w);
+}
+
+static void update_nav_buttons(Win *w)
+{
+	gtk_widget_set_sensitive(w->back_btn, w->back != NULL);
+	gtk_widget_set_sensitive(w->fwd_btn, w->fwd != NULL);
+}
+
+static void set_location(Win *w, GFile *loc)
+{
+	if (w->location != loc) {
+		g_clear_object(&w->location);
+		w->location = g_object_ref(loc);
+	}
+	char *t = file_display_name(loc);
+	gtk_window_set_title(GTK_WINDOW(w->window), t);
+	g_free(t);
+	if (w->search_fold) {
+		g_clear_pointer(&w->search_fold, g_free);
+		g_signal_handlers_block_matched(w->search, G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, w);
+		gtk_entry_set_text(GTK_ENTRY(w->search), "");
+		g_signal_handlers_unblock_matched(w->search, G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, w);
+	}
+	update_nav_buttons(w);
+	sidebar_sync(w);
+}
+
+void win_go(Win *w, GFile *loc, gboolean history, GFile *select)
+{
+	if (!loc)
+		return;
+	GFileType t = g_file_is_native(loc) ? g_file_query_file_type(loc, 0, NULL) : G_FILE_TYPE_DIRECTORY;
+	if (t != G_FILE_TYPE_DIRECTORY && t != G_FILE_TYPE_UNKNOWN) {
+		/* A file: open it, don't go into it. */
+		char *uri = g_file_get_uri(loc);
+		g_app_info_launch_default_for_uri_async(uri, NULL, NULL, NULL, NULL);
+		g_free(uri);
+		return;
+	}
+	if (history && w->location && !g_file_equal(w->location, loc)) {
+		w->back = g_list_prepend(w->back, g_object_ref(w->location));
+		g_list_free_full(w->fwd, g_object_unref);
+		w->fwd = NULL;
+	}
+	g_list_free_full(w->select_after, g_object_unref);
+	w->select_after = select ? g_list_prepend(NULL, g_object_ref(select)) : NULL;
+	w->rename_after = FALSE;
+	set_location(w, loc);
+	start_load(w);
+	pathbar_update(w);
+}
+
+void win_reload(Win *w)
+{
+	g_list_free_full(w->select_after, g_object_unref);
+	w->select_after = win_selected_files(w);
+	start_load(w);
+}
+
+static void go_back(Win *w)
+{
+	if (!w->back)
+		return;
+	GFile *to = w->back->data;
+	w->back = g_list_delete_link(w->back, w->back);
+	GFile *from = g_object_ref(w->location);
+	w->fwd = g_list_prepend(w->fwd, g_object_ref(from));
+	win_go(w, to, FALSE, from);
+	g_object_unref(to);
+	g_object_unref(from);
+}
+
+static void go_forward(Win *w)
+{
+	if (!w->fwd)
+		return;
+	GFile *to = w->fwd->data;
+	w->fwd = g_list_delete_link(w->fwd, w->fwd);
+	w->back = g_list_prepend(w->back, g_object_ref(w->location));
+	win_go(w, to, FALSE, NULL);
+	g_object_unref(to);
+}
+
+static void go_up(Win *w)
+{
+	GFile *here = win_target_dir(w);
+	GFile *p = here ? g_file_get_parent(here) : NULL;
+	if (p) {
+		GFile *from = g_object_ref(here);
+		win_go(w, p, TRUE, from);
+		g_object_unref(from);
+		g_object_unref(p);
+	}
+}
+
+static void go_path(Win *w, const char *path)
+{
+	if (!path)
+		return;
+	GFile *f = g_file_new_for_path(path);
+	win_go(w, f, TRUE, NULL);
+	g_object_unref(f);
+}
+
+static void go_special(Win *w, GUserDirectory d)
+{
+	const char *p = g_get_user_special_dir(d);
+	go_path(w, p ? p : g_get_home_dir());
+}
+
+static gboolean files_contain(GList *files, GFile *f)
+{
+	for (GList *l = files; l; l = l->next)
+		if (g_file_equal(l->data, f))
+			return TRUE;
+	return FALSE;
+}
+
+/* Items just made, copied or renamed: chosen (and renamed) once they show. */
+void win_try_select_after(Win *w)
+{
+	try_select_after(w);
+}
+
+static void try_select_after(Win *w)
+{
+	if (!w->select_after)
+		return;
+	GFile *first = w->select_after->data;
+	GFile *dir = g_file_get_parent(first);
+	gboolean present = FALSE;
+	Loader *l = NULL;
+	if (w->mode == VIEW_COLUMNS && dir)
+		l = columns_loader_for(w->columns, dir);
+	else if (w->loader && dir && g_file_equal(dir, w->loader->dir))
+		l = w->loader;
+	if (l)
+		present = loader_find(l, first) != NULL;
+	g_clear_object(&dir);
+	if (!present)
+		return;
+	GList *files = w->select_after;
+	w->select_after = NULL;
+	gboolean rename = w->rename_after;
+	w->rename_after = FALSE;
+	win_select_files(w, files, TRUE);
+	GList *sel = win_selected(w);
+	gboolean got = sel && files_contain(files, ((Entry *)sel->data)->file);
+	g_list_free(sel);
+	if (got && rename)
+		win_rename(w);
+	g_list_free_full(files, g_object_unref);
+}
+
+void win_after_op(GFile *dir, GList *created, gboolean rename)
+{
+	for (GList *l = windows; l; l = l->next) {
+		Win *w = l->data;
+		GFile *t = win_target_dir(w);
+		if (!t || !g_file_equal(t, dir))
+			continue;
+		g_list_free_full(w->select_after, g_object_unref);
+		w->select_after = NULL;
+		for (GList *c = created; c; c = c->next)
+			w->select_after = g_list_append(w->select_after, g_object_ref(c->data));
+		w->rename_after = rename && gtk_window_is_active(GTK_WINDOW(w->window));
+		if (w->mode == VIEW_COLUMNS)
+			columns_reload(w->columns);
+		else if (w->loader)
+			loader_refresh_soon(w->loader);
+		try_select_after(w);
+	}
+}
+
+/* ---- Opening ---- */
+
+static void on_chooser_response(GtkDialog *d, int resp, gpointer p)
+{
+	GFile *f = p;
+	if (resp == GTK_RESPONSE_OK) {
+		GAppInfo *a = gtk_app_chooser_get_app_info(GTK_APP_CHOOSER(d));
+		if (a) {
+			GList *l = g_list_prepend(NULL, f);
+			GdkAppLaunchContext *ctx = gdk_display_get_app_launch_context(gtk_widget_get_display(GTK_WIDGET(d)));
+			GError *err = NULL;
+			if (!g_app_info_launch(a, l, G_APP_LAUNCH_CONTEXT(ctx), &err)) {
+				show_error(gtk_window_get_transient_for(GTK_WINDOW(d)), "The program couldn’t be opened.", err->message);
+				g_error_free(err);
+			}
+			g_object_unref(ctx);
+			g_list_free(l);
+			g_object_unref(a);
+		}
+	}
+	g_object_unref(f);
+	gtk_widget_destroy(GTK_WIDGET(d));
+}
+
+void choose_app(GtkWindow *parent, GFile *f);
+void choose_app(GtkWindow *parent, GFile *f)
+{
+	GtkWidget *d = gtk_app_chooser_dialog_new(parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, f);
+	gtk_window_set_title(GTK_WINDOW(d), "Open With");
+	g_signal_connect(d, "response", G_CALLBACK(on_chooser_response), g_object_ref(f));
+	gtk_widget_show(d);
+}
+
+typedef struct {
+	GtkWindow *parent;
+	GFile *file;
+} OpenCtx;
+
+static void open_done(GObject *src, GAsyncResult *res, gpointer p)
+{
+	(void)src;
+	OpenCtx *c = p;
+	GError *err = NULL;
+	if (!g_app_info_launch_default_for_uri_finish(res, &err)) {
+		if (g_error_matches(err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED) || g_error_matches(err, G_IO_ERROR, G_IO_ERROR_NOT_FOUND) ||
+		    g_error_matches(err, G_IO_ERROR, G_IO_ERROR_FAILED))
+			choose_app(c->parent, c->file);
+		else
+			show_error(c->parent, "The document couldn’t be opened.", err->message);
+		g_error_free(err);
+	}
+	if (c->parent)
+		g_object_remove_weak_pointer(G_OBJECT(c->parent), (gpointer *)&c->parent);
+	g_object_unref(c->file);
+	g_free(c);
+}
+
+static void open_file(Win *w, Entry *e)
+{
+	GdkAppLaunchContext *ctx = gdk_display_get_app_launch_context(gtk_widget_get_display(w->window));
+	if (e->is_app) {
+		GError *err = NULL;
+		if (!g_app_info_launch(e->app, NULL, G_APP_LAUNCH_CONTEXT(ctx), &err)) {
+			char *msg = g_strdup_printf("“%s” couldn’t be opened.", e->name);
+			show_error(GTK_WINDOW(w->window), msg, err->message);
+			g_free(msg);
+			g_error_free(err);
+		}
+	} else {
+		char *uri = g_file_get_uri(e->file);
+		OpenCtx *c = g_new0(OpenCtx, 1);
+		c->parent = GTK_WINDOW(w->window);
+		g_object_add_weak_pointer(G_OBJECT(c->parent), (gpointer *)&c->parent);
+		c->file = g_object_ref(e->file);
+		g_app_info_launch_default_for_uri_async(uri, G_APP_LAUNCH_CONTEXT(ctx), NULL, open_done, c);
+		g_free(uri);
+	}
+	g_object_unref(ctx);
+}
+
+void win_open(Win *w, GList *entries, gboolean new_window)
+{
+	int dirs = 0, n = 0;
+	for (GList *l = entries; l; l = l->next, n++)
+		dirs += ((Entry *)l->data)->is_dir;
+	if (n > 12) {
+		GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(w->window), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_OK_CANCEL,
+						      "Are you sure you want to open %d items?", n);
+		int r = gtk_dialog_run(GTK_DIALOG(d));
+		gtk_widget_destroy(d);
+		if (r != GTK_RESPONSE_OK)
+			return;
+	}
+	GList *copy = g_list_copy(entries);
+	for (GList *l = copy; l; l = l->next) {
+		Entry *e = l->data;
+		if (e->is_dir) {
+			if (new_window || dirs > 1)
+				win_new(e->file, w->mode);
+			else {
+				GFile *f = g_object_ref(e->file);
+				win_go(w, f, TRUE, NULL);
+				g_object_unref(f);
+				break; /* the entries are gone with the old folder */
+			}
+		} else if (file_is_trash(e->file)) {
+			show_error(GTK_WINDOW(w->window), "Items in the Trash can’t be opened.",
+				   "To use it, first drag it out of the Trash, or choose Put Back.");
+			break;
+		} else
+			open_file(w, e);
+	}
+	g_list_free(copy);
+}
+
+/* ---- Actions: the menus and the keyboard share these ---- */
+
+static void open_with(GtkMenuItem *mi, Win *w)
+{
+	GAppInfo *a = g_object_get_data(G_OBJECT(mi), "app");
+	GList *files = win_selected_files(w);
+	GdkAppLaunchContext *ctx = gdk_display_get_app_launch_context(gtk_widget_get_display(w->window));
+	GError *err = NULL;
+	if (a && files && !g_app_info_launch(a, files, G_APP_LAUNCH_CONTEXT(ctx), &err)) {
+		show_error(GTK_WINDOW(w->window), "The program couldn’t be opened.", err->message);
+		g_error_free(err);
+	}
+	g_object_unref(ctx);
+	g_list_free_full(files, g_object_unref);
+}
+
+static void on_open_other(GtkMenuItem *mi, Win *w)
+{
+	GFile *f = g_object_get_data(G_OBJECT(mi), "file");
+	if (f)
+		choose_app(GTK_WINDOW(w->window), f);
+}
+
+static GMount *mount_at(GFile *f)
+{
+	GMount *m = f ? g_file_find_enclosing_mount(f, NULL, NULL) : NULL;
+	if (m) {
+		GFile *root = g_mount_get_root(m);
+		gboolean is_root = g_file_equal(root, f);
+		g_object_unref(root);
+		if (!is_root || !(g_mount_can_eject(m) || g_mount_can_unmount(m)))
+			g_clear_object(&m);
+	}
+	return m;
+}
+
+static void win_do(Win *w, const char *a)
+{
+	GtkWindow *gw = GTK_WINDOW(w->window);
+	if (!strcmp(a, "open")) {
+		GList *sel = win_selected(w);
+		win_open(w, sel, FALSE);
+		g_list_free(sel);
+	} else if (!strcmp(a, "open-window")) {
+		GList *sel = win_selected(w);
+		win_open(w, sel, TRUE);
+		g_list_free(sel);
+	} else if (!strcmp(a, "trash")) {
+		if (file_is_trash(win_target_dir(w)))
+			return;
+		GList *files = win_selected_files(w);
+		ops_run(gw, OP_TRASH, files, NULL);
+		g_list_free_full(files, g_object_unref);
+	} else if (!strcmp(a, "put-back")) {
+		GList *files = win_selected_files(w);
+		ops_run(gw, OP_PUT_BACK, files, NULL);
+		g_list_free_full(files, g_object_unref);
+	} else if (!strcmp(a, "info")) {
+		GList *files = win_selected_files(w);
+		if (!files)
+			info_show(gw, win_target_dir(w));
+		int n = 0;
+		for (GList *l = files; l && n < 10; l = l->next, n++)
+			info_show(gw, l->data);
+		g_list_free_full(files, g_object_unref);
+	} else if (!strcmp(a, "rename")) {
+		win_rename(w);
+	} else if (!strcmp(a, "duplicate")) {
+		if (file_is_trash(win_target_dir(w)))
+			return;
+		GList *files = win_selected_files(w);
+		ops_run(gw, OP_DUPLICATE, files, NULL);
+		g_list_free_full(files, g_object_unref);
+	} else if (!strcmp(a, "quickview")) {
+		quickview_toggle(w);
+	} else if (!strcmp(a, "copy")) {
+		GList *files = win_selected_files(w);
+		ops_copy_clipboard(files);
+		g_list_free_full(files, g_object_unref);
+	} else if (!strcmp(a, "paste")) {
+		ops_paste(w);
+	} else if (!strcmp(a, "new-folder")) {
+		ops_new_folder(w);
+	} else if (!strcmp(a, "empty-trash")) {
+		ops_empty_trash(gw);
+	} else if (!strcmp(a, "new-window")) {
+		GFile *home = g_file_new_for_path(g_get_home_dir());
+		win_new(home, w->mode);
+		g_object_unref(home);
+	} else if (!strcmp(a, "eject")) {
+		GList *sel = win_selected(w);
+		GMount *m = sel ? mount_at(((Entry *)sel->data)->file) : NULL;
+		if (!m)
+			m = mount_at(w->location);
+		g_list_free(sel);
+		if (m) {
+			ops_eject_mount(gw, m);
+			g_object_unref(m);
+		}
+	} else if (!strcmp(a, "hidden")) {
+		w->show_hidden = !w->show_hidden;
+		win_reload(w);
+	} else if (!strcmp(a, "select-all")) {
+		select_all(w);
+	} else if (g_str_has_prefix(a, "view")) {
+		win_set_mode(w, (ViewMode)(a[4] - '0'));
+	}
+}
+
+static void on_menu_item(GtkMenuItem *mi, Win *w)
+{
+	win_do(w, g_object_get_data(G_OBJECT(mi), "action"));
+}
+
+static GtkWidget *menu_add(GtkWidget *menu, Win *w, const char *label, const char *action, gboolean sensitive)
+{
+	GtkWidget *mi = gtk_menu_item_new_with_label(label);
+	g_object_set_data(G_OBJECT(mi), "action", (gpointer)action);
+	g_signal_connect(mi, "activate", G_CALLBACK(on_menu_item), w);
+	gtk_widget_set_sensitive(mi, sensitive);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
+	return mi;
+}
+
+static void menu_sep(GtkWidget *menu)
+{
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+}
+
+static GtkWidget *build_menu(Win *w, gboolean on_items)
+{
+	GtkWidget *menu = gtk_menu_new();
+	GList *sel = on_items ? win_selected(w) : NULL;
+	int n = g_list_length(sel);
+	GFile *dir = win_target_dir(w);
+	gboolean in_trash = file_is_trash(dir);
+	if (n) {
+		Entry *e = sel->data;
+		menu_add(menu, w, "Open", "open", TRUE);
+		if (!e->is_dir && !e->is_app && !in_trash) {
+			GtkWidget *sub = gtk_menu_new();
+			GList *apps = g_app_info_get_all_for_type(e->type);
+			GAppInfo *def = g_app_info_get_default_for_type(e->type, FALSE);
+			int k = 0;
+			for (GList *l = apps; l && k < 14; l = l->next, k++) {
+				GAppInfo *ai = l->data;
+				char *label = def && g_app_info_equal(def, ai) ? g_strdup_printf("%s (default)", g_app_info_get_name(ai))
+									  : g_strdup(g_app_info_get_name(ai));
+				GtkWidget *mi = gtk_menu_item_new_with_label(label);
+				g_free(label);
+				g_object_set_data_full(G_OBJECT(mi), "app", g_object_ref(ai), g_object_unref);
+				g_signal_connect(mi, "activate", G_CALLBACK(open_with), w);
+				gtk_menu_shell_append(GTK_MENU_SHELL(sub), mi);
+			}
+			if (k)
+				gtk_menu_shell_append(GTK_MENU_SHELL(sub), gtk_separator_menu_item_new());
+			GtkWidget *other = gtk_menu_item_new_with_label("Other…");
+			g_signal_connect(other, "activate", G_CALLBACK(on_open_other), w);
+			g_object_set_data_full(G_OBJECT(other), "file", g_object_ref(e->file), g_object_unref);
+			gtk_menu_shell_append(GTK_MENU_SHELL(sub), other);
+			g_list_free_full(apps, g_object_unref);
+			g_clear_object(&def);
+			GtkWidget *ow = gtk_menu_item_new_with_label("Open With");
+			gtk_menu_item_set_submenu(GTK_MENU_ITEM(ow), sub);
+			gtk_menu_shell_append(GTK_MENU_SHELL(menu), ow);
+		}
+		if (n == 1 && e->is_dir)
+			menu_add(menu, w, "Open in New Window", "open-window", TRUE);
+		menu_sep(menu);
+		if (in_trash)
+			menu_add(menu, w, "Put Back", "put-back", TRUE);
+		else
+			menu_add(menu, w, "Move to Trash", "trash", TRUE);
+		menu_sep(menu);
+		menu_add(menu, w, "Get Info", "info", TRUE);
+		menu_add(menu, w, "Rename", "rename", n == 1 && !in_trash && !e->is_app);
+		menu_add(menu, w, "Duplicate", "duplicate", !in_trash);
+		char *qv = n == 1 ? g_strdup_printf("Quick View “%s”", e->name) : g_strdup_printf("Quick View %d Items", n);
+		menu_add(menu, w, qv, "quickview", TRUE);
+		g_free(qv);
+		menu_sep(menu);
+		char *cp = n == 1 ? g_strdup_printf("Copy “%s”", e->name) : g_strdup_printf("Copy %d Items", n);
+		menu_add(menu, w, cp, "copy", TRUE);
+		g_free(cp);
+		GMount *m = n == 1 ? mount_at(e->file) : NULL;
+		if (m) {
+			menu_sep(menu);
+			menu_add(menu, w, "Eject", "eject", TRUE);
+			g_object_unref(m);
+		}
+	} else {
+		menu_add(menu, w, "New Folder", "new-folder", !in_trash);
+		menu_add(menu, w, "Get Info", "info", TRUE);
+		menu_sep(menu);
+		menu_add(menu, w, "Paste Items", "paste", !in_trash && ops_can_paste());
+		menu_sep(menu);
+		GtkWidget *sub = gtk_menu_new();
+		const char *names[] = {"as Icons", "as List", "as Columns", "as Covers"}, *acts[] = {"view0", "view1", "view2", "view3"};
+		GSList *group = NULL;
+		for (int i = 0; i < 4; i++) {
+			GtkWidget *mi = gtk_radio_menu_item_new_with_label(group, names[i]);
+			group = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(mi));
+			gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(mi), (int)w->mode == i);
+			g_object_set_data(G_OBJECT(mi), "action", (gpointer)acts[i]);
+			g_signal_connect(mi, "activate", G_CALLBACK(on_menu_item), w);
+			gtk_menu_shell_append(GTK_MENU_SHELL(sub), mi);
+		}
+		GtkWidget *view = gtk_menu_item_new_with_label("View");
+		gtk_menu_item_set_submenu(GTK_MENU_ITEM(view), sub);
+		gtk_menu_shell_append(GTK_MENU_SHELL(menu), view);
+		GtkWidget *hid = gtk_check_menu_item_new_with_label("Show Hidden Files");
+		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(hid), w->show_hidden);
+		g_object_set_data(G_OBJECT(hid), "action", (gpointer) "hidden");
+		g_signal_connect(hid, "activate", G_CALLBACK(on_menu_item), w);
+		gtk_menu_shell_append(GTK_MENU_SHELL(menu), hid);
+		if (in_trash) {
+			menu_sep(menu);
+			menu_add(menu, w, "Empty Trash…", "empty-trash", TRUE);
+		}
+		GMount *m = mount_at(dir);
+		if (m) {
+			menu_sep(menu);
+			menu_add(menu, w, "Eject", "eject", TRUE);
+			g_object_unref(m);
+		}
+	}
+	g_list_free(sel);
+	gtk_widget_show_all(menu);
+	return menu;
+}
+
+void win_popup_menu(Win *w, GdkEvent *ev, gboolean on_items)
+{
+	GtkWidget *menu = build_menu(w, on_items);
+	gtk_menu_attach_to_widget(GTK_MENU(menu), w->window, NULL);
+	g_signal_connect(menu, "deactivate", G_CALLBACK(gtk_widget_destroy), NULL);
+	gtk_menu_popup_at_pointer(GTK_MENU(menu), ev);
+}
+
+static void on_action_button(GtkButton *b, Win *w)
+{
+	GList *sel = win_selected(w);
+	GtkWidget *menu = build_menu(w, sel != NULL);
+	g_list_free(sel);
+	gtk_menu_attach_to_widget(GTK_MENU(menu), w->window, NULL);
+	g_signal_connect(menu, "deactivate", G_CALLBACK(gtk_widget_destroy), NULL);
+	gtk_menu_popup_at_widget(GTK_MENU(menu), GTK_WIDGET(b), GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, NULL);
+}
+
+/* ---- Views ---- */
+
+void win_set_mode(Win *w, ViewMode mode)
+{
+	GList *sel = win_selected_files(w);
+	gboolean was_columns = w->mode == VIEW_COLUMNS;
+	if (w->mode == VIEW_COLUMNS && mode != VIEW_COLUMNS) {
+		/* Leaving Columns where it had gone deeper: show that folder. */
+		GFile *d = columns_dir(w->columns);
+		if (d && w->location && !g_file_equal(d, w->location)) {
+			GFile *dd = g_object_ref(d);
+			w->mode = mode;
+			columns_set_root(w->columns, NULL, NULL);
+			win_go(w, dd, TRUE, NULL);
+			g_list_free_full(w->select_after, g_object_unref);
+			w->select_after = sel;
+			sel = NULL;
+			g_object_unref(dd);
+		}
+	}
+	w->mode = mode;
+	static const char *names[] = {"icons", "list", "columns", "covers"};
+	gtk_stack_set_visible_child_name(GTK_STACK(w->stack), names[mode]);
+	for (int i = 0; i < 4; i++) {
+		g_signal_handlers_block_matched(w->view_btn[i], G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, w);
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w->view_btn[i]), i == (int)mode);
+		g_signal_handlers_unblock_matched(w->view_btn[i], G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, w);
+	}
+	if (mode == VIEW_COLUMNS && !was_columns)
+		columns_set_root(w->columns, w->model, w->location);
+	else if (mode != VIEW_COLUMNS)
+		columns_set_root(w->columns, NULL, NULL);
+	gtk_widget_set_visible(w->size_scale, mode == VIEW_ICONS);
+	if (sel)
+		win_select_files(w, sel, TRUE);
+	g_list_free_full(sel, g_object_unref);
+	switch (mode) {
+	case VIEW_ICONS: grid_focus(w->grid); break;
+	case VIEW_LIST: gtk_widget_grab_focus(w->list); break;
+	case VIEW_COVERS: gtk_widget_grab_focus(GTK_WIDGET(covers_list(w->covers))); break;
+	case VIEW_COLUMNS: columns_focus(w->columns); break;
+	}
+	win_selection_changed(w);
+}
+
+static void on_view_btn(GtkToggleButton *b, Win *w)
+{
+	int i = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "mode"));
+	if (!gtk_toggle_button_get_active(b)) {
+		if (i == (int)w->mode) {
+			g_signal_handlers_block_matched(b, G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, w);
+			gtk_toggle_button_set_active(b, TRUE);
+			g_signal_handlers_unblock_matched(b, G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, w);
+		}
+		return;
+	}
+	win_set_mode(w, (ViewMode)i);
+}
+
+static void on_search(GtkSearchEntry *e, Win *w)
+{
+	const char *t = gtk_entry_get_text(GTK_ENTRY(e));
+	g_clear_pointer(&w->search_fold, g_free);
+	if (*t) {
+		char *n = g_utf8_normalize(t, -1, G_NORMALIZE_ALL);
+		w->search_fold = g_utf8_casefold(n ? n : t, -1);
+		g_free(n);
+	}
+	GtkTreeModel *m = w->model;
+	if (w->search_fold && m && GTK_IS_TREE_MODEL_FILTER(m))
+		gtk_tree_model_filter_refilter(GTK_TREE_MODEL_FILTER(m));
+	else
+		set_views_model(w);
+	win_selection_changed(w);
+}
+
+static void on_search_stop(GtkSearchEntry *e, Win *w)
+{
+	gtk_entry_set_text(GTK_ENTRY(e), "");
+	switch (w->mode) {
+	case VIEW_ICONS: grid_focus(w->grid); break;
+	case VIEW_LIST: gtk_widget_grab_focus(w->list); break;
+	case VIEW_COVERS: gtk_widget_grab_focus(GTK_WIDGET(covers_list(w->covers))); break;
+	case VIEW_COLUMNS: columns_focus(w->columns); break;
+	}
+}
+
+/* ---- Keyboard ---- */
+
+static void typeahead(Win *w, gunichar c)
+{
+	gint64 now = g_get_monotonic_time();
+	if (!w->typeahead || now - w->typeahead_time > 1000000) {
+		g_free(w->typeahead);
+		w->typeahead = g_strdup("");
+	}
+	w->typeahead_time = now;
+	char buf[8];
+	buf[g_unichar_to_utf8(c, buf)] = 0;
+	char *t = g_strconcat(w->typeahead, buf, NULL);
+	g_free(w->typeahead);
+	w->typeahead = t;
+	char *fold = g_utf8_casefold(t, -1);
+	GtkTreeModel *m = w->model;
+	if (w->mode == VIEW_COLUMNS)
+		m = NULL;
+	if (m) {
+		GtkTreeIter it;
+		gboolean ok = gtk_tree_model_get_iter_first(m, &it);
+		Entry *best = NULL;
+		while (ok && !best) {
+			Entry *e = row_entry(m, &it);
+			if (e && !e->dummy && g_str_has_prefix(e->fold, fold))
+				best = e;
+			ok = gtk_tree_model_iter_next(m, &it);
+		}
+		if (best) {
+			GList *l = g_list_prepend(NULL, best->file);
+			win_select_files(w, l, TRUE);
+			g_list_free(l);
+		}
+	}
+	g_free(fold);
+}
+
+static gboolean not_typing(Win *w)
+{
+	GtkWidget *f = gtk_window_get_focus(GTK_WINDOW(w->window));
+	return !f || !GTK_IS_EDITABLE(f);
+}
+
+static gboolean in_views(Win *w)
+{
+	GtkWidget *f = gtk_window_get_focus(GTK_WINDOW(w->window));
+	return !f || (!GTK_IS_EDITABLE(f) && (f == w->stack || gtk_widget_is_ancestor(f, w->stack)));
+}
+
+gboolean win_key(Win *w, GdkEventKey *e)
+{
+	gboolean cmd = (e->state & CMD_MASK) != 0, shift = (e->state & GDK_SHIFT_MASK) != 0;
+	guint k = gdk_keyval_to_lower(e->keyval);
+	gboolean free_keys = not_typing(w);
+	if (cmd) {
+		/* These work everywhere, even while typing in the search field. */
+		switch (k) {
+		case GDK_KEY_w:
+			gtk_widget_destroy(w->window);
+			return TRUE;
+		case GDK_KEY_q: {
+			GList *all = g_list_copy(windows);
+			for (GList *l = all; l; l = l->next)
+				gtk_widget_destroy(((Win *)l->data)->window);
+			g_list_free(all);
+			return TRUE;
+		}
+		case GDK_KEY_n:
+			win_do(w, shift ? "new-folder" : "new-window");
+			return TRUE;
+		case GDK_KEY_1: case GDK_KEY_2: case GDK_KEY_3: case GDK_KEY_4:
+			win_set_mode(w, (ViewMode)(k - GDK_KEY_1));
+			return TRUE;
+		case GDK_KEY_f:
+			gtk_widget_grab_focus(w->search);
+			return TRUE;
+		case GDK_KEY_bracketleft:
+			go_back(w);
+			return TRUE;
+		case GDK_KEY_bracketright:
+			go_forward(w);
+			return TRUE;
+		case GDK_KEY_Up:
+			go_up(w);
+			return TRUE;
+		}
+		if (shift) {
+			switch (k) {
+			case GDK_KEY_h: go_path(w, g_get_home_dir()); return TRUE;
+			case GDK_KEY_d: go_special(w, G_USER_DIRECTORY_DESKTOP); return TRUE;
+			case GDK_KEY_o: go_special(w, G_USER_DIRECTORY_DOCUMENTS); return TRUE;
+			case GDK_KEY_l: go_special(w, G_USER_DIRECTORY_DOWNLOAD); return TRUE;
+			case GDK_KEY_a:
+				go_path(w, g_file_test("/Applications", G_FILE_TEST_IS_DIR) ? "/Applications" : "/usr/share/applications");
+				return TRUE;
+			case GDK_KEY_c: go_path(w, "/"); return TRUE;
+			case GDK_KEY_t: {
+				GFile *t = g_file_new_for_uri("trash:///");
+				win_go(w, t, TRUE, NULL);
+				g_object_unref(t);
+				return TRUE;
+			}
+			}
+		}
+		if (!free_keys)
+			return FALSE;
+		switch (k) {
+		case GDK_KEY_Down:
+		case GDK_KEY_o:
+			win_do(w, "open");
+			return TRUE;
+		case GDK_KEY_a:
+			win_do(w, "select-all");
+			return TRUE;
+		case GDK_KEY_i:
+			win_do(w, "info");
+			return TRUE;
+		case GDK_KEY_d:
+			win_do(w, "duplicate");
+			return TRUE;
+		case GDK_KEY_c:
+			win_do(w, "copy");
+			return TRUE;
+		case GDK_KEY_v:
+			win_do(w, "paste");
+			return TRUE;
+		case GDK_KEY_e:
+			win_do(w, "eject");
+			return TRUE;
+		case GDK_KEY_y:
+			win_do(w, "quickview");
+			return TRUE;
+		case GDK_KEY_r:
+			win_reload(w);
+			return TRUE;
+		case GDK_KEY_period:
+		case GDK_KEY_greater:
+			if (shift) {
+				win_do(w, "hidden");
+				return TRUE;
+			}
+			break;
+		case GDK_KEY_BackSpace:
+		case GDK_KEY_Delete:
+			if (shift)
+				win_do(w, "empty-trash");
+			else
+				win_do(w, "trash");
+			return TRUE;
+		}
+		return FALSE;
+	}
+	if (e->keyval == GDK_KEY_Escape && w->qv) {
+		quickview_close(w);
+		return TRUE;
+	}
+	if (!in_views(w))
+		return FALSE;
+	if (e->state & GDK_MOD1_MASK)
+		return FALSE;
+	switch (e->keyval) {
+	case GDK_KEY_space:
+		/* A space while typing a name to find it is part of the name. */
+		if (w->typeahead && *w->typeahead && g_get_monotonic_time() - w->typeahead_time < 1000000) {
+			typeahead(w, ' ');
+			return TRUE;
+		}
+		quickview_toggle(w);
+		return TRUE;
+	case GDK_KEY_Escape:
+		if (w->qv) {
+			quickview_close(w);
+			return TRUE;
+		}
+		if (w->search_fold) {
+			gtk_entry_set_text(GTK_ENTRY(w->search), "");
+			return TRUE;
+		}
+		return FALSE;
+	case GDK_KEY_Return:
+	case GDK_KEY_KP_Enter:
+	case GDK_KEY_ISO_Enter:
+		win_rename(w);
+		return TRUE;
+	case GDK_KEY_Left:
+	case GDK_KEY_Right:
+		if (w->mode == VIEW_COLUMNS)
+			return columns_key(w->columns, e);
+		if (w->mode == VIEW_COVERS)
+			return covers_key(w->covers, e);
+		if (w->mode == VIEW_LIST) {
+			GtkTreePath *p = NULL;
+			gtk_tree_view_get_cursor(GTK_TREE_VIEW(w->list), &p, NULL);
+			if (p) {
+				if (e->keyval == GDK_KEY_Right)
+					gtk_tree_view_expand_row(GTK_TREE_VIEW(w->list), p, FALSE);
+				else if (!gtk_tree_view_collapse_row(GTK_TREE_VIEW(w->list), p) && gtk_tree_path_get_depth(p) > 1) {
+					gtk_tree_path_up(p);
+					gtk_tree_view_set_cursor(GTK_TREE_VIEW(w->list), p, NULL, FALSE);
+				}
+				gtk_tree_path_free(p);
+			}
+			return TRUE;
+		}
+		return FALSE;
+	case GDK_KEY_Tab:
+	case GDK_KEY_ISO_Left_Tab:
+		return FALSE;
+	}
+	gunichar c = gdk_keyval_to_unicode(e->keyval);
+	if (c && g_unichar_isprint(c) && !(e->state & GDK_CONTROL_MASK)) {
+		typeahead(w, c);
+		return TRUE;
+	}
+	return FALSE;
+}
+
+static gboolean on_key(GtkWidget *wid, GdkEventKey *e, Win *w)
+{
+	(void)wid;
+	return win_key(w, e);
+}
+
+/* ---- Sidebar ---- */
+
+typedef struct {
+	GFile *file;
+	GMount *mount;
+	GVolume *volume;
+	const char *section;
+} Place;
+
+static void place_free(Place *p)
+{
+	g_clear_object(&p->file);
+	g_clear_object(&p->mount);
+	g_clear_object(&p->volume);
+	g_free(p);
+}
+
+static char *root_name(void)
+{
+	/* The startup disk is called by its label, if it has one. */
+	static char *name;
+	if (name)
+		return g_strdup(name);
+	char *mi = NULL;
+	char *dev = NULL;
+	if (g_file_get_contents("/proc/self/mounts", &mi, NULL, NULL)) {
+		char **lines = g_strsplit(mi, "\n", -1);
+		for (char **l = lines; *l; l++) {
+			char **f = g_strsplit(*l, " ", 3);
+			if (f[0] && f[1] && !strcmp(f[1], "/") && g_str_has_prefix(f[0], "/dev/")) {
+				g_free(dev);
+				dev = g_strdup(f[0]);
+			}
+			g_strfreev(f);
+		}
+		g_strfreev(lines);
+		g_free(mi);
+	}
+	if (dev) {
+		char *real = realpath(dev, NULL);
+		GDir *d = g_dir_open("/dev/disk/by-label", 0, NULL);
+		const char *n;
+		while (d && real && (n = g_dir_read_name(d))) {
+			char *p = g_build_filename("/dev/disk/by-label", n, NULL);
+			char *t = realpath(p, NULL);
+			if (t && !strcmp(t, real)) {
+				/* udev escapes spaces as \x20 */
+				GString *s = g_string_new(NULL);
+				for (const char *c = n; *c; c++) {
+					if (c[0] == '\\' && c[1] == 'x' && g_ascii_isxdigit(c[2]) && g_ascii_isxdigit(c[3])) {
+						g_string_append_c(s, (char)(g_ascii_xdigit_value(c[2]) * 16 + g_ascii_xdigit_value(c[3])));
+						c += 3;
+					} else
+						g_string_append_c(s, *c);
+				}
+				name = g_string_free(s, FALSE);
+			}
+			free(t);
+			g_free(p);
+		}
+		if (d)
+			g_dir_close(d);
+		free(real);
+		g_free(dev);
+	}
+	if (!name)
+		name = g_strdup("G4 Linux HD");
+	return g_strdup(name);
+}
+
+static void on_eject_clicked(GtkButton *b, Win *w)
+{
+	GMount *m = g_object_get_data(G_OBJECT(b), "mount");
+	if (m)
+		ops_eject_mount(GTK_WINDOW(w->window), m);
+}
+
+static void add_place(Win *w, const char *section, const char *name, GIcon *icon, GFile *file, GMount *mount, GVolume *vol)
+{
+	GtkWidget *row = gtk_list_box_row_new();
+	GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	GtkWidget *img = gtk_image_new_from_pixbuf(icon_pixbuf(icon, 16));
+	GtkWidget *l = label_new(name, NULL, 0);
+	gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
+	gtk_box_pack_start(GTK_BOX(h), img, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(h), l, TRUE, TRUE, 0);
+	if (mount && (g_mount_can_eject(mount) || g_mount_can_unmount(mount))) {
+		GtkWidget *b = gtk_button_new();
+		gtk_container_add(GTK_CONTAINER(b), glyph_new("eject", 11));
+		gtk_widget_set_tooltip_text(b, "Eject");
+		gtk_widget_set_focus_on_click(b, FALSE);
+		g_object_set_data_full(G_OBJECT(b), "mount", g_object_ref(mount), g_object_unref);
+		g_signal_connect(b, "clicked", G_CALLBACK(on_eject_clicked), w);
+		gtk_box_pack_end(GTK_BOX(h), b, FALSE, FALSE, 0);
+	}
+	gtk_container_add(GTK_CONTAINER(row), h);
+	Place *p = g_new0(Place, 1);
+	p->file = file ? g_object_ref(file) : NULL;
+	p->mount = mount ? g_object_ref(mount) : NULL;
+	p->volume = vol ? g_object_ref(vol) : NULL;
+	p->section = section;
+	g_object_set_data_full(G_OBJECT(row), "place", p, (GDestroyNotify)place_free);
+	gtk_widget_show_all(row);
+	gtk_list_box_insert(GTK_LIST_BOX(w->side_list), row, -1);
+}
+
+static void add_place_path(Win *w, const char *section, const char *name, const char *path, GIcon *icon)
+{
+	if (!path || !g_file_test(path, G_FILE_TEST_IS_DIR))
+		return;
+	GFile *f = g_file_new_for_path(path);
+	GIcon *i = icon ? g_object_ref(icon) : file_place_icon(f, TRUE);
+	char *n = name ? g_strdup(name) : g_path_get_basename(path);
+	add_place(w, section, n, i, f, NULL, NULL);
+	g_free(n);
+	g_object_unref(i);
+	g_object_unref(f);
+}
+
+static void sidebar_header(GtkListBoxRow *row, GtkListBoxRow *before, gpointer u)
+{
+	(void)u;
+	Place *p = g_object_get_data(G_OBJECT(row), "place"), *b = before ? g_object_get_data(G_OBJECT(before), "place") : NULL;
+	if (!b || strcmp(b->section, p->section)) {
+		if (!gtk_list_box_row_get_header(row)) {
+			GtkWidget *h = label_new(p->section, "section", 0);
+			gtk_widget_show(h);
+			gtk_list_box_row_set_header(row, h);
+		}
+	} else
+		gtk_list_box_row_set_header(row, NULL);
+}
+
+static void sidebar_build(Win *w)
+{
+	GList *kids = gtk_container_get_children(GTK_CONTAINER(w->side_list));
+	for (GList *k = kids; k; k = k->next)
+		gtk_widget_destroy(k->data);
+	g_list_free(kids);
+	GFile *root = g_file_new_for_path("/");
+	GIcon *hd = icon_for_names("drive-harddisk", "drive-harddisk-system", NULL);
+	char *rn = root_name();
+	add_place(w, "DEVICES", rn, hd, root, NULL, NULL);
+	g_free(rn);
+	g_object_unref(hd);
+	g_object_unref(root);
+	GList *mounts = g_volume_monitor_get_mounts(vm);
+	for (GList *l = mounts; l; l = l->next) {
+		GMount *m = l->data;
+		if (g_mount_is_shadowed(m))
+			continue;
+		GFile *r = g_mount_get_root(m);
+		const char *p = g_file_peek_path(r);
+		if (!p || strcmp(p, "/")) {
+			char *name = g_mount_get_name(m);
+			GIcon *icon = g_mount_get_icon(m);
+			add_place(w, "DEVICES", name, icon, r, m, NULL);
+			g_object_unref(icon);
+			g_free(name);
+		}
+		g_object_unref(r);
+	}
+	g_list_free_full(mounts, g_object_unref);
+	GList *vols = g_volume_monitor_get_volumes(vm);
+	for (GList *l = vols; l; l = l->next) {
+		GVolume *v = l->data;
+		GMount *m = g_volume_get_mount(v);
+		if (!m && g_volume_can_mount(v)) {
+			char *name = g_volume_get_name(v);
+			GIcon *icon = g_volume_get_icon(v);
+			add_place(w, "DEVICES", name, icon, NULL, NULL, v);
+			g_object_unref(icon);
+			g_free(name);
+		}
+		g_clear_object(&m);
+	}
+	g_list_free_full(vols, g_object_unref);
+
+	add_place_path(w, "PLACES", g_get_user_name(), g_get_home_dir(), NULL);
+	static const GUserDirectory dirs[] = {G_USER_DIRECTORY_DESKTOP, G_USER_DIRECTORY_DOCUMENTS, G_USER_DIRECTORY_DOWNLOAD,
+					      G_USER_DIRECTORY_MUSIC, G_USER_DIRECTORY_PICTURES, G_USER_DIRECTORY_VIDEOS};
+	for (guint i = 0; i < G_N_ELEMENTS(dirs); i++) {
+		const char *d = g_get_user_special_dir(dirs[i]);
+		if (d && strcmp(d, g_get_home_dir()))
+			add_place_path(w, "PLACES", NULL, d, NULL);
+	}
+	if (g_file_test("/Applications", G_FILE_TEST_IS_DIR)) {
+		GIcon *ai = icon_for_names("folder-applications", "applications-other", "folder", NULL);
+		add_place_path(w, "PLACES", "Applications", "/Applications", ai);
+		g_object_unref(ai);
+	}
+	GFile *trash = g_file_new_for_uri("trash:///");
+	GIcon *ti = icon_for_names(trash_full ? "user-trash-full" : "user-trash", "user-trash", NULL);
+	add_place(w, "PLACES", "Trash", ti, trash, NULL, NULL);
+	g_object_unref(ti);
+	g_object_unref(trash);
+	sidebar_sync(w);
+}
+
+static void sidebar_sync(Win *w)
+{
+	if (!w->side_list)
+		return;
+	GtkListBoxRow *match = NULL;
+	for (int i = 0;; i++) {
+		GtkListBoxRow *r = gtk_list_box_get_row_at_index(GTK_LIST_BOX(w->side_list), i);
+		if (!r)
+			break;
+		Place *p = g_object_get_data(G_OBJECT(r), "place");
+		if (p->file && w->location && g_file_equal(p->file, w->location))
+			match = r;
+	}
+	w->updating_sidebar = TRUE;
+	if (match)
+		gtk_list_box_select_row(GTK_LIST_BOX(w->side_list), match);
+	else
+		gtk_list_box_unselect_all(GTK_LIST_BOX(w->side_list));
+	w->updating_sidebar = FALSE;
+}
+
+static void on_volume_mounted(GObject *src, GAsyncResult *res, gpointer p)
+{
+	Win *w = p;
+	GError *err = NULL;
+	GVolume *v = G_VOLUME(src);
+	if (!g_volume_mount_finish(v, res, &err)) {
+		if (!g_error_matches(err, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED) && g_list_find(windows, w))
+			show_error(GTK_WINDOW(w->window), "The disk couldn’t be opened.", err->message);
+		g_clear_error(&err);
+		return;
+	}
+	GMount *m = g_volume_get_mount(v);
+	if (m && g_list_find(windows, w)) {
+		GFile *r = g_mount_get_root(m);
+		win_go(w, r, TRUE, NULL);
+		g_object_unref(r);
+	}
+	g_clear_object(&m);
+}
+
+static void on_place_activated(GtkListBox *lb, GtkListBoxRow *row, Win *w)
+{
+	(void)lb;
+	if (w->updating_sidebar)
+		return;
+	Place *p = g_object_get_data(G_OBJECT(row), "place");
+	if (p->volume) {
+		GMountOperation *op = gtk_mount_operation_new(GTK_WINDOW(w->window));
+		g_volume_mount(p->volume, G_MOUNT_MOUNT_NONE, op, NULL, on_volume_mounted, w);
+		g_object_unref(op);
+		return;
+	}
+	if (p->file) {
+		if (w->mode == VIEW_COLUMNS || !w->location || !g_file_equal(p->file, w->location))
+			win_go(w, p->file, TRUE, NULL);
+	}
+}
+
+static void on_place_new_window(GtkMenuItem *mi, Win *w)
+{
+	win_new(g_object_get_data(G_OBJECT(mi), "file"), w->mode);
+}
+
+static void on_place_empty(GtkMenuItem *mi, Win *w)
+{
+	(void)mi;
+	ops_empty_trash(GTK_WINDOW(w->window));
+}
+
+static gboolean on_side_press(GtkWidget *lb, GdkEventButton *ev, Win *w)
+{
+	if (ev->button != 3 || ev->type != GDK_BUTTON_PRESS)
+		return FALSE;
+	GtkListBoxRow *row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(lb), (int)ev->y);
+	Place *p = row ? g_object_get_data(G_OBJECT(row), "place") : NULL;
+	if (!p || !p->file)
+		return FALSE;
+	GtkWidget *menu = gtk_menu_new();
+	GtkWidget *mi = gtk_menu_item_new_with_label("Open in New Window");
+	g_signal_connect(mi, "activate", G_CALLBACK(on_place_new_window), w);
+	g_object_set_data_full(G_OBJECT(mi), "file", g_object_ref(p->file), g_object_unref);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
+	if (file_is_trash(p->file)) {
+		GtkWidget *e = gtk_menu_item_new_with_label("Empty Trash…");
+		g_signal_connect(e, "activate", G_CALLBACK(on_place_empty), w);
+		gtk_menu_shell_append(GTK_MENU_SHELL(menu), e);
+	}
+	if (p->mount && (g_mount_can_eject(p->mount) || g_mount_can_unmount(p->mount))) {
+		GtkWidget *e = gtk_menu_item_new_with_label("Eject");
+		g_object_set_data_full(G_OBJECT(e), "mount", g_object_ref(p->mount), g_object_unref);
+		g_signal_connect(e, "activate", G_CALLBACK(on_eject_clicked), w);
+		gtk_menu_shell_append(GTK_MENU_SHELL(menu), e);
+	}
+	gtk_widget_show_all(menu);
+	gtk_menu_attach_to_widget(GTK_MENU(menu), w->window, NULL);
+	g_signal_connect(menu, "deactivate", G_CALLBACK(gtk_widget_destroy), NULL);
+	gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent *)ev);
+	return TRUE;
+}
+
+static GFile *side_drop_dest(GtkWidget *lb, int x, int y, gpointer data)
+{
+	(void)x;
+	(void)data;
+	GtkListBoxRow *row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(lb), y);
+	Place *p = row ? g_object_get_data(G_OBJECT(row), "place") : NULL;
+	return p && p->file ? g_object_ref(p->file) : NULL;
+}
+
+static void side_drop_hl(GtkWidget *lb, int x, int y, gboolean on, gpointer data)
+{
+	(void)x;
+	(void)data;
+	GtkListBoxRow *row = on ? gtk_list_box_get_row_at_y(GTK_LIST_BOX(lb), y) : NULL;
+	if (row)
+		gtk_list_box_drag_highlight_row(GTK_LIST_BOX(lb), row);
+	else
+		gtk_list_box_drag_unhighlight_row(GTK_LIST_BOX(lb));
+}
+
+static void rebuild_sidebars(void)
+{
+	for (GList *l = windows; l; l = l->next)
+		sidebar_build(l->data);
+}
+
+static void on_mount_removed(GVolumeMonitor *m, GMount *mount, gpointer u)
+{
+	(void)m;
+	(void)u;
+	GFile *root = g_mount_get_root(mount);
+	for (GList *l = windows; l; l = l->next) {
+		Win *w = l->data;
+		if (w->location && (g_file_equal(w->location, root) || g_file_has_prefix(w->location, root))) {
+			GFile *home = g_file_new_for_path(g_get_home_dir());
+			win_go(w, home, TRUE, NULL);
+			g_object_unref(home);
+		}
+	}
+	g_object_unref(root);
+	rebuild_sidebars();
+}
+
+static void on_trash_count(GObject *src, GAsyncResult *res, gpointer u)
+{
+	(void)u;
+	GFileInfo *i = g_file_query_info_finish(G_FILE(src), res, NULL);
+	if (!i)
+		return;
+	gboolean full = g_file_info_get_attribute_uint32(i, G_FILE_ATTRIBUTE_TRASH_ITEM_COUNT) > 0;
+	g_object_unref(i);
+	if (full != trash_full) {
+		trash_full = full;
+		rebuild_sidebars();
+	}
+}
+
+static void check_trash(void)
+{
+	GFile *t = g_file_new_for_uri("trash:///");
+	g_file_query_info_async(t, G_FILE_ATTRIBUTE_TRASH_ITEM_COUNT, 0, G_PRIORITY_LOW, NULL, on_trash_count, NULL);
+	g_object_unref(t);
+}
+
+static void on_trash_changed(GFileMonitor *m, GFile *f, GFile *o, GFileMonitorEvent ev, gpointer u)
+{
+	(void)m;
+	(void)f;
+	(void)o;
+	(void)ev;
+	(void)u;
+	check_trash();
+}
+
+static void watch_devices(void)
+{
+	if (vm)
+		return;
+	vm = g_volume_monitor_get();
+	const char *sigs[] = {"mount-added", "mount-changed", "volume-added", "volume-removed", "volume-changed"};
+	for (guint i = 0; i < G_N_ELEMENTS(sigs); i++)
+		g_signal_connect_swapped(vm, sigs[i], G_CALLBACK(rebuild_sidebars), NULL);
+	g_signal_connect(vm, "mount-removed", G_CALLBACK(on_mount_removed), NULL);
+	GFile *t = g_file_new_for_uri("trash:///");
+	trash_monitor = g_file_monitor_directory(t, G_FILE_MONITOR_NONE, NULL, NULL);
+	if (trash_monitor)
+		g_signal_connect(trash_monitor, "changed", G_CALLBACK(on_trash_changed), NULL);
+	g_object_unref(t);
+	check_trash();
+}
+
+/* ---- Path bar ---- */
+
+static void on_crumb(GtkButton *b, Win *w)
+{
+	GFile *f = g_object_get_data(G_OBJECT(b), "file");
+	if (!f)
+		return;
+	if (g_object_get_data(G_OBJECT(b), "is-file"))
+		return;
+	GFile *keep = g_object_ref(f);
+	win_go(w, keep, TRUE, NULL);
+	g_object_unref(keep);
+}
+
+static GFile *crumb_drop_dest(GtkWidget *b, int x, int y, gpointer d)
+{
+	(void)x;
+	(void)y;
+	(void)d;
+	GFile *f = g_object_get_data(G_OBJECT(b), "file");
+	return f && !g_object_get_data(G_OBJECT(b), "is-file") ? g_object_ref(f) : NULL;
+}
+
+static void crumb_set(GtkWidget *b, GFile *f, const char *name, GIcon *icon, gboolean is_file)
+{
+	GtkWidget *h = gtk_bin_get_child(GTK_BIN(b));
+	GList *kids = gtk_container_get_children(GTK_CONTAINER(h));
+	gtk_image_set_from_pixbuf(GTK_IMAGE(kids->data), icon_pixbuf(icon, 16));
+	gtk_label_set_text(GTK_LABEL(kids->next->data), name);
+	g_list_free(kids);
+	g_object_set_data_full(G_OBJECT(b), "file", g_object_ref(f), g_object_unref);
+	g_object_set_data(G_OBJECT(b), "is-file", GINT_TO_POINTER(is_file));
+}
+
+static void pathbar_update(Win *w)
+{
+	if (!w->pathbar || w->closing)
+		return;
+	GList *sel = win_selected(w);
+	Entry *one = g_list_length(sel) == 1 ? sel->data : NULL;
+	g_list_free(sel);
+	GFile *target = one ? one->file : (w->mode == VIEW_COLUMNS ? columns_path_file(w->columns) : NULL);
+	if (!target)
+		target = w->location;
+	if (!target)
+		return;
+	/* Another item in the same folder: only the last part changes. */
+	GFile *shown = g_object_get_data(G_OBJECT(w->pathbar), "target");
+	GFile *tp = g_file_get_parent(target), *sp = shown ? g_file_get_parent(shown) : NULL;
+	gboolean sibling = shown && one && tp && sp && g_file_equal(tp, sp) && !g_file_equal(shown, target) &&
+			   g_object_get_data(G_OBJECT(w->pathbar), "last-is-item");
+	g_clear_object(&tp);
+	g_clear_object(&sp);
+	if (shown && g_file_equal(shown, target) && (one != NULL) == (g_object_get_data(G_OBJECT(w->pathbar), "last-is-item") != NULL))
+		return;
+	g_object_set_data_full(G_OBJECT(w->pathbar), "target", g_object_ref(target), g_object_unref);
+	g_object_set_data(G_OBJECT(w->pathbar), "last-is-item", GINT_TO_POINTER(one != NULL));
+	if (sibling) {
+		GList *kids = gtk_container_get_children(GTK_CONTAINER(w->pathbar));
+		GtkWidget *last = g_list_last(kids)->data;
+		g_list_free(kids);
+		crumb_set(last, one->file, one->name, one->icon, !one->is_dir);
+		return;
+	}
+	GList *kids = gtk_container_get_children(GTK_CONTAINER(w->pathbar));
+	for (GList *k = kids; k; k = k->next)
+		gtk_widget_destroy(k->data);
+	g_list_free(kids);
+	GList *chain = NULL;
+	for (GFile *f = g_object_ref(target); f;) {
+		chain = g_list_prepend(chain, f);
+		f = g_file_get_parent(f);
+	}
+	int n = g_list_length(chain);
+	for (GList *c = chain; c; c = c->next) {
+		GFile *f = c->data;
+		gboolean last = !c->next, is_file = last && one && !one->is_dir;
+		char *name;
+		GIcon *icon;
+		const char *p = g_file_peek_path(f);
+		if (p && !strcmp(p, "/")) {
+			name = root_name();
+			icon = icon_for_names("drive-harddisk", NULL);
+		} else if (last && one) {
+			name = g_strdup(one->name);
+			icon = g_object_ref(one->icon);
+		} else {
+			name = file_display_name(f);
+			icon = file_place_icon(f, TRUE);
+		}
+		GtkWidget *b = gtk_button_new();
+		GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+		gtk_box_pack_start(GTK_BOX(h), gtk_image_new_from_pixbuf(icon_pixbuf(icon, 16)), FALSE, FALSE, 0);
+		GtkWidget *l = gtk_label_new(name);
+		gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
+		gtk_label_set_max_width_chars(GTK_LABEL(l), last ? 40 : (n > 5 ? 10 : 18));
+		gtk_box_pack_start(GTK_BOX(h), l, TRUE, TRUE, 0);
+		gtk_container_add(GTK_CONTAINER(b), h);
+		gtk_widget_set_focus_on_click(b, FALSE);
+		g_object_set_data_full(G_OBJECT(b), "file", g_object_ref(f), g_object_unref);
+		if (is_file)
+			g_object_set_data(G_OBJECT(b), "is-file", GINT_TO_POINTER(1));
+		g_signal_connect(b, "clicked", G_CALLBACK(on_crumb), w);
+		drop_setup(b, crumb_drop_dest, NULL, w);
+		gtk_box_pack_start(GTK_BOX(w->pathbar), b, FALSE, FALSE, 0);
+		if (!last) {
+			GtkWidget *sep = label_new("▸", "sep", .5);
+			gtk_box_pack_start(GTK_BOX(w->pathbar), sep, FALSE, FALSE, 0);
+		}
+		g_free(name);
+		g_object_unref(icon);
+	}
+	g_list_free_full(chain, g_object_unref);
+	gtk_widget_show_all(w->pathbar);
+}
+
+/* ---- Making a window ---- */
+
+static GtkWidget *tool_button(const char *glyph, const char *tip, gboolean toggle)
+{
+	GtkWidget *b = toggle ? gtk_toggle_button_new() : gtk_button_new();
+	gtk_container_add(GTK_CONTAINER(b), glyph_new(glyph, 16));
+	gtk_widget_set_tooltip_text(b, tip);
+	gtk_widget_set_focus_on_click(b, FALSE);
+	gtk_widget_set_valign(b, GTK_ALIGN_CENTER);
+	return b;
+}
+
+static void on_destroy(GtkWidget *wid, Win *w)
+{
+	(void)wid;
+	w->closing = TRUE;
+	quickview_close(w);
+	windows = g_list_remove(windows, w);
+	if (w->status_id)
+		g_source_remove(w->status_id);
+	if (w->fs_cancel) {
+		g_cancellable_cancel(w->fs_cancel);
+		g_object_unref(w->fs_cancel);
+	}
+	g_object_set_data(G_OBJECT(w->window), "pending-loader", NULL);
+	grid_set_model(w->grid, NULL);
+	gtk_tree_view_set_model(GTK_TREE_VIEW(w->list), NULL);
+	covers_set_model(w->covers, NULL);
+	covers_free(w->covers);
+	columns_set_root(w->columns, NULL, NULL);
+	grid_free(w->grid);
+	loader_free(w->loader);
+	g_clear_object(&w->model);
+	g_clear_object(&w->store);
+	g_clear_object(&w->location);
+	g_list_free_full(w->back, g_object_unref);
+	g_list_free_full(w->fwd, g_object_unref);
+	g_list_free_full(w->select_after, g_object_unref);
+	g_free(w->search_fold);
+	g_free(w->typeahead);
+	if (w->list_defer_path)
+		gtk_tree_path_free(w->list_defer_path);
+	/* Columns and Covers keep what they need for their last callbacks; the Win stays
+	 * allocated (a few hundred bytes) so late idle callbacks find it closed. */
+}
+
+static void on_back(GtkButton *b, Win *w)
+{
+	(void)b;
+	go_back(w);
+}
+
+static void on_fwd(GtkButton *b, Win *w)
+{
+	(void)b;
+	go_forward(w);
+}
+
+static void on_qv_btn(GtkButton *b, Win *w)
+{
+	(void)b;
+	quickview_toggle(w);
+}
+
+static guint size_id;
+
+static gboolean apply_icon_size(gpointer p)
+{
+	Win *w = p;
+	size_id = 0;
+	if (!g_list_find(windows, w))
+		return G_SOURCE_REMOVE;
+	int v = (int)gtk_range_get_value(GTK_RANGE(w->size_scale));
+	v = (v + 4) / 8 * 8;
+	if (v != w->icon_size) {
+		w->icon_size = v;
+		grid_set_icon_size(w->grid, v);
+	}
+	return G_SOURCE_REMOVE;
+}
+
+static void on_size_changed(GtkRange *r, Win *w)
+{
+	(void)r;
+	if (size_id)
+		g_source_remove(size_id);
+	size_id = g_timeout_add(120, apply_icon_size, w);
+}
+
+static gboolean on_focus_change(GtkWidget *wid, GdkEvent *e, Win *w)
+{
+	(void)wid;
+	(void)e;
+	if (w->mode == VIEW_ICONS)
+		gtk_widget_queue_draw(grid_widget(w->grid));
+	return FALSE;
+}
+
+Win *win_new(GFile *location, ViewMode mode)
+{
+	watch_devices();
+	Win *w = g_new0(Win, 1);
+	w->icon_size = 64;
+	w->sort = SORT_NAME;
+	w->order = GTK_SORT_ASCENDING;
+	w->mode = mode;
+	w->window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	g_object_set_data(G_OBJECT(w->window), "win", w);
+	add_class(w->window, "g4-files");
+	int ww = 880, wh = 540;
+	first_window_size(&ww, &wh);
+	gtk_window_set_default_size(GTK_WINDOW(w->window), ww, wh);
+	gtk_window_set_icon_name(GTK_WINDOW(w->window), "g4-files");
+	gtk_application_add_window(app, GTK_WINDOW(w->window));
+	g_signal_connect(w->window, "destroy", G_CALLBACK(on_destroy), w);
+	g_signal_connect(w->window, "key-press-event", G_CALLBACK(on_key), w);
+	g_signal_connect(w->window, "focus-in-event", G_CALLBACK(on_focus_change), w);
+	g_signal_connect(w->window, "focus-out-event", G_CALLBACK(on_focus_change), w);
+
+	GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	gtk_container_add(GTK_CONTAINER(w->window), v);
+
+	/* Toolbar */
+	GtkWidget *tb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+	add_class(tb, "toolbar");
+	gtk_box_pack_start(GTK_BOX(v), tb, FALSE, FALSE, 0);
+	GtkWidget *nav = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	add_class(nav, "linked");
+	w->back_btn = tool_button("back", "Back (Cmd-[)", FALSE);
+	w->fwd_btn = tool_button("forward", "Forward (Cmd-])", FALSE);
+	g_signal_connect(w->back_btn, "clicked", G_CALLBACK(on_back), w);
+	g_signal_connect(w->fwd_btn, "clicked", G_CALLBACK(on_fwd), w);
+	gtk_box_pack_start(GTK_BOX(nav), w->back_btn, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(nav), w->fwd_btn, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(tb), nav, FALSE, FALSE, 0);
+	GtkWidget *views = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	add_class(views, "linked");
+	const char *glyphs[] = {"icons", "list", "columns", "covers"};
+	const char *tips[] = {"Icons (Cmd-1)", "List (Cmd-2)", "Columns (Cmd-3)", "Covers (Cmd-4)"};
+	for (int i = 0; i < 4; i++) {
+		w->view_btn[i] = tool_button(glyphs[i], tips[i], TRUE);
+		g_object_set_data(G_OBJECT(w->view_btn[i]), "mode", GINT_TO_POINTER(i));
+		g_signal_connect(w->view_btn[i], "toggled", G_CALLBACK(on_view_btn), w);
+		gtk_box_pack_start(GTK_BOX(views), w->view_btn[i], FALSE, FALSE, 0);
+	}
+	gtk_box_pack_start(GTK_BOX(tb), views, FALSE, FALSE, 0);
+	GtkWidget *qvb = tool_button("eye", "Quick View (Space)", FALSE);
+	g_signal_connect(qvb, "clicked", G_CALLBACK(on_qv_btn), w);
+	gtk_box_pack_start(GTK_BOX(tb), qvb, FALSE, FALSE, 0);
+	GtkWidget *act = gtk_button_new();
+	GtkWidget *ah = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+	gtk_box_pack_start(GTK_BOX(ah), glyph_new("gear", 16), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(ah), glyph_new("arrow-down", 9), FALSE, FALSE, 0);
+	gtk_container_add(GTK_CONTAINER(act), ah);
+	gtk_widget_set_tooltip_text(act, "Action");
+	gtk_widget_set_focus_on_click(act, FALSE);
+	gtk_widget_set_valign(act, GTK_ALIGN_CENTER);
+	g_signal_connect(act, "clicked", G_CALLBACK(on_action_button), w);
+	gtk_box_pack_start(GTK_BOX(tb), act, FALSE, FALSE, 0);
+	w->search = gtk_search_entry_new();
+	gtk_entry_set_placeholder_text(GTK_ENTRY(w->search), "Search");
+	gtk_entry_set_width_chars(GTK_ENTRY(w->search), 18);
+	gtk_widget_set_valign(w->search, GTK_ALIGN_CENTER);
+	g_signal_connect(w->search, "search-changed", G_CALLBACK(on_search), w);
+	g_signal_connect(w->search, "stop-search", G_CALLBACK(on_search_stop), w);
+	gtk_box_pack_end(GTK_BOX(tb), w->search, FALSE, FALSE, 0);
+
+	/* Sidebar | views */
+	GtkWidget *paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
+	gtk_box_pack_start(GTK_BOX(v), paned, TRUE, TRUE, 0);
+	GtkWidget *side = gtk_scrolled_window_new(NULL, NULL);
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(side), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+	gtk_widget_set_size_request(side, 168, -1);
+	add_class(side, "sidebar");
+	w->side_list = gtk_list_box_new();
+	gtk_list_box_set_header_func(GTK_LIST_BOX(w->side_list), sidebar_header, NULL, NULL);
+	gtk_container_add(GTK_CONTAINER(side), w->side_list);
+	g_signal_connect(w->side_list, "row-activated", G_CALLBACK(on_place_activated), w);
+	g_signal_connect(w->side_list, "button-press-event", G_CALLBACK(on_side_press), w);
+	drop_setup(w->side_list, side_drop_dest, side_drop_hl, w);
+	gtk_paned_pack1(GTK_PANED(paned), side, FALSE, FALSE);
+
+	GtkWidget *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	gtk_paned_pack2(GTK_PANED(paned), right, TRUE, FALSE);
+	w->stack = gtk_stack_new();
+	gtk_stack_set_transition_type(GTK_STACK(w->stack), GTK_STACK_TRANSITION_TYPE_NONE);
+	gtk_box_pack_start(GTK_BOX(right), w->stack, TRUE, TRUE, 0);
+
+	w->grid = grid_new(w);
+	gtk_stack_add_named(GTK_STACK(w->stack), grid_widget(w->grid), "icons");
+
+	w->list_sw = gtk_scrolled_window_new(NULL, NULL);
+	add_class(w->list_sw, "content");
+	w->list = gtk_tree_view_new();
+	list_columns_add(w, GTK_TREE_VIEW(w->list), TRUE);
+	gtk_container_add(GTK_CONTAINER(w->list_sw), w->list);
+	gtk_stack_add_named(GTK_STACK(w->stack), w->list_sw, "list");
+
+	w->columns = columns_new(w);
+	gtk_stack_add_named(GTK_STACK(w->stack), columns_widget(w->columns), "columns");
+
+	w->covers = covers_new(w);
+	gtk_stack_add_named(GTK_STACK(w->stack), covers_widget(w->covers), "covers");
+	sync_sort_headers(w);
+
+	w->pathbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	add_class(w->pathbar, "pathbar");
+	gtk_box_pack_start(GTK_BOX(right), w->pathbar, FALSE, FALSE, 0);
+
+	w->status = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	add_class(w->status, "status");
+	w->status_label = label_new("", NULL, .5);
+	gtk_label_set_ellipsize(GTK_LABEL(w->status_label), PANGO_ELLIPSIZE_END);
+	gtk_box_set_center_widget(GTK_BOX(w->status), w->status_label);
+	w->size_scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 32, 128, 8);
+	gtk_scale_set_draw_value(GTK_SCALE(w->size_scale), FALSE);
+	gtk_range_set_value(GTK_RANGE(w->size_scale), w->icon_size);
+	gtk_widget_set_size_request(w->size_scale, 90, -1);
+	gtk_widget_set_tooltip_text(w->size_scale, "Icon size");
+	gtk_widget_set_can_focus(w->size_scale, FALSE);
+	g_signal_connect(w->size_scale, "value-changed", G_CALLBACK(on_size_changed), w);
+	gtk_box_pack_end(GTK_BOX(w->status), w->size_scale, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(v), w->status, FALSE, FALSE, 0);
+
+	windows = g_list_append(windows, w);
+	sidebar_build(w);
+	gtk_widget_show_all(w->window);
+	ViewMode m = w->mode;
+	w->mode = VIEW_ICONS;
+	win_set_mode(w, m);
+	win_go(w, location, FALSE, NULL);
+	update_nav_buttons(w);
+	gtk_window_present(GTK_WINDOW(w->window));
+	return w;
+}

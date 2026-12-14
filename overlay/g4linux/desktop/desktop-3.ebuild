@@ -7,8 +7,8 @@ SLOT="0"
 KEYWORDS="ppc"
 
 # desktop-3: x11-apps/mesa-progs (glxinfo, glxgears), to see what the graphics chip runs;
-# Files and Terminal, G4 Linux's own: Terminal in place of xfce4-terminal (Thunar stays
-# one release more, beside Files).
+# Files and Terminal, G4 Linux's own, in place of Thunar (with its volume manager and
+# Tumbler) and xfce4-terminal.
 # desktop-2: media-libs/mesa-amber, 3D for the chips today's Mesa dropped (Radeon
 # 7500/9000/9200, GeForce4 Go); g4-graphics points X at it on those Macs.
 RDEPEND="
@@ -44,9 +44,6 @@ RDEPEND="
 	media-fonts/inter
 	media-fonts/jetbrains-mono
 	x11-terms/xterm
-	xfce-base/thunar
-	xfce-base/thunar-volman
-	xfce-base/tumbler
 	gnome-base/gvfs
 	sys-fs/udisks
 	x11-misc/xdg-utils

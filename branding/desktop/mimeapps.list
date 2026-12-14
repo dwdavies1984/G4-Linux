@@ -29,4 +29,4 @@ image/jpeg=org.xfce.ristretto.desktop
 image/gif=org.xfce.ristretto.desktop
 image/webp=org.xfce.ristretto.desktop
 text/plain=org.xfce.mousepad.desktop
-inode/directory=thunar.desktop
+inode/directory=g4-files.desktop

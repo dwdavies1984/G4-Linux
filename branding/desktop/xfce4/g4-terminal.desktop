@@ -1,9 +1,0 @@
-[Desktop Entry]
-Version=1.0
-Icon=utilities-terminal
-Type=X-XFCE-Helper
-Name=Terminal
-X-XFCE-Category=TerminalEmulator
-X-XFCE-Commands=g4-terminal;
-X-XFCE-CommandsWithParameter=g4-terminal -x "%s";
-X-XFCE-Binaries=g4-terminal;

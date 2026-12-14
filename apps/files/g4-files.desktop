@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+GenericName=File Browser
+Comment=Browse your files and folders
+Exec=g4-files %U
+Icon=g4-files
+Terminal=false
+StartupNotify=true
+StartupWMClass=Files
+Categories=System;Utility;Core;GTK;FileTools;FileManager;
+MimeType=inode/directory;
+Keywords=folder;files;finder;browser;

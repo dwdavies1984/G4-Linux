@@ -3016,7 +3016,7 @@ static void on_go(GtkMenuItem *m, const char *where)
 {
 	(void)m;
 	g_autofree char *q = g_shell_quote(where);
-	g_autofree char *cmd = g_strconcat("thunar ", q, NULL);
+	g_autofree char *cmd = g_strconcat("g4-files ", q, NULL);
 	run(cmd);
 }
 static GtkWidget *go_menu(void)

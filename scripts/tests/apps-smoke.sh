@@ -19,7 +19,7 @@ APPS='browser|g4-browser https://www.gentoo.org|g4-browser|240
 vlc|vlc|vlc|180
 music|audacious|audacious|120
 torrents|qbittorrent|qbittorrent|180
-files|thunar|thunar|60
+files|g4-files|g4-files|60
 terminal|g4-terminal|g4-terminal|60
 editor|mousepad|mousepad|60
 pictures|ristretto /usr/share/g4linux/wallpapers/PowerBook-G4.jpg|ristretto|60

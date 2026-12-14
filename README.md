@@ -56,7 +56,7 @@ iMac (macOS) ── Lima VM "velocity-forge" (Debian 13)
 | Area | Programs |
 | --- | --- |
 | Desktop | A Mac-style menu bar and Dock (`g4-shell`) with an Applications folder, Window Maker 0.96 patched for Mac-style windows and a Genie minimise, a Mac-style login screen (`g4-login`), a welcome at the first login (`g4-welcome`), a light GTK theme, the Mac pointer, and a boot splash that fills the G4 logo with the rainbow |
-| Files and USB | Thunar; USB drives mount by themselves, including NTFS (ntfs-3g), HFS+, exFAT and APFS (modern Macs, read-only) |
+| Files and USB | Files, G4 Linux's own; USB drives mount by themselves, including NTFS (ntfs-3g), HFS+, exFAT and APFS (modern Macs, read-only) |
 | Web | G4 Linux's browser (WebKitGTK 2.52, Safari's engine: tabs, an ad and tracker blocker, sound and video, post-quantum TLS), NetSurf for light pages |
 | Claude | `claude-g4`, G4 Linux's own Claude client in C, with tools that ask before they act |
 | JavaScript | QuickJS-ng (`qjs`), modern JavaScript |

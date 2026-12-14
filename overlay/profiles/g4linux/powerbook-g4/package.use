@@ -17,7 +17,6 @@ sys-boot/grub fonts -device-mapper -themes -truetype -nls -mount -sdl
 sys-apps/busybox static -pam
 
 # Files and removable drives.
-xfce-base/thunar X exif libnotify pcre policykit udisks -trash-panel-plugin
 # -gcr: gvfs's certificate prompts need gcr 4, which brings GTK 4 with it.
 gnome-base/gvfs udisks udev policykit elogind cdda fuse http sftp archive -gcr -afp -bluray -gphoto2 -ios -mtp -nfs -onedrive -samba -keyring
 
@@ -46,7 +45,6 @@ app-crypt/pinentry -gtk
 
 # Lighter builds: no PDF thumbnails (they need Poppler and Boost), no Rust
 # parts in Git, and no Vulkan shader compiler for mpv's renderer.
-xfce-base/tumbler -pdf -epub -odf -raw -gstreamer
 dev-vcs/git -rust -perforce -subversion -tk
 media-libs/libplacebo -shaderc opengl
 

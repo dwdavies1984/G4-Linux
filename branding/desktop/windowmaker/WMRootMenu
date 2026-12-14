@@ -1,7 +1,7 @@
 (
   "G4 Linux",
   ("Terminal", EXEC, "g4-terminal"),
-  ("Files", EXEC, "thunar"),
+  ("Files", EXEC, "g4-files"),
   ("Web browser", EXEC, "g4-run web g4-browser"),
   ("Claude", EXEC, "xterm -name claude -title Claude -e claude-g4"),
   (

@@ -7,7 +7,7 @@
 xrdb -merge /usr/share/g4linux/Xresources
 [ -f "$HOME/.Xresources" ] && xrdb -merge "$HOME/.Xresources"
 
-# A session bus for GTK programs, Thunar and notifications.
+# A session bus for GTK programs, Files and notifications.
 if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-launch >/dev/null; then
 	eval "$(dbus-launch --sh-syntax --exit-with-session)"
 	export DBUS_SESSION_BUS_ADDRESS
@@ -23,7 +23,8 @@ grep -qs '^file:///Applications' "$HOME/.config/gtk-3.0/bookmarks" ||
 
 # Notifications; USB drives, CDs and DVDs opened as they go in; the screen lock.
 command -v dunst >/dev/null && dunst &
-command -v thunar >/dev/null && thunar --daemon &
+# Files in the background: drives and discs mount and open as they go in.
+command -v g4-files >/dev/null && g4-files --daemon > /dev/null 2>&1 &
 command -v xscreensaver >/dev/null && xscreensaver --no-splash &
 
 # Window Maker keeps a person's own settings here, not in ~/GNUstep.
