@@ -8,7 +8,7 @@
  *   g4-shell                  run the desktop
  *   g4-shell --wallpaper FILE change the wallpaper of the one that is running
  *   g4-shell --about          show "About This PowerBook"
- *   g4-shell --open WINDOW    open update, about or wallpaper in the one that is running
+ *   g4-shell --open WINDOW    open update, about, wallpaper or activity in the one that is running
  *
  * Settings: ~/.config/g4linux/{wallpaper,dock.conf,menu.conf}; the defaults
  * are in /usr/share/g4linux/shell.
@@ -1129,7 +1129,11 @@ static void about_row(GtkWidget *grid, int row, const char *key, const char *val
 static void on_more_info(GtkButton *b, gpointer u)
 {
 	(void)b; (void)u;
-	run("xfce4-terminal --title='About This PowerBook' --geometry=98x26 --hold -x fastfetch");
+	/* System Information; fastfetch in a Terminal where it isn't installed. (Not with
+	 * --hold: xfce4-terminal then says "The child process exited normally" over it.
+	 * It waits, without a cursor, until the window is closed.) */
+	run("g4-sysinfo || xfce4-terminal --title='About This PowerBook' --geometry=98x26 "
+	    "-x sh -c 'fastfetch; printf \"\\033[?25l\"; exec sleep 2147483647'");
 }
 
 /* Which G4 this is, from Open Firmware and models.txt. */
@@ -3677,6 +3681,9 @@ static gboolean on_sound(GtkWidget *w, GdkEventButton *e, gpointer u)
 	return TRUE;
 }
 
+/* Activity (temperatures, clocks, load, power, with live graphs) and Energy Saver. */
+#include "stats.h"
+
 /* ---- Putting the bar together ---- */
 
 static gboolean on_bar_draw(GtkWidget *w, cairo_t *cr, gpointer u)
@@ -3799,12 +3806,16 @@ static void make_bar(void)
 	wifi_area = drawing(19, G_CALLBACK(draw_wifi));
 	wifi_item = bar_item(right, wifi_area, net);
 
+	stats_area = drawing(44, G_CALLBACK(draw_stats));
+	GtkWidget *stats_item = bar_item(right, stats_area, NULL);
+	g_signal_connect(stats_item, "button-press-event", G_CALLBACK(on_stats), NULL);
+
 	GtkWidget *b = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
 	battery_label = gtk_label_new("");
 	battery_area = drawing(25, G_CALLBACK(draw_battery));
 	gtk_box_pack_start(GTK_BOX(b), battery_label, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(b), battery_area, FALSE, FALSE, 0);
-	battery_item = bar_item(right, b, NULL);
+	battery_item = bar_item(right, b, energy_menu());
 
 	clock_label = gtk_label_new("");
 	GtkWidget *clock = bar_item(right, clock_label, NULL);
@@ -3951,6 +3962,8 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 				about(NULL, NULL);
 			else if (!g_strcmp0(what, "wallpaper"))
 				wallpapers(NULL, NULL);
+			else if (!g_strcmp0(what, "activity") && stats_area)
+				on_stats(gtk_widget_get_parent(stats_area), NULL, NULL);
 		}
 	}
 	if (ev->type == PropertyNotify && !waiting
@@ -4048,6 +4061,7 @@ static const char *CSS =
 	".g4-pop calendar:selected { background: #0a78f0; color: #fff; border-radius: 6px; }"
 	".g4-pop label { color: #1d1d1f; font-family: Inter; font-size: 13px; }"
 	".g4-pop .g4-app { font-weight: 600; }"
+	".g4-pop .g4-stat { color: #3a3a3f; font-size: 12px; }"
 	".g4-about { background: #f6f6f8; color: #1d1d1f; font-family: Inter; }"
 	".g4-about .g4-key { color: #77777d; }"
 	".g4-about .g4-update-title { font-size: 15px; font-weight: 600; }"
@@ -4173,6 +4187,8 @@ int main(int argc, char **argv)
 	update_active();
 	tick(NULL);
 	g_timeout_add_seconds(5, tick, NULL);
+	take_sample();
+	g_timeout_add_seconds(2, stats_tick, NULL);
 	g_timeout_add_seconds(2, trust_applications, GINT_TO_POINTER(0));
 	g_timeout_add(1500, welcome_once, NULL);
 	wifi_start();

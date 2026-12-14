@@ -54,12 +54,15 @@ export QT_QPA_PLATFORMTHEME=gtk3
 # The password dialog for administrators' tasks (Software Update).
 [ -x /usr/libexec/polkit-gnome-authentication-agent-1 ] && /usr/libexec/polkit-gnome-authentication-agent-1 &
 
-# The menu bar, the Dock and the wallpaper; started again if it ever stops.
+# The menu bar, the Dock and the wallpaper; started again if it ever stops. Only
+# quick failures count (stopping within 30 seconds, five in a row): one that ran a
+# while and then stopped is started again, however long the session.
 (
 	tries=0
 	while [ "$tries" -lt 5 ]; do
+		started=$(date +%s)
 		g4-shell && break
-		tries=$((tries + 1))
+		if [ $(( $(date +%s) - started )) -lt 30 ]; then tries=$((tries + 1)); else tries=0; fi
 		sleep 1
 	done
 ) &
