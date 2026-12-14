@@ -1,4 +1,5 @@
 # G4 Linux: everyday apps.
+# apps-4: Music, G4 Linux's own player with a cover view and radio (Audacious stays one release more).
 EAPI=8
 
 DESCRIPTION="G4 Linux's everyday apps: music, video, PDFs, chat and more"
@@ -8,6 +9,7 @@ KEYWORDS="ppc"
 
 RDEPEND="
 	g4linux/desktop
+	g4linux/music
 	media-sound/audacious
 	media-plugins/audacious-plugins
 	media-sound/cmus
