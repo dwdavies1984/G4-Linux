@@ -6,6 +6,7 @@ LICENSE="metapackage"
 SLOT="0"
 KEYWORDS="ppc"
 
+# desktop-4 (G4 Linux 27): g4linux/wm, G4 Linux's own window manager, in place of Window Maker.
 # desktop-3: x11-apps/mesa-progs (glxinfo, glxgears), to see what the graphics chip runs;
 # Files, Terminal, Text and Pictures, G4 Linux's own, in place of XFCE's Thunar (with
 # its volume manager and Tumbler), xfce4-terminal, Mousepad and Ristretto: no XFCE.
@@ -33,7 +34,7 @@ RDEPEND="
 	media-libs/mesa
 	media-libs/mesa-amber
 	x11-apps/mesa-progs
-	x11-wm/windowmaker
+	g4linux/wm
 	x11-misc/wdm
 	g4linux/shell
 	g4linux/files

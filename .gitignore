@@ -24,3 +24,4 @@ __pycache__/
 
 # The website's link to its Vercel project (site/update.sh makes it)
 site/.vercel/
+/apps/wm/g4-wm

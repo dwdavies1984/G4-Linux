@@ -24,7 +24,5 @@ jobs:
           done
       - name: Python parses
         run: python3 -m py_compile $(git ls-files '*.py')
-      - name: Window Maker's settings have no comments
-        run: "! grep -lE '^[[:space:]]*(//|/[*])' branding/desktop/windowmaker/*"
       - name: The homepage builds
         run: python3 site/build.py

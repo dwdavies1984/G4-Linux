@@ -1,0 +1,48 @@
+--- a/branding/desktop/g4-session	2026-12-15 16:33:07
++++ b/branding/desktop/g4-session	2026-12-15 16:33:07
+@@ -1,7 +1,7 @@
+ #!/bin/sh
+ # g4-session: G4 Linux's desktop. The login screen (WDM) and the live
+ # CD start it: settings first, the helpers, then the menu bar and Dock
+-# (g4-shell) and Window Maker, which looks after the windows.
++# (g4-shell) and g4-wm, which looks after the windows.
+ 
+ # Terminal colours and fonts: G4 Linux's, then the person's own.
+ xrdb -merge /usr/share/g4linux/Xresources
+@@ -27,14 +27,6 @@
+ command -v g4-files >/dev/null && g4-files --daemon > /dev/null 2>&1 &
+ command -v xscreensaver >/dev/null && xscreensaver --no-splash &
+ 
+-# Window Maker keeps a person's own settings here, not in ~/GNUstep.
+-export WMAKER_USER_ROOT="$HOME/.config/windowmaker"
+-mkdir -p "$WMAKER_USER_ROOT/Defaults"
+-# The shell draws the wallpaper, so Window Maker must set none: its wmsetbg
+-# would paint over it. Accounts made before 2026.12.1 have one set.
+-[ -f "$WMAKER_USER_ROOT/Defaults/WindowMaker" ] && command -v wdwrite >/dev/null &&
+-	wdwrite WindowMaker WorkspaceBack '()'
+-
+ # VLC's picture through XVideo, and no deinterlacing (G4 Linux's defaults since
+ # 2026.12.1), in accounts whose own settings were made before.
+ vlcrc="$HOME/.config/vlc/vlcrc"
+@@ -92,8 +84,19 @@
+ 	g4-compositor &
+ fi
+ 
+-# The desktop lasts as long as Window Maker does.
+-wmaker
++# The windows: g4-wm. The desktop lasts as long as it does: logging out ends it
++# (SIGTERM: every window is left where it was, and it exits 0), and the session
++# ends with it. Should it ever stop by itself (a crash: X gives every window back
++# to the root), it starts again and takes them in. Only quick failures count
++# (five in a row, each within 30 seconds), as for the shell above. (To load a new
++# build in a running session: pkill -HUP -x g4-wm. It starts afresh in place.)
++tries=0
++while [ "$tries" -lt 5 ]; do
++	started=$(date +%s)
++	g4-wm && break
++	if [ $(( $(date +%s) - started )) -lt 30 ]; then tries=$((tries + 1)); else tries=0; fi
++	sleep 1
++done
+ kill "$shell" 2>/dev/null
+ pkill -u "$(id -u)" -x g4-shell 2>/dev/null
+ pkill -u "$(id -u)" -x g4-compositor 2>/dev/null

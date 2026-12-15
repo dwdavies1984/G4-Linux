@@ -47,8 +47,6 @@ src_install() {
 	fi
 	insinto /usr/share/g4linux/system
 	doins system/{os-release,nftables.rules,sudoers,zram-init.conf,dhcpcd.conf,iwd.conf,iwd.confd}
-	insinto /usr/share/g4linux/windowmaker
-	doins desktop/windowmaker/*
 	# Mesa's settings (branding-10): glxgears without waiting for the refresh.
 	insinto /usr/share/drirc.d
 	newins desktop/drirc 90-g4linux.conf

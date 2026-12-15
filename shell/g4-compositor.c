@@ -17,8 +17,8 @@
  * compositor owns are never waited on by X.) A watchdog ends it, and so gives
  * the desktop back to X, if the screen stops being drawn for a few seconds.
  *
- * Window Maker still manages the windows; this only draws them. If anything it
- * needs is missing it exits at once, and the desktop is drawn as before.
+ * g4-wm manages the windows; this only draws them. If anything it needs is missing it
+ * exits at once, and the desktop is drawn as before.
  *
  *   g4-compositor [--debug]      (G4_EFFECTS_SLOW=5 plays the effects 5 times slower)
  */
@@ -78,7 +78,8 @@ typedef struct Win {
 	double moved_at;           /* when it last moved: X calls a moved window all changed */
 	XRectangle *shape;         /* its bounding shape, in its own coordinates (NULL: a plain rectangle) */
 	int nshape;
-	int round, round_tw, round_th, round_known; /* Window Maker's rounded corners: their radius (0: none), for this size */
+	int round, round_tw, round_th, round_known; /* rounded corners: their radius (0: none), for this size */
+	int top_only;              /* ...only the top two (g4-wm's frames, as its _G4_FRAME says) */
 	double t0, dur;
 	double hide_at;            /* > 0: unmapped, but not yet known why (closed, minimised, hidden) */
 	double hold_until;         /* shown again: its last picture kept until then at most, while the program draws its new one */
@@ -98,6 +99,7 @@ static Pixmap root_pixmap;
 static GLuint root_tex, shadow_tex[MAX_CORNER + 1], corner_tex[MAX_CORNER + 1];
 static int multitex;              /* a second texture unit: rounded corners are drawn smooth */
 static int root_full;
+static Atom atom_g4_frame;
 static Atom atom_rootpmap, atom_esetroot, atom_wm_state, atom_icon_geom, atom_desktop, atom_cur_desktop, atom_type, atom_type_dock, atom_type_desktop, atom_num_desktops;
 static XShmSegmentInfo shm;
 static XImage *shot24, *shot32; /* shared memory, a screen wide: copies come through it (24- and 32-bit windows) */
@@ -562,12 +564,27 @@ static int row_cut(Win *w, int y, int in)
 	return a == in && b == w->tw - in;
 }
 
-/* The radius of a window's corners if Window Maker rounded it (all four alike), or 0:
- * its shape is checked row by row against the way Window Maker cuts them. */
+/* The radius of a window's corners, or 0. g4-wm says on each frame (_G4_FRAME: the top
+ * corners' radius, where the program's window sits in it, and whether it drew the frame);
+ * failing that (another window manager), its shape is checked row by row against the
+ * way Window Maker cuts all four. */
 static int corner_radius(Win *w)
 {
 	if (w->round_known && w->round_tw == w->tw && w->round_th == w->th) return w->round;
-	w->round_known = 1; w->round_tw = w->tw; w->round_th = w->th; w->round = 0;
+	w->round_known = 1; w->round_tw = w->tw; w->round_th = w->th; w->round = 0; w->top_only = 0;
+	{
+		Atom type = None; int fmt; unsigned long n = 0, after; unsigned char *data = NULL;
+		if (XGetWindowProperty(dpy, w->id, atom_g4_frame, 0, 4, False, XA_CARDINAL, &type, &fmt, &n, &after, &data) == Success
+		    && data && fmt == 32 && n == 4) {
+			long *v = (long *)data;
+			int r = v[3] ? (int)v[0] : 0;
+			XFree(data);
+			w->top_only = 1;
+			if (r > 0 && r <= MAX_CORNER && multitex && 2 * r < w->tw && r < w->th) w->round = r;
+			return w->round;
+		}
+		if (data) XFree(data);
+	}
 	if (!w->shape || !multitex) {
 		if (debug && w->managed) say("not rounded: 0x%lx %dx%d bw %d: %s", w->id, w->w, w->h, w->bw, w->shape ? "no multitexture" : "no shape");
 		return 0;
@@ -641,27 +658,33 @@ static void quad(float x, float y, float w, float h, float u0, float v0, float u
 	glTexCoord2f(u0, v1); glVertex2f(x, y + h);
 }
 
-/* A window's shadow, around corners of radius r: its corner pieces reach r under the
- * window, so its rounded corners have the shadow behind them too. */
-static void draw_shadow(float x, float y, float w, float h, float alpha, int r)
+/* A window's shadow, around corners of radius r at the top and rb at the bottom: its
+ * corner pieces reach the radius under the window, so its rounded corners have the
+ * shadow behind them too. (The top row of pieces from one shadow, the rest from the
+ * other: their straight edges are alike.) */
+static void draw_shadow(float x, float y, float w, float h, float alpha, int r, int rb)
 {
 	if (!fx.shadows || alpha <= 0.01f) return;
-	float s = SHADOW, k = SHADOW + r;
-	float cx = fminf(r, w / 2), cy = fminf(r, h / 2);
+	float s = SHADOW;
 	y += SHADOW_DROP;
-	textured(shadow_of(r));
 	glEnable(GL_BLEND);
 	glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
 	glColor4f(1, 1, 1, alpha);
-	glBegin(GL_QUADS);
-	float xs[4] = {x - s, x + cx, x + w - cx, x + w + s}, ys[4] = {y - s, y + cy, y + h - cy, y + h + s};
-	float us[4] = {0, k, k + 1, 2 * k + 1}, vs[4] = {0, k, k + 1, 2 * k + 1};
-	for (int j = 0; j < 3; j++)
-		for (int i = 0; i < 3; i++) {
-			if (i == 1 && j == 1) continue;     /* under the window: hidden by it */
-			quad(xs[i], ys[j], xs[i + 1] - xs[i], ys[j + 1] - ys[j], us[i], vs[j], us[i + 1], vs[j + 1]);
-		}
-	glEnd();
+	float yt = y + fminf(r, h / 2), yb = y + h - fminf(rb, h / 2);
+	for (int part = 0; part < 2; part++) {
+		int pr = part ? rb : r;
+		float k = SHADOW + pr, cx = fminf(pr, w / 2);
+		float xs[4] = {x - s, x + cx, x + w - cx, x + w + s}, ys[4] = {y - s, yt, yb, y + h + s};
+		float us[4] = {0, k, k + 1, 2 * k + 1}, vs[4] = {0, k, k + 1, 2 * k + 1};
+		textured(shadow_of(pr));
+		glBegin(GL_QUADS);
+		for (int j = part ? 1 : 0; j < (part ? 3 : 1); j++)
+			for (int i = 0; i < 3; i++) {
+				if (i == 1 && j == 1) continue;     /* under the window: hidden by it */
+				quad(xs[i], ys[j], xs[i + 1] - xs[i], ys[j + 1] - ys[j], us[i], vs[j], us[i + 1], vs[j + 1]);
+			}
+		glEnd();
+	}
 	glColor4f(1, 1, 1, 1);
 	glDisable(GL_BLEND);
 	glDisable(GL_TEXTURE_RECTANGLE_ARB);
@@ -693,8 +716,10 @@ static void draw_corners(Win *w, float x, float y, float ww, float hh, float sca
 	glBegin(GL_QUADS);
 	corner_quad(x, y, R, 0, 0, r, 0, 0);
 	corner_quad(x + ww - R, y, R, w->tw - r, 0, r, 1, 0);
-	corner_quad(x, y + hh - R, R, 0, w->th - r, r, 0, 1);
-	corner_quad(x + ww - R, y + hh - R, R, w->tw - r, w->th - r, r, 1, 1);
+	if (!w->top_only) {
+		corner_quad(x, y + hh - R, R, 0, w->th - r, r, 0, 1);
+		corner_quad(x + ww - R, y + hh - R, R, w->tw - r, w->th - r, r, 1, 1);
+	}
 	glEnd();
 	glActiveTexture(GL_TEXTURE1);
 	glDisable(GL_TEXTURE_RECTANGLE_ARB);
@@ -707,13 +732,18 @@ static void draw_at(Win *w, float x, float y, float scale, float alpha)
 {
 	float ww = w->tw * scale, hh = w->th * scale;
 	int r = corner_radius(w);
-	if (w->managed) draw_shadow(x, y, ww, hh, alpha, w->argb ? 0 : r);
+	if (w->managed) draw_shadow(x, y, ww, hh, alpha, w->argb ? 0 : r, w->argb || w->top_only ? 0 : r);
 	textured(w->tex);
 	int blend = w->argb || alpha < 0.999f;
 	if (blend) { glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); }
 	glColor4f(alpha * tint, alpha * tint, alpha * tint, alpha);
 	glBegin(GL_QUADS);
-	if (r) {
+	if (r && w->top_only) {
+		/* g4-wm's frame: all but the top corners, then those, smooth. */
+		float R = r * scale;
+		quad(x, y + R, ww, hh - R, 0, r, w->tw, w->th);
+		quad(x + R, y, ww - 2 * R, R, r, 0, w->tw - r, r);
+	} else if (r) {
 		/* Rounded by Window Maker: all but the corners, then the corners, smooth. */
 		float R = r * scale;
 		quad(x, y + R, ww, hh - 2 * R, 0, r, w->tw, w->th - r);
@@ -1902,6 +1932,7 @@ int main(int argc, char **argv)
 	atom_rootpmap = XInternAtom(dpy, "_XROOTPMAP_ID", False);
 	atom_esetroot = XInternAtom(dpy, "ESETROOT_PMAP_ID", False);
 	atom_wm_state = XInternAtom(dpy, "WM_STATE", False);
+	atom_g4_frame = XInternAtom(dpy, "_G4_FRAME", False);
 	atom_icon_geom = XInternAtom(dpy, "_NET_WM_ICON_GEOMETRY", False);
 	atom_desktop = XInternAtom(dpy, "_NET_WM_DESKTOP", False);
 	atom_cur_desktop = XInternAtom(dpy, "_NET_CURRENT_DESKTOP", False);
@@ -1994,6 +2025,9 @@ int main(int argc, char **argv)
 					else if (e.xproperty.atom == atom_cur_desktop) desktop_changed();
 				} else if (e.xproperty.atom == atom_desktop && (w = find_by_client(e.xproperty.window))) {
 					w->desktop = prop_card(w->client, atom_desktop, -1);
+				} else if (e.xproperty.atom == atom_g4_frame && (w = find(e.xproperty.window))) {
+					w->round_known = 0;      /* (full screen, or a frame given or taken away) */
+					damage_win(w);
 				}
 				break;
 			case Expose:

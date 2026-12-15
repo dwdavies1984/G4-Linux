@@ -158,12 +158,6 @@ settings() {
 	in_root passwd -l root >/dev/null 2>&1 || true
 
 	# ---- Desktop ----
-	if [ -d "$S/windowmaker" ]; then
-		for f in "$S"/windowmaker/*; do
-			[ -f "$f" ] || continue
-			install -D -m 0644 "$f" "$R/etc/X11/WindowMaker/$(basename "$f")"
-		done
-	fi
 	# The login screen: WDM runs G4 Linux's own login window (g4-login), with
 	# the Mac pointer, and G4 Linux's session for the "WindowMaker" choice.
 	local wdm="$R/etc/X11/wdm"
