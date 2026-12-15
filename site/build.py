@@ -397,6 +397,46 @@ class Page:
 </section>
 """ % (self.video_frame(v), esc(v.get("caption", "")))
 
+    def whatsnew_html(self):
+        """The newest release: its film (YouTube, or the MP4 from site/assets until it's there)
+        and the sections of its notes that say what's new."""
+        w = self.site.get("whatsnew") or {}
+        if not w.get("version"):
+            return ""
+        if w.get("youtube"):
+            film = self.video_frame({"youtube": w["youtube"], "title": w.get("film_title", "")})
+        elif w.get("film") and self.has(w["film"]):
+            poster = ' poster="%s"' % self.url(w["poster"]) if w.get("poster") and self.has(w["poster"]) else ""
+            film = ('<div class="video-frame"><video controls playsinline preload="none"%s title="%s">'
+                    '<source src="%s" type="video/mp4"></video></div>') % (
+                poster, esc(w.get("film_title", "")), self.url(w["film"]))
+        else:
+            film = ""
+        notes = ""
+        path = os.path.join(SITE, "..", w.get("notes", ""))
+        if w.get("notes") and os.path.isfile(path):
+            text, keep, out = open(path).read(), set(w.get("sections", [])), []
+            take = False
+            for line in text.split("\n"):
+                if line.startswith("## "):
+                    take = line[3:].strip() in keep
+                if take:
+                    out.append(line)
+            notes = md_html("\n".join(out))
+        return """<section class="section whatsnew" id="new">
+  <div class="wrap">
+    <p class="eyebrow">%s</p>
+    <h2>%s</h2>
+    <p class="lede">%s</p>
+    %s
+    <p class="video-caption">%s</p>
+    <div class="whatsnew-notes">%s</div>
+    <p class="whatsnew-more"><a href="/releases#v%s">%s</a></p>
+  </div>
+</section>
+""" % (esc(w.get("eyebrow", "")), esc(w.get("headline", "")), esc(w.get("intro", "")), film,
+       esc(w.get("caption", "")), notes, esc(w["version"]), esc(w.get("more", "")))
+
     def section_head(self, part, tag="h2"):
         p = self.site[part]
         intro = '<p class="intro">%s</p>' % self.fill(p["intro"]) if p.get("intro") else ""
@@ -765,7 +805,7 @@ class Page:
     def index(self):
         return "".join([
             self.head_html(), "<body>\n", self.header_html(), '<main id="main">\n',
-            self.hero_html(), self.video_html(), self.made_html(), self.tech_html(), self.security_html(), self.desktop_html(),
+            self.hero_html(), self.whatsnew_html(), self.video_html(), self.made_html(), self.tech_html(), self.security_html(), self.desktop_html(),
             self.tuned_html(), self.engineering_html(), self.packages_html(), self.macs_html(),
             self.dream_html(), self.roadmap_html(), self.get_html(), self.community_html(),
             "</main>\n", self.footer_html(), "</body>\n</html>\n"])

@@ -13,6 +13,24 @@
     "title": "G4 Linux: a modern OS for the PowerBook G4",
     "caption": "G4 Linux in two minutes: what it is, how it's built, and how it gets better."
   },
+  "whatsnew": {
+    "_help": "The homepage's newest-release section: the film (YouTube when youtube is set, else the MP4 in site/assets) and sections of the release's notes.",
+    "version": "2026.12.5",
+    "eyebrow": "New in 2026.12.5",
+    "headline": "A desktop that's G4 Linux's own.",
+    "intro": "Files, Music, Terminal, Text and Pictures, written for the G4, in place of XFCE's. Covers at 30 frames a second, All Windows on F9, Energy Saver with the graphics at Apple's own 150 MHz, and a new wallpaper.",
+    "youtube": "",
+    "film": "media/g4linux-2026.12.5.mp4",
+    "poster": "media/g4linux-2026.12.5.jpg",
+    "film_title": "G4 Linux 2026.12.5",
+    "caption": "Recorded on a 12-inch PowerBook G4 from 2003: the cube, the Genie, Activity, Music's and Files' covers, all drawn by its GeForce FX.",
+    "notes": "release-notes/2026.12.5.md",
+    "sections": [
+      "G4 Linux's own apps",
+      "New"
+    ],
+    "more": "Everything in 2026.12.5"
+  },
   "made": {
     "eyebrow": "How it’s made",
     "headline": "Built by an AI, directed by a person.",
