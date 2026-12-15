@@ -39,7 +39,7 @@
     { "type": "uptime", "key": "Uptime" },
     { "type": "packages", "key": "Packages" },
     { "type": "shell", "key": "Shell" },
-    { "type": "wm", "key": "Desktop" },
+    { "type": "de", "key": "Desktop" },
     { "type": "terminal", "key": "Terminal" },
     { "type": "command", "key": "CPU", "text": "/usr/libexec/g4linux/fetch-info cpu" },
     { "type": "gpu", "key": "Graphics", "format": "{name}" },

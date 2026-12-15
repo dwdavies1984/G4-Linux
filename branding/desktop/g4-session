@@ -13,6 +13,9 @@ if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-launch >/dev/null; 
 	export DBUS_SESSION_BUS_ADDRESS
 fi
 
+# The desktop's name, Minerale: what fastfetch and other programs report.
+export XDG_CURRENT_DESKTOP=Minerale XDG_SESSION_DESKTOP=minerale DESKTOP_SESSION=minerale
+
 # Documents, Music, Pictures... on first login.
 command -v xdg-user-dirs-update >/dev/null && xdg-user-dirs-update
 
