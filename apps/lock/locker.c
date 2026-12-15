@@ -586,10 +586,11 @@ void lock_wake(void)
 
 /* ---- The password ---- */
 
+/* After three wrong passwords, a wait: 5 seconds, doubling each time, to 5 minutes. */
 static int delay_for(int n)
 {
-	int d = n < 3 ? 0 : 5 << (n - 3 < 4 ? n - 3 : 4);
-	return d > 60 ? 60 : d;
+	int d = n < 3 ? 0 : 5 << (n - 3 < 6 ? n - 3 : 6);
+	return d > 300 ? 300 : d;
 }
 
 
@@ -605,7 +606,8 @@ static void failed(const char *why)
 	if (why && *why)
 		snprintf(message, sizeof message, "%s", why);
 	else if (delay)
-		snprintf(message, sizeof message, "Too many tries. Try again in %d seconds.", delay);
+		snprintf(message, sizeof message, delay >= 120 ? "Too many tries. Try again in %d minutes." : "Too many tries. Try again in %d seconds.",
+			 delay >= 120 ? (delay + 59) / 60 : delay);
 	else
 		snprintf(message, sizeof message, "That didn't match. Try again.");
 	say("a wrong password (%d in a row)", failures);

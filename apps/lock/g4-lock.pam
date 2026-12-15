@@ -1,5 +1,9 @@
 #%PAM-1.0
 # G4 Linux's lock screen (g4-lock): the same password as logging in. It runs as the
 # person whose screen is locked, so pam_unix checks the password through unix_chkpwd.
-auth		include		system-auth
-account		include		system-auth
+# Not system-auth: its pam_faillock would lock the account for 10 minutes after three
+# typos at the lock screen, the right password included. g4-lock makes its own waits
+# after wrong passwords instead (5 seconds, doubling to 5 minutes), which survive its
+# restarts. nullok: the live CD's account has no password.
+auth		required	pam_unix.so nullok
+account		required	pam_unix.so
