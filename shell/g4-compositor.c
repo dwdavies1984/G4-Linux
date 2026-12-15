@@ -86,6 +86,7 @@ typedef struct Win {
 	double drawn_at;           /* ...and when the program first drew into the new one (0: not yet) */
 	Damage hold_damage;        /* while held: the program's own window's drawing, apart from its frame's */
 	int snap;                  /* tex is a private copy, made as it went into the Dock (not its X pixmap) */
+	double first_until;        /* new: not shown until its program has drawn (or until then at most) */
 	int hold_cw, hold_ch;      /* ...and that window's size */
 	long hold_drawn;           /* ...and how much of it it has drawn so far (pixels, summed) */
 	int icon[4];               /* where the Genie goes: the Dock icon */
@@ -935,6 +936,7 @@ static int bound(Win *w)
 /* Which windows show: the mapped ones, and those still playing out an effect. */
 static int showing(Win *w)
 {
+	if (w->first_until > 0) return 0;
 	if (w->input_only || !w->tex || (tfp && !w->glxpm && !w->snap)) return 0;
 	return (w->mapped || w->hide_at > 0 || w->anim == A_CLOSE || w->anim == A_MIN);
 }
@@ -1408,7 +1410,7 @@ static int animating(double t)
 {
 	if (cube.on || spin.on || expo.on) return 1;
 	for (Win *w = wins; w; w = w->next)
-		if (w->anim || w->wob || w->hold_until > 0) return 1;
+		if (w->anim || w->wob || w->hold_until > 0 || w->first_until > 0) return 1;
 	(void)t;
 	return 0;
 }
@@ -1674,6 +1676,17 @@ static void on_map(Win *w)
 			start_anim(w, A_RESTORE, 0.42);
 		}
 		if (data) XFree(data);
+	} else if (w->managed && !w->shown_once && !was_hidden && w->client && w->client != w->id) {
+		/* New: shown (and faded in) once its program has drawn into it, not before: a
+		 * frame around an empty, see-through window would show what's behind. */
+		Window r; int x, y; unsigned int cw, ch, b, depth;
+		if (!w->hold_damage && XGetGeometry(dpy, w->client, &r, &x, &y, &cw, &ch, &b, &depth)) {
+			w->hold_damage = XDamageCreate(dpy, w->client, XDamageReportBoundingBox);
+			w->hold_cw = cw; w->hold_ch = ch;
+		}
+		w->hold_drawn = 0;
+		w->drawn_at = 0;
+		w->first_until = now() + 1.0;
 	} else if (w->managed && !w->shown_once && fx.fade && !cube.on && !was_hidden && here(w)) {
 		start_anim(w, A_OPEN, 0.22);
 	}
@@ -1688,11 +1701,27 @@ static void on_unmap(Win *w)
 {
 	expo_forget(w);
 	w->mapped = 0;
+	w->first_until = 0;
 	if (w->hold_damage) { XDamageDestroy(dpy, w->hold_damage); w->hold_damage = 0; }
 	damage_win(w);
 	if (!w->managed || !w->tex) { free_pixmap(w); return; }
 	/* (Its pixmap stays until it's known why it went: an effect may play it out.) */
 	w->hide_at = now() + 0.05;
+}
+
+/* New windows whose programs have drawn (or that have waited long enough): shown now,
+ * fading in. */
+static void settle_first(double t)
+{
+	for (Win *w = wins; w; w = w->next) {
+		if (w->first_until <= 0) continue;
+		if (t < w->first_until && !(w->drawn_at > 0 && t - w->drawn_at > 0.05)) continue;
+		w->first_until = 0;
+		if (w->hold_damage) { XDamageDestroy(dpy, w->hold_damage); w->hold_damage = 0; }
+		if (w->mapped && fx.fade && !cube.on && here(w)) start_anim(w, A_OPEN, 0.22);
+		damage_win(w);
+		full_damage = dirty = 1;
+	}
 }
 
 static void settle_hidden(double t)
@@ -2129,7 +2158,7 @@ int main(int argc, char **argv)
 					if (held) {
 						/* (A program draws in pieces, the sidebar, the toolbar, the rest: counted together.) */
 						held->hold_drawn += (long)d->area.width * d->area.height;
-						if (held->hold_until > 0 && !held->drawn_at &&
+						if ((held->hold_until > 0 || held->first_until > 0) && !held->drawn_at &&
 						    2 * held->hold_drawn >= (long)held->hold_cw * held->hold_ch)
 							held->drawn_at = now();
 						XDamageSubtract(dpy, d->damage, None, None);
@@ -2156,6 +2185,7 @@ int main(int argc, char **argv)
 		}
 		double t = now();
 		settle_hidden(t);
+		settle_first(t);
 
 		/* The jelly: springs stepped in small steps, whatever the frame rate. */
 		float dt = (float)(t - last);
