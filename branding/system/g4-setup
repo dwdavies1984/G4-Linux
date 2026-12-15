@@ -207,6 +207,11 @@ settings() {
 	# Energy Saver (g4-power) sets the processor's speed for the power source: pbbuttonsd
 	# leaves its policy as it is, so only one of them does.
 	[ -f "$R/etc/pbbuttonsd.cnf" ] && sed -i 's/^\(onAC_Policy\|onBattery_Policy\)=.*/\1=nochange/' "$R/etc/pbbuttonsd.cnf"
+	# Sleep isn't proven on any G4 yet: on a 12-inch and another PowerBook it stops half way
+	# and the Mac hangs. Closing the lid (or the sleep key, or a long idle) turns the
+	# screen off instead, and a nearly flat battery shuts the Mac down cleanly.
+	[ -f "$R/etc/pbbuttonsd.cnf" ] && sed -i -e 's/^\(onAC_CoverAction\|onBattery_CoverAction\|onAC_KeyAction\|onBattery_KeyAction\)=.*/\1=blankscreen/' \
+		-e 's/^\(onAC_TimerAction\|onBattery_TimerAction\)=.*/\1=none/' -e 's/^EmergencyAction=.*/EmergencyAction=signal/' "$R/etc/pbbuttonsd.cnf"
 	if [ -f "$R/etc/pbbuttonsd.cnf" ] && ! grep -q '^\[MODULE MIXER\]' "$R/etc/pbbuttonsd.cnf"; then
 		printf '\n[MODULE MIXER]\n# G4 Linux: the desktop (g4-shell) has the volume keys, and shows the volume.\nVolumeUpKey=0\nVolumeDownKey=0\nMuteKey=0\n' >> "$R/etc/pbbuttonsd.cnf"
 	fi
