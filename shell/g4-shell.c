@@ -1,7 +1,7 @@
 /*
  * g4-shell: G4 Linux's desktop: the menu bar, the Dock and the wallpaper.
  *
- * Window Maker moves the windows; this draws everything around them. The
+ * g4-wm moves the windows; this draws everything around them. The
  * "frosted glass" is the wallpaper, blurred once when it is chosen, so the G4
  * needs no compositor for it and redraws cost one copy.
  *
@@ -223,9 +223,8 @@ static char *wall_file;
  * on it. The picture is made on a connection of its own that the X server
  * keeps after it closes, as wallpaper setters agree (Esetroot's convention):
  * whoever changes the wallpaper next frees it by killing its owner, as
- * Window Maker's wmsetbg does. Made on the shell's own connection, the owner
- * killed would be the shell. (G4 Linux's Window Maker settings have
- * WorkspaceBack = (), so it starts no wmsetbg of its own.) */
+ * Window Maker's wmsetbg did. Made on the shell's own connection, the owner
+ * killed would be the shell. (g4-wm sets no wallpaper of its own.) */
 static void put_on_root(void)
 {
 	Display *own = XOpenDisplay(DisplayString(dpy));
@@ -1099,7 +1098,7 @@ static void on_logout(GtkMenuItem *m, gpointer u)
 {
 	(void)m; (void)u;
 	if (confirm("Log out now?", "Save your work first: programs that are open will close.", "Log Out"))
-		run("pkill -TERM -u \"$(id -u)\" -x wmaker");
+		run("pkill -TERM -u \"$(id -u)\" -x g4-wm");
 }
 
 /* ---- About This PowerBook ---- */
@@ -2582,12 +2581,9 @@ static void set_effect(const char *key, int on)
 	run("pkill -USR1 -x g4-compositor");
 }
 
-static void on_genie(GtkMenuItem *m, gpointer want);
 static void on_effect(GtkCheckMenuItem *m, gpointer key)
 {
-	gboolean on = gtk_check_menu_item_get_active(m);
-	if (!strcmp(key, "genie")) on_genie(NULL, GINT_TO_POINTER(on));   /* Window Maker's own switch too */
-	set_effect(key, on);
+	set_effect(key, gtk_check_menu_item_get_active(m));
 }
 
 /* Smooth effects: the compositor, on now and at each login, or off. */
@@ -2718,19 +2714,6 @@ static void on_dock_prefs(GtkMenuItem *m, gpointer u)
 	gtk_widget_show_all(dock_prefs);
 }
 
-/* The Genie: Window Maker draws it unless this file exists. */
-static void on_genie(GtkMenuItem *m, gpointer want)
-{
-	(void)m;
-	g_autofree char *off = settings_file("no-genie"), *dir = g_path_get_dirname(off);
-	if (GPOINTER_TO_INT(want)) {
-		g_unlink(off);
-	} else {
-		g_mkdir_with_parents(dir, 0755);
-		g_file_set_contents(off, "", 0, NULL);
-	}
-}
-
 /* ---- The live disc: trying G4 Linux, and installing it ---- */
 
 static Item *item_named(const char *name);
@@ -2846,8 +2829,6 @@ static void on_g4_menu(GtkWidget *menu, gpointer u)
 	menu_add(menu, "Wallpaper…", G_CALLBACK(wallpapers), NULL);
 	menu_add(menu, "Dock Preferences…", G_CALLBACK(on_dock_prefs), NULL);
 	g_autofree char *compositor = g_find_program_in_path("g4-compositor");
-	g_autofree char *no_genie = settings_file("no-genie");
-	gboolean genie = !g_file_test(no_genie, G_FILE_TEST_EXISTS);
 	if (compositor) {
 		/* The desktop drawn on the graphics chip, and its effects one by one. */
 		GtkWidget *fx = gtk_menu_new(), *item = menu_add(menu, "Desktop Effects", NULL, NULL);
@@ -2858,7 +2839,7 @@ static void on_g4_menu(GtkWidget *menu, gpointer u)
 		GtkWidget *e[5];
 		e[0] = menu_check(fx, "Window Shadows", effect_on("shadows", 1), G_CALLBACK(on_effect), "shadows");
 		e[1] = menu_check(fx, "Fade Windows In and Out", effect_on("fade", 1), G_CALLBACK(on_effect), "fade");
-		e[2] = menu_check(fx, "Genie into the Dock", genie && effect_on("genie", 1), G_CALLBACK(on_effect), "genie");
+		e[2] = menu_check(fx, "Genie into the Dock", effect_on("genie", 1), G_CALLBACK(on_effect), "genie");
 		e[3] = menu_check(fx, "Cube Between Workspaces", effect_on("cube", 1), G_CALLBACK(on_effect), "cube");
 		e[4] = menu_check(fx, "Wobbly Windows", effect_on("wobbly", 0), G_CALLBACK(on_effect), "wobbly");
 		for (int i = 0; i < 5; i++) gtk_widget_set_sensitive(e[i], running);
@@ -2869,14 +2850,13 @@ static void on_g4_menu(GtkWidget *menu, gpointer u)
 			gboolean on = gdk_screen_is_composited(gdk_screen_get_default());
 			menu_add(menu, on ? "Turn Window Shadows Off" : "Turn Window Shadows On", G_CALLBACK(on_shadows), GINT_TO_POINTER(!on));
 		}
-		menu_add(menu, genie ? "Turn Minimise Effect Off" : "Turn Minimise Effect On", G_CALLBACK(on_genie), GINT_TO_POINTER(!genie));
 	}
 	menu_line(menu);
 	menu_add(menu, "Sleep", G_CALLBACK(on_run), "loginctl suspend");
 	menu_add(menu, "Restart…", G_CALLBACK(on_restart), NULL);
 	menu_add(menu, "Shut Down…", G_CALLBACK(on_shutdown), NULL);
 	menu_line(menu);
-	menu_add(menu, "Lock Screen", G_CALLBACK(on_run), "xscreensaver-command -lock");
+	menu_add(menu, "Lock Screen", G_CALLBACK(on_run), "g4-lock --now");     /* G4 Linux 27: g4-lock */
 	const char *real = g_get_real_name();
 	g_autofree char *out = g_strdup_printf("Log Out %s…", real && *real && strcmp(real, "Unknown") ? real : g_get_user_name());
 	menu_add(menu, out, G_CALLBACK(on_logout), NULL);
@@ -3759,6 +3739,10 @@ static GtkWidget *panel(const char *role)
 	return w;
 }
 
+/* ---- G4 Linux 27: notifications, in place of dunst (notify.h) ---- */
+#include "notify.h"
+/* ---- end of notifications ---- */
+
 static void make_bar(void)
 {
 	bar = panel("menubar");
@@ -3828,6 +3812,8 @@ static void make_bar(void)
 	clock_label = gtk_label_new("");
 	GtkWidget *clock = bar_item(right, clock_label, NULL);
 	g_signal_connect(clock, "button-press-event", G_CALLBACK(on_clock), NULL);
+	/* G4 Linux 27: the day's notifications, at the right-hand end; starts the service (notify.h). */
+	notify_bar_item(right);
 	gtk_widget_show_all(box);
 	gtk_widget_set_no_show_all(help_item, TRUE);
 	read_help();
@@ -3835,8 +3821,8 @@ static void make_bar(void)
 
 /* ---- Keeping up with the windows ---- */
 
-/* Tell Window Maker where each window's Dock icon is (_NET_WM_ICON_GEOMETRY):
- * minimising pours the window into it. */
+/* Say where each window's Dock icon is (_NET_WM_ICON_GEOMETRY): minimising pours
+ * the window into it (the compositor's Genie). */
 static void place_icons(void)
 {
 	long dx = (SW - dock_w) / 2, dy = SH - DOCK_H - DOCK_UP;

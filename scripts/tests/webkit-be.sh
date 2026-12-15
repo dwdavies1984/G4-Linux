@@ -20,7 +20,7 @@ for _ in $(seq 1 60); do
     grep -o 'WebKit big-endian checks: [A-Z][^"]*' | head -n 1)
   case "$verdict" in *PASS*|*FAIL*) break ;; esac
 done
-scripts/preview.sh user "xscreensaver-command -deactivate >/dev/null 2>&1; true"
+scripts/preview.sh user "true"
 scripts/preview.sh shot tests/webkit-be >/dev/null 2>&1
 sudo pkill -u 1000 -f "[W]ebKit|[g]4-browser" 2>/dev/null
 echo "${verdict:-no verdict: the page did not finish loading}"

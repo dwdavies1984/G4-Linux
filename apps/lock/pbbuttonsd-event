@@ -1,0 +1,16 @@
+#!/bin/sh
+# pbbuttonsd's event script for the lock screen (g4-lock). pbbuttonsd runs the scripts
+# in /etc/power/event.d at each power event, with the event, the power source and an
+# argument; this is linked there as /etc/power/event.d/g4-lock.
+#
+#   cover-close   the lid has closed (pbbuttonsd blanks the screen): every person's
+#                 lock screen locks, if they asked for that (lock-on-lid=yes)
+#   suspend       the Mac is going to sleep: it locks first, unless the password is
+#                 never needed (sleep isn't used yet: it hangs G4s)
+#
+# g4-lock, run as root, signals each person's locker; it decides by their settings.
+case "$1" in
+	cover-close) exec /usr/bin/g4-lock --lid ;;
+	suspend) /usr/bin/g4-lock --sleep && sleep 1 ;;
+esac
+exit 0

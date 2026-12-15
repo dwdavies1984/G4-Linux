@@ -1,3 +1,6 @@
+# shell-8 (G4 Linux 27): notifications in the menu bar (org.freedesktop.Notifications,
+# in place of dunst, which would take the name), the Lock Screen item runs g4-lock, and
+# the compositor reads g4-wm's frames (_G4_FRAME).
 # G4 Linux's menu bar and Dock (g4-shell), its login screen (g4-login), the
 # App Store (g4-store), the compositor with its effects (g4-compositor), and Energy
 # Saver (g4-power: the processor's and graphics core's speed for each power source), and
@@ -26,6 +29,7 @@ DEPEND="
 "
 RDEPEND="${DEPEND}
 	media-fonts/inter
+	!x11-misc/dunst
 	net-misc/curl
 	sys-auth/polkit
 	g4linux/branding

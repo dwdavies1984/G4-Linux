@@ -35,9 +35,9 @@ Versions from now on, as the Mac does them: one big release a year named for it 
 | Work | Status | Notes |
 |---|---|---|
 | **g4-wm**, G4 Linux's window manager | testing | v1 in apps/wm: 42 automated tests pass (native and PowerPC); integrated with g4-session, the compositor (_G4_FRAME) and desktop-4. Next: weeks on real G4s. | Replaces Window Maker. Frames are drawn with cairo (works with or without the compositor). Traffic lights show their symbols on hover. Zoom fits the content. Double-clicking the title bar minimises. Sheets come out of the title bar. Cmd+` cycles a program's windows. Minimised windows go to the Dock. Workspaces, EWMH/ICCCM, struts for the menu bar and Dock, full screen, dialogs. The compositor learns each window's shape from it instead of guessing. Window Maker leaves G4 Linux in 27, and 27 doesn't ship until g4-wm is solid. |
-| Lock screen | planned | Replaces xscreensaver: the user's picture over a blurred wallpaper, with the password asked as on the Mac. |
-| Password prompts | planned | Replaces polkit-gnome: a sheet over the window that asked, in the Mac's words. |
-| Notifications | planned | Replaces dunst: banners at the top right, and a list of the day's notifications from the menu bar. |
+| Lock screen | in progress | Replaces xscreensaver: the user's picture over a blurred wallpaper, with the password asked as on the Mac. |
+| Password prompts | in progress | Replaces polkit-gnome: a sheet over the window that asked, in the Mac's words. |
+| Notifications | in progress | Replaces dunst: banners at the top right, and a list of the day's notifications from the menu bar. |
 | Login | planned | g4-login on its own, without WDM. |
 | System Settings | planned | One window for Displays (an external screen and mirroring), Sound, Keyboard & Trackpad, Desktop & Dock, Energy Saver, Wi-Fi, Users and Software Update. |
 | Calculator | planned | G4 Linux's own. |

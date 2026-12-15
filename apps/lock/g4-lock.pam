@@ -1,0 +1,5 @@
+#%PAM-1.0
+# G4 Linux's lock screen (g4-lock): the same password as logging in. It runs as the
+# person whose screen is locked, so pam_unix checks the password through unix_chkpwd.
+auth		include		system-auth
+account		include		system-auth

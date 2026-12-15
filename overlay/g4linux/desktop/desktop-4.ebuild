@@ -6,7 +6,9 @@ LICENSE="metapackage"
 SLOT="0"
 KEYWORDS="ppc"
 
-# desktop-4 (G4 Linux 27): g4linux/wm, G4 Linux's own window manager, in place of Window Maker.
+# desktop-4 (G4 Linux 27): G4 Linux's own window manager (g4linux/wm) in place of Window Maker,
+# lock screen (g4linux/lock) in place of xscreensaver, and password prompts
+# (g4linux/polkit-agent) in place of polkit-gnome; notifications are in the shell, not dunst.
 # desktop-3: x11-apps/mesa-progs (glxinfo, glxgears), to see what the graphics chip runs;
 # Files, Terminal, Text and Pictures, G4 Linux's own, in place of XFCE's Thunar (with
 # its volume manager and Tumbler), xfce4-terminal, Mousepad and Ristretto: no XFCE.
@@ -40,7 +42,7 @@ RDEPEND="
 	g4linux/files
 	g4linux/terminal
 	x11-misc/picom
-	gnome-extra/polkit-gnome
+	g4linux/polkit-agent
 	x11-themes/apple-cursor
 	media-fonts/inter
 	media-fonts/jetbrains-mono
@@ -49,8 +51,7 @@ RDEPEND="
 	sys-fs/udisks
 	x11-misc/xdg-utils
 	x11-misc/xdg-user-dirs
-	x11-misc/dunst
-	x11-misc/xscreensaver
+	g4linux/lock
 	x11-misc/xclip
 	media-gfx/scrot
 	media-fonts/dejavu

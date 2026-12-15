@@ -21,11 +21,21 @@ mkdir -p "$HOME/.config/gtk-3.0"
 grep -qs '^file:///Applications' "$HOME/.config/gtk-3.0/bookmarks" ||
 	echo 'file:///Applications Applications' >> "$HOME/.config/gtk-3.0/bookmarks"
 
-# Notifications; USB drives, CDs and DVDs opened as they go in; the screen lock.
-command -v dunst >/dev/null && dunst &
 # Files in the background: drives and discs mount and open as they go in.
+# (Notifications are the menu bar's own, in g4-shell.)
 command -v g4-files >/dev/null && g4-files --daemon > /dev/null 2>&1 &
-command -v xscreensaver >/dev/null && xscreensaver --no-splash &
+
+# The lock screen and screen saver (g4-lock). If it ever stops while the screen is
+# locked, it is started again at once and locks again before anything else (it keeps
+# a note while locked, and its cover stays up meanwhile); otherwise after a moment.
+(
+	locked="${XDG_RUNTIME_DIR:-$HOME/.cache/g4linux}/g4-lock/locked$(printf %s "$DISPLAY" | tr / _)"
+	while :; do
+		g4-lock --session && break
+		if [ -e "$locked" ]; then sleep 0.05; else sleep 2; fi
+	done
+) &
+lock=$!
 
 # VLC's picture through XVideo, and no deinterlacing (G4 Linux's defaults since
 # 2026.12.1), in accounts whose own settings were made before.
@@ -44,8 +54,18 @@ export NO_AT_BRIDGE=1
 # Qt programs (VLC, qBittorrent) take GTK's colours, fonts and file dialogs.
 export QT_QPA_PLATFORMTHEME=gtk3
 
-# The password dialog for administrators' tasks (Software Update).
-[ -x /usr/libexec/polkit-gnome-authentication-agent-1 ] && /usr/libexec/polkit-gnome-authentication-agent-1 &
+# The password prompt for administrators' tasks (Software Update, the App Store);
+# started again if it stops, unless it keeps failing at once.
+(
+	tries=0
+	while [ "$tries" -lt 5 ]; do
+		started=$(date +%s)
+		/usr/libexec/g4-polkit-agent && break
+		if [ $(( $(date +%s) - started )) -lt 30 ]; then tries=$((tries + 1)); else tries=0; fi
+		sleep 2
+	done
+) &
+agent=$!
 
 # The menu bar, the Dock and the wallpaper; started again if it ever stops. Only
 # quick failures count (stopping within 30 seconds, five in a row): one that ran a
@@ -97,7 +117,9 @@ while [ "$tries" -lt 5 ]; do
 	if [ $(( $(date +%s) - started )) -lt 30 ]; then tries=$((tries + 1)); else tries=0; fi
 	sleep 1
 done
-kill "$shell" 2>/dev/null
+kill "$shell" "$lock" "$agent" 2>/dev/null
 pkill -u "$(id -u)" -x g4-shell 2>/dev/null
 pkill -u "$(id -u)" -x g4-compositor 2>/dev/null
+pkill -u "$(id -u)" -x g4-lock 2>/dev/null
+pkill -u "$(id -u)" -x g4-polkit-agent 2>/dev/null
 exit 0

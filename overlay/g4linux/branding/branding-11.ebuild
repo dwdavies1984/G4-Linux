@@ -124,11 +124,6 @@ src_install() {
 	# mpv for a G4: XVideo, no frame dropping, web video as H.264 up to 480p.
 	insinto /etc/mpv
 	doins desktop/mpv.conf
-	# The screen saver blanks the screen and then turns it off, as a Mac's
-	# does, rather than running animations a G4 pays for in battery; it asks
-	# for the password to come back.
-	insinto /etc/skel
-	newins desktop/xscreensaver .xscreensaver
 	# File dialogs that fit the 12-inch's screen.
 	insinto /usr/share/glib-2.0/schemas
 	doins desktop/90-g4linux.gschema.override
