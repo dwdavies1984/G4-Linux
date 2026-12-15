@@ -9,6 +9,13 @@
  * byte and that many bytes; then 0 to log in, or 2 (restart) or 3 (shut down)
  * with another string, then 0. WDM replies with SIGUSR1 if the password is
  * wrong, and SIGTERM when it is time to go.
+ *
+ * g4-dm (G4 Linux 27's login manager, apps/dm) runs it as "g4-login -f3 --g4-dm",
+ * as its own unprivileged account. The protocol is the same, but Shift held is sent
+ * as the session's name ("basic"), and g4-dm writes the note for g4-session (this
+ * account can't). FD 3 is a socket: when a login is refused for a reason other than
+ * the password (locked after too many tries, logins off, an expired password or
+ * account), g4-dm sends a byte saying which, then SIGUSR2.
  */
 #include <glib/gstdio.h>
 #include <gtk/gtk.h>
@@ -20,6 +27,7 @@
 #include <pwd.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -33,6 +41,7 @@ static GPtrArray *users;
 static int chosen;                 /* which user; -1: typing a name */
 static int fd = -1;
 static gboolean testing, waiting;
+static gboolean g4dm;              /* g4-dm: started with --g4-dm, not by WDM */
 static GtkWidget *win, *fixed, *name_box, *pass_box;
 static cairo_surface_t *back;
 static const char *message = "";
@@ -90,18 +99,21 @@ static void log_in(void)
 	/* Shift held as you log in, as on the Mac: a basic session, without the
 	 * desktop's effects (g4-session looks for this note). */
 	GdkModifierType mods = gdk_keymap_get_modifier_state(gdk_keymap_get_for_display(gdk_display_get_default()));
-	g_autofree char *note = g_strdup_printf("/run/g4linux/basic-session-%s", who());
-	g_mkdir_with_parents("/run/g4linux", 0755);
-	if (mods & GDK_SHIFT_MASK)
-		g_file_set_contents(note, "", 0, NULL);
-	else
-		g_unlink(note);
+	if (!g4dm) {               /* (g4-dm: it writes the note itself, once the password is right) */
+		g_autofree char *note = g_strdup_printf("/run/g4linux/basic-session-%s", who());
+		g_mkdir_with_parents("/run/g4linux", 0755);
+		if (mods & GDK_SHIFT_MASK)
+			g_file_set_contents(note, "", 0, NULL);
+		else
+			g_unlink(note);
+	}
 	put_string(who());
 	put_string(password);
 	/* The session: WDM hands "WindowMaker" to Xsession, which keeps it in
-	 * ~/.wm_style, and Xclients starts G4 Linux's session (g4-session) for it. */
+	 * ~/.wm_style, and Xclients starts G4 Linux's session (g4-session) for it.
+	 * g4-dm takes "basic" as Shift held (anything else: the usual session). */
 	put_byte(1);
-	put_string("WindowMaker");
+	put_string(g4dm && (mods & GDK_SHIFT_MASK) ? "basic" : "WindowMaker");
 	put_byte(0);
 }
 
@@ -142,6 +154,20 @@ static gboolean wrong(gpointer u)
 	say("That didn’t match. Try again.");
 	g_timeout_add(45, shake, NULL);
 	return !testing;       /* WDM's signal may come again */
+}
+/* g4-dm: refused for another reason; the byte it sent first says which. */
+static gboolean refused(gpointer u)
+{
+	char why = 'L';
+	if (recv(fd, &why, 1, MSG_DONTWAIT) != 1)
+		why = 'L';
+	wrong(u);
+	say(why == 'N' ? "Logging in is turned off for now." :
+	    why == 'E' ? "Your password has expired. Change it at the text console first." :
+	    why == 'X' ? "This account has expired." :
+	    why == 'D' ? "This account can’t log in here." :
+	                 "Too many tries. Wait a few minutes, then try again.");
+	return TRUE;
 }
 
 /* ---- Drawing ---- */
@@ -324,6 +350,13 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 			choose(0);
 		return TRUE;
 	}
+	/* Return with Shift held logs in too, to the basic session (the entry itself
+	 * takes only a plain Return). */
+	if ((e->keyval == GDK_KEY_Return || e->keyval == GDK_KEY_KP_Enter || e->keyval == GDK_KEY_ISO_Enter) &&
+	    (e->state & GDK_SHIFT_MASK) && gtk_widget_has_focus(pass_box)) {
+		log_in();
+		return TRUE;
+	}
 	if (chosen >= 0 && users->len > 1 && (e->keyval == GDK_KEY_Tab || (!gtk_entry_get_text_length(GTK_ENTRY(pass_box))
 	    && (e->keyval == GDK_KEY_Left || e->keyval == GDK_KEY_Right)))) {
 		choose((chosen + (e->keyval == GDK_KEY_Left ? users->len - 1 : 1)) % users->len);
@@ -348,8 +381,8 @@ static gboolean take_keyboard(gpointer u)
 	return FALSE;
 }
 
-/* The wallpaper a person chose, if it is one of the system's. (This runs as
- * root, so it opens nothing else a person could point it at.) */
+/* The wallpaper a person chose, if it is one of the system's. (Under WDM this
+ * runs as root, so it opens nothing else a person could point it at.) */
 static char *wallpaper_of(const char *home)
 {
 	g_autofree char *file = g_build_filename(home, ".config/g4linux/wallpaper", NULL);
@@ -401,13 +434,15 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--test"))
 			testing = TRUE;
+		else if (!strcmp(argv[i], "--g4-dm"))
+			g4dm = TRUE;
 		else if (!strncmp(argv[i], "-f", 2))
 			fd = atoi(argv[i] + 2);
 		else if (!strncmp(argv[i], "-d", 2))
 			g_setenv("DISPLAY", argv[i] + 2, TRUE);
 	}
 	if (fd < 0 && !testing) {
-		fprintf(stderr, "g4-login is started by WDM. To try it: g4-login --test\n");
+		fprintf(stderr, "g4-login is started by the login screen (g4-dm). To try it: g4-login --test\n");
 		return 2;
 	}
 	gdk_set_allowed_backends("x11");
@@ -469,6 +504,7 @@ int main(int argc, char **argv)
 	g_timeout_add(400, take_keyboard, NULL);
 	g_timeout_add_seconds(10, on_minute, NULL);
 	g_unix_signal_add(SIGUSR1, wrong, NULL);
+	g_unix_signal_add(SIGUSR2, refused, NULL);   /* (g4-dm only) */
 	g_unix_signal_add(SIGTERM, leave, NULL);
 	g_unix_signal_add(SIGINT, leave, NULL);
 	gtk_main();

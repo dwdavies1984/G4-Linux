@@ -34,11 +34,8 @@ start() {
 	echo "live ALL=(ALL:ALL) NOPASSWD: ALL" > /etc/sudoers.d/90-live
 	chmod 0440 /etc/sudoers.d/90-live
 
-	# The live desktop: its Dock has the installer, and X starts on tty1
-	# without a login screen.
+	# The live desktop: its Dock has the installer.
 	install -D -m 0644 /usr/share/g4linux/live/dock.conf /home/live/.config/g4linux/dock.conf
-	install -m 0644 /usr/share/g4linux/live/xinitrc /home/live/.xinitrc
-	install -m 0644 /usr/share/g4linux/live/bash_profile /home/live/.bash_profile
 	chown -R live: /home/live
 	# ...and Applications has it too.
 	cat > "/Applications/Install G4 Linux.desktop" <<-EOF
@@ -51,15 +48,19 @@ start() {
 		Terminal=false
 	EOF
 	chmod 0755 "/Applications/Install G4 Linux.desktop"
-	rm -f /etc/runlevels/default/display-manager
 
-	local who=live
 	if cmdline_has g4linux.install; then
 		# The CD's text installer: root on tty1 runs it, no desktop.
-		who=root
+		rm -f /etc/runlevels/default/display-manager
 		install -m 0644 /usr/share/g4linux/live/root_profile /root/.bash_profile
+		sed -i "s|^c1:.*|c1:12345:respawn:/sbin/agetty --autologin root --noclear 38400 tty1 linux|" /etc/inittab
+		telinit q
+	else
+		# The login screen (g4-dm, which starts after this) logs "live" in by itself,
+		# once; after logging out, its login window shows, where "live" logs in with
+		# no password, and Restart and Shut Down are. (In RAM: the installer copies
+		# the CD's own login.conf, which logs no one in.)
+		sed -i 's/^autologin=.*/autologin=live/' /etc/g4linux/login.conf
 	fi
-	sed -i "s|^c1:.*|c1:12345:respawn:/sbin/agetty --autologin $who --noclear 38400 tty1 linux|" /etc/inittab
-	telinit q
 	eend 0
 }

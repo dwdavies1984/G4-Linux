@@ -1,6 +1,8 @@
 # shell-8 (G4 Linux 27): notifications in the menu bar (org.freedesktop.Notifications,
-# in place of dunst, which would take the name), the Lock Screen item runs g4-lock, and
-# the compositor reads g4-wm's frames (_G4_FRAME).
+# in place of dunst, which would take the name), the Lock Screen item runs g4-lock, the
+# compositor reads g4-wm's frames (_G4_FRAME), and g4-login runs under g4-dm (--g4-dm:
+# as its own unprivileged account; Shift held sent as the "basic" session; why a login
+# was refused, on SIGUSR2) and logs in on Shift-Return.
 # G4 Linux's menu bar and Dock (g4-shell), its login screen (g4-login), the
 # App Store (g4-store), the compositor with its effects (g4-compositor), and Energy
 # Saver (g4-power: the processor's and graphics core's speed for each power source), and

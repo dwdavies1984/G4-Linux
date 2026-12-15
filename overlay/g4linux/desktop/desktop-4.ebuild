@@ -1,13 +1,14 @@
 # G4 Linux: the graphical desktop.
 EAPI=8
 
-DESCRIPTION="G4 Linux's Mac-style desktop: X.Org, Window Maker, the menu bar and Dock, WDM"
+DESCRIPTION="G4 Linux's Mac-style desktop: X.Org, its window manager, menu bar and Dock, and login screen"
 LICENSE="metapackage"
 SLOT="0"
 KEYWORDS="ppc"
 
 # desktop-4 (G4 Linux 27): G4 Linux's own window manager (g4linux/wm) in place of Window Maker,
-# lock screen (g4linux/lock) in place of xscreensaver, and password prompts
+# login screen (g4linux/dm) in place of WDM (with it goes Window Maker's WINGs library, its
+# last user), lock screen (g4linux/lock) in place of xscreensaver, and password prompts
 # (g4linux/polkit-agent) in place of polkit-gnome; notifications are in the shell, not dunst.
 # desktop-3: x11-apps/mesa-progs (glxinfo, glxgears), to see what the graphics chip runs;
 # Files, Terminal, Text and Pictures, G4 Linux's own, in place of XFCE's Thunar (with
@@ -37,7 +38,7 @@ RDEPEND="
 	media-libs/mesa-amber
 	x11-apps/mesa-progs
 	g4linux/wm
-	x11-misc/wdm
+	g4linux/dm
 	g4linux/shell
 	g4linux/files
 	g4linux/terminal

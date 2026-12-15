@@ -1,4 +1,5 @@
 # The G4 Linux installer and the live CD's session.
+# 9: the live CD logs in through the login screen (g4-dm's autologin=), not startx.
 # 8: the live CD opens Terminal, Files and Music, G4 Linux's own.
 EAPI=8
 
@@ -46,5 +47,5 @@ src_install() {
 	newins wifi-firmware.dhcpcd-hook 70-g4-wifi-firmware
 	newinitd g4-live.initd g4-live
 	insinto /usr/share/g4linux/live
-	doins live/{dock.conf,xinitrc,bash_profile,root_profile}
+	doins live/{dock.conf,root_profile}
 }

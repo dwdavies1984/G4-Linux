@@ -1,0 +1,12 @@
+#%PAM-1.0
+# G4 Linux's login screen (g4-dm), logging in by itself: used only for the account
+# named by autologin= in /etc/g4linux/login.conf (off unless set), once, as g4-dm
+# starts. No password is asked; /etc/nologin, the account's expiry and the rest are
+# checked as for any login, and the session is the same.
+auth		required	pam_nologin.so
+# (only for people's accounts: never root nor a system account, whatever asks)
+auth		requisite	pam_succeed_if.so uid >= 1000 quiet
+auth		required	pam_permit.so
+account		include		system-local-login
+password	required	pam_deny.so
+session		include		system-local-login

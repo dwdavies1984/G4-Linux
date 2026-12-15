@@ -1,5 +1,5 @@
 #!/bin/sh
-# g4-session: G4 Linux's desktop. The login screen (WDM) and the live
+# g4-session: G4 Linux's desktop. The login screen (g4-dm) and the live
 # CD start it: settings first, the helpers, then the menu bar and Dock
 # (g4-shell) and g4-wm, which looks after the windows.
 

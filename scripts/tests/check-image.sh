@@ -108,10 +108,15 @@ for svc in g4-splash g4-live display-manager iwd dhcpcd nftables zram-init dbus 
   ls "$IMG"/etc/runlevels/*/"$svc" >/dev/null 2>&1 || bad "service $svc is in no runlevel"
 done
 
-# The login screen and session.
-sudo grep -q 'g4-session' "$IMG/etc/X11/wdm/Xclients" 2>/dev/null || bad "WDM's Xclients doesn't start g4-session"
-sudo grep -q 'wdmLogin:.*g4-login' "$IMG/etc/X11/wdm/wdm-config" 2>/dev/null || bad "WDM doesn't use g4-login as its login window"
-sudo grep -q 'DISPLAYMANAGER="wdm"' "$IMG/etc/conf.d/display-manager" 2>/dev/null || bad "display-manager isn't set to wdm"
+# The login screen and session: g4-dm, its PAM services, the login window's account.
+sudo grep -q 'DISPLAYMANAGER="g4-dm"' "$IMG/etc/conf.d/display-manager" 2>/dev/null || bad "display-manager isn't set to g4-dm"
+for f in /etc/pam.d/g4-dm /etc/pam.d/g4-dm-autologin /etc/g4linux/login.conf; do
+  [ -e "$IMG$f" ] || bad "missing $f"
+done
+grep -q '^g4-greeter:' "$IMG/etc/passwd" 2>/dev/null || bad "there's no g4-greeter account for the login window"
+sudo grep -qE '^autologin=[^[:space:]]' "$IMG/etc/g4linux/login.conf" 2>/dev/null && bad "the image logs someone in by itself (autologin= in login.conf)"
+[ -e "$IMG/usr/bin/wdm" ] && bad "WDM is still on the image"
+ls "$IMG"/var/db/pkg/x11-wm/windowmaker-* >/dev/null 2>&1 && bad "Window Maker (WINGs) is still on the image"
 
 # The look, Software Update's key, the browser's post-quantum TLS.
 for f in /usr/share/g4linux/icons/menu-g4.png /usr/share/g4linux/welcome-g4.png /usr/share/g4linux/sounds/welcome.wav \
@@ -140,7 +145,7 @@ release="$(cat "$ROOT/out/kernel/current/release" 2>/dev/null)"
 xf=$(ls "$IMG/var/db/pkg/xfce-base" "$IMG/var/db/pkg/x11-terms" 2>/dev/null | grep -E "^(thunar|exo|xfconf|libxfce|tumbler|xfce4-terminal)" | tr "\n" " ")
 [ -z "$xf" ] || bad "XFCE on the image: $xf"
 programs="g4-session g4-install g4-splash g4-get g4-run g4-update g4-wifi-firmware
-          g4-shell g4-login g4-welcome claude-g4 fastfetch wmaker wdm startx xterm g4-terminal g4-files g4-text g4-pictures iwctl dhcpcd
+          g4-shell g4-login g4-welcome claude-g4 fastfetch g4-wm g4-dm startx xterm g4-terminal g4-files g4-text g4-pictures iwctl dhcpcd
           nft sudo grub-install grub-mkconfig parted hformat rsync dialog ntfs-3g udisksctl gcc openssl gpgv
           b43-fwcutter aplay curl"
 files="/etc/skel/.config/audacious/plugin-registry /etc/skel/.config/gtk-3.0/bookmarks"

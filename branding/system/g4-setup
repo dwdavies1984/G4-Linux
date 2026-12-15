@@ -103,16 +103,6 @@ put() {
 	install -m "${3:-0644}" "$S/$1" "$R$2"
 }
 
-# wdmres KEY VALUE: set DisplayManager*KEY in WDM's configuration.
-wdmres() {
-	local f="$R/etc/X11/wdm/wdm-config"
-	if grep -q "^DisplayManager\*$1:" "$f"; then
-		sed -i "s|^DisplayManager\*$1:.*|DisplayManager*$1:\t$2|" "$f"
-	else
-		printf 'DisplayManager*%s:\t%s\n' "$1" "$2" >> "$f"
-	fi
-}
-
 # What every G4 Linux has, whatever machine it is on: safe to apply again
 # after an update.
 settings() {
@@ -139,8 +129,13 @@ settings() {
 		unservice netmount default
 	fi
 	keymap_service
-	[ -f "$R/etc/conf.d/display-manager" ] &&
-		sed -i 's/^DISPLAYMANAGER=.*/DISPLAYMANAGER="wdm"/' "$R/etc/conf.d/display-manager"
+	local dm
+	# The login screen: g4-dm, G4 Linux's own (WDM only where an update hasn't yet
+	# brought g4-dm: a display manager that isn't there would leave no login screen).
+	if [ -f "$R/etc/conf.d/display-manager" ]; then
+		if [ -x "$R/usr/sbin/g4-dm" ] || [ ! -x "$R/usr/bin/wdm" ]; then dm=g4-dm; else dm=wdm; fi
+		sed -i "s/^DISPLAYMANAGER=.*/DISPLAYMANAGER=\"$dm\"/" "$R/etc/conf.d/display-manager"
+	fi
 	[ -f "$R/etc/conf.d/nftables" ] &&
 		sed -i 's/^SAVE_ON_STOP=.*/SAVE_ON_STOP="no"/' "$R/etc/conf.d/nftables"
 
@@ -158,40 +153,17 @@ settings() {
 	in_root passwd -l root >/dev/null 2>&1 || true
 
 	# ---- Desktop ----
-	# The login screen: WDM runs G4 Linux's own login window (g4-login), with
-	# the Mac pointer, and G4 Linux's session for the "WindowMaker" choice.
-	local wdm="$R/etc/X11/wdm"
-	if [ -f "$wdm/wdm-config" ]; then
-		wdmres wdmLogin "/usr/bin/g4-login"
-		wdmres wdmCursorTheme "macOS"
-		wdmres wdmWm "WindowMaker"
-		wdmres wdmReboot "/sbin/reboot"
-		wdmres wdmHalt "/sbin/poweroff"
-		wdmres wdmAnimations "false"
-		# Restart and Shut Down at the login screen, without a password, as on
-		# the Mac (the power button does the same anyway).
-		wdmres wdmVerify "false"
-		wdmres wdmRoot "false"
-		[ -f "$wdm/Xclients" ] && sed -i 's|^\([[:space:]]*\)WMAKER_PATH=.*|\1WMAKER_PATH=/usr/bin/g4-session|' "$wdm/Xclients"
-		# Its last resort, when no session was named, is G4 Linux's, not twm.
-		[ -f "$wdm/Xclients" ] && sed -i -e 's|^exec twm$|exec /usr/bin/g4-session|' -e '/^xterm &$/d' "$wdm/Xclients"
-		# The person who logs in is "on the Mac's own screen" to elogind, so polkit
-		# lets them mount a disc or sleep without a password: WDM says nothing of
-		# its display's seat or terminal, and elogind then files the login under
-		# no seat, never active. X goes on the seventh terminal (the first free
-		# one: the boot splash draws on the eighth), and the session is told so.
-		# vt7 (the session elogind sees as active), no network listening, and the core
-		# fonts G4 Linux has: X's built-in font list names folders it hasn't, and warns.
-		[ -f "$wdm/Xservers" ] &&
-			sed -i 's|^:0 local /usr/bin/X.*$|:0 local /usr/bin/X vt7 -nolisten tcp -fp /usr/share/fonts/misc/|' "$wdm/Xservers"
-		mkdir -p "$R/etc/security"
-		printf '%s\n' "# Written by g4-setup: WDM's display, for elogind (pam_env, in /etc/pam.d/wdm)." \
-			"XDG_SEAT DEFAULT=seat0" "XDG_VTNR DEFAULT=7" > "$R/etc/security/g4-wdm-env.conf"
-		if [ -f "$R/etc/pam.d/wdm" ] && ! grep -q g4-wdm-env "$R/etc/pam.d/wdm"; then
-			sed -i '0,/^session/s|^session|session\toptional\tpam_env.so conffile=/etc/security/g4-wdm-env.conf readenv=0\nsession|' "$R/etc/pam.d/wdm"
-		fi
-	else
-		say "(WDM is not installed: login screen not set up)"
+	# The login screen is g4-dm's (g4linux/dm), set up by its own package: X on vt7
+	# (the first free terminal: the boot splash draws on the eighth) with no network
+	# listening, the login window (g4-login) as its own account, the session on seat0
+	# and vt7 for elogind (so polkit lets the person at the Mac mount a disc or sleep
+	# without a password), and Restart and Shut Down with no password, as on the Mac.
+	# Its settings are /etc/g4linux/login.conf. What G4 Linux set up for WDM before
+	# G4 Linux 27 goes once WDM has.
+	[ -x "$R/usr/sbin/g4-dm" ] || say "(g4-dm is not installed: no login screen of G4 Linux's own)"
+	if [ ! -x "$R/usr/bin/wdm" ]; then
+		rm -rf "$R/etc/X11/wdm"
+		rm -f "$R/etc/pam.d/wdm" "$R/etc/security/g4-wdm-env.conf"
 	fi
 	# The volume keys are the desktop's (g4-shell shows the volume as it changes):
 	# pbbuttonsd, which looks after the PowerBook's other buttons, leaves them be.

@@ -8,7 +8,6 @@ net-libs/ngtcp2 openssl ssl -gnutls
 media-libs/mesa -llvm -vaapi -vdpau -opencl -lm-sensors -sysprof -valgrind
 x11-base/xorg-server xorg -xephyr -xnest -xvfb
 x11-wm/windowmaker gif jpeg png tiff webp xpm xrandr -imagemagick -modelock
-x11-misc/wdm pam truetype
 
 # GRUB boots the PowerBook through Open Firmware; it needs no extras.
 sys-boot/grub fonts -device-mapper -themes -truetype -nls -mount -sdl
