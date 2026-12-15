@@ -35,10 +35,10 @@ Versions from now on, as the Mac does them: one big release a year named for it 
 | Work | Status | Notes |
 |---|---|---|
 | **g4-wm**, G4 Linux's window manager | testing | v1 in apps/wm: 42 automated tests pass (native and PowerPC); integrated with g4-session, the compositor (_G4_FRAME) and desktop-4. Next: weeks on real G4s. | Replaces Window Maker. Frames are drawn with cairo (works with or without the compositor). Traffic lights show their symbols on hover. Zoom fits the content. Double-clicking the title bar minimises. Sheets come out of the title bar. Cmd+` cycles a program's windows. Minimised windows go to the Dock. Workspaces, EWMH/ICCCM, struts for the menu bar and Dock, full screen, dialogs. The compositor learns each window's shape from it instead of guessing. Window Maker leaves G4 Linux in 27, and 27 doesn't ship until g4-wm is solid. |
-| Lock screen | in progress | Replaces xscreensaver: the user's picture over a blurred wallpaper, with the password asked as on the Mac. |
-| Password prompts | in progress | Replaces polkit-gnome: a sheet over the window that asked, in the Mac's words. |
-| Notifications | in progress | Replaces dunst: banners at the top right, and a list of the day's notifications from the menu bar. |
-| Login | planned | g4-login on its own, without WDM. |
+| Lock screen | testing | Replaces xscreensaver: the user's picture over a blurred wallpaper, with the password asked as on the Mac. |
+| Password prompts | testing | Replaces polkit-gnome: a sheet over the window that asked, in the Mac's words. |
+| Notifications | testing | Replaces dunst: banners at the top right, and a list of the day's notifications from the menu bar. |
+| Login | in progress | g4-dm, G4 Linux's own display manager, in place of WDM: starts X, runs g4-login (already ours), checks the password with PAM (faillock kept here), opens the session through elogind, and starts afresh at logout. WDM was the last user of Window Maker's WINGs library, so with it Window Maker leaves the system entirely. |
 | System Settings | planned | One window for Displays (an external screen and mirroring), Sound, Keyboard & Trackpad, Desktop & Dock, Energy Saver, Wi-Fi, Users and Software Update. |
 | Calculator | planned | G4 Linux's own. |
 | Screensavers that show off the chip | planned | G4 Linux's own, written for GL 1.x on a GeForce FX or Radeon, each its own program plugged into g4-lock: **Aurora** (glowing ribbons and particles, our answer to Flurry), **Tasman** (the wallpaper's swell rolling, light through the crest), **Southern Cross** (a flight through the stars), **Glass G4** (the rainbow G4 in glass, light bending through it), **Photos** (pan-and-zoom slideshow), **Cube** (the live workspaces on the see-through cube). Gentler versions on battery or without good 3D, as Energy Saver says. Maybe the original Flurry too, open source, credited to Calum Robinson. |
