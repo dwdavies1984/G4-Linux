@@ -41,7 +41,12 @@
 #define PAD 6                 /* around them */
 #define DOCK_H (ICON + 2 * PAD)
 #define DOCK_UP 5             /* the Dock floats this far above the screen's edge */
-#define RADIUS 17
+/* The Dock's look (~/.config/g4linux/dock-style, Style=classic or modern): classic, the
+ * default, is the flatter bar of Mac OS X's early years, with nearly square corners,
+ * darker glass and a small triangle under each open program; modern is today's
+ * rounded, lighter one. */
+static gboolean dock_classic = TRUE;
+#define RADIUS (dock_classic ? 6 : 17)
 
 static int SW, SH;            /* the screen */
 /* The Dock's size and magnification (Dock Preferences: ~/.config/g4linux/dock-size).
@@ -569,8 +574,21 @@ static void paint_dock_glass(void)
 	cairo_t *cr = cairo_create(dock_glass);
 	cairo_set_source_surface(cr, f, 0, 0);
 	cairo_paint(cr);
-	cairo_set_source_rgba(cr, 1, 1, 1, dock_light < .35 ? .20 : .34);
-	cairo_paint(cr);
+	if (dock_classic) {
+		/* Darker, smoky glass, a little lighter along its top, as the early Dock's. */
+		cairo_set_source_rgba(cr, 0.05, 0.06, 0.09, dock_light < .35 ? .38 : .48);
+		cairo_paint(cr);
+		cairo_pattern_t *g = cairo_pattern_create_linear(0, 0, 0, DOCK_H);
+		cairo_pattern_add_color_stop_rgba(g, 0, 1, 1, 1, .16);
+		cairo_pattern_add_color_stop_rgba(g, .5, 1, 1, 1, .05);
+		cairo_pattern_add_color_stop_rgba(g, 1, 1, 1, 1, 0);
+		cairo_set_source(cr, g);
+		cairo_paint(cr);
+		cairo_pattern_destroy(g);
+	} else {
+		cairo_set_source_rgba(cr, 1, 1, 1, dock_light < .35 ? .20 : .34);
+		cairo_paint(cr);
+	}
 	cairo_destroy(cr);
 	cairo_surface_destroy(f);
 	if (dock_back)
@@ -740,10 +758,10 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	cairo_restore(cr);
 	cairo_set_line_width(cr, 1);
 	rounded(cr, l + .5, .5, r - l - 1, DOCK_H - 1, RADIUS - .5);
-	cairo_set_source_rgba(cr, 0, 0, 0, .22);
+	cairo_set_source_rgba(cr, 0, 0, 0, dock_classic ? .45 : .22);
 	cairo_stroke(cr);
 	rounded(cr, l + 1.5, 1.5, r - l - 3, DOCK_H - 3, RADIUS - 1.5);
-	cairo_set_source_rgba(cr, 1, 1, 1, .38);
+	cairo_set_source_rgba(cr, 1, 1, 1, dock_classic ? .22 : .38);
 	cairo_stroke(cr);
 	for (guint i = 0; i < n; i++) {
 		Item *it = items->pdata[i];
@@ -773,7 +791,16 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 			}
 			cairo_restore(cr);
 		}
-		if (it->wins->len) {
+		if (it->wins->len && dock_classic) {
+			/* A small triangle under an open program, pointing up at it. */
+			double cx = x[i] + size[i] / 2.;
+			cairo_move_to(cr, cx - 3.5, DOCK_H - 1.5);
+			cairo_line_to(cr, cx + 3.5, DOCK_H - 1.5);
+			cairo_line_to(cr, cx, DOCK_H - 5.5);
+			cairo_close_path(cr);
+			cairo_set_source_rgba(cr, 1, 1, 1, .85);
+			cairo_fill(cr);
+		} else if (it->wins->len) {
 			cairo_arc(cr, x[i] + size[i] / 2., DOCK_H - 4.5, 2, 0, 2 * G_PI);
 			cairo_set_source_rgba(cr, 0, 0, 0, .65);
 			cairo_fill(cr);
@@ -2416,8 +2443,19 @@ static GtkWidget *menu_check(GtkWidget *menu, const char *label, gboolean on, GC
 static void place_icons(void);
 
 /* The Dock's size and magnification, kept in ~/.config/g4linux/dock-size. */
+static void load_dock_style(void)
+{
+	g_autoptr(GKeyFile) k = g_key_file_new();
+	g_autofree char *f = settings_file("dock-style");
+	if (g_key_file_load_from_file(k, f, G_KEY_FILE_NONE, NULL)) {
+		g_autofree char *style = g_key_file_get_string(k, "Dock", "Style", NULL);
+		if (style) dock_classic = g_strcmp0(style, "modern") != 0;
+	}
+}
+
 static void load_dock_size(void)
 {
+	load_dock_style();
 	g_autoptr(GKeyFile) k = g_key_file_new();
 	g_autofree char *f = settings_file("dock-size");
 	if (!g_key_file_load_from_file(k, f, G_KEY_FILE_NONE, NULL))
