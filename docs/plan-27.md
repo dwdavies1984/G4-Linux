@@ -1,11 +1,15 @@
-# G4 Linux 2026.12.6: the plan
+# G4 Linux 27: the plan
 
-A bigger release, built over a longer stretch and tested by more people before it ships.
+G4 Linux 27, the first release of 2027: a bigger release, built over a longer stretch and tested by more people before it ships.
 It has two aims. Every G4 laptop (and the Mac mini) should work as well as the 12-inch
 PowerBook does. And everything on screen, from login to shutdown, should be G4 Linux's
 own.
 
 Status: `planned`, `in progress`, `testing`, `done`.
+
+## Its name and version
+
+"G4 Linux 27" is the name everywhere people see it: About This Mac, the website, the disc and the film. Underneath, its version is **2027**, and later ones are 2027.1, 2027.2 and so on, shown as 27.1 and 27.2. Software Update on Macs running 2026.12.x compares versions with `sort -V`, where a bare "27" would sort below "2026.12.5"; "2027" sorts above it, so they're offered the new release without needing a newer Software Update first. In /etc/os-release: VERSION_ID="2027", VERSION="27", PRETTY_NAME="G4 Linux 27".
 
 ## 1. Every G4
 
@@ -26,7 +30,7 @@ Status: `planned`, `in progress`, `testing`, `done`.
 
 | Work | Status | Notes |
 |---|---|---|
-| **g4-wm**, G4 Linux's window manager | planned | Replaces Window Maker. Frames are drawn with cairo (works with or without the compositor). Traffic lights show their symbols on hover. Zoom fits the content. Double-clicking the title bar minimises. Sheets come out of the title bar. Cmd+` cycles a program's windows. Minimised windows go to the Dock. Workspaces, EWMH/ICCCM, struts for the menu bar and Dock, full screen, dialogs. The compositor learns each window's shape from it instead of guessing. Window Maker leaves G4 Linux in 2026.12.6, and 2026.12.6 doesn't ship until g4-wm is solid. |
+| **g4-wm**, G4 Linux's window manager | planned | Replaces Window Maker. Frames are drawn with cairo (works with or without the compositor). Traffic lights show their symbols on hover. Zoom fits the content. Double-clicking the title bar minimises. Sheets come out of the title bar. Cmd+` cycles a program's windows. Minimised windows go to the Dock. Workspaces, EWMH/ICCCM, struts for the menu bar and Dock, full screen, dialogs. The compositor learns each window's shape from it instead of guessing. Window Maker leaves G4 Linux in 27, and 27 doesn't ship until g4-wm is solid. |
 | Lock screen | planned | Replaces xscreensaver: the user's picture over a blurred wallpaper, with the password asked as on the Mac. |
 | Password prompts | planned | Replaces polkit-gnome: a sheet over the window that asked, in the Mac's words. |
 | Notifications | planned | Replaces dunst: banners at the top right, and a list of the day's notifications from the menu bar. |
@@ -50,4 +54,4 @@ Status: `planned`, `in progress`, `testing`, `done`.
 
 - Testers get each part early, on their own Macs, through Help sessions and test builds, so it's had weeks of use, not days, before anyone else sees it. 2026.12.5 stays the release on Software Update meanwhile.
 - Help sessions on every model that connects. The Mac mini, Mike's PowerBook and the 12-inch are the first three.
-- 2026.12.6 ships only when it's solid: g4-wm with every program people use (dialogs, menus, full-screen games and video, old Java and Tk programs), sleep, and the Radeons, each used for a while on more than one model. No date until then.
+- 27 ships only when it's solid: g4-wm with every program people use (dialogs, menus, full-screen games and video, old Java and Tk programs), sleep, and the Radeons, each used for a while on more than one model. No date until then.
