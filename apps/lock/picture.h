@@ -40,8 +40,7 @@ static char *wallpaper_path(int w, int h)
 		if (is_picture_file(chosen, 64 << 20))
 			file = g_strdup(chosen);
 	}
-	static const char *first[] = {DATA "/wallpapers/tasman.jpg", DATA "/wallpapers/26-Tahoe.jpg",
-				      DATA "/wallpapers/silk.jpg", DATA "/wallpapers/PowerBook-G4.jpg"};
+	static const char *first[] = {DATA "/wallpapers/tasman.jpg", DATA "/wallpapers/AltiVec.jpg"};
 	for (guint i = 0; !file && i < G_N_ELEMENTS(first); i++)
 		if (is_picture_file(first[i], 64 << 20))
 			file = g_strdup(first[i]);

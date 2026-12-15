@@ -2,12 +2,10 @@
  * The wallpaper, and frosted glass made from it. Shared by g4-shell and
  * g4-login; include it after the screen's size, SW and SH.
  */
-/* The wallpaper to start with: Tasman, G4 Linux's own (else the newest Mac's, where a
- * personal build has it, or Silk). */
+/* The wallpaper to start with: Tasman (else the G4 processor, AltiVec). */
 static const char *default_wallpaper(void)
 {
-	static const char *first[] = {DATA "/wallpapers/tasman.jpg", DATA "/wallpapers/26-Tahoe.jpg", DATA "/wallpapers/silk.jpg",
-				      DATA "/wallpapers/PowerBook-G4.jpg"};
+	static const char *first[] = {DATA "/wallpapers/tasman.jpg", DATA "/wallpapers/AltiVec.jpg"};
 	for (guint i = 0; i < G_N_ELEMENTS(first); i++)
 		if (g_file_test(first[i], G_FILE_TEST_EXISTS))
 			return first[i];

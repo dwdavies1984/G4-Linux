@@ -20,9 +20,4 @@ render() {  # SCENE NAME
   echo "$2.jpg"
 }
 samples="${1:-5}"
-render silk  silk
-render dawn  southern-alps
-render night southern-lights
-render dunes dunes
-render iris  iris
 render tasman tasman

@@ -38,7 +38,6 @@ src_install() {
 	doins art/apps/dock/*.png
 	insinto /usr/share/g4linux/wallpapers
 	doins art/wallpapers/g4/*.jpg
-	doins art/wallpapers/mac-wallpapers.list
 	insinto /usr/share/g4linux/wallpapers/thumbs
 	doins art/wallpapers/g4/thumbs/*.jpg
 	if [[ -d art/wallpapers/g4/large ]]; then

@@ -22,7 +22,7 @@ torrents|qbittorrent|qbittorrent|180
 files|g4-files|g4-files|60
 terminal|g4-terminal|g4-terminal|60
 editor|g4-text|g4-text|60
-pictures|g4-pictures /usr/share/g4linux/wallpapers/PowerBook-G4.jpg|g4-pictures|60
+pictures|g4-pictures /usr/share/g4linux/wallpapers/AltiVec.jpg|g4-pictures|60
 pdf|mupdf /PDF_FILE|mupdf|60
 netsurf|netsurf-gtk3|netsurf-gtk3|120
 calculator|galculator|galculator|60
