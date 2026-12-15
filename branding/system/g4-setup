@@ -201,6 +201,10 @@ settings() {
 	# Energy Saver (g4-power) sets the processor's speed for the power source: pbbuttonsd
 	# leaves its policy as it is, so only one of them does.
 	[ -f "$R/etc/pbbuttonsd.cnf" ] && sed -i 's/^\(onAC_Policy\|onBattery_Policy\)=.*/\1=nochange/' "$R/etc/pbbuttonsd.cnf"
+	# No daily rebuild of the manual pages' index (man-db's cron job, which anacron
+	# also runs soon after a G4 starts): a quarter of an hour of a G4's processor,
+	# fans howling, for apropos. man itself works without it.
+	[ -f "$R/etc/cron.daily/man-db" ] && chmod -x "$R/etc/cron.daily/man-db"
 	# Sleep isn't proven on any G4 yet: on a 12-inch and another PowerBook it stops half way
 	# and the Mac hangs. Closing the lid (or the sleep key, or a long idle) turns the
 	# screen off instead, and a nearly flat battery shuts the Mac down cleanly.
