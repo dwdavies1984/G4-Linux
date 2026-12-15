@@ -352,11 +352,17 @@ void activate(Client *c, Time t, bool from_pager)
 	(void)from_pager;
 	if (c->type == T_DOCK)
 		return;
-	if (c->minimised)
+	/* In front first, and the X server told so, then shown: a window coming back from
+	 * the Dock appears (and plays its Genie) in front of the others, not for a moment
+	 * behind the one that was in front. */
+	raise_client(c);
+	if (c->minimised) {
+		restack();
+		dirty_stack = false;
 		restore(c);
+	}
 	if (c->desktop != ALL_DESKTOPS && c->desktop != cur_desktop)
 		switch_desktop(c->desktop, t);
-	raise_client(c);
 	Client *m = modal_of(c);
 	focus_client(m ? m : c, t);
 }

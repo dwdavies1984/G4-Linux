@@ -85,7 +85,9 @@ typedef struct Win {
 	double hold_until;         /* shown again: its last picture kept until then at most, while the program draws its new one */
 	double drawn_at;           /* ...and when the program first drew into the new one (0: not yet) */
 	Damage hold_damage;        /* while held: the program's own window's drawing, apart from its frame's */
+	int snap;                  /* tex is a private copy, made as it went into the Dock (not its X pixmap) */
 	int hold_cw, hold_ch;      /* ...and that window's size */
+	long hold_drawn;           /* ...and how much of it it has drawn so far (pixels, summed) */
 	int icon[4];               /* where the Genie goes: the Dock icon */
 	int wob, grab;
 	float px[NODES * NODES], py[NODES * NODES], vx[NODES * NODES], vy[NODES * NODES];
@@ -315,6 +317,7 @@ static void free_pixmap(Win *w)
 {
 	if (w->glxpm) { glXDestroyPixmap(dpy, w->glxpm); w->glxpm = 0; }
 	if (w->pixmap) { XFreePixmap(dpy, w->pixmap); w->pixmap = 0; }
+	w->snap = 0;
 	w->full = 1;
 }
 
@@ -444,7 +447,7 @@ static int picture(Win *w)
 {
 	int tw = w->w + 2 * w->bw, th = w->h + 2 * w->bw;
 	/* Held until the program has drawn its new picture (a moment after it first drew,
-	 * for the rest of the frame), or a second at most. */
+	 * for the rest of the frame), or two and a half seconds at most. */
 	if (w->hold_until > 0 && (now() >= w->hold_until || (w->drawn_at > 0 && now() - w->drawn_at > 0.08))) {
 		/* Held long enough: the program has drawn its new picture. */
 		w->hold_until = 0;
@@ -897,6 +900,32 @@ static int here(Win *w)
 	return !w->managed || w->desktop < 0 || cur_desktop < 0 || w->desktop == cur_desktop;
 }
 
+/* A private copy of a window's picture, made as it goes into the Dock while its
+ * picture is still current. The zero-copy picture of a hidden window can end up
+ * showing another window's (the Genie down, and the moment it comes back, showed
+ * what was behind it), so its contents are copied by the X server into a pixmap of
+ * the compositor's own, which nothing else can draw into or reuse, and that is what
+ * the Genie and the way back draw until its program has drawn again. */
+static void snapshot(Win *w)
+{
+	if (!tfp || !w->glxpm || !w->pixmap || w->snap) return;
+	int tw = w->tw, th = w->th;
+	if (tw <= 0 || th <= 0) return;
+	Pixmap own = XCreatePixmap(dpy, root, tw, th, w->depth);
+	GC gc = XCreateGC(dpy, own, 0, NULL);
+	XCopyArea(dpy, w->pixmap, own, gc, 0, 0, tw, th, 0, 0);
+	XFreeGC(dpy, gc);
+	int attrs[] = {GLX_TEXTURE_TARGET_EXT, GLX_TEXTURE_RECTANGLE_EXT,
+		       GLX_TEXTURE_FORMAT_EXT, w->argb ? GLX_TEXTURE_FORMAT_RGBA_EXT : GLX_TEXTURE_FORMAT_RGB_EXT, None};
+	GLXPixmap g = glXCreatePixmap(dpy, w->argb ? tfp_fb32 : tfp_fb24, own, attrs);
+	if (!g) { XFreePixmap(dpy, own); return; }
+	free_pixmap(w);
+	w->pixmap = own;
+	w->glxpm = g;
+	w->snap = 1;
+	say("0x%lx: a copy of its picture as it goes into the Dock", w->id);
+}
+
 /* Bound as its texture this frame (zero copy): not while it sits minimised in the Dock. */
 static int bound(Win *w)
 {
@@ -906,7 +935,7 @@ static int bound(Win *w)
 /* Which windows show: the mapped ones, and those still playing out an effect. */
 static int showing(Win *w)
 {
-	if (w->input_only || !w->tex || (tfp && !w->glxpm)) return 0;
+	if (w->input_only || !w->tex || (tfp && !w->glxpm && !w->snap)) return 0;
 	return (w->mapped || w->hide_at > 0 || w->anim == A_CLOSE || w->anim == A_MIN);
 }
 
@@ -930,7 +959,7 @@ static void draw_workspace(long d)
 {
 	draw_wallpaper();
 	for (Win *w = wins; w; w = w->next)
-		if (w->managed && w->tex && (!tfp || w->glxpm) && (w->desktop == d || w->desktop == -1) && !w->minimised && w->anim != A_CLOSE && w->anim != A_MIN)
+		if (w->managed && w->tex && (!tfp || w->glxpm || w->snap) && (w->desktop == d || w->desktop == -1) && !w->minimised && w->anim != A_CLOSE && w->anim != A_MIN)
 			draw_plain(w, face_alpha, 1);
 }
 
@@ -1229,7 +1258,7 @@ static void expo_start(int mode, int shift)
 	}
 	expo.n = 0;
 	for (Win *w = wins; w && expo.n < EXPO_MAX; w = w->next) {
-		if (!w->managed || !w->mapped || w->minimised || !here(w) || !w->tex || (tfp && !w->glxpm) || !w->client) continue;
+		if (!w->managed || !w->mapped || w->minimised || !here(w) || !w->tex || (tfp && !w->glxpm && !w->snap) || !w->client) continue;
 		expo.w[expo.n++] = w;
 	}
 	if (!expo.n) return;
@@ -1604,9 +1633,10 @@ static void on_map(Win *w)
 	 * empty picture, which the program fills a moment later. Until then its last
 	 * picture, if it has one of this size, is the one drawn: no blank window. */
 	int tw = w->w + 2 * w->bw, th = w->h + 2 * w->bw;
-	if (w->shown_once && (tfp ? w->glxpm != 0 : w->tex != 0) && w->tw == tw && w->th == th) {
-		w->hold_until = now() + 1.0;
+	if (w->shown_once && (tfp ? (w->glxpm != 0 || w->snap) : w->tex != 0) && w->tw == tw && w->th == th) {
+		w->hold_until = now() + 2.5;
 		w->drawn_at = 0;
+		w->hold_drawn = 0;
 		/* What counts is the program drawing its own window: a window manager's frame
 		 * (g4-wm draws its title bar at once) says nothing about the rest. */
 		if (w->client && w->client != w->id && !w->hold_damage) {
@@ -2037,6 +2067,9 @@ int main(int argc, char **argv)
 				if (e.xproperty.window == root) {
 					if (e.xproperty.atom == atom_rootpmap || e.xproperty.atom == atom_esetroot) wallpaper();
 					else if (e.xproperty.atom == atom_cur_desktop) desktop_changed();
+				} else if (e.xproperty.atom == atom_wm_state && (w = find_by_client(e.xproperty.window)) && w->mapped &&
+					   prop_card(w->client, atom_wm_state, WithdrawnState) == IconicState) {
+					snapshot(w);     /* going into the Dock: keep its picture while we can */
 				} else if (e.xproperty.atom == atom_desktop && (w = find_by_client(e.xproperty.window))) {
 					w->desktop = prop_card(w->client, atom_desktop, -1);
 				} else if (e.xproperty.atom == atom_g4_frame && (w = find(e.xproperty.window))) {
@@ -2094,8 +2127,10 @@ int main(int argc, char **argv)
 					for (Win *w = wins; w && !held; w = w->next)
 						if (w->hold_damage && w->hold_damage == d->damage) held = w;
 					if (held) {
+						/* (A program draws in pieces, the sidebar, the toolbar, the rest: counted together.) */
+						held->hold_drawn += (long)d->area.width * d->area.height;
 						if (held->hold_until > 0 && !held->drawn_at &&
-						    2 * d->area.width * d->area.height >= held->hold_cw * held->hold_ch)
+						    2 * held->hold_drawn >= (long)held->hold_cw * held->hold_ch)
 							held->drawn_at = now();
 						XDamageSubtract(dpy, d->damage, None, None);
 						continue;
