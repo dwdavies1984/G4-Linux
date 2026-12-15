@@ -298,15 +298,19 @@ static cairo_surface_t *icon_from_pixbuf(GdkPixbuf *p)
 
 static cairo_surface_t *icon_named(const char *name)
 {
-	/* The Mac's own picture if this system has it (a personal build), then
-	 * G4 Linux's, then the icon theme's. */
+	/* The Mac's own picture if this system has it (a personal build), then the
+	 * Mac-style one (g4linux/icons, from WhiteSur), then G4 Linux's, then the icon
+	 * theme's. */
 	g_autofree char *mac = g_strconcat(DATA "/icons/mac/", name, ".png", NULL);
+	g_autofree char *dock = g_strconcat(DATA "/icons/dock/", name, ".png", NULL);
 	g_autofree char *ours = g_strconcat(DATA "/icons/apps/", name, ".png", NULL);
 	g_autoptr(GdkPixbuf) p = NULL;
 	if (name[0] == '/')
 		p = gdk_pixbuf_new_from_file(name, NULL);
 	else if (g_file_test(mac, G_FILE_TEST_EXISTS))
 		p = gdk_pixbuf_new_from_file(mac, NULL);
+	else if (g_file_test(dock, G_FILE_TEST_EXISTS))
+		p = gdk_pixbuf_new_from_file(dock, NULL);
 	else if (g_file_test(ours, G_FILE_TEST_EXISTS))
 		p = gdk_pixbuf_new_from_file(ours, NULL);
 	else

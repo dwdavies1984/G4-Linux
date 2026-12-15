@@ -6,7 +6,8 @@ LICENSE="metapackage"
 SLOT="0"
 KEYWORDS="ppc"
 
-# desktop-4 (G4 Linux 27): G4 Linux's own window manager (g4linux/wm) in place of Window Maker,
+# desktop-4 (G4 Linux 27): Mac-style icons built in (g4linux/icons, WhiteSur), and the Mac
+# Look add-on taken away (its blocker); G4 Linux's own window manager (g4linux/wm) in place of Window Maker,
 # login screen (g4linux/dm) in place of WDM (with it goes Window Maker's WINGs library, its
 # last user), lock screen (g4linux/lock) in place of xscreensaver, and password prompts
 # (g4linux/polkit-agent) in place of polkit-gnome; notifications are in the shell, not dunst.
@@ -39,6 +40,8 @@ RDEPEND="
 	x11-apps/mesa-progs
 	g4linux/wm
 	g4linux/dm
+	g4linux/icons
+	!g4linux/mac-look
 	g4linux/shell
 	g4linux/files
 	g4linux/terminal
