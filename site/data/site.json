@@ -309,5 +309,10 @@
     "never_out": [
       "2026.12.4.1"
     ]
+  },
+  "download_paused": {
+    "_help": "While set, the website offers no disc download: its buttons go to #download, which shows this message. Remove it to put the download back.",
+    "button": "Download: back shortly",
+    "text": "The 2026.12.5 disc is being checked, and its download will be back shortly. Already running G4 Linux? Choose Software Update in the G4 menu: updates are unaffected."
   }
 }

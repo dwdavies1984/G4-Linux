@@ -366,7 +366,7 @@ class Page:
     <div class="hero-text">
       <p class="lede">%(lede)s</p>
       <div class="actions">
-        <a class="button primary large" href="%(download)s">%(dl)s</a>
+        %(dlink)s
         <a class="button ghost large" href="%(repo)s">%(src)s <span aria-hidden="true">→</span></a>
       </div>
       %(note)s
@@ -377,6 +377,7 @@ class Page:
 </section>
 """ % {"eyebrow": h["eyebrow"], "headline": h["headline"], "lede": self.fill(h["lede"]),
        "download": esc(s["download"]), "dl": h["download"], "repo": esc(s["repo"]),
+       "dlink": self.download_link(h["download"], "button primary large"),
        "src": h["source"], "note": self.release_note(h["pending"]), "art": art,
        "specs": "".join(specs)}
 
@@ -726,6 +727,16 @@ class Page:
 </section>
 """ % (m["eyebrow"], m["headline"], self.fill(m["statement"]), paras, esc(m.get("examples_title", "")), items)
 
+    def download_link(self, label, cls, in_get=False):
+        """The disc's download button, or, while download_paused is set, a pointer to the
+        message in #download (and the message itself there)."""
+        p = self.site.get("download_paused")
+        if not p:
+            return '<a class="%s" href="%s">%s</a>' % (cls, esc(self.site["download"]), label)
+        if in_get:
+            return '<p class="download-paused"><strong>%s.</strong> %s</p>' % (esc(p["button"]), esc(p["text"]))
+        return '<a class="%s" href="#download">%s</a>' % (cls, esc(p["button"]))
+
     def get_html(self):
         g, s = self.site["get"], self.site
         cmds = "\n".join('<span class="prompt">$</span> %s' % esc(c) for c in g["source_commands"])
@@ -736,7 +747,7 @@ class Page:
       <article class="get-card download">
         <h3>%(dt)s</h3>
         <p>%(dtext)s</p>
-        <a class="button primary large" href="%(download)s">%(dbutton)s</a>
+        %(dlink)s
         %(note)s
       </article>
       <article class="get-card">
@@ -752,6 +763,7 @@ class Page:
 """ % {"eyebrow": g["eyebrow"], "headline": g["headline"], "dt": g["download_title"],
        "dtext": self.fill(g["download_text"]), "download": esc(s["download"]),
        "dbutton": g["download_button"], "note": self.release_note(g["pending"]),
+       "dlink": self.download_link(g["download_button"], "button primary large", in_get=True),
        "st": g["source_title"], "stext": self.fill(g["source_text"]), "cmds": cmds,
        "repo": esc(s["repo"]), "sbutton": g["source_button"], "guide": self.guide_html(g)}
 

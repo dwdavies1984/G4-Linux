@@ -583,3 +583,4 @@ kbd {
 .whatsnew-more { text-align: center; margin-top: 1.2rem; }
 .whatsnew .eyebrow { justify-content: center; }
 .whatsnew > .wrap > h2 { font-size: clamp(2rem, 4.2vw, 3.2rem); line-height: 1.1; letter-spacing: -0.02em; margin-bottom: .8rem; }
+.download-paused { background: rgba(255,190,60,.12); border: 1px solid rgba(255,190,60,.4); border-radius: 10px; padding: .8rem 1rem; }
