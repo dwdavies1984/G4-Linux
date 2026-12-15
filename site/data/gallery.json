@@ -26,6 +26,12 @@
       "text": "The menu bar along the top and the Dock along the bottom."
     },
     {
+      "id": "all-windows",
+      "src": "out/screens/u5/all-windows.png",
+      "title": "All Windows",
+      "text": "Press F9: every window flies out into a grid, drawn live on the graphics chip. Click one to bring it to the front."
+    },
+    {
       "id": "cube",
       "src": "out/screens/u3/cube.png",
       "title": "The cube, by hand",
@@ -87,9 +93,15 @@
     },
     {
       "id": "music",
-      "src": "out/screens/apps/music.png",
+      "src": "out/screens/u5/music-covers-own.png",
       "title": "Music",
-      "text": "Audacious in its classic skinned look: MP3, AAC, FLAC, Ogg, Opus, tracker and game music."
+      "text": "G4 Linux's own: your albums as covers, flicked through at 30 frames a second, gapless playback of every common format, and CDs played and imported."
+    },
+    {
+      "id": "music-radio",
+      "src": "out/screens/u5/music-radio.png",
+      "title": "…and radio",
+      "text": "227 stations in 19 genres, with the song that's playing in the display."
     },
     {
       "id": "torrents",
@@ -105,9 +117,21 @@
     },
     {
       "id": "files",
-      "src": "out/screens/art/appmenu.png",
+      "src": "out/screens/u5/files-covers-own.png",
       "title": "Files",
-      "text": "Each program’s own menu sits in the menu bar."
+      "text": "G4 Linux's own: icons, list, columns and covers, Quick View with the space bar, and USB drives that open as they go in."
+    },
+    {
+      "id": "text",
+      "src": "out/screens/u5/text.png",
+      "title": "Text",
+      "text": "G4 Linux's own editor: one window for each document, find and replace, and colours for code."
+    },
+    {
+      "id": "pictures",
+      "src": "out/screens/u5/pictures.png",
+      "title": "Pictures",
+      "text": "G4 Linux's own viewer: the rest of the folder beside, zoom, turning, slideshows and the camera's details."
     },
     {
       "id": "about",
