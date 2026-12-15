@@ -31,6 +31,15 @@ case "$ISO" in /*) ;; *) ISO="$ROOT/$ISO" ;; esac
 
 OUT="$LIVE/initramfs.xz" "$ROOT/forge/initramfs.sh"
 
+# Every file in the system image must read back. Not by mounting it here: this VM's
+# kernel lacks xz's PowerPC filter (CONFIG_XZ_DEC_POWERPC), so a mounted test reports
+# false "I/O errors" (it did for 2026.12.5). unsquashfs decodes it as a G4 does.
+log "Checking every file in the system image reads back (unsquashfs)"
+chk="$(mktemp -d)"
+if ! sudo unsquashfs -n -no-xattrs -f -d "$chk/x" "$LIVE/root.sfs" > "$chk/log" 2>&1; then
+  tail -5 "$chk/log" >&2; sudo rm -rf "${chk:?}"; echo "the system image doesn't read back" >&2; exit 1
+fi
+sudo rm -rf "${chk:?}"
 log "Laying out the CD"
 stage="/tmp/g4-cd"   # inside the build root
 sudo rm -rf "$BR$stage"; sudo mkdir -p "$BR$stage/boot/grub" "$BR$stage/g4linux"
@@ -57,6 +66,13 @@ sudo mv "$BR/tmp/g4linux.iso" "$ISO.part"
 sudo chown "$(id -u):$(id -g)" "$ISO.part"; mv "$ISO.part" "$ISO"
 size=$(stat -c %s "$ISO")
 log "${ISO#$ROOT/}: $((size / 1048576)) MB"
+# And the image on the CD is that same system image, byte for byte.
+m="$(mktemp -d)"
+if sudo mount -o loop,ro "$ISO" "$m" 2>/dev/null; then
+  if ! sudo cmp -s "$m/g4linux/root.sfs" "$LIVE/root.sfs"; then sudo umount "$m"; echo "the CD's system image differs from the one checked" >&2; exit 1; fi
+  sudo umount "$m"
+fi
+rmdir "$m"
 if [ "$size" -gt $((700 * 1048576)) ]; then
   echo "   larger than a 700 MB CD-R: burn it to a DVD-R (the PowerBook's drive reads both)"
 fi
