@@ -234,7 +234,7 @@
     "eyebrow": "Get G4 Linux",
     "headline": "Try it, install it, or build it.",
     "download_title": "Download",
-    "download_text": "One ISO for every G4 laptop. Start it from a CD or a USB stick, try G4 Linux straight away, then install it, beside Mac OS X if you like.",
+    "download_text": "One ISO for every G4 laptop. Start it from a CD or a USB stick, try G4 Linux straight away, then install it, beside Mac OS X if you like. On a Mac with a Combo drive (the 12-inch PowerBook, the iBooks and the Mac mini), burn it at the slowest speed your burner offers, or use a USB stick: those drives can struggle with a fast-burned DVD-R.",
     "download_button": "Download the ISO",
     "pending": "The first release is coming. When it’s out, this button takes you straight to it.",
     "guide_title": "Start it from a CD or a USB stick",
@@ -309,10 +309,5 @@
     "never_out": [
       "2026.12.4.1"
     ]
-  },
-  "download_paused": {
-    "_help": "While set, the website offers no disc download: its buttons go to #download, which shows this message. Remove it to put the download back.",
-    "button": "Download: back shortly",
-    "text": "The 2026.12.5 disc is being checked, and its download will be back shortly. Already running G4 Linux? Choose Software Update in the G4 menu: updates are unaffected."
   }
 }
