@@ -281,7 +281,8 @@ upgrade_all() {
 		tr '\r' '\n' | while read -r _ pct _; do
 			pct=${pct%\%}; [[ "$pct" =~ ^[0-9]+$ ]] || continue
 			[ "$pct" -gt "$last" ] || continue; last=$pct
-			progress $((8 + pct * 74 / 100)) "Copying the new system from the CD ($pct%)"
+			[ "$pct" -gt 99 ] && pct=99
+			progress $((8 + pct * 74 / 100)) "Copying the new system from the disc ($pct%)"
 		done
 	[ "${PIPESTATUS[0]}" = 0 ] || fail "Copying the new system failed."
 
@@ -379,8 +380,11 @@ copy_system() {
 	rsync -aHAXx --numeric-ids --no-inc-recursive --info=progress2 "$LIVE/" "$T/" 2>&3 |
 		tr '\r' '\n' | while read -r _ pct _; do
 			pct=${pct%\%}; [[ "$pct" =~ ^[0-9]+$ ]] || continue
+			# (rsync's figure can pass 100% while it finishes: files the live system
+			# wrote as it ran, links and attributes. Held at 99 until it's done.)
+			[ "$pct" -gt 99 ] && pct=99
 			[ "$pct" -gt "$last" ] || continue; last=$pct
-			progress $((10 + pct * 70 / 100)) "Copying the system from the CD ($pct%)"
+			progress $((10 + pct * 70 / 100)) "Copying the system from the disc ($pct%)"
 		done
 	[ "${PIPESTATUS[0]}" = 0 ] || fail "Copying the system failed."
 }
