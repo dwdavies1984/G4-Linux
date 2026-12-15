@@ -11,7 +11,7 @@ Status: `planned`, `in progress`, `testing`, `done`.
 
 "G4 Linux 27 Tasman" (or just "G4 Linux 27") is the name everywhere people see it: About This Mac, the website, the disc and the film. Underneath, its version is **2027**, and later ones are 2027.1, 2027.2 and so on, shown as 27.1 and 27.2. Software Update on Macs running 2026.12.x compares versions with `sort -V`, where a bare "27" would sort below "2026.12.5"; "2027" sorts above it, so they're offered the new release without needing a newer Software Update first. In /etc/os-release: VERSION_ID="2027", VERSION="27", PRETTY_NAME="G4 Linux 27 Tasman", VERSION_CODENAME=tasman.
 
-Versions from now on, as the Mac does them: one big release a year named for it (27, then 28), feature releases through the year (27.1, 27.2: underneath 2027.1, 2027.2) and small fixes through Software Update (27.1.1: 2027.1.1). Each year's release is named for a place in Aotearoa New Zealand: 27 is Tasman.
+Versions from now on, as the Mac does them: one big release a year named for it (27, then 28), feature releases through the year (27.1, 27.2: underneath 2027.1, 2027.2) and small fixes through Software Update (27.1.1: 2027.1.1). Each year's release is named for a place in Aotearoa New Zealand: 27 is Tasman, and 28 (2028) will be Central, for Central Otago.
 
 ## 1. Every G4
 
