@@ -46,6 +46,7 @@
  * darker glass and a small triangle under each open program; modern is today's
  * rounded, lighter one. */
 static gboolean dock_classic = TRUE;
+static int dock_shade = 80;   /* the glass, 0 (light, frosted white) to 100 (dark, smoky): Shade= in dock-style */
 #define RADIUS (dock_classic ? 6 : 17)
 
 static int SW, SH;            /* the screen */
@@ -574,10 +575,17 @@ static void paint_dock_glass(void)
 	cairo_t *cr = cairo_create(dock_glass);
 	cairo_set_source_surface(cr, f, 0, 0);
 	cairo_paint(cr);
-	if (dock_classic) {
-		/* Darker, smoky glass, a little lighter along its top, as the early Dock's. */
-		cairo_set_source_rgba(cr, 0.05, 0.06, 0.09, dock_light < .35 ? .38 : .48);
+	/* The glass's shade, as chosen: dark smoke at one end, white frost at the other. */
+	double dark = dock_shade / 100.0;
+	if (dark > .5) {
+		cairo_set_source_rgba(cr, 0.05, 0.06, 0.09, (dark - .5) * 2 * (dock_light < .35 ? .62 : .78));
 		cairo_paint(cr);
+	} else {
+		cairo_set_source_rgba(cr, 1, 1, 1, (.5 - dark) * 2 * (dock_light < .35 ? .34 : .50));
+		cairo_paint(cr);
+	}
+	if (dock_classic) {
+		/* A little lighter along its top, as the early Dock's. */
 		cairo_pattern_t *g = cairo_pattern_create_linear(0, 0, 0, DOCK_H);
 		cairo_pattern_add_color_stop_rgba(g, 0, 1, 1, 1, .16);
 		cairo_pattern_add_color_stop_rgba(g, .5, 1, 1, 1, .05);
@@ -585,9 +593,6 @@ static void paint_dock_glass(void)
 		cairo_set_source(cr, g);
 		cairo_paint(cr);
 		cairo_pattern_destroy(g);
-	} else {
-		cairo_set_source_rgba(cr, 1, 1, 1, dock_light < .35 ? .20 : .34);
-		cairo_paint(cr);
 	}
 	cairo_destroy(cr);
 	cairo_surface_destroy(f);
@@ -2450,6 +2455,12 @@ static void load_dock_style(void)
 	if (g_key_file_load_from_file(k, f, G_KEY_FILE_NONE, NULL)) {
 		g_autofree char *style = g_key_file_get_string(k, "Dock", "Style", NULL);
 		if (style) dock_classic = g_strcmp0(style, "modern") != 0;
+		/* (Modern's own default is lighter: frosted, as today's.) */
+		dock_shade = dock_classic ? 80 : 20;
+		GError *e = NULL;
+		int shade = g_key_file_get_integer(k, "Dock", "Shade", &e);
+		if (!e) dock_shade = CLAMP(shade, 0, 100);
+		g_clear_error(&e);
 	}
 }
 
