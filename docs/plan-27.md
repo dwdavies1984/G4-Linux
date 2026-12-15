@@ -25,7 +25,7 @@ Versions from now on, as the Mac does them: one big release a year named for it 
 | Trackpads | planned | Per-model settings (libinput, appletouch); Mike's jitters. |
 | Fans and temperatures | planned | therm_adt746x limits per model, close to Mac OS X's. |
 | Mac mini DVI | planned | A digital DVI screen (so far only analog, through a VGA adapter, is proven). |
-| The disc's size | planned | 2026.12.4's disc was 0.7 MB under a CD's limit. Either trim it to fit a CD again, or say DVD from now on. |
+| The disc's size, and reading it | planned | 2026.12.5's disc is 768 MB, too big for a CD, and a 12-inch's Combo drive couldn't read parts of a burned DVD-R (I/O errors in /var/db/repos/gentoo; the installer stopped at "101%"). Leave Gentoo's package tree off the disc (tens of thousands of small files; Software Update fetches it anyway) to get back under a CD's 737 MB, which these drives read best. The installer retries a bad read and names the file, and shows a true percentage (it counts the system's size itself). Suggest a USB stick or a slow burn on the website. |
 | Graphics start-up menu | planned | One kernel argument, `g4linux.graphics=`, read by g4-graphics and g4-session. Values: `safe` (Open Firmware's screen, no driver), `basic` (the driver, but X unaccelerated), `noeffects` (accelerated, no compositor), `2d` (the XRender effects), `soft` (software OpenGL, to compare), plus `agp=` and DRI2/DRI3 for testing. GRUB gets a "Graphics" submenu with these on installed Macs (/etc/grub.d/41_g4linux) and on the CD, and Help sessions can choose one for the next start. |
 | Quieter live CD | planned | No "/dev/sr0: can't open blockdev" lines while the drive spins up. |
 
