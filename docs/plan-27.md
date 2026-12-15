@@ -1,4 +1,4 @@
-# G4 Linux 27: the plan
+# G4 Linux 27 Tasman: the plan
 
 G4 Linux 27, the first release of 2027: a bigger release, built over a longer stretch and tested by more people before it ships.
 It has two aims. Every G4 laptop (and the Mac mini) should work as well as the 12-inch
@@ -9,7 +9,9 @@ Status: `planned`, `in progress`, `testing`, `done`.
 
 ## Its name and version
 
-"G4 Linux 27" is the name everywhere people see it: About This Mac, the website, the disc and the film. Underneath, its version is **2027**, and later ones are 2027.1, 2027.2 and so on, shown as 27.1 and 27.2. Software Update on Macs running 2026.12.x compares versions with `sort -V`, where a bare "27" would sort below "2026.12.5"; "2027" sorts above it, so they're offered the new release without needing a newer Software Update first. In /etc/os-release: VERSION_ID="2027", VERSION="27", PRETTY_NAME="G4 Linux 27".
+"G4 Linux 27 Tasman" (or just "G4 Linux 27") is the name everywhere people see it: About This Mac, the website, the disc and the film. Underneath, its version is **2027**, and later ones are 2027.1, 2027.2 and so on, shown as 27.1 and 27.2. Software Update on Macs running 2026.12.x compares versions with `sort -V`, where a bare "27" would sort below "2026.12.5"; "2027" sorts above it, so they're offered the new release without needing a newer Software Update first. In /etc/os-release: VERSION_ID="2027", VERSION="27", PRETTY_NAME="G4 Linux 27 Tasman", VERSION_CODENAME=tasman.
+
+Versions from now on, as the Mac does them: one big release a year named for it (27, then 28), feature releases through the year (27.1, 27.2: underneath 2027.1, 2027.2) and small fixes through Software Update (27.1.1: 2027.1.1). Each year's release is named for a place in Aotearoa New Zealand: 27 is Tasman.
 
 ## 1. Every G4
 
@@ -37,6 +39,7 @@ Status: `planned`, `in progress`, `testing`, `done`.
 | Login | planned | g4-login on its own, without WDM. |
 | System Settings | planned | One window for Displays (an external screen and mirroring), Sound, Keyboard & Trackpad, Desktop & Dock, Energy Saver, Wi-Fi, Users and Software Update. |
 | Calculator | planned | G4 Linux's own. |
+| Tasman wallpapers | planned | A few stunning photographs of the Tasman: Abel Tasman's beaches, Golden Bay, the Tasman Glacier, Aoraki, the Tasman Sea at sunset. Each under a licence that lets G4 Linux pass it on (CC0, or the Unsplash or Pexels licence), credited in the wallpaper chooser, at 1024x768 and 1680x1260. Tasman (the render) stays the default. |
 | Archive Utility | planned | Opens and makes .zip, .tar, .sit (StuffIt, for old Mac files) and .dmg where possible; replaces xarchiver. |
 
 ## 3. Polish what 2026.12.5 brought
