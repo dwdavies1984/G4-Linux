@@ -84,6 +84,8 @@ typedef struct Win {
 	double hide_at;            /* > 0: unmapped, but not yet known why (closed, minimised, hidden) */
 	double hold_until;         /* shown again: its last picture kept until then at most, while the program draws its new one */
 	double drawn_at;           /* ...and when the program first drew into the new one (0: not yet) */
+	Damage hold_damage;        /* while held: the program's own window's drawing, apart from its frame's */
+	int hold_cw, hold_ch;      /* ...and that window's size */
 	int icon[4];               /* where the Genie goes: the Dock icon */
 	int wob, grab;
 	float px[NODES * NODES], py[NODES * NODES], vx[NODES * NODES], vy[NODES * NODES];
@@ -371,6 +373,7 @@ static void forget(Win *w)
 {
 	unlink_win(w);
 	free_picture(w);
+	if (w->hold_damage) XDamageDestroy(dpy, w->hold_damage);
 	if (w->damage) XDamageDestroy(dpy, w->damage);
 	if (w->pending) XFixesDestroyRegion(dpy, w->pending);
 	if (w->shape) XFree(w->shape);
@@ -445,6 +448,7 @@ static int picture(Win *w)
 	if (w->hold_until > 0 && (now() >= w->hold_until || (w->drawn_at > 0 && now() - w->drawn_at > 0.08))) {
 		/* Held long enough: the program has drawn its new picture. */
 		w->hold_until = 0;
+		if (w->hold_damage) { XDamageDestroy(dpy, w->hold_damage); w->hold_damage = 0; }
 		free_pixmap(w);
 		damage_win(w);
 	}
@@ -1603,6 +1607,15 @@ static void on_map(Win *w)
 	if (w->shown_once && (tfp ? w->glxpm != 0 : w->tex != 0) && w->tw == tw && w->th == th) {
 		w->hold_until = now() + 1.0;
 		w->drawn_at = 0;
+		/* What counts is the program drawing its own window: a window manager's frame
+		 * (g4-wm draws its title bar at once) says nothing about the rest. */
+		if (w->client && w->client != w->id && !w->hold_damage) {
+			Window r; int x, y; unsigned int cw, ch, b, depth;
+			if (XGetGeometry(dpy, w->client, &r, &x, &y, &cw, &ch, &b, &depth)) {
+				w->hold_damage = XDamageCreate(dpy, w->client, XDamageReportBoundingBox);
+				w->hold_cw = cw; w->hold_ch = ch;
+			}
+		}
 		if (!tfp) { if (w->pixmap) { XFreePixmap(dpy, w->pixmap); w->pixmap = 0; } w->full = 1; }
 	} else {
 		w->hold_until = 0;
@@ -1645,6 +1658,7 @@ static void on_unmap(Win *w)
 {
 	expo_forget(w);
 	w->mapped = 0;
+	if (w->hold_damage) { XDamageDestroy(dpy, w->hold_damage); w->hold_damage = 0; }
 	damage_win(w);
 	if (!w->managed || !w->tex) { free_pixmap(w); return; }
 	/* (Its pixmap stays until it's known why it went: an effect may play it out.) */
@@ -2074,8 +2088,20 @@ int main(int argc, char **argv)
 				} else if (e.type == damage_event + XDamageNotify) {
 					XDamageNotifyEvent *d = (XDamageNotifyEvent *)&e;
 					Win *dw = find(d->drawable);
-					/* (The program's own drawing: most of the window, not Window Maker's title bar.) */
-					if (dw && dw->hold_until > 0 && !dw->drawn_at &&
+					/* A held window's program drawing its own window (most of it): its new
+					 * picture is ready a moment later. */
+					Win *held = NULL;
+					for (Win *w = wins; w && !held; w = w->next)
+						if (w->hold_damage && w->hold_damage == d->damage) held = w;
+					if (held) {
+						if (held->hold_until > 0 && !held->drawn_at &&
+						    2 * d->area.width * d->area.height >= held->hold_cw * held->hold_ch)
+							held->drawn_at = now();
+						XDamageSubtract(dpy, d->damage, None, None);
+						continue;
+					}
+					/* (Without a frame to tell apart: most of the window.) */
+					if (dw && dw->hold_until > 0 && !dw->drawn_at && !dw->hold_damage &&
 					    2 * d->area.width * d->area.height >= dw->tw * dw->th)
 						dw->drawn_at = now();
 					if (dw && dw->pending) {
