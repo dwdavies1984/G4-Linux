@@ -30,7 +30,10 @@ Versions from now on, as the Mac does them: one big release a year named for it 
 | Check the disc before it ships | done | Every release: unsquashfs unpacks the whole root.sfs (it understands xz's PowerPC filter; the build VM's kernel doesn't, CONFIG_XZ_DEC_POWERPC unset, so mounting it there gives false "I/O errors"), and the checksum inside the ISO is compared. On 2026.12.5 a mounted test wrongly said the image was damaged; unsquashfs proved it good. |
 | Quieter live CD | planned | No "/dev/sr0: can't open blockdev" lines while the drive spins up. |
 
-## 2. All ours, from login to shutdown
+## 2. All ours, from login to shutdown: the Minerale desktop
+
+**Minerale** is the name of G4 Linux's own look and feel as a whole, as Aqua was the Mac's: Aqua's water become *acqua minerale*, sparkling. It covers the window manager (g4-wm), the compositor, the menu bar and Dock (g4-shell), the login (g4-dm and g4-login), the lock screen, notifications and password prompts. The programs keep their plain names; "Minerale" is what people see: About This Mac and System Information ("Desktop: Minerale"), fastfetch's Desktop line, the website and the film. "G4 Linux 27 Tasman, with the Minerale desktop."
+
 
 | Work | Status | Notes |
 |---|---|---|
