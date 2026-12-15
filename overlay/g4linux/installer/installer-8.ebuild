@@ -1,4 +1,5 @@
 # The G4 Linux installer and the live CD's session.
+# 8: the live CD opens Terminal, Files and Music, G4 Linux's own.
 EAPI=8
 
 DESCRIPTION="G4 Linux's installer (g4-install) and the live CD session"
