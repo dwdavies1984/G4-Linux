@@ -600,7 +600,7 @@ static void paint_dock_glass(void)
 		cairo_set_source_rgba(cr, 0.05, 0.06, 0.09, (dark - .5) * 2 * (dock_light < .35 ? .62 : .78));
 		cairo_paint(cr);
 	} else {
-		cairo_set_source_rgba(cr, 1, 1, 1, (.5 - dark) * 2 * (dock_classic ? (dock_light < .35 ? .34 : .50) : (dock_light < .35 ? .40 : .42)));
+		cairo_set_source_rgba(cr, 1, 1, 1, (.5 - dark) * 2 * (dock_classic ? (dock_light < .35 ? .34 : .50) : (dock_light < .35 ? .45 : .45)));
 		cairo_paint(cr);
 	}
 	if (!dock_classic) {

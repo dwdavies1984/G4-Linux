@@ -74,6 +74,8 @@ Dylan wants G4 Linux 27 to look and work like macOS 10.15 Catalina, "a nice vers
 | Split View, full-screen apps | Snapping in g4-wm, being built |
 | Screenshot toolbar with screen recording | Being built, with the microphone (Dylan's ask) |
 
+**The menu bar, to redo as Catalina's** (Dylan, 17 December): the battery shows its icon only, with "Show Percentage" an option, off by default, and the processor's load and temperature reading becomes an option, off by default, since both widen the bar and break its layout. Both are kept in System Settings (Battery, and Dock & Menu Bar).
+
 **Apps that make sense on a G4**
 
 | Catalina | G4 Linux 27 |
