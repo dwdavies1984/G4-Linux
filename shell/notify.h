@@ -19,6 +19,11 @@
  * are ordinary files of a sensible size. A program sending hundreds gets no banners,
  * only the list.
  *
+ * A notification can carry progress, as the specification's "value" hint (0 to 100): a
+ * bar along its banner, updated in place (replaces_id) without the banner moving, and the
+ * banner stays up while it runs. g4-shell's own (a screen recording being saved) use
+ * note_send() and note_progress(), with actions answered here rather than over the bus.
+ *
  * Included by g4-shell.c (after the popovers' helpers); notify_bar_item() adds the
  * menu bar's item and starts the service.
  */
@@ -44,6 +49,11 @@ typedef struct {
 	gint64 expire_at;               /* while paused (the pointer on it), how long was left */
 	int x, y, tx, ty;               /* where the banner is, and where it's going */
 	gboolean leaving;
+	int value;                      /* progress, 0-100 (the "value" hint), or -1 */
+	GtkWidget *bar;                 /* its progress bar, in the banner */
+	void (*act)(const char *key, gpointer data);   /* g4-shell's own: what its actions do */
+	gpointer act_data;
+	GDestroyNotify act_free;
 } Note;
 
 typedef struct {
@@ -82,6 +92,9 @@ static const char *NOTE_CSS =
 	".g4-note .g4-note-title { color: #1d1d1f; font-family: Inter; font-size: 13px; font-weight: 600; }"
 	".g4-note .g4-note-body { color: #3a3a3f; font-family: Inter; font-size: 12px; }"
 	".g4-note button { min-height: 18px; padding: 2px 12px; font-family: Inter; font-size: 12px; }"
+	".g4-note progressbar { margin-top: 6px; }"
+	".g4-note progressbar trough { min-height: 4px; border-radius: 2px; background: rgba(0,0,0,.12); border: none; }"
+	".g4-note progressbar progress { min-height: 4px; border-radius: 2px; background: #0a78f0; border: none; }"
 	".g4-notes { padding: 4px 0; }"
 	".g4-notes .g4-note-head { font-family: Inter; font-size: 13px; font-weight: 600; color: #1d1d1f; padding: 6px 14px; }"
 	".g4-notes .g4-note-item { padding: 7px 14px; border-top: 1px solid #e3e3e6; }"
@@ -442,7 +455,10 @@ static void note_action(GtkButton *b, gpointer u)
 	const char *key = g_object_get_data(G_OBJECT(b), "g4-key");
 	if (!n || !key)
 		return;
-	note_emit("ActionInvoked", g_variant_new("(us)", id, key));
+	if (n->act)
+		n->act(key, n->act_data);
+	else
+		note_emit("ActionInvoked", g_variant_new("(us)", id, key));
 	if (!n->resident)
 		note_closed(n, 2);
 }
@@ -456,7 +472,10 @@ static gboolean note_clicked(GtkWidget *w, GdkEventButton *e, gpointer u)
 		return TRUE;
 	for (char **a = n->actions; a && a[0] && a[1]; a += 2)
 		if (!strcmp(a[0], "default")) {
-			note_emit("ActionInvoked", g_variant_new("(us)", id, "default"));
+			if (n->act)
+				n->act("default", n->act_data);
+			else
+				note_emit("ActionInvoked", g_variant_new("(us)", id, "default"));
 			break;
 		}
 	note_closed(n, 2);
@@ -521,6 +540,12 @@ static void note_fill(Note *n)
 		gtk_box_pack_start(GTK_BOX(col), note_label(n->summary, "g4-note-title", FALSE, 2), FALSE, FALSE, 0);
 	if (*n->body)
 		gtk_box_pack_start(GTK_BOX(col), note_label(n->body, "g4-note-body", TRUE, 4), FALSE, FALSE, 0);
+	n->bar = NULL;
+	if (n->value >= 0) {
+		n->bar = gtk_progress_bar_new();
+		gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(n->bar), MIN(n->value, 100) / 100.0);
+		gtk_box_pack_start(GTK_BOX(col), n->bar, FALSE, FALSE, 0);
+	}
 	/* The actions, as buttons along the bottom ("default" is the click itself). */
 	GtkWidget *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	int count = 0;
@@ -593,6 +618,8 @@ static void note_free(Note *n)
 	if (n->image)
 		g_object_unref(n->image);
 	g_strfreev(n->actions);
+	if (n->act_free)
+		n->act_free(n->act_data);
 	g_free(n);
 }
 
@@ -632,8 +659,108 @@ static void note_forget_old(void)
 	}
 }
 
+/* ---- The history file, for g4-today's Notifications tab ----
+ * ~/.cache/g4linux/notifications.jsonl: a line of JSON per notification as it comes
+ * (apps/today/notes.c reads it): id, time (seconds since 1970), app, icon (a theme icon's
+ * name, or ""), summary (plain text) and body (the safe markup shown). Kept to the last
+ * 100, and nothing older than yesterday (dropped at midnight): Today shows today's and
+ * yesterday's. */
+#define NOTE_FILE_MOST 100
+
+static char *note_history_path(void) { return g_build_filename(g_get_user_cache_dir(), "g4linux", "notifications.jsonl", NULL); }
+
+static void json_str(GString *o, const char *s)
+{
+	g_string_append_c(o, '"');
+	for (const unsigned char *p = (const unsigned char *)(s ? s : ""); *p; p++) {
+		if (*p == '"' || *p == '\\')
+			g_string_append_printf(o, "\\%c", *p);
+		else if (*p < 0x20)
+			g_string_append_printf(o, "\\u%04x", *p);
+		else
+			g_string_append_c(o, *p);
+	}
+	g_string_append_c(o, '"');
+}
+
+/* The start of yesterday, in seconds since 1970. */
+static gint64 note_yesterday(void)
+{
+	g_autoptr(GDateTime) now = g_date_time_new_now_local();
+	g_autoptr(GDateTime) d = g_date_time_new_local(g_date_time_get_year(now), g_date_time_get_month(now),
+						       g_date_time_get_day_of_month(now), 0, 0, 0);
+	g_autoptr(GDateTime) y = g_date_time_add_days(d, -1);
+	return g_date_time_to_unix(y);
+}
+
+/* The file again, without what's older than yesterday, the most recent `keep` lines,
+ * and `add` after them. */
+static void note_file_write(const char *add, int keep)
+{
+	g_autofree char *f = note_history_path(), *text = NULL, *dir = g_path_get_dirname(f);
+	gint64 since = note_yesterday();
+	g_autoptr(GPtrArray) lines = g_ptr_array_new();
+	g_auto(GStrv) old = NULL;
+	if (g_file_get_contents(f, &text, NULL, NULL)) {
+		old = g_strsplit(text, "\n", -1);
+		for (char **l = old; *l; l++) {
+			/* Every line is ours: it starts {"id": N, "time": T, ... */
+			const char *t = strstr(*l, "\"time\": ");
+			if (**l && t && g_ascii_strtoll(t + 8, NULL, 10) >= since)
+				g_ptr_array_add(lines, *l);
+		}
+	}
+	GString *out = g_string_new("");
+	for (guint i = lines->len > (guint)keep ? lines->len - keep : 0; i < lines->len; i++)
+		g_string_append_printf(out, "%s\n", (char *)lines->pdata[i]);
+	if (add)
+		g_string_append_printf(out, "%s\n", add);
+	g_mkdir_with_parents(dir, 0700);
+	g_file_set_contents_full(f, out->str, out->len, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL);
+	g_string_free(out, TRUE);
+}
+
+static void note_file_add(Note *n)
+{
+	GString *o = g_string_new("");
+	g_string_append_printf(o, "{\"id\": %u, \"time\": %" G_GINT64_FORMAT ", \"app\": ", n->id, n->when / G_USEC_PER_SEC);
+	json_str(o, n->app);
+	g_string_append(o, ", \"icon\": ");
+	json_str(o, n->icon && !strchr(n->icon, '/') ? n->icon : "");
+	g_string_append(o, ", \"summary\": ");
+	json_str(o, n->summary);
+	g_string_append(o, ", \"body\": ");
+	json_str(o, n->body);
+	g_string_append_c(o, '}');
+	note_file_write(o->str, NOTE_FILE_MOST - 1);
+	g_string_free(o, TRUE);
+}
+
+/* At midnight: the day before yesterday's go (and again each midnight). */
+static gboolean note_midnight(gpointer u)
+{
+	(void)u;
+	note_file_write(NULL, NOTE_FILE_MOST);
+	g_autoptr(GDateTime) now = g_date_time_new_now_local();
+	g_autoptr(GDateTime) d = g_date_time_new_local(g_date_time_get_year(now), g_date_time_get_month(now),
+						       g_date_time_get_day_of_month(now), 0, 0, 0);
+	g_autoptr(GDateTime) next = g_date_time_add_days(d, 1);
+	gint64 secs = g_date_time_to_unix(next) - g_date_time_to_unix(now);
+	g_timeout_add_seconds((guint)CLAMP(secs + 2, 60, 86400 + 60), note_midnight, NULL);
+	return G_SOURCE_REMOVE;
+}
+
+/* Do Not Disturb: g4-today's switch, ~/.config/g4linux/do-not-disturb, holding when it
+ * ends (seconds since 1970). Banners wait until then; the history still has them. */
+static gboolean note_dnd(void)
+{
+	g_autofree char *f = settings_file("do-not-disturb"), *t = NULL;
+	return g_file_get_contents(f, &t, NULL, NULL) && g_ascii_strtoll(t, NULL, 10) > g_get_real_time() / G_USEC_PER_SEC;
+}
+
 static void note_remember(Note *n)
 {
+	note_file_add(n);
 	for (GList *l = note_past.head; l; l = l->next) {
 		Past *p = l->data;
 		if (p->id == n->id) {   /* replaced: the list has the latest words */
@@ -662,6 +789,7 @@ static void note_clear(GtkButton *b, gpointer u)
 	(void)b; (void)u;
 	while (note_past.length)
 		past_free(g_queue_pop_head(&note_past));
+	note_file_write(NULL, 0);        /* (and the history file, which is the same list) */
 	gtk_widget_hide(note_pop);
 	gtk_grab_remove(note_pop);
 	gdk_seat_ungrab(gdk_display_get_default_seat(gdk_display_get_default()));
@@ -722,9 +850,34 @@ static void note_fill_list(void)
 	gtk_box_pack_start(GTK_BOX(note_list), scroll, FALSE, FALSE, 0);
 }
 
+/* Today didn't answer on the bus (not running yet): started, to open. */
+static void note_today_done(GObject *src, GAsyncResult *res, gpointer u)
+{
+	(void)u;
+	g_autoptr(GError) err = NULL;
+	g_autoptr(GVariant) r = g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, &err);
+	if (err)
+		run("exec g4-today --toggle");
+}
+
 static gboolean note_on_bar(GtkWidget *w, GdkEventButton *e, gpointer u)
 {
 	(void)e; (void)u;
+	/* G4 Linux 27: Notification Center's Today panel, when it's installed (apps/today).
+	 * Asked over the bus (g4-session keeps it running): starting it costs a G4 a
+	 * quarter of a second. */
+	g_autofree char *today = g_find_program_in_path("g4-today");
+	if (today) {
+		if (note_bus)
+			g_dbus_connection_call(note_bus, "org.g4linux.Today", "/org/g4linux/Today", "org.freedesktop.Application",
+					       "ActivateAction", g_variant_new("(sava{sv})", "toggle", NULL, NULL), NULL,
+					       G_DBUS_CALL_FLAGS_NO_AUTO_START, 1000, NULL, note_today_done, NULL);
+		else
+			run("exec g4-today --toggle");
+		note_unread = FALSE;
+		gtk_widget_queue_draw(note_area);
+		return TRUE;
+	}
 	if (!note_pop) {
 		note_list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 		gtk_widget_set_size_request(note_list, 320, -1);
@@ -772,6 +925,10 @@ static guint note_new(const char *app, guint replaces, const char *app_icon, con
 		      char **actions, GVariant *hints, int timeout)
 {
 	Note *n = replaces ? g_hash_table_lookup(notes, GUINT_TO_POINTER(replaces)) : NULL;
+	/* What it said before: an update that changes only its progress moves only its bar. */
+	g_autofree char *was_summary = n ? g_strdup(n->summary) : NULL, *was_body = n ? g_strdup(n->body) : NULL;
+	g_autofree char *was_icon = n ? g_strdup(n->icon) : NULL;
+	gboolean was_image = n && n->image, was_bar = n && n->value >= 0;
 	if (n) {
 		g_free(n->app); g_free(n->summary); g_free(n->body); g_free(n->icon);
 		if (n->image) g_object_unref(n->image);
@@ -806,6 +963,7 @@ static guint note_new(const char *app, guint replaces, const char *app_icon, con
 	for (guint i = 0; i < count && i < 16; i++)
 		n->actions[i] = note_cut(actions[i], 64);
 	n->when = g_get_real_time();
+	n->value = -1;
 
 	guchar urgency = 1;
 	const char *path = NULL, *entry = NULL;
@@ -829,6 +987,14 @@ static guint note_new(const char *app, guint replaces, const char *app_icon, con
 			path = g_variant_get_string(v, NULL);
 		else if (!strcmp(key, "desktop-entry") && g_variant_is_of_type(v, G_VARIANT_TYPE_STRING))
 			entry = g_variant_get_string(v, NULL);
+		else if (!strcmp(key, "value")) {
+			/* Progress: an int by the specification; some send other numbers. */
+			gint64 val = g_variant_is_of_type(v, G_VARIANT_TYPE_INT32) ? g_variant_get_int32(v)
+				: g_variant_is_of_type(v, G_VARIANT_TYPE_UINT32) ? (gint64)g_variant_get_uint32(v)
+				: g_variant_is_of_type(v, G_VARIANT_TYPE_BYTE) ? g_variant_get_byte(v)
+				: g_variant_is_of_type(v, G_VARIANT_TYPE_DOUBLE) ? (gint64)g_variant_get_double(v) : -1;
+			n->value = val < 0 ? -1 : (int)MIN(val, 100);
+		}
 		g_variant_unref(v);
 	}
 	/* The picture, in the order the specification gives: image-data, image-path, the
@@ -856,12 +1022,19 @@ static guint note_new(const char *app, guint replaces, const char *app_icon, con
 	}
 
 	n->timeout = urgency >= 2 ? 0 : timeout < 0 ? 5000 : timeout == 0 ? 0 : CLAMP(timeout, 1500, 120000);
-	if (!n->transient)
+	gboolean running = n->value >= 0 && n->value < 100;
+	if (running)
+		n->timeout = 0;              /* up while its progress runs */
+	/* (The history has what it ends as, not each step of its progress.) */
+	if (!n->transient && !running)
 		note_remember(n);
 
 	/* A banner, unless the screen is locked, or programs are sending a flood of new
 	 * ones (a banner that's up takes its updates, a download's progress, say). */
-	if (n->banner) {
+	if (n->banner && was_bar && n->value >= 0 && n->bar && !g_strcmp0(was_summary, n->summary) &&
+	    !g_strcmp0(was_body, n->body) && !g_strcmp0(was_icon, n->icon) && was_image == (n->image != NULL)) {
+		gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(n->bar), n->value / 100.0);   /* only the bar */
+	} else if (n->banner) {
 		note_fill(n);
 	} else {
 		gint64 now = g_get_monotonic_time();
@@ -870,11 +1043,63 @@ static guint note_new(const char *app, guint replaces, const char *app_icon, con
 			note_burst = 0;
 		}
 		gboolean flood = ++note_burst > 30;
-		if (!note_hidden && !flood && !note_screen_locked())
+		if (!note_hidden && !flood && !note_screen_locked() && !note_dnd())
 			note_banner(n);
 	}
 	note_arm(n, n->timeout);
 	return n->id;
+}
+
+/* ---- g4-shell's own notifications ---- */
+
+/* A notification from g4-shell itself: as a program's, with a picture of its own, actions
+ * (key, label, ... NULL; "default" is a click on it) answered by act(key, data), and
+ * progress (0-100, or -1). replaces: the one it takes the place of (0: a new one). */
+static guint note_send(guint replaces, const char *app, const char *summary, const char *body, GdkPixbuf *image,
+		       const char *const *actions, int value, int timeout,
+		       void (*act)(const char *, gpointer), gpointer data, GDestroyNotify data_free)
+{
+	GVariantBuilder hints;
+	g_variant_builder_init(&hints, G_VARIANT_TYPE("a{sv}"));
+	if (value >= 0)
+		g_variant_builder_add(&hints, "{sv}", "value", g_variant_new_int32(value));
+	Note *old = replaces ? g_hash_table_lookup(notes, GUINT_TO_POINTER(replaces)) : NULL;
+	if (old && old->act_free) {
+		old->act_free(old->act_data);        /* (the new one's take their place) */
+		old->act_free = NULL;
+	}
+	if (old)
+		old->act = NULL;
+	GVariant *h = g_variant_ref_sink(g_variant_builder_end(&hints));
+	guint id = note_new(app, replaces, "", summary, body, (char **)actions, h, timeout);
+	g_variant_unref(h);
+	Note *n = g_hash_table_lookup(notes, GUINT_TO_POINTER(id));
+	if (n) {
+		n->act = act;
+		n->act_data = data;
+		n->act_free = data_free;
+		if (image && n->image != image) {
+			if (n->image)
+				g_object_unref(n->image);
+			n->image = g_object_ref(image);
+			if (n->banner)
+				note_fill(n);
+			/* (The history's line has no picture: it names a theme icon or none.) */
+		}
+	} else if (data_free)
+		data_free(data);
+	return id;
+}
+
+/* Its progress moved: only the bar changes. */
+static void note_progress(guint id, int value)
+{
+	Note *n = g_hash_table_lookup(notes, GUINT_TO_POINTER(id));
+	if (!n)
+		return;
+	n->value = CLAMP(value, 0, 100);
+	if (n->bar)
+		gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(n->bar), n->value / 100.0);
 }
 
 static void note_call(GDBusConnection *c, const char *sender, const char *path, const char *iface, const char *method,
@@ -970,6 +1195,7 @@ static void notify_bar_item(GtkWidget *menubar)
 	gdk_window_set_events(rw, gdk_window_get_events(rw) | GDK_PROPERTY_CHANGE_MASK);
 	gdk_window_add_filter(rw, note_root_event, NULL);
 	note_hidden = note_screen_locked();
+	note_midnight(NULL);             /* tidy the history now, and at each midnight */
 
 	g_bus_own_name(G_BUS_TYPE_SESSION, "org.freedesktop.Notifications", G_BUS_NAME_OWNER_FLAGS_REPLACE,
 		       note_bus_acquired, NULL, note_name_lost, NULL, NULL);

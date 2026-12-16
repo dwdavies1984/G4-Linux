@@ -44,12 +44,13 @@ static struct {
 	int save;                       /* where shots and recordings go */
 	char *other;                    /* the folder Other Location… chose */
 	int timer;                      /* 0, 5 or 10 seconds */
-	char *mic;                      /* an ALSA device ("plughw:CARD=...,DEV=0"); NULL: none */
+	char *mic;                      /* an ALSA device ("plughw:CARD=...,DEV=0") chosen; NULL: none chosen */
+	gboolean mic_none;              /* None chosen (else, with no device chosen, the built-in one: cap_mic) */
 	gboolean thumbnail, remember, pointer, clicks;
 	int mode;                       /* the toolbar's last choice */
 	GdkRectangle last;              /* the last part chosen (0 wide: none yet) */
 	char *encode;                   /* "auto", "live" or "later": how recordings are encoded */
-} cap = {SAVE_DESKTOP, NULL, 0, NULL, TRUE, TRUE, TRUE, FALSE, TB_PORTION, {0, 0, 0, 0}, NULL};
+} cap = {.save = SAVE_DESKTOP, .thumbnail = TRUE, .remember = TRUE, .pointer = TRUE, .mode = TB_PORTION};
 
 static void cap_load(void)
 {
@@ -73,8 +74,13 @@ static void cap_load(void)
 	cap.timer = g_key_file_get_integer(k, "Screenshot", "Timer", NULL);
 	if (cap.timer != 5 && cap.timer != 10)
 		cap.timer = 0;
+	/* "none": None was chosen. Empty (as an earlier g4-shell saved it, untouched) or not
+	 * there: nothing chosen yet, so the built-in microphone. */
 	cap.mic = g_key_file_get_string(k, "Screenshot", "Microphone", NULL);
-	if (cap.mic && !*cap.mic)
+	if (cap.mic && !strcmp(cap.mic, "none")) {
+		g_clear_pointer(&cap.mic, g_free);
+		cap.mic_none = TRUE;
+	} else if (cap.mic && !*cap.mic)
 		g_clear_pointer(&cap.mic, g_free);
 	GError *e = NULL;
 	gboolean b;
@@ -101,7 +107,8 @@ static void cap_save(void)
 	static const char *names[] = {"desktop", "documents", "pictures", "clipboard"};
 	g_key_file_set_string(k, "Screenshot", "SaveTo", cap.save == SAVE_OTHER && cap.other ? cap.other : names[MIN(cap.save, 3)]);
 	g_key_file_set_integer(k, "Screenshot", "Timer", cap.timer);
-	g_key_file_set_string(k, "Screenshot", "Microphone", cap.mic ? cap.mic : "");
+	if (cap.mic || cap.mic_none)
+		g_key_file_set_string(k, "Screenshot", "Microphone", cap.mic ? cap.mic : "none");
 	g_key_file_set_boolean(k, "Screenshot", "ShowThumbnail", cap.thumbnail);
 	g_key_file_set_boolean(k, "Screenshot", "RememberSelection", cap.remember);
 	g_key_file_set_boolean(k, "Screenshot", "ShowPointer", cap.pointer);
@@ -220,6 +227,10 @@ static struct {
 	guint timer;
 } hold;
 
+/* The hotkey last pressed, until it's let go (desktop_repeat, below). */
+static KeyCode held_key;
+static gint64 held_at;
+
 static void grab_cancel(void)
 {
 	if (hold.timer)
@@ -245,6 +256,7 @@ static gboolean grab_try(gpointer u)
 	GdkGrabStatus p = hold.pointer ? gdk_seat_grab(seat, win, GDK_SEAT_CAPABILITY_ALL_POINTING, TRUE, hold.cursor, NULL, NULL, NULL)
 				       : GDK_GRAB_SUCCESS;
 	if (k == GDK_GRAB_SUCCESS && p == GDK_GRAB_SUCCESS) {
+		held_key = 0;            /* the key's repeats and release now come to this window */
 		hold.timer = 0;
 		grab_cancel();
 		return G_SOURCE_REMOVE;
@@ -299,6 +311,7 @@ static struct {
 	gboolean saved, open_when_saved, video, hover, leaving;
 	int w, h, x, tx, y;
 	guint anim, timer;
+	int progress;                   /* a recording being saved: how far, 0-100 */
 } th;
 
 static void thumb_destroy(void)
@@ -358,8 +371,8 @@ static gboolean thumb_expired(gpointer u)
 {
 	(void)u;
 	th.timer = 0;
-	if (th.hover)
-		return G_SOURCE_REMOVE;          /* it goes when the pointer leaves */
+	if (th.hover || (th.video && !th.saved))
+		return G_SOURCE_REMOVE;          /* it goes when the pointer leaves, or once it's saved */
 	thumb_leave();
 	return G_SOURCE_REMOVE;
 }
@@ -385,7 +398,31 @@ static gboolean thumb_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	cairo_set_source_surface(cr, th.pic, THUMB_PAD, THUMB_PAD);
 	cairo_paint(cr);
 	cairo_restore(cr);
-	if (th.video) {
+	if (th.video && !th.saved) {
+		/* Being saved: "Saving" over it, and how far. */
+		double bh = 26;
+		cairo_rectangle(cr, THUMB_PAD, th.h - THUMB_PAD - bh, th.w - 2 * THUMB_PAD, bh);
+		cairo_set_source_rgba(cr, 0, 0, 0, .55);
+		cairo_fill(cr);
+		g_autofree char *t = th.progress > 0 ? g_strdup_printf("Saving %d%%", th.progress) : g_strdup("Saving…");
+		PangoLayout *l = gtk_widget_create_pango_layout(w, t);
+		PangoFontDescription *fd = pango_font_description_from_string("Inter SemiBold 9");
+		pango_layout_set_font_description(l, fd);
+		pango_font_description_free(fd);
+		int lw, lh;
+		pango_layout_get_pixel_size(l, &lw, &lh);
+		cairo_set_source_rgb(cr, 1, 1, 1);
+		cairo_move_to(cr, (th.w - lw) / 2.0, th.h - THUMB_PAD - bh + 4);
+		pango_cairo_show_layout(cr, l);
+		g_object_unref(l);
+		double bw = th.w - 2 * THUMB_PAD - 16;
+		cairo_rectangle(cr, THUMB_PAD + 8, th.h - THUMB_PAD - 6, bw, 2);
+		cairo_set_source_rgba(cr, 1, 1, 1, .3);
+		cairo_fill(cr);
+		cairo_rectangle(cr, THUMB_PAD + 8, th.h - THUMB_PAD - 6, bw * th.progress / 100.0, 2);
+		cairo_set_source_rgb(cr, 1, 1, 1);
+		cairo_fill(cr);
+	} else if (th.video) {
 		double cx = th.w / 2.0, cy = th.h / 2.0;
 		cairo_arc(cr, cx, cy, 17, 0, 2 * G_PI);
 		cairo_set_source_rgba(cr, 0, 0, 0, .5);
@@ -470,6 +507,7 @@ static void thumb_show(cairo_surface_t *shot, const char *file, gboolean video)
 	th.file = g_strdup(file);
 	th.video = video;
 	th.saved = FALSE;
+	th.progress = 0;
 	th.w = pw + 2 * THUMB_PAD;
 	th.h = ph + 2 * THUMB_PAD;
 	th.win = gtk_window_new(GTK_WINDOW_POPUP);
@@ -510,6 +548,13 @@ static void thumb_saved(const char *file)
 	if (!th.file || g_strcmp0(th.file, file))
 		return;
 	th.saved = TRUE;
+	if (th.win) {
+		gtk_widget_queue_draw(th.win);
+		/* Saved: it stays four seconds more, as a screenshot's does. */
+		if (th.timer)
+			g_source_remove(th.timer);
+		th.timer = th.leaving ? 0 : g_timeout_add(4000, thumb_expired, NULL);
+	}
 	if (th.open_when_saved) {
 		th.open_when_saved = FALSE;
 		thumb_open();
@@ -751,6 +796,19 @@ static cairo_region_t *shape_region(Window w, int kind, GdkRectangle *r)
 
 /* The windows on the screen now, front first: the frames g4-wm puts programs in, the
  * menu bar and the Dock, menus. Not the desktop, nor our own picking windows. */
+/* The toolbar's window, while it's up (for windows_now, before the toolbar's code). */
+static Window tool_xid;
+
+/* One of the capture tools' own windows: the toolbar, the floating picture, the count. */
+static gboolean own_tool(Window w)
+{
+	GtkWidget *ours[] = {th.win, cd.win};
+	for (guint i = 0; i < G_N_ELEMENTS(ours); i++)
+		if (ours[i] && gtk_widget_get_realized(ours[i]) && GDK_WINDOW_XID(gtk_widget_get_window(ours[i])) == w)
+			return TRUE;
+	return w && w == tool_xid;
+}
+
 static GArray *windows_now(void)
 {
 	GArray *out = g_array_new(FALSE, FALSE, sizeof(PickWin));
@@ -765,7 +823,7 @@ static GArray *windows_now(void)
 				continue;
 			if (a.width < 6 || a.height < 6 || (a.width >= SW && a.height >= SH))
 				continue;
-			if (has_atom(kids[i], "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DESKTOP"))
+			if (has_atom(kids[i], "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DESKTOP") || own_tool(kids[i]))
 				continue;
 			PickWin p = {kids[i], {a.x, a.y, a.width + 2 * a.border_width, a.height + 2 * a.border_width}, NULL};
 			p.hit = shape_region(kids[i], ShapeInput, &p.r);
@@ -1173,9 +1231,44 @@ static int pick_grip_at(double x, double y)
 	return -1;
 }
 
+static gboolean tb_press(GtkWidget *w, GdkEventButton *e, gpointer u);
+static gboolean tb_release(GtkWidget *w, GdkEventButton *e, gpointer u);
+static gboolean tb_motion(GtkWidget *w, GdkEventMotion *e, gpointer u);
+static gboolean tb_at(double xr, double yr, double *tx, double *ty);
+static void tb_raise(void);
+
+/* A click meant for the toolbar that came to the picking window instead (it was below
+ * it for a moment: on a G4 the picking window can take a while to set up): given to the
+ * toolbar, with the toolbar's own coordinates, and the toolbar put back on top. Without
+ * this, in Capture Selected Window, that click took a picture of the window under it. */
+static gboolean pick_to_toolbar(GdkEvent *e)
+{
+	double xr, yr, tx, ty;
+	if (!pk.toolbar || !gdk_event_get_root_coords(e, &xr, &yr) || !tb_at(xr, yr, &tx, &ty))
+		return FALSE;
+	GdkEvent *c = gdk_event_copy(e);
+	if (c->type == GDK_MOTION_NOTIFY) {
+		c->motion.x = tx;
+		c->motion.y = ty;
+		tb_motion(NULL, &c->motion, NULL);
+	} else {
+		c->button.x = tx;
+		c->button.y = ty;
+		if (c->type == GDK_BUTTON_RELEASE)
+			tb_release(NULL, &c->button, NULL);
+		else
+			tb_press(NULL, &c->button, NULL);
+	}
+	gdk_event_free(c);
+	tb_raise();
+	return TRUE;
+}
+
 static gboolean pick_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 {
 	(void)w; (void)u;
+	if (pick_to_toolbar((GdkEvent *)e))
+		return TRUE;
 	if (e->type != GDK_BUTTON_PRESS)
 		return TRUE;
 	if (e->button == 3 && !pk.toolbar) {
@@ -1206,6 +1299,8 @@ static gboolean pick_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 static gboolean pick_motion(GtkWidget *w, GdkEventMotion *e, gpointer u)
 {
 	(void)w; (void)u;
+	if (!pk.dragging && pick_to_toolbar((GdkEvent *)e))
+		return TRUE;
 	GdkRectangle sel, box;
 	pick_rect(&sel);
 	readout_box(&box);
@@ -1254,6 +1349,8 @@ static gboolean pick_motion(GtkWidget *w, GdkEventMotion *e, gpointer u)
 static gboolean pick_release(GtkWidget *w, GdkEventButton *e, gpointer u)
 {
 	(void)w; (void)u;
+	if (!pk.dragging && pick_to_toolbar((GdkEvent *)e))
+		return TRUE;
 	if (e->button != 1 || !pk.dragging)
 		return TRUE;
 	pk.dragging = FALSE;
@@ -1348,23 +1445,45 @@ static void pick_open(int mode, gboolean clip, cairo_surface_t *frozen, gboolean
 
 /* -------------------------------------------------------------- Recording -- */
 
+/* A recording, once it's stopped: its ffmpeg finishing, then (on a G4, for anything big)
+ * made into MPEG-4 in the background. A job of its own, so another recording can start
+ * while it saves, and with a notification that shows how far it's got. */
+typedef struct {
+	char *file, *part, *raw;         /* the .mp4 to end with; where ffmpeg writes it; the raw one */
+	cairo_surface_t *first;          /* the first frame, for its picture */
+	int fps;
+	gboolean later, boost;
+	gint64 duration_us;              /* how long it is */
+	guint note;                      /* its notification */
+	gint64 noted_at;
+	int pct;
+	GString *err;                    /* ffmpeg's last words */
+} RecJob;
+
 static struct {
 	GPid pid;
-	gboolean on, later, stopping;
-	char *part, *file, *raw;         /* where ffmpeg writes; the .mp4 to end with; the raw one */
-	GtkWidget *item, *area, *label;
+	gboolean on, stopping;           /* recording; stopped, ffmpeg finishing */
+	RecJob *job;                     /* what it's recording into */
 	gint64 started;
 	guint tick, poll;
-	cairo_surface_t *first;          /* a picture of the start, for the floating picture */
-	GString *err;
-	int fps;
 	gboolean was_down;
-	gboolean boost;                  /* the Mac's own microphone: +20 dB (mic_boost) */
+	GtkWidget *menubar;              /* the menu bar's right-hand items: the stop pill goes left of them */
 } rec;
 
 static gboolean mic_boost(const char *dev);
-
+static const char *cap_mic(void);
 static void tb_meter_stop(void);
+
+/* Everything the recorder does, said on stderr (the session's log, ~/.cache/g4linux). */
+static void rec_log(const char *fmt, ...) G_GNUC_PRINTF(1, 2);
+static void rec_log(const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	g_autofree char *m = g_strdup_vprintf(fmt, ap);
+	va_end(ap);
+	g_printerr("g4-shell: recording: %s\n", m);
+}
 
 /* A ring where the pointer clicked, growing and fading: drawn on the screen, so it's in
  * the recording. It takes no clicks itself. */
@@ -1458,88 +1577,160 @@ static gboolean rec_poll(gpointer u)
 	return G_SOURCE_CONTINUE;
 }
 
-static gboolean rec_tick(gpointer u)
-{
-	(void)u;
-	if (!rec.on)
-		return G_SOURCE_CONTINUE;
-	gint64 s = (g_get_monotonic_time() - rec.started) / G_USEC_PER_SEC;
-	g_autofree char *t = g_strdup_printf("%d:%02d", (int)(s / 60), (int)(s % 60));
-	gtk_label_set_text(GTK_LABEL(rec.label), t);
-	return G_SOURCE_CONTINUE;
-}
+/* ---- The stop button: a red pill in the menu bar, left of its other items ----
+ * A little window of its own over the menu bar, so however many items the bar has at
+ * 1024 wide, it can't be pushed off. Its stop square and the time; a click anywhere on
+ * it stops the recording (so does Command-Control-Escape). */
+#define PILL_H 20
+static struct {
+	GtkWidget *win;
+	int w;
+	gboolean hot, down;
+	char *text;
+} stopper;
 
-/* The stop button: a square in a ring, as Catalina's. */
-static gboolean draw_rec_stop(GtkWidget *w, cairo_t *cr, gpointer u)
+static void rec_stop(void);
+
+static gboolean stopper_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)u;
-	double cx = gtk_widget_get_allocated_width(w) / 2.0, cy = BAR / 2.0;
-	ink(w, cr, rec.stopping ? .4 : 1);
-	cairo_set_line_width(cr, 1.4);
-	cairo_arc(cr, cx, cy, 7.2, 0, 2 * G_PI);
-	cairo_stroke(cr);
-	rounded(cr, cx - 3.2, cy - 3.2, 6.4, 6.4, 1);
+	gboolean glass = gdk_screen_is_composited(gtk_widget_get_screen(w));
+	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+	cairo_set_source_rgba(cr, 0, 0, 0, 0);
+	cairo_paint(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+	rounded(cr, 0, 0, stopper.w, PILL_H, PILL_H / 2.0);
+	double k = stopper.down ? .80 : stopper.hot ? 1.08 : 1;
+	cairo_set_source_rgba(cr, MIN(1, .96 * k), .24 * k, .21 * k, glass ? .95 : 1);
 	cairo_fill(cr);
+	cairo_set_source_rgb(cr, 1, 1, 1);
+	rounded(cr, 9, (PILL_H - 9) / 2.0, 9, 9, 2);
+	cairo_fill(cr);
+	PangoLayout *l = gtk_widget_create_pango_layout(w, stopper.text ? stopper.text : "");
+	PangoFontDescription *fd = pango_font_description_from_string("Inter SemiBold 9");
+	pango_layout_set_font_description(l, fd);
+	pango_font_description_free(fd);
+	int lw, lh;
+	pango_layout_get_pixel_size(l, &lw, &lh);
+	cairo_move_to(cr, 24, (PILL_H - lh) / 2.0);
+	pango_cairo_show_layout(cr, l);
+	g_object_unref(l);
 	return TRUE;
 }
 
-static void rec_finished(gboolean ok, const char *why)
-{
-	g_source_remove(rec.tick);
-	rec.tick = 0;
-	if (rec.poll)
-		g_source_remove(rec.poll);
-	rec.poll = 0;
-	rec.on = rec.stopping = FALSE;
-	gtk_widget_hide(rec.item);
-	if (ok && g_file_test(rec.file, G_FILE_TEST_EXISTS)) {
-		thumb_show(rec.first, rec.file, TRUE);
-		thumb_saved(rec.file);
-	} else {
-		g_autofree char *say = g_strdup_printf("ffmpeg stopped before it could finish it%s%s", why && *why ? ": " : ".",
-						       why && *why ? why : "");
-		notice("The screen recording wasn't saved", say);
-	}
-	g_clear_pointer(&rec.first, cairo_surface_destroy);
-	g_clear_pointer(&rec.file, g_free);
-	g_clear_pointer(&rec.part, g_free);
-	g_clear_pointer(&rec.raw, g_free);
-}
-
-static char *rec_last_error(void)
-{
-	if (!rec.err || !rec.err->len)
-		return g_strdup("");
-	g_auto(GStrv) lines = g_strsplit(g_strstrip(rec.err->str), "\n", -1);
-	guint n = g_strv_length(lines);
-	return n ? g_strdup(lines[n - 1]) : g_strdup("");
-}
-
-static void rec_err_read(GObject *src, GAsyncResult *res, gpointer u);
-
-static void rec_follow(GSubprocess *p)
-{
-	if (rec.err)
-		g_string_truncate(rec.err, 0);
-	else
-		rec.err = g_string_new("");
-	GInputStream *in = g_subprocess_get_stderr_pipe(p);
-	GDataInputStream *d = g_data_input_stream_new(in);
-	g_data_input_stream_read_line_async(d, G_PRIORITY_DEFAULT, NULL, rec_err_read, NULL);
-}
-
-static void rec_err_read(GObject *src, GAsyncResult *res, gpointer u)
+static gboolean stopper_cross(GtkWidget *w, GdkEventCrossing *e, gpointer u)
 {
 	(void)u;
-	GDataInputStream *d = G_DATA_INPUT_STREAM(src);
-	g_autofree char *line = g_data_input_stream_read_line_finish_utf8(d, res, NULL, NULL);
-	if (!line) {
-		g_object_unref(d);
-		return;
+	stopper.hot = e->type == GDK_ENTER_NOTIFY;
+	if (!stopper.hot)
+		stopper.down = FALSE;
+	gtk_widget_queue_draw(w);
+	return FALSE;
+}
+
+static gboolean stopper_press(GtkWidget *w, GdkEventButton *e, gpointer u)
+{
+	(void)u;
+	if (e->button == 1 && e->type == GDK_BUTTON_PRESS) {
+		stopper.down = TRUE;
+		gtk_widget_queue_draw(w);
 	}
-	if (rec.err->len < 8192)
-		g_string_append_printf(rec.err, "%s\n", line);
-	g_data_input_stream_read_line_async(d, G_PRIORITY_DEFAULT, NULL, rec_err_read, NULL);
+	return TRUE;
+}
+
+static gboolean stopper_release(GtkWidget *w, GdkEventButton *e, gpointer u)
+{
+	(void)u;
+	gboolean was = stopper.down;
+	stopper.down = FALSE;
+	gtk_widget_queue_draw(w);
+	if (e->button == 1 && was && e->x >= 0 && e->y >= 0 && e->x < stopper.w && e->y < PILL_H) {
+		rec_log("stop asked for (the menu bar's button)");
+		rec_stop();
+	}
+	return TRUE;
+}
+
+/* Its size and place: the time's width, just left of the menu bar's right-hand items. */
+static void stopper_place(void)
+{
+	if (!stopper.win)
+		return;
+	PangoLayout *l = gtk_widget_create_pango_layout(stopper.win, stopper.text ? stopper.text : "");
+	PangoFontDescription *fd = pango_font_description_from_string("Inter SemiBold 9");
+	pango_layout_set_font_description(l, fd);
+	pango_font_description_free(fd);
+	int lw, lh;
+	pango_layout_get_pixel_size(l, &lw, &lh);
+	g_object_unref(l);
+	int w = 24 + MAX(lw, 26) + 10;
+	int right = SW - 300;
+	if (rec.menubar && gtk_widget_get_realized(rec.menubar)) {
+		/* Where the right-hand items start, in the menu bar's window (at 0, 0). */
+		GtkWidget *top = gtk_widget_get_toplevel(rec.menubar);
+		int tx = 0, ty = 0, ox = 0, oy = 0;
+		gtk_widget_translate_coordinates(rec.menubar, top, 0, 0, &tx, &ty);
+		gdk_window_get_origin(gtk_widget_get_window(top), &ox, &oy);
+		right = ox + tx;
+	}
+	int x = CLAMP(right - w - 6, 4, SW - w - 4);
+	if (w != stopper.w) {
+		stopper.w = w;
+		gtk_widget_set_size_request(stopper.win, w, PILL_H);
+		gtk_window_resize(GTK_WINDOW(stopper.win), w, PILL_H);
+		if (gtk_widget_get_realized(stopper.win) && !gdk_screen_is_composited(gtk_widget_get_screen(stopper.win)))
+			cut(gtk_widget_get_window(stopper.win), w, PILL_H, PILL_H / 2);
+	}
+	gtk_window_move(GTK_WINDOW(stopper.win), x, (BAR - PILL_H) / 2);
+	gtk_widget_queue_draw(stopper.win);
+}
+
+static void stopper_show(const char *text)
+{
+	g_free(stopper.text);
+	stopper.text = g_strdup(text);
+	if (!stopper.win) {
+		stopper.win = gtk_window_new(GTK_WINDOW_POPUP);
+		gtk_widget_set_app_paintable(stopper.win, TRUE);
+		GdkScreen *s = gtk_widget_get_screen(stopper.win);
+		if (gdk_screen_is_composited(s) && gdk_screen_get_rgba_visual(s))
+			gtk_widget_set_visual(stopper.win, gdk_screen_get_rgba_visual(s));
+		gtk_widget_set_tooltip_text(stopper.win, "Stop Recording (Command-Control-Escape)");
+		gtk_widget_add_events(stopper.win, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_ENTER_NOTIFY_MASK |
+							GDK_LEAVE_NOTIFY_MASK);
+		g_signal_connect(stopper.win, "draw", G_CALLBACK(stopper_draw), NULL);
+		g_signal_connect(stopper.win, "enter-notify-event", G_CALLBACK(stopper_cross), NULL);
+		g_signal_connect(stopper.win, "leave-notify-event", G_CALLBACK(stopper_cross), NULL);
+		g_signal_connect(stopper.win, "button-press-event", G_CALLBACK(stopper_press), NULL);
+		g_signal_connect(stopper.win, "button-release-event", G_CALLBACK(stopper_release), NULL);
+		gtk_widget_realize(stopper.win);
+		stopper.w = 0;
+	}
+	stopper_place();
+	gtk_widget_show(stopper.win);
+	gdk_window_raise(gtk_widget_get_window(stopper.win));
+}
+
+static void stopper_hide(void)
+{
+	if (stopper.win)
+		gtk_widget_destroy(stopper.win);
+	stopper.win = NULL;
+	stopper.hot = stopper.down = FALSE;
+}
+
+static gboolean rec_tick(gpointer u)
+{
+	(void)u;
+	if (!rec.on || rec.stopping) {
+		rec.tick = 0;
+		return G_SOURCE_REMOVE;
+	}
+	gint64 s = (g_get_monotonic_time() - rec.started) / G_USEC_PER_SEC;
+	g_autofree char *t = g_strdup_printf("%d:%02d", (int)(s / 60), (int)(s % 60));
+	if (g_strcmp0(t, stopper.text))
+		stopper_show(t);
+	return G_SOURCE_CONTINUE;
 }
 
 /* The encoding into MPEG-4: what a G4 can keep up with. A key frame each 10 s, no
@@ -1576,46 +1767,200 @@ static void rec_audio_args(GPtrArray *a, gboolean boost)
 		g_ptr_array_add(a, g_strdup(v[i]));
 }
 
+/* ---- Saving ---- */
+
+static void rec_job_free(RecJob *j)
+{
+	g_free(j->file);
+	g_free(j->part);
+	g_free(j->raw);
+	if (j->first)
+		cairo_surface_destroy(j->first);
+	if (j->err)
+		g_string_free(j->err, TRUE);
+	g_free(j);
+}
+
+static char *rec_job_error(RecJob *j)
+{
+	if (!j->err || !j->err->len)
+		return g_strdup("");
+	g_auto(GStrv) lines = g_strsplit(g_strstrip(j->err->str), "\n", -1);
+	guint n = g_strv_length(lines);
+	return n ? g_strdup(lines[n - 1]) : g_strdup("");
+}
+
+/* Its first frame, small, for the notification's picture. */
+static GdkPixbuf *rec_picture(RecJob *j)
+{
+	if (!j->first)
+		return NULL;
+	int w = cairo_image_surface_get_width(j->first), h = cairo_image_surface_get_height(j->first);
+	double k = 80.0 / MAX(w, h);
+	cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_RGB24, MAX(1, (int)(w * k)), MAX(1, (int)(h * k)));
+	cairo_t *cr = cairo_create(s);
+	cairo_scale(cr, k, k);
+	cairo_set_source_surface(cr, j->first, 0, 0);
+	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	GdkPixbuf *p = gdk_pixbuf_get_from_surface(s, 0, 0, cairo_image_surface_get_width(s), cairo_image_surface_get_height(s));
+	cairo_surface_destroy(s);
+	return p;
+}
+
+/* The finished recording's notification: Open, Show in Files; a click opens it. */
+static void rec_note_act(const char *key, gpointer data)
+{
+	const char *file = data;
+	g_autofree char *q = g_shell_quote(file);
+	g_autofree char *cmd = !strcmp(key, "show") ? g_strdup_printf("exec g4-files %s", q)
+						    : g_strdup_printf("xdg-open %s || g4-run media vlc %s", q, q);
+	run(cmd);
+}
+
+static void rec_job_done(RecJob *j, gboolean ok, const char *why)
+{
+	g_autoptr(GdkPixbuf) pic = rec_picture(j);
+	g_autofree char *base = g_path_get_basename(j->file);
+	if (ok) {
+		rec_log("saved %s", j->file);
+		static const char *const actions[] = {"default", "Open", "show", "Show in Files", "open", "Open", NULL};
+		j->note = note_send(j->note, "Screenshot", "Screen Recording Saved", base, pic, actions, -1, 8000, rec_note_act,
+				    g_strdup(j->file), g_free);
+		thumb_saved(j->file);
+	} else {
+		rec_log("not saved: %s", why && *why ? why : "(ffmpeg said nothing)");
+		g_autofree char *say = g_strdup_printf("ffmpeg stopped before it could finish it%s%s", why && *why ? ": " : ".",
+						       why && *why ? why : "");
+		j->note = note_send(j->note, "Screenshot", "Screen Recording Couldn't Be Saved", say, pic, NULL, -1, 0, NULL, NULL, NULL);
+		if (th.file && !g_strcmp0(th.file, j->file))
+			thumb_destroy();
+	}
+	rec_job_free(j);
+}
+
+/* ffmpeg's words, line by line: kept for when it fails, and said on stderr. */
+typedef struct { RecJob *job; GDataInputStream *in; } RecRead;
+
+static void rec_err_read(GObject *src, GAsyncResult *res, gpointer u)
+{
+	RecRead *r = u;
+	g_autofree char *line = g_data_input_stream_read_line_finish_utf8(G_DATA_INPUT_STREAM(src), res, NULL, NULL);
+	if (!line) {
+		g_object_unref(r->in);
+		g_free(r);
+		return;
+	}
+	g_printerr("g4-shell: ffmpeg: %s\n", line);
+	if (r->job && r->job->err && r->job->err->len < 8192)
+		g_string_append_printf(r->job->err, "%s\n", line);
+	g_data_input_stream_read_line_async(r->in, G_PRIORITY_DEFAULT, NULL, rec_err_read, r);
+}
+
+static void rec_follow(GSubprocess *p, RecJob *j)
+{
+	if (!j->err)
+		j->err = g_string_new("");
+	RecRead *r = g_new0(RecRead, 1);
+	r->job = j;
+	r->in = g_data_input_stream_new(g_subprocess_get_stderr_pipe(p));
+	g_data_input_stream_read_line_async(r->in, G_PRIORITY_DEFAULT, NULL, rec_err_read, r);
+}
+
+/* How far the encoding has got (ffmpeg's -progress: out_time_us=...): the notification's
+ * bar and the floating picture's, at most twice a second (cheap on a G4). */
+static void rec_progress_read(GObject *src, GAsyncResult *res, gpointer u)
+{
+	RecRead *r = u;
+	g_autofree char *line = g_data_input_stream_read_line_finish_utf8(G_DATA_INPUT_STREAM(src), res, NULL, NULL);
+	if (!line) {
+		g_object_unref(r->in);
+		g_free(r);
+		return;
+	}
+	RecJob *j = r->job;
+	if (g_str_has_prefix(line, "out_time_us=") && j->duration_us > 0) {
+		gint64 us = g_ascii_strtoll(line + 12, NULL, 10);
+		int pct = (int)CLAMP(us * 100 / j->duration_us, 0, 99);
+		gint64 now = g_get_monotonic_time();
+		if (pct != j->pct && now - j->noted_at >= 500000) {
+			j->pct = pct;
+			j->noted_at = now;
+			rec_log("saving %d%%", pct);
+			note_progress(j->note, pct);
+			if (th.file && !g_strcmp0(th.file, j->file)) {
+				th.progress = pct;
+				if (th.win)
+					gtk_widget_queue_draw(th.win);
+			}
+		}
+	}
+	g_data_input_stream_read_line_async(r->in, G_PRIORITY_DEFAULT, NULL, rec_progress_read, r);
+}
+
 static void rec_encoded(GObject *src, GAsyncResult *res, gpointer u)
 {
-	(void)u;
+	RecJob *j = u;
 	GSubprocess *p = G_SUBPROCESS(src);
 	gboolean ok = g_subprocess_wait_finish(p, res, NULL) && g_subprocess_get_if_exited(p) && g_subprocess_get_exit_status(p) == 0;
-	g_autofree char *why = rec_last_error();
+	rec_log("made into MPEG-4: %s (exit %d)", ok ? "done" : "failed",
+		g_subprocess_get_if_exited(p) ? g_subprocess_get_exit_status(p) : -1);
+	g_autofree char *why = rec_job_error(j);
 	if (ok)
-		ok = g_rename(rec.part, rec.file) == 0;
+		ok = g_rename(j->part, j->file) == 0;
 	else
-		g_unlink(rec.part);
-	if (rec.raw)
-		g_unlink(rec.raw);
-	rec_finished(ok, why);
+		g_unlink(j->part);
+	if (j->raw)
+		g_unlink(j->raw);
+	rec_job_done(j, ok, why);
 }
 
 /* After a recording made almost raw: the .mp4 made from it, in the background, at the
- * lowest priority. */
-static void rec_encode_later(void)
+ * lowest priority, telling how far it's got. */
+static void rec_encode_later(RecJob *j)
 {
-	gtk_label_set_text(GTK_LABEL(rec.label), "Saving…");
-	gtk_widget_queue_draw(rec.area);
 	g_autoptr(GPtrArray) a = g_ptr_array_new_with_free_func(g_free);
-	const char *head[] = {"nice", "-n", "19", "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i"};
+	const char *head[] = {"nice", "-n", "19", "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-nostats",
+			      "-progress", "pipe:1", "-y", "-i"};
 	for (guint i = 0; i < G_N_ELEMENTS(head); i++)
 		g_ptr_array_add(a, g_strdup(head[i]));
-	g_ptr_array_add(a, g_strdup(rec.raw));
-	rec_video_args(a, rec.fps);
-	rec_audio_args(a, rec.boost);        /* (recorded as it came: the gain is added now) */
+	g_ptr_array_add(a, g_strdup(j->raw));
+	rec_video_args(a, j->fps);
+	rec_audio_args(a, j->boost);         /* (recorded as it came: the gain is added now) */
 	g_ptr_array_add(a, g_strdup("-f"));
 	g_ptr_array_add(a, g_strdup("mp4"));
-	g_ptr_array_add(a, g_strdup(rec.part));
+	g_ptr_array_add(a, g_strdup(j->part));
 	g_ptr_array_add(a, NULL);
-	GSubprocess *p = g_subprocess_newv((const char *const *)a->pdata, G_SUBPROCESS_FLAGS_STDERR_PIPE, NULL);
+	g_autofree char *line = g_strjoinv(" ", (char **)a->pdata);
+	rec_log("making it MPEG-4: %s", line);
+	GSubprocess *p = g_subprocess_newv((const char *const *)a->pdata,
+					   G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE, NULL);
 	if (!p) {
-		rec_finished(FALSE, "ffmpeg is missing");
+		rec_job_done(j, FALSE, "ffmpeg is missing");
 		return;
 	}
-	rec_follow(p);
-	g_subprocess_wait_async(p, NULL, rec_encoded, NULL);
+	rec_follow(p, j);
+	RecRead *r = g_new0(RecRead, 1);
+	r->job = j;
+	r->in = g_data_input_stream_new(g_subprocess_get_stdout_pipe(p));
+	g_data_input_stream_read_line_async(r->in, G_PRIORITY_DEFAULT, NULL, rec_progress_read, r);
+	g_subprocess_wait_async(p, NULL, rec_encoded, j);
 	g_object_unref(p);
+}
+
+/* Stopped (or ffmpeg ended by itself): the recording is now a job of its own. Its picture
+ * comes up at once, with "Saving", and a notification with its progress. */
+static void rec_job_begin(void)
+{
+	RecJob *j = rec.job;
+	if (!j || j->note)
+		return;
+	j->duration_us = g_get_monotonic_time() - rec.started;
+	thumb_show(j->first, j->file, TRUE);
+	g_autoptr(GdkPixbuf) pic = rec_picture(j);
+	g_autofree char *base = g_path_get_basename(j->file);
+	j->note = note_send(0, "Screenshot", "Saving Screen Recording", base, pic, NULL, 0, 0, NULL, NULL, NULL);
 }
 
 static void rec_exited(GObject *src, GAsyncResult *res, gpointer u)
@@ -1623,20 +1968,42 @@ static void rec_exited(GObject *src, GAsyncResult *res, gpointer u)
 	(void)u;
 	GSubprocess *p = G_SUBPROCESS(src);
 	g_subprocess_wait_finish(p, res, NULL);
+	RecJob *j = rec.job;
 	/* ffmpeg ends with 255 when it's interrupted, having written its file properly. */
 	int code = g_subprocess_get_if_exited(p) ? g_subprocess_get_exit_status(p) : -1;
-	gboolean ok = (code == 0 || code == 255) && g_file_test(rec.later ? rec.raw : rec.part, G_FILE_TEST_EXISTS);
+	gboolean asked = rec.stopping;
+	rec_log("ffmpeg ended (exit %d%s)", code, asked ? ", as asked" : ", by itself");
+	if (rec.tick)
+		g_source_remove(rec.tick);
+	if (rec.poll)
+		g_source_remove(rec.poll);
+	rec.tick = rec.poll = 0;
+	rec.on = rec.stopping = FALSE;
 	rec.pid = 0;
-	g_autofree char *why = rec_last_error();
-	if (ok && rec.later) {
-		rec_encode_later();
+	rec.job = NULL;
+	stopper_hide();
+	if (!j)
+		return;
+	if (!j->note) {
+		rec.job = j;                 /* (ended by itself: begin the job here) */
+		rec_job_begin();
+		rec.job = NULL;
+	}
+	gboolean ok = (code == 0 || code == 255) && g_file_test(j->later ? j->raw : j->part, G_FILE_TEST_EXISTS);
+	g_autofree char *why = rec_job_error(j);
+	if (ok && j->later) {
+		rec_encode_later(j);
 		return;
 	}
 	if (ok)
-		ok = g_rename(rec.part, rec.file) == 0;
-	else if (rec.part)
-		g_unlink(rec.part);
-	rec_finished(ok, why);
+		ok = g_rename(j->part, j->file) == 0;
+	else {
+		if (j->part)
+			g_unlink(j->part);
+		if (j->raw)
+			g_unlink(j->raw);
+	}
+	rec_job_done(j, ok, why);
 }
 
 /* How fast this processor is, in MHz (the G4's "clock" in /proc/cpuinfo). */
@@ -1700,19 +2067,22 @@ static void rec_start_now(gpointer data)
 	/* MPEG-4 wants even sizes. */
 	int x = r->x, y = r->y, w = r->width & ~1, h = r->height & ~1;
 	g_free(r);
-	if (w < 16 || h < 16)
+	if (w < 16 || h < 16 || rec.on)
 		return;
-	rec_plan(w, h, &rec.fps, &rec.later);
-	rec.boost = cap.mic && mic_boost(cap.mic);
-	rec.file = cap_name("Screen Recording", "mp4");
-	g_autofree char *dir = g_path_get_dirname(rec.file), *base = g_path_get_basename(rec.file);
-	rec.part = g_strdup_printf("%s/.%s.part", dir, base);
-	if (rec.later) {
+	RecJob *j = g_new0(RecJob, 1);
+	rec_plan(w, h, &j->fps, &j->later);
+	const char *mic = cap_mic();
+	j->boost = mic && mic_boost(mic);
+	j->file = cap_name("Screen Recording", "mp4");
+	g_autofree char *dir = g_path_get_dirname(j->file), *base = g_path_get_basename(j->file);
+	j->part = g_strdup_printf("%s/.%s.part", dir, base);
+	if (j->later) {
 		g_autofree char *cache = g_build_filename(g_get_user_cache_dir(), "g4linux", NULL);
 		g_mkdir_with_parents(cache, 0700);
-		rec.raw = g_strdup_printf("%s/recording-%d.mov", cache, (int)getpid());
+		/* (Named for the time too: one may still be saving as another starts.) */
+		j->raw = g_strdup_printf("%s/recording-%d-%" G_GINT64_FORMAT ".mov", cache, (int)getpid(), g_get_real_time() / 1000);
 	}
-	rec.first = grab_screen(x, y, w, h);
+	j->first = grab_screen(x, y, w, h);
 
 	g_autoptr(GPtrArray) a = g_ptr_array_new_with_free_func(g_free);
 	const char *head[] = {"ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
@@ -1720,99 +2090,97 @@ static void rec_start_now(gpointer data)
 	for (guint i = 0; i < G_N_ELEMENTS(head); i++)
 		g_ptr_array_add(a, g_strdup(head[i]));
 	g_ptr_array_add(a, g_strdup("-framerate"));
-	g_ptr_array_add(a, g_strdup_printf("%d", rec.fps));
+	g_ptr_array_add(a, g_strdup_printf("%d", j->fps));
 	g_ptr_array_add(a, g_strdup("-draw_mouse"));
 	g_ptr_array_add(a, g_strdup(cap.pointer ? "1" : "0"));
 	g_ptr_array_add(a, g_strdup("-video_size"));
 	g_ptr_array_add(a, g_strdup_printf("%dx%d", w, h));
 	g_ptr_array_add(a, g_strdup("-i"));
 	g_ptr_array_add(a, g_strdup_printf("%s+%d,%d", DisplayString(dpy), x, y));
-	if (cap.mic) {
+	if (mic) {
 		const char *m[] = {"-f", "alsa", "-thread_queue_size", "1024", "-sample_rate", "44100", "-channels", "2", "-i"};
 		for (guint i = 0; i < G_N_ELEMENTS(m); i++)
 			g_ptr_array_add(a, g_strdup(m[i]));
-		g_ptr_array_add(a, g_strdup(cap.mic));
+		g_ptr_array_add(a, g_strdup(mic));
 	}
-	if (rec.later) {
+	if (j->later) {
 		/* QuickTime Animation: run-length, line by line against the frame before, so a
 		 * still desktop costs next to nothing; the sound as it comes. */
 		const char *v[] = {"-c:v", "qtrle", "-pix_fmt", "rgb24", "-c:a", "pcm_s16le", "-f", "mov"};
 		for (guint i = 0; i < G_N_ELEMENTS(v); i++)
 			g_ptr_array_add(a, g_strdup(v[i]));
-		g_ptr_array_add(a, g_strdup(rec.raw));
+		g_ptr_array_add(a, g_strdup(j->raw));
 	} else {
-		rec_video_args(a, rec.fps);
-		if (cap.mic)
-			rec_audio_args(a, rec.boost);
+		rec_video_args(a, j->fps);
+		if (mic)
+			rec_audio_args(a, j->boost);
 		g_ptr_array_add(a, g_strdup("-f"));
 		g_ptr_array_add(a, g_strdup("mp4"));
-		g_ptr_array_add(a, g_strdup(rec.part));
+		g_ptr_array_add(a, g_strdup(j->part));
 	}
 	g_ptr_array_add(a, NULL);
+	g_autofree char *line = g_strjoinv(" ", (char **)a->pdata);
+	rec_log("starting: %s", line);
 	g_autoptr(GError) err = NULL;
 	GSubprocess *p = g_subprocess_newv((const char *const *)a->pdata, G_SUBPROCESS_FLAGS_STDERR_PIPE, &err);
 	if (!p) {
+		rec_log("ffmpeg didn't start: %s", err ? err->message : "?");
 		notice("Screen recording needs ffmpeg", "G4 Linux records the screen with ffmpeg, which isn't installed.");
-		g_clear_pointer(&rec.first, cairo_surface_destroy);
-		g_clear_pointer(&rec.file, g_free);
-		g_clear_pointer(&rec.part, g_free);
-		g_clear_pointer(&rec.raw, g_free);
+		rec_job_free(j);
 		return;
 	}
 	const char *id = g_subprocess_get_identifier(p);
 	rec.pid = id ? atoi(id) : 0;
 	rec.on = TRUE;
+	rec.stopping = FALSE;
+	rec.job = j;
 	rec.started = g_get_monotonic_time();
-	rec_follow(p);
+	rec_log("recording (ffmpeg %d), %dx%d at %d frames a second, %s, microphone %s%s", (int)rec.pid, w, h, j->fps,
+		j->later ? "made into MPEG-4 after" : "MPEG-4 as it goes", mic ? mic : "none", j->boost ? " (+20 dB)" : "");
+	rec_follow(p, j);
 	g_subprocess_wait_async(p, NULL, rec_exited, NULL);
 	g_object_unref(p);
-	gtk_label_set_text(GTK_LABEL(rec.label), "0:00");
-	gtk_widget_show(rec.item);
-	gtk_widget_queue_draw(rec.area);
+	stopper_show("0:00");
 	rec.tick = g_timeout_add(500, rec_tick, NULL);
 	if (cap.clicks)
 		rec.poll = g_timeout_add(33, rec_poll, NULL);
 }
 
+/* Stop: at once the time stops and the button goes; ffmpeg is asked to finish, and the
+ * recording's picture and its "Saving" notification come up straight away. */
 static void rec_stop(void)
 {
 	if (!rec.on || rec.stopping || !rec.pid)
 		return;
 	rec.stopping = TRUE;
-	gtk_widget_queue_draw(rec.area);
+	if (rec.tick)
+		g_source_remove(rec.tick);
+	if (rec.poll)
+		g_source_remove(rec.poll);
+	rec.tick = rec.poll = 0;
+	stopper_hide();
+	rec_log("stopping (asking ffmpeg %d to finish)", (int)rec.pid);
 	kill(rec.pid, SIGINT);           /* ffmpeg finishes the file, and ends */
+	rec_job_begin();
 }
 
 static void rec_start(GdkRectangle r, int timer)
 {
-	if (rec.on)
+	if (rec.on) {
+		/* (Only for the moment the last one's ffmpeg is finishing; saving doesn't stop it.) */
+		note_send(0, "Screenshot", "Still Finishing the Last Recording", "Try again in a moment.", NULL, NULL, -1, 3000,
+			  NULL, NULL, NULL);
 		return;
+	}
 	thumb_destroy();
 	tb_meter_stop();
 	after_timer(timer, rec_start_now, g_memdup2(&r, sizeof r));
 }
 
-static gboolean on_rec_item(GtkWidget *w, GdkEventButton *e, gpointer u)
-{
-	(void)w; (void)e; (void)u;
-	rec_stop();
-	return TRUE;
-}
-
-/* The stop button's place in the menu bar, hidden until a recording starts. */
+/* The menu bar's right-hand items: the stop pill goes just left of them. */
 static void capture_bar_item(GtkWidget *menubar)
 {
-	GtkWidget *b = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-	rec.area = drawing(18, G_CALLBACK(draw_rec_stop));
-	rec.label = gtk_label_new("");
-	gtk_box_pack_start(GTK_BOX(b), rec.area, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(b), rec.label, FALSE, FALSE, 0);
-	rec.item = bar_item(menubar, b, NULL);
-	gtk_widget_set_tooltip_text(rec.item, "Stop Recording (Command-Control-Escape)");
-	g_signal_connect(rec.item, "button-press-event", G_CALLBACK(on_rec_item), NULL);
-	gtk_widget_show_all(rec.item);
-	gtk_widget_hide(rec.item);
-	gtk_widget_set_no_show_all(rec.item, TRUE);
+	rec.menubar = menubar;
 }
 
 /* --------------------------------------------------- The toolbar (5) -- */
@@ -1828,11 +2196,13 @@ static struct {
 	snd_pcm_t *pcm;
 	guint meter_timer;
 	double level;
+	GdkCursor *camera;              /* the pointer, outside it, in the whole-screen modes */
+	gint64 opened_at;
 	gboolean boost;                 /* the meter shows the level after the built-in mic's gain */
 	GtkWidget *menu_meter;          /* the meter in Options, while it's open */
 } tb;
 
-enum { HOT_NONE = -1, HOT_CLOSE = 100, HOT_OPTIONS, HOT_ACTION };
+enum { HOT_NONE = -1, HOT_CLOSE = 100, HOT_OPTIONS, HOT_ACTION, HOT_SCREEN };
 
 static gboolean tb_recording_mode(void) { return tb.mode == TB_REC_SCREEN || tb.mode == TB_REC_PORTION; }
 
@@ -1900,6 +2270,26 @@ static gboolean mic_boost(const char *dev)
 	return FALSE;
 }
 
+/* The microphone to record with: the one chosen; if none has been, the Mac's own (the
+ * built-in, raised 20 dB), if there is one; nothing only if None was chosen. */
+static const char *cap_mic(void)
+{
+	static char *builtin;
+	static gint64 looked;
+	if (cap.mic || cap.mic_none)
+		return cap.mic;
+	gint64 now = g_get_monotonic_time();
+	if (!looked || now - looked > 10 * G_USEC_PER_SEC) {     /* (a USB one may come and go) */
+		looked = now;
+		g_clear_pointer(&builtin, g_free);
+		g_autoptr(GPtrArray) mics = mics_now();
+		for (guint i = 0; i < mics->len && !builtin; i++)
+			if (((Mic *)mics->pdata[i])->builtin)
+				builtin = g_strdup(((Mic *)mics->pdata[i])->dev);
+	}
+	return builtin;
+}
+
 /* The microphone's level, for the meters in the toolbar and in Options: ALSA read a
  * twentieth of a second at a time, without waiting, and shown as it will be recorded
  * (after the built-in microphone's gain), so speech shows as speech. */
@@ -1944,10 +2334,11 @@ static void tb_meter_stop(void)
 static void tb_meter_start(void)
 {
 	tb_meter_stop();
-	if (!cap.mic || (!tb_recording_mode() && !tb.menu_meter))
+	const char *mic = cap_mic();
+	if (!mic || (!tb_recording_mode() && !tb.menu_meter))
 		return;
-	tb.boost = mic_boost(cap.mic);
-	if (snd_pcm_open(&tb.pcm, cap.mic, SND_PCM_STREAM_CAPTURE, SND_PCM_NONBLOCK) < 0) {
+	tb.boost = mic_boost(mic);
+	if (snd_pcm_open(&tb.pcm, mic, SND_PCM_STREAM_CAPTURE, SND_PCM_NONBLOCK) < 0) {
 		tb.pcm = NULL;
 		return;
 	}
@@ -1983,15 +2374,16 @@ static void tb_layout(void)
 		x += 44;
 	}
 	x += 12;
-	gboolean meter = tb_recording_mode() && cap.mic;
-	tb.meter = (Span){x, meter ? 22 : 0};
-	x += meter ? 26 : 0;
 	PangoLayout *l = tb_text(tb.win, "Options", FALSE);
 	int lw, lh;
 	pango_layout_get_pixel_size(l, &lw, &lh);
 	g_object_unref(l);
 	tb.options = (Span){x, lw + 32};
 	x += lw + 36;
+	/* Recording with a microphone: it shows, with its level, beside Record. */
+	gboolean meter = tb_recording_mode() && cap_mic();
+	tb.meter = (Span){x, meter ? 22 : 0};
+	x += meter ? 28 : 0;
 	l = tb_text(tb.win, tb_recording_mode() ? "Record" : "Capture", TRUE);
 	pango_layout_get_pixel_size(l, &lw, &lh);
 	g_object_unref(l);
@@ -2205,9 +2597,13 @@ static void tb_set_mode(int mode)
 		pk.recording = mode == TB_REC_PORTION;
 	} else {
 		pick_close();
-		/* Without the picking window, the toolbar keeps the keyboard (Escape, Return). */
+		/* Without the picking window, the toolbar keeps the keyboard (Escape, Return), and
+		 * the pointer, with a camera: a click anywhere else takes the screen (or starts
+		 * recording it), as on Catalina. (Our own windows, the Dock, still get theirs.) */
 		grab_release();
-		grab_hold(tb.win, NULL, FALSE);
+		if (!tb.camera)
+			tb.camera = camera_cursor();
+		grab_hold(tb.win, tb.camera, TRUE);
 	}
 	tb_meter_start();
 	tb_place();
@@ -2225,6 +2621,7 @@ static void tb_close(void)
 		grab_release();
 		gtk_widget_destroy(tb.win);
 	}
+	tool_xid = None;
 	tb.win = NULL;
 	g_clear_pointer(&tb.frozen, cairo_surface_destroy);
 	cap_save();
@@ -2261,10 +2658,24 @@ static void tb_act(void)
 		rec_start(part, timer);
 }
 
+/* Is a point on the screen on the toolbar? And where, in the toolbar's terms. */
+static gboolean tb_at(double xr, double yr, double *tx, double *ty)
+{
+	if (!tb.win || !gtk_widget_get_realized(tb.win))
+		return FALSE;
+	int ox, oy;
+	gdk_window_get_origin(gtk_widget_get_window(tb.win), &ox, &oy);
+	*tx = xr - ox;
+	*ty = yr - oy;
+	return *tx >= 0 && *ty >= 0 && *tx < tb.width && *ty < TB_H;
+}
+
+static gboolean tb_inside(double x, double y) { return x >= 0 && y >= 0 && x < tb.width && y < TB_H; }
+
 static gboolean tb_motion(GtkWidget *w, GdkEventMotion *e, gpointer u)
 {
 	(void)w; (void)u;
-	int hot = tb_hit(e->x);
+	int hot = tb_inside(e->x, e->y) ? tb_hit(e->x) : HOT_NONE;
 	if (hot != tb.hot) {
 		tb.hot = hot;
 		gtk_widget_queue_draw(tb.win);
@@ -2302,7 +2713,7 @@ static gboolean tb_regrab(gpointer u)
 	if (pk.win)
 		pick_grab();
 	else if (tb.win)
-		grab_hold(tb.win, NULL, FALSE);
+		grab_hold(tb.win, tb.camera, TRUE);
 	if (tb.win)
 		gtk_widget_queue_draw(tb.win);
 	return G_SOURCE_REMOVE;
@@ -2375,6 +2786,7 @@ static void on_mic(GtkCheckMenuItem *m, gpointer u)
 		return;
 	g_free(cap.mic);
 	cap.mic = g_strdup(g_object_get_data(G_OBJECT(m), "dev"));
+	cap.mic_none = cap.mic == NULL;          /* (None, chosen) */
 	tb_meter_start();
 	tb_place();
 }
@@ -2431,19 +2843,19 @@ static void tb_options(void)
 	menu_head(menu, "Microphone");
 	g = NULL;
 	g_autoptr(GPtrArray) mics = mics_now();
+	const char *mic = cap_mic();
 	gboolean known = FALSE;
 	for (guint i = 0; i < mics->len; i++)
-		known |= !g_strcmp0(((Mic *)mics->pdata[i])->dev, cap.mic);
-	GtkWidget *none = menu_radio(menu, &g, "None", !cap.mic || !known, G_CALLBACK(on_mic), NULL);
-	(void)none;
+		known |= !g_strcmp0(((Mic *)mics->pdata[i])->dev, mic);
+	menu_radio(menu, &g, "None", !mic || !known, G_CALLBACK(on_mic), NULL);
 	for (guint i = 0; i < mics->len; i++) {
 		Mic *m = mics->pdata[i];
-		GtkWidget *it = menu_radio(menu, &g, m->name, !g_strcmp0(m->dev, cap.mic), G_CALLBACK(on_mic), NULL);
+		GtkWidget *it = menu_radio(menu, &g, m->name, !g_strcmp0(m->dev, mic), G_CALLBACK(on_mic), NULL);
 		g_object_set_data_full(G_OBJECT(it), "dev", g_strdup(m->dev), g_free);
 		if (!tb_recording_mode())
 			gtk_widget_set_sensitive(it, FALSE);
 	}
-	if (cap.mic && known) {
+	if (mic && known) {
 		/* What the microphone hears, live while the menu is open. */
 		GtkWidget *row = gtk_menu_item_new(), *meter = gtk_drawing_area_new();
 		gtk_widget_set_size_request(meter, 150, 14);
@@ -2476,7 +2888,8 @@ static gboolean tb_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 	(void)w; (void)u;
 	if (e->type != GDK_BUTTON_PRESS || e->button != 1)
 		return TRUE;
-	int hot = tb_hit(e->x);
+	/* Outside it (the whole-screen modes hold the pointer): the screen itself, clicked. */
+	int hot = tb_inside(e->x, e->y) ? tb_hit(e->x) : (tb.mode == TB_SCREEN || tb.mode == TB_REC_SCREEN) ? HOT_SCREEN : HOT_NONE;
 	tb.down = hot;
 	if (hot == HOT_OPTIONS)
 		tb_options();
@@ -2487,7 +2900,8 @@ static gboolean tb_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 static gboolean tb_release(GtkWidget *w, GdkEventButton *e, gpointer u)
 {
 	(void)w; (void)u;
-	int hot = tb_hit(e->x), was = tb.down;
+	int hot = tb_inside(e->x, e->y) ? tb_hit(e->x) : (tb.mode == TB_SCREEN || tb.mode == TB_REC_SCREEN) ? HOT_SCREEN : HOT_NONE;
+	int was = tb.down;
 	tb.down = HOT_NONE;
 	if (e->button != 1 || hot != was) {
 		gtk_widget_queue_draw(tb.win);
@@ -2497,8 +2911,8 @@ static gboolean tb_release(GtkWidget *w, GdkEventButton *e, gpointer u)
 		tb_close();
 	else if (hot >= 0 && hot < TB_MODES)
 		tb_set_mode(hot);
-	else if (hot == HOT_ACTION)
-		tb_act();
+	else if (hot == HOT_ACTION || hot == HOT_SCREEN)
+		tb_act();                /* (the screen clicked: as the button, as Catalina does) */
 	else
 		gtk_widget_queue_draw(tb.win);
 	return TRUE;
@@ -2544,8 +2958,10 @@ static void tb_open(void)
 	g_signal_connect(tb.win, "query-tooltip", G_CALLBACK(tb_tooltip), NULL);
 	tb.mode = cap.mode;
 	gtk_widget_realize(tb.win);
+	tool_xid = GDK_WINDOW_XID(gtk_widget_get_window(tb.win));
 	tb_place();
 	gtk_widget_show(tb.win);
+	tb.opened_at = g_get_monotonic_time();
 	tb_set_mode(tb.mode);
 }
 
@@ -2555,11 +2971,33 @@ static void pick_region_later(gpointer clip) { pick_open(PICK_REGION, GPOINTER_T
 
 static void search_toggle(void);
 
+/* X's auto-repeat: a key held down sends its press again and again (with no release in
+ * between, as GDK asks of XKB). Only the first counts: on a slow G4, Command-Shift-5 or
+ * Command-Space held a moment too long otherwise closed what it had just opened. */
+static void desktop_key_up(XKeyEvent *k)
+{
+	if (k->keycode == held_key)
+		held_key = 0;
+}
+
+static gboolean desktop_repeat(XKeyEvent *k)
+{
+	gint64 now = g_get_monotonic_time();
+	gboolean again = k->keycode == held_key && now - held_at < 1500000;
+	held_key = k->keycode;
+	held_at = now;
+	return again;
+}
+
 /* A key taken on the root window: ours? Then it's done here. */
 static gboolean desktop_key(XKeyEvent *k)
 {
 	KeySym sym = XkbKeycodeToKeysym(dpy, k->keycode, 0, 0);
 	unsigned int mods = k->state & (ShiftMask | ControlMask | Mod1Mask | Mod4Mask);
+	gboolean ours = ((mods & ~ControlMask) == (Mod4Mask | ShiftMask) && (sym == XK_3 || sym == XK_4 || sym == XK_5)) ||
+			(sym == XK_space && mods == Mod4Mask) || (sym == XK_Escape && mods == (Mod4Mask | ControlMask));
+	if (ours && desktop_repeat(k))
+		return TRUE;             /* held: the same press, repeated */
 	gboolean ctrl = (mods & ControlMask) != 0;
 	unsigned int base = mods & ~ControlMask;
 	if (base == (Mod4Mask | ShiftMask) && (sym == XK_3 || sym == XK_4 || sym == XK_5)) {

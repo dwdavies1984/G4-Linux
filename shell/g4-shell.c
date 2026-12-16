@@ -4048,6 +4048,8 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 	/* Command-Shift-3, 4 and 5, Command-Space, Command-Control-Escape (capture.h). */
 	if (ev->type == KeyPress && desktop_key(&ev->xkey))
 		return GDK_FILTER_REMOVE;
+	if (ev->type == KeyRelease)
+		desktop_key_up(&ev->xkey);       /* (so a held key's repeats aren't taken as presses) */
 
 	if (ev->type == PropertyNotify && ev->xproperty.state == PropertyNewValue) {
 		if (ev->xproperty.atom == atom("_G4_WALLPAPER")) {
