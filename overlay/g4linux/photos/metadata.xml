@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="project">
+		<name>G4 Linux</name>
+	</maintainer>
+	<longdescription>Photos: G4 Linux's photo library, as macOS 10.15's: Years, Months, Days and All Photos, favourites, albums, Recently Deleted, Import from a camera's card, Info, lossless Rotate and a slideshow</longdescription>
+</pkgmetadata>

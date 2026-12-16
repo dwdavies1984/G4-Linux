@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Photos
+GenericName=Photo Library
+Comment=Your photos by year, month and day; albums, favourites, and importing from a camera
+Exec=g4-photos
+Icon=g4-photos
+Terminal=false
+StartupNotify=true
+StartupWMClass=Photos
+Categories=GTK;Graphics;Photography;
+Keywords=photos;pictures;library;albums;camera;import;slideshow;
+Actions=import;
+
+[Desktop Action import]
+Name=Import from a Folder…
+Exec=g4-photos --import %f

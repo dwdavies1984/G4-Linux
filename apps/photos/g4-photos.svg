@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#ececec"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#bg)" stroke="#000" stroke-opacity="0.12"/>
+    <ellipse cx="64" cy="38" rx="17" ry="26" fill="#f5a623" fill-opacity="0.78" transform="rotate(0 64 64)" style="mix-blend-mode:multiply"/>
+  <ellipse cx="64" cy="38" rx="17" ry="26" fill="#f8e71c" fill-opacity="0.78" transform="rotate(45 64 64)" style="mix-blend-mode:multiply"/>
+  <ellipse cx="64" cy="38" rx="17" ry="26" fill="#9bd334" fill-opacity="0.78" transform="rotate(90 64 64)" style="mix-blend-mode:multiply"/>
+  <ellipse cx="64" cy="38" rx="17" ry="26" fill="#3fc9a8" fill-opacity="0.78" transform="rotate(135 64 64)" style="mix-blend-mode:multiply"/>
+  <ellipse cx="64" cy="38" rx="17" ry="26" fill="#2fa3f5" fill-opacity="0.78" transform="rotate(180 64 64)" style="mix-blend-mode:multiply"/>
+  <ellipse cx="64" cy="38" rx="17" ry="26" fill="#7d5cf0" fill-opacity="0.78" transform="rotate(225 64 64)" style="mix-blend-mode:multiply"/>
+  <ellipse cx="64" cy="38" rx="17" ry="26" fill="#e44ccf" fill-opacity="0.78" transform="rotate(270 64 64)" style="mix-blend-mode:multiply"/>
+  <ellipse cx="64" cy="38" rx="17" ry="26" fill="#f2434a" fill-opacity="0.78" transform="rotate(315 64 64)" style="mix-blend-mode:multiply"/>
+</svg>
