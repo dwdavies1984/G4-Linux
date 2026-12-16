@@ -13,7 +13,7 @@
 set -u
 REPO=/Users/dylandavies/Git/PowerBookG4
 T=/tmp/u27
-B=$T/shell
+B=${U27_B:-$T/shell}
 BR=$HOME/work/buildroot-ppc
 OUT=$REPO/out/shell-u27
 DPY=${U27_DISPLAY:-:83}
@@ -41,6 +41,11 @@ build)
 	echo "make exit=$? warnings=$(grep -c -E 'warning|error' build.log)"
 	grep -E 'warning|error' build.log | head -30
 	mkdir -p $T/wm && cp -a $REPO/apps/wm/. $T/wm/ && (cd $T/wm && make -s clean && make -s CFLAGS="-O1" 2>&1 | grep -E 'warning|error' | head -5)
+	# (If someone's half-way through changing g4-wm, the last committed one.)
+	if [ ! -x $T/wm/g4-wm ]; then
+		rm -rf $T/wm && mkdir -p $T/wm && git -C $REPO archive HEAD apps/wm | tar -x -C $T/wm --strip-components=2
+		(cd $T/wm && make -s CFLAGS="-O1" 2>&1 | grep -E 'warning|error' | head -5)
+	fi
 	gcc -O1 -o $T/vmshot $REPO/overlay/.shchk/files/vm/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
 	# Stand-ins for the programs things open in: each notes how it was asked ($T/opened).
 	mkdir -p $T/bin
@@ -91,9 +96,9 @@ start)
 		setsid $B/g4-compositor > $T/fx.log 2>&1 < /dev/null &
 		sleep 2
 	fi
-	pkill -f "$B/g4-shell" 2>/dev/null; sleep .3
+	pkill -f "^$T/shell[^ ]*/g4-shell" 2>/dev/null; sleep .3     # (any of ours: one holds the keys)
 	# (All of it redirected, so nothing keeps the caller's output open.)
-	(cd $T/home && exec setsid dbus-run-session -- $B/g4-shell) > $T/shell.log 2>&1 < /dev/null &
+	(cd $T/home && exec setsid dbus-run-session -- sh -c 'echo "$DBUS_SESSION_BUS_ADDRESS" > '$T'/bus; exec '$B'/g4-shell') > $T/shell.log 2>&1 < /dev/null &
 	for _ in $(seq 1 40); do xdotool search --name '^dock$' >/dev/null 2>&1 && break; sleep .3; done
 	sleep 2; pgrep -f "$B/g4-shell" > /dev/null && echo started || { echo died; cat $T/shell.log; } ;;
 shot)
@@ -101,7 +106,7 @@ shot)
 x)
 	shift; "$@" ;;
 stop)
-	pkill -f "$B/g4-shell"; pkill -f "$B/g4-compositor"; pkill -f "$T/wm/g4-wm"; pkill -f "Xvfb $DPY "; echo stopped ;;
+	pkill -f "^$T/shell[^ ]*/g4-shell"; pkill -f "^$T/shell[^ ]*/g4-compositor"; pkill -f "^$T/wm/g4-wm"; pkill -f "^Xvfb $DPY "; echo stopped ;;
 log)
 	cat $T/shell.log ;;
 *)

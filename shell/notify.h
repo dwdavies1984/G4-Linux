@@ -694,11 +694,14 @@ static gint64 note_yesterday(void)
 }
 
 /* The file again, without what's older than yesterday, the most recent `keep` lines,
- * and `add` after them. */
+ * and `add` after them. A notification written again (replaced, with new words) takes
+ * the place of its old line, so it isn't there twice. */
 static void note_file_write(const char *add, int keep)
 {
 	g_autofree char *f = note_history_path(), *text = NULL, *dir = g_path_get_dirname(f);
 	gint64 since = note_yesterday();
+	const char *comma = add ? strchr(add, ',') : NULL;
+	g_autofree char *same = comma ? g_strndup(add, comma - add + 1) : NULL;   /* {"id": N, */
 	g_autoptr(GPtrArray) lines = g_ptr_array_new();
 	g_auto(GStrv) old = NULL;
 	if (g_file_get_contents(f, &text, NULL, NULL)) {
@@ -706,7 +709,7 @@ static void note_file_write(const char *add, int keep)
 		for (char **l = old; *l; l++) {
 			/* Every line is ours: it starts {"id": N, "time": T, ... */
 			const char *t = strstr(*l, "\"time\": ");
-			if (**l && t && g_ascii_strtoll(t + 8, NULL, 10) >= since)
+			if (**l && t && g_ascii_strtoll(t + 8, NULL, 10) >= since && !(same && g_str_has_prefix(*l, same)))
 				g_ptr_array_add(lines, *l);
 		}
 	}
@@ -734,6 +737,21 @@ static void note_file_add(Note *n)
 	g_string_append_c(o, '}');
 	note_file_write(o->str, NOTE_FILE_MOST - 1);
 	g_string_free(o, TRUE);
+}
+
+/* Numbers carry on from the history's after a restart: Today keeps the newest line for
+ * each number, so a new notification 1 mustn't take the place of yesterday's 1. (Only
+ * {"id": begins a line: quotes in the words are written \".) */
+static void note_ids_carry_on(void)
+{
+	g_autofree char *f = note_history_path(), *text = NULL;
+	if (!g_file_get_contents(f, &text, NULL, NULL))
+		return;
+	for (const char *p = text; (p = strstr(p, "{\"id\": ")); p++) {
+		guint64 id = g_ascii_strtoull(p + 7, NULL, 10);
+		if (id >= note_next_id && id < G_MAXUINT)
+			note_next_id = (guint)id + 1;
+	}
 }
 
 /* At midnight: the day before yesterday's go (and again each midnight). */
@@ -1195,6 +1213,7 @@ static void notify_bar_item(GtkWidget *menubar)
 	gdk_window_set_events(rw, gdk_window_get_events(rw) | GDK_PROPERTY_CHANGE_MASK);
 	gdk_window_add_filter(rw, note_root_event, NULL);
 	note_hidden = note_screen_locked();
+	note_ids_carry_on();
 	note_midnight(NULL);             /* tidy the history now, and at each midnight */
 
 	g_bus_own_name(G_BUS_TYPE_SESSION, "org.freedesktop.Notifications", G_BUS_NAME_OWNER_FLAGS_REPLACE,

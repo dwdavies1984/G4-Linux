@@ -8,10 +8,10 @@ override CFLAGS += -std=gnu11 -Wall -Wextra $(shell $(PKG_CONFIG) --cflags gtk+-
 override LDLIBS += $(shell $(PKG_CONFIG) --libs gtk+-3.0 alsa x11 xcomposite xext) -lm
 
 all: g4-shell g4-login g4-welcome g4-store g4-compositor g4-power g4-sysinfo
-g4-shell g4-login g4-welcome g4-store: %: %.c glass.h volume.h stats.h notify.h capture.h search.h stacks.h
+g4-shell g4-login g4-welcome g4-store: %: %.c glass.h volume.h stats.h notify.h capture.h search.h stacks.h launchpad.h badges.h
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)
 g4-compositor: g4-compositor.c
-	$(CC) -O2 $(filter-out -std=gnu11,$(CFLAGS)) -std=gnu11 $(LDFLAGS) -o $@ $< $(shell $(PKG_CONFIG) --libs gl x11 xcomposite xdamage xfixes xext) -lm
+	$(CC) -O2 $(filter-out -std=gnu11,$(CFLAGS)) -std=gnu11 $(LDFLAGS) -o $@ $< $(shell $(PKG_CONFIG) --libs gl x11 xcomposite xdamage xfixes xext cairo) -lm
 g4-sysinfo: g4-sysinfo.c
 	$(CC) -O2 $(filter-out -std=gnu11,$(CFLAGS)) -std=gnu11 $(LDFLAGS) -o $@ $< $(shell $(PKG_CONFIG) --cflags --libs gtk+-3.0) -lm
 g4-power: g4-power.c

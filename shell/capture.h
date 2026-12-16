@@ -208,6 +208,7 @@ static void grab_desktop_keys(void)
 	}
 	grab_combo(XK_space, Mod4Mask);
 	grab_combo(XK_Escape, Mod4Mask | ControlMask);
+	grab_combo(XK_F4, 0);                     /* Launchpad (launchpad.h) */
 	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
 }
 
@@ -2970,6 +2971,7 @@ static void tb_open(void)
 static void pick_region_later(gpointer clip) { pick_open(PICK_REGION, GPOINTER_TO_INT(clip), NULL, FALSE); }
 
 static void search_toggle(void);
+static void launchpad_toggle(void);
 
 /* X's auto-repeat: a key held down sends its press again and again (with no release in
  * between, as GDK asks of XKB). Only the first counts: on a slow G4, Command-Shift-5 or
@@ -2995,7 +2997,8 @@ static gboolean desktop_key(XKeyEvent *k)
 	KeySym sym = XkbKeycodeToKeysym(dpy, k->keycode, 0, 0);
 	unsigned int mods = k->state & (ShiftMask | ControlMask | Mod1Mask | Mod4Mask);
 	gboolean ours = ((mods & ~ControlMask) == (Mod4Mask | ShiftMask) && (sym == XK_3 || sym == XK_4 || sym == XK_5)) ||
-			(sym == XK_space && mods == Mod4Mask) || (sym == XK_Escape && mods == (Mod4Mask | ControlMask));
+			(sym == XK_space && mods == Mod4Mask) || (sym == XK_Escape && mods == (Mod4Mask | ControlMask)) ||
+			(sym == XK_F4 && !mods);
 	if (ours && desktop_repeat(k))
 		return TRUE;             /* held: the same press, repeated */
 	gboolean ctrl = (mods & ControlMask) != 0;
@@ -3021,6 +3024,10 @@ static gboolean desktop_key(XKeyEvent *k)
 	}
 	if (sym == XK_space && mods == Mod4Mask) {
 		search_toggle();
+		return TRUE;
+	}
+	if (sym == XK_F4 && !mods) {
+		launchpad_toggle();
 		return TRUE;
 	}
 	if (sym == XK_Escape && mods == (Mod4Mask | ControlMask)) {

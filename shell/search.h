@@ -1686,6 +1686,7 @@ static gboolean sr_scroll(GtkWidget *w, GdkEventScroll *e, gpointer u)
 /* The magnifying glass, in the field and in the menu bar. */
 static void magnifier(cairo_t *cr, double cx, double cy, double r, double width)
 {
+	cairo_new_path(cr);              /* (not joined to whatever was drawn before it) */
 	cairo_set_line_width(cr, width);
 	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
 	cairo_arc(cr, cx - r * .25, cy - r * .25, r, 0, 2 * G_PI);

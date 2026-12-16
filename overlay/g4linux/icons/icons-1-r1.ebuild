@@ -1,3 +1,4 @@
+# icons-1-r1: Launchpad's Dock picture (WhiteSur's view-app-grid, a tile of coloured squares).
 # Mac-style icons for G4 Linux 27: WhiteSur, Vince Liu's GPL-3 icon theme drawn after
 # macOS's, as part of the system (it was the Mac Look add-on's, downloaded on the Mac),
 # and the Dock's 128-pixel pictures made from it at build time. It lives as "WhiteSur",
@@ -37,6 +38,7 @@ src_install() {
 		done
 	done <<-EOF
 	files system-file-manager
+	launchpad view-app-grid
 	browser safari web-browser
 	mail mail-client internet-mail thunderbird
 	terminal utilities-terminal

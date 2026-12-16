@@ -1175,9 +1175,24 @@ static int drop_index(double bx)
 	return at;
 }
 
+/* Over the Trash: what's dropped there goes into it, and a disk is ejected (the Mac's). */
+static gboolean trash_at(int x)
+{
+	int i = item_at(x);
+	return i >= 0 && ((Item *)items->pdata[i])->trash;
+}
+
 static gboolean on_dock_drag_motion(GtkWidget *w, GdkDragContext *c, int x, int y, guint t, gpointer u)
 {
 	(void)w; (void)y; (void)u;
+	if (trash_at(x)) {
+		if (drop_at != -1) {
+			drop_at = -1;
+			gtk_widget_queue_draw(dock);
+		}
+		gdk_drag_status(c, gdk_drag_context_get_actions(c) & GDK_ACTION_MOVE ? GDK_ACTION_MOVE : GDK_ACTION_COPY, t);
+		return TRUE;
+	}
 	int at = drop_index(x - dock_bx);
 	if (at != drop_at) {
 		drop_at = at;
@@ -1197,7 +1212,7 @@ static void on_dock_drag_leave(GtkWidget *w, GdkDragContext *c, guint t, gpointe
 static gboolean on_dock_drag_drop(GtkWidget *w, GdkDragContext *c, int x, int y, guint t, gpointer u)
 {
 	(void)y; (void)u;
-	if (drop_index(x - dock_bx) < 0)
+	if (!trash_at(x) && drop_index(x - dock_bx) < 0)
 		return FALSE;
 	gtk_drag_get_data(w, c, gdk_atom_intern_static_string("text/uri-list"), t);
 	return TRUE;
@@ -1206,6 +1221,26 @@ static gboolean on_dock_drag_drop(GtkWidget *w, GdkDragContext *c, int x, int y,
 static void on_dock_drag_data(GtkWidget *w, GdkDragContext *c, int x, int y, GtkSelectionData *d, guint info, guint t, gpointer u)
 {
 	(void)w; (void)y; (void)info; (void)u;
+	if (trash_at(x)) {
+		gboolean done = FALSE;
+		g_auto(GStrv) dropped = gtk_selection_data_get_uris(d);
+		for (char **uri = dropped; uri && *uri; uri++) {
+			g_autoptr(GFile) f = g_file_new_for_uri(*uri);
+			g_autoptr(GMount) m = g_file_find_enclosing_mount(f, NULL, NULL);
+			g_autoptr(GFile) root = m ? g_mount_get_root(m) : NULL;
+			if (root && g_file_equal(root, f) && (g_mount_can_eject(m) || g_mount_can_unmount(m))) {
+				if (g_mount_can_eject(m))      /* a disk: ejected */
+					g_mount_eject_with_operation(m, G_MOUNT_UNMOUNT_NONE, NULL, NULL, NULL, NULL);
+				else
+					g_mount_unmount_with_operation(m, G_MOUNT_UNMOUNT_NONE, NULL, NULL, NULL, NULL);
+				done = TRUE;
+			} else
+				done |= g_file_trash(f, NULL, NULL);
+		}
+		gtk_drag_finish(c, done, FALSE, t);   /* (moved here: the program it came from deletes nothing) */
+		update_trash();
+		return;
+	}
 	int at = drop_index(x - dock_bx);
 	drop_at = -1;
 	gboolean added = FALSE;

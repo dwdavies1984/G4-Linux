@@ -46,6 +46,7 @@
 #define GAP 1                 /* between icons */
 #define PAD 6                 /* around them */
 #define DOCK_H (ICON + 2 * PAD)
+#define TAG_ROOM 34            /* above the magnified icons, for the name of the one under the pointer */
 #define DOCK_UP (dock_classic ? 5 : 0)   /* Classic floats this far above the screen's edge; Catalina's sits on it */
 /* The Dock's look (~/.config/g4linux/dock-style, Style=classic or modern): classic, the
  * default, is the flatter bar of Mac OS X's early years, with nearly square corners,
@@ -61,6 +62,7 @@ static int SW, SH;            /* the screen */
 static int icon_px = 37, mag_px = 75;
 static int dock_bx, dock_head;         /* the room either side and above the bar, for magnifying */
 static double dock_px = -1, dock_last = -1, mag_amount; /* the pointer along the bar (and where it last was); how far magnified (0..1) */
+static gboolean dock_still;   /* no magnifying (Launchpad's up, with a hole for the bar only) */
 static Display *dpy;
 static Window root;
 static gboolean hardware_test; /* G4_SHELL_TEST: sample battery, Wi-Fi and volume */
@@ -175,12 +177,12 @@ static gboolean ordinary(Window w)
 		&& !has_atom(w, "_NET_WM_STATE", "_NET_WM_STATE_SKIP_TASKBAR");
 }
 
-/* A window the menu bar names its program for: any but the Dock and the
- * desktop, panels and helper windows included, as on the Mac. */
+/* A window the menu bar names its program for: any but the Dock, panels and helper
+ * windows included, as on the Mac. The desktop too: Files draws it, and with it in
+ * front the menu bar says Files, as the Mac's says Finder. */
 static gboolean nameable(Window w)
 {
-	return !has_atom(w, "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DOCK")
-		&& !has_atom(w, "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DESKTOP");
+	return !has_atom(w, "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DOCK");
 }
 
 /* Is the window still open? */
@@ -293,9 +295,10 @@ static void stack_open(Item *it);
 static void stack_menu(Item *it, GtkWidget *menu);
 static void stack_free(Stack *s);
 static void stacks_draw_drop(cairo_t *cr, double *x, double *size);
+static void badge_draw(cairo_t *cr, Item *it, double x, double y, double size);
 static guint right_start(void);
 
-static GtkWidget *dock, *tag, *tag_label;
+static GtkWidget *dock;
 static cairo_surface_t *dock_glass;
 static GPtrArray *items;
 static int dock_w, hover = -1, pressed = -1;
@@ -690,6 +693,84 @@ static gboolean dock_see_through(void)
 	return dock_rgba && gdk_screen_is_composited(gdk_screen_get_default());
 }
 
+/* The name over the icon under the pointer: drawn in the Dock window itself, each
+ * name made once (with Pango) and kept on the X server, so pointing along the Dock
+ * moves no window. (A window of its own, given new text, size and shape for each
+ * icon, cost the 12-inch frames on the first pass along the Dock.) The window has
+ * TAG_ROOM above the magnified icons for it. */
+typedef struct {
+	cairo_surface_t *img, *kept;    /* made here; on the X server */
+	int w, h;
+} Tag;
+static GHashTable *tags;        /* by name */
+static int tag_item = -1;       /* whose name is shown (-1: none) */
+
+static void tag_free(gpointer p)
+{
+	Tag *t = p;
+	if (t->img) cairo_surface_destroy(t->img);
+	if (t->kept) cairo_surface_destroy(t->kept);
+	g_free(t);
+}
+
+static Tag *tag_get(const char *name)
+{
+	if (!tags)
+		tags = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, tag_free);
+	Tag *t = g_hash_table_lookup(tags, name ? name : "");
+	if (t)
+		return t;
+	/* As the menus' look: light, a grey edge, rounded; Inter 13 px, medium. */
+	PangoLayout *pl = gtk_widget_create_pango_layout(dock, name ? name : "");
+	PangoFontDescription *fd = pango_font_description_from_string("Inter Medium");
+	pango_font_description_set_absolute_size(fd, 13 * PANGO_SCALE);
+	pango_layout_set_font_description(pl, fd);
+	pango_font_description_free(fd);
+	int tw = 0, th = 0;
+	pango_layout_get_pixel_size(pl, &tw, &th);
+	t = g_new0(Tag, 1);
+	t->w = tw + 24;
+	t->h = th + 9;
+	t->img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, t->w, t->h);
+	cairo_t *c = cairo_create(t->img);
+	rounded(c, .5, .5, t->w - 1, t->h - 1, 7);
+	cairo_set_source_rgb(c, 246 / 255., 246 / 255., 248 / 255.);
+	cairo_fill_preserve(c);
+	cairo_set_source_rgb(c, 0xb9 / 255., 0xb9 / 255., 0xbe / 255.);
+	cairo_set_line_width(c, 1);
+	cairo_stroke(c);
+	cairo_move_to(c, 12, 4);
+	cairo_set_source_rgb(c, 0x1d / 255., 0x1d / 255., 0x1f / 255.);
+	pango_cairo_show_layout(c, pl);
+	cairo_destroy(c);
+	g_object_unref(pl);
+	g_hash_table_insert(tags, g_strdup(name ? name : ""), t);
+	return t;
+}
+
+/* The name copied to the X server, like (a surface of) the Dock window. */
+static void tag_keep(Tag *t, cairo_surface_t *like)
+{
+	t->kept = cairo_surface_create_similar(like, CAIRO_CONTENT_COLOR_ALPHA, t->w, t->h);
+	cairo_t *c = cairo_create(t->kept);
+	cairo_set_operator(c, CAIRO_OPERATOR_SOURCE);
+	cairo_set_source_surface(c, t->img, 0, 0);
+	cairo_paint(c);
+	cairo_destroy(c);
+}
+
+/* Where item i's name goes (Dock window, bar coordinates as drawn), size[] and x[]
+ * as dock_geometry gives them. */
+static void tag_place(Tag *t, int i, const double *x, const double *size, int *tx, int *ty)
+{
+	*tx = (int)lround(x[i] + size[i] / 2 - t->w / 2.);
+	/* (Kept on the screen, and in the window.) */
+	int lo = MAX(4 - dock_win_x(), 0) - dock_bx, hi = MIN(SW - 4 - dock_win_x(), dock_win_w()) - dock_bx - t->w;
+	if (*tx > hi) *tx = hi;
+	if (*tx < lo) *tx = lo;
+	*ty = -(int)(size[i] - ICON) - 7 - t->h;   /* (where its window of its own went) */
+}
+
 /* Redraw only the span the bar and its icons cover, now and last time: the window
  * is far wider than that, to have room to magnify. */
 static void redraw_dock(void)
@@ -700,6 +781,19 @@ static void redraw_dock(void)
 	dock_geometry(x, size, &l, &r);
 	double a = MIN(l, last_l), b = MAX(r, last_r);
 	last_l = l; last_r = r;
+	/* (And the name over the icon under the pointer, where it is and where it was: at
+	 * either end it can reach past the bar.) */
+	static int tag_l = 1 << 30, tag_r = -(1 << 30);
+	int now_l = 1 << 30, now_r = -(1 << 30);
+	if (tag_item >= 0 && tag_item < (int)n) {
+		Tag *t = tag_get(((Item *)items->pdata[tag_item])->name);
+		int tx, ty;
+		tag_place(t, tag_item, x, size, &tx, &ty);
+		now_l = tx; now_r = tx + t->w;
+	}
+	a = MIN(a, MIN(tag_l, now_l));
+	b = MAX(b, MAX(tag_r, now_r));
+	tag_l = now_l; tag_r = now_r;
 	int x0 = MAX(0, dock_bx + (int)floor(a) - 2), x1 = MIN(dock_win_w(), dock_bx + (int)ceil(b) + 2);
 	if (x1 > x0)
 		gtk_widget_queue_draw_area(dock, x0, 0, x1 - x0, dock_win_h());
@@ -735,29 +829,44 @@ static void shape_dock(void)
 			cairo_rectangle_int_t q = {dock_bx + (int)x[i], dock_head + PAD - 1 + ICON - (int)size[i], (int)ceil(size[i]), (int)size[i] - ICON + PAD};
 			cairo_region_union_rectangle(reg, &q);
 		}
-	/* (Sent to the X server only when it's changed.) */
-	static cairo_region_t *last;
-	static gboolean last_through;
+	/* Cut to shape (without a compositor), the name over the icon under the pointer
+	 * is in the shape too; clicks are taken only on the bar and icons (reg). */
 	gboolean through = dock_see_through();
-	if (last && through == last_through && cairo_region_equal(reg, last)) {
+	cairo_region_t *vis = cairo_region_copy(reg);
+	if (tag_item >= 0 && tag_item < (int)n && !through) {
+		Tag *t = tag_get(((Item *)items->pdata[tag_item])->name);
+		int tx, ty;
+		tag_place(t, tag_item, x, size, &tx, &ty);
+		cairo_rectangle_int_t q = {dock_bx + tx, dock_head + ty, t->w, t->h};
+		cairo_region_union_rectangle(vis, &q);
+	}
+	/* (Sent to the X server only when it's changed.) */
+	static cairo_region_t *last, *last_vis;
+	static gboolean last_through;
+	if (last && through == last_through && cairo_region_equal(reg, last) && cairo_region_equal(vis, last_vis)) {
 		cairo_region_destroy(reg);
+		cairo_region_destroy(vis);
 		return;
 	}
-	if (last)
+	if (last) {
 		cairo_region_destroy(last);
+		cairo_region_destroy(last_vis);
+	}
 	last = cairo_region_copy(reg);
+	last_vis = cairo_region_copy(vis);
 	last_through = through;
 	GdkWindow *gw = gtk_widget_get_window(dock);
-	if (dock_see_through()) {
+	if (through) {
 		/* Drawn see-through and blended by the compositor: the window keeps its
 		 * shape (none), and only where it takes clicks follows the icons. */
 		gdk_window_shape_combine_region(gw, NULL, 0, 0);
 		gdk_window_input_shape_combine_region(gw, reg, 0, 0);
 	} else {
-		gdk_window_input_shape_combine_region(gw, NULL, 0, 0);
-		gdk_window_shape_combine_region(gw, reg, 0, 0);
+		gdk_window_shape_combine_region(gw, vis, 0, 0);
+		gdk_window_input_shape_combine_region(gw, cairo_region_equal(reg, vis) ? NULL : reg, 0, 0);
 	}
 	cairo_region_destroy(reg);
+	cairo_region_destroy(vis);
 }
 
 static void layout_dock(void)
@@ -775,7 +884,7 @@ static void layout_dock(void)
 	}
 	(void)rules;
 	int w = x - GAP + PAD + 2;
-	int bx = mag_px > ICON ? (int)((mag_px - ICON) * 3.4) : 0, head = mag_px > ICON ? mag_px - ICON + 4 : 0;
+	int bx = mag_px > ICON ? (int)((mag_px - ICON) * 3.4) : 0, head = (mag_px > ICON ? mag_px - ICON + 4 : 0) + TAG_ROOM;
 	gboolean resized = w != dock_w || bx != dock_bx || head != dock_head;
 	dock_w = w; dock_bx = bx; dock_head = head;
 	if (!dock_glass || !dock_back || cairo_image_surface_get_width(dock_glass) != SW ||
@@ -856,6 +965,15 @@ static gboolean prewarm_step(gpointer u)
 	if (mag_amount > 0)
 		return TRUE;
 	cairo_surface_t *like = gdk_window_create_similar_surface(gw, CAIRO_CONTENT_COLOR_ALPHA, 1, 1);
+	/* The names first (one a step), then the icons' sizes. */
+	for (guint i = 0; i < items->len; i++) {
+		Tag *t = tag_get(((Item *)items->pdata[i])->name);
+		if (!t->kept) {
+			tag_keep(t, like);
+			cairo_surface_destroy(like);
+			return TRUE;
+		}
+	}
 	int made = 0, top = mag_px > ICON ? ICON + 2 * (int)lround((mag_px - ICON) / 2.0) : ICON;
 	for (guint i = 0; i < items->len && made < 1; i++) {
 		Item *it = items->pdata[i];
@@ -974,6 +1092,7 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 			}
 			cairo_restore(cr);
 		}
+		badge_draw(cr, it, x[i], y, size[i]);   /* a program's count, as Mail's unread (badges.h) */
 		if (it->wins->len && dock_classic) {
 			/* A small triangle under an open program, pointing up at it. */
 			double cx = x[i] + size[i] / 2.;
@@ -991,6 +1110,15 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	}
 	if (n)
 		stacks_draw_drop(cr, x, size);
+	if (tag_item >= 0 && tag_item < (int)n) {
+		Tag *t = tag_get(((Item *)items->pdata[tag_item])->name);
+		if (!t->kept)
+			tag_keep(t, cairo_get_target(cr));
+		int tx, ty;
+		tag_place(t, tag_item, x, size, &tx, &ty);
+		cairo_set_source_surface(cr, t->kept, tx, ty);
+		cairo_paint(cr);
+	}
 	return TRUE;
 }
 
@@ -1006,44 +1134,13 @@ static int item_at(double wx)
 	return -1;
 }
 
-static double item_size_now(int i, double *xi)
-{
-	guint n = items->len;
-	double x[n ? n : 1], size[n ? n : 1], l, r;
-	dock_geometry(x, size, &l, &r);
-	if (xi) *xi = x[i];
-	return size[i];
-}
-
 static void show_tag(int i)
 {
-	/* (Its text, size and shape only when it's a different item; while magnifying
-	 * it just moves with the icon.) */
-	static Item *shown;
-	static const char *shown_name;
-	static GtkRequisition r;
-	if (i < 0) {
-		gtk_widget_hide(tag);
-		shown = NULL;
+	if (i == tag_item)
 		return;
-	}
-	Item *it = items->pdata[i];
-	gboolean fresh = it != shown || it->name != shown_name || !gtk_widget_get_visible(tag);
-	if (fresh) {
-		gtk_label_set_text(GTK_LABEL(tag_label), it->name);
-		gtk_widget_show_all(tag_label);
-		gtk_widget_get_preferred_size(tag, NULL, &r);
-		gtk_window_resize(GTK_WINDOW(tag), r.width, r.height);
-		shown = it;
-		shown_name = it->name;
-	}
-	double xi, si = item_size_now(i, &xi);
-	int x = (SW - dock_w) / 2 + (int)(xi + si / 2) - r.width / 2;
-	gtk_window_move(GTK_WINDOW(tag), CLAMP(x, 4, SW - r.width - 4), SH - DOCK_H - DOCK_UP - (int)(si - ICON) - r.height - 7);
-	if (fresh) {
-		gtk_widget_show(tag);
-		cut(gtk_widget_get_window(tag), r.width, r.height, 7);
-	}
+	tag_item = i;
+	shape_dock();           /* (only does anything when cut to shape) */
+	redraw_dock();
 }
 
 static gboolean hop(gpointer u)
@@ -1061,10 +1158,19 @@ static gboolean hop(gpointer u)
 	return more;
 }
 
+static void launchpad_hide(void);
+
 static void launch(Item *it)
 {
 	if (!it->cmd)
 		return;
+	if (g_str_has_prefix(it->cmd, "g4-shell --open ")) {
+		/* One of g4-shell's own (Launchpad): asked of itself, as another program would,
+		 * without starting a second g4-shell to ask. */
+		const char *what = it->cmd + strlen("g4-shell --open ");
+		XChangeProperty(dpy, root, atom("_G4_OPEN"), XA_STRING, 8, PropModeReplace, (const unsigned char *)what, strlen(what));
+		return;
+	}
 	run(it->cmd);
 	it->hop = 54;                           /* (1.8 s, a hop every 0.45 s, at 30 a second) */
 	g_timeout_add(33, hop, NULL);
@@ -1072,6 +1178,9 @@ static void launch(Item *it)
 
 static void click_item(Item *it)
 {
+	/* Anything else in the Dock clicked while Launchpad's up puts Launchpad away. */
+	if (!it->cmd || !strstr(it->cmd, "--open launchpad"))
+		launchpad_hide();
 	if (it->stack) {
 		stack_open(it);
 		return;
@@ -1104,10 +1213,9 @@ static double redrawn_at;
 static void dock_frame(void)
 {
 	redrawn_at = g_get_monotonic_time() / 1e6;
+	tag_item = hover;
 	shape_dock();
 	redraw_dock();
-	if (hover >= 0) show_tag(hover);
-	else if (gtk_widget_get_visible(tag)) show_tag(-1);
 }
 
 static gboolean mag_step(gpointer u)
@@ -1136,7 +1244,7 @@ static gboolean on_dock_motion(GtkWidget *w, GdkEventMotion *e, gpointer u)
 	int i = item_at(e->x);
 	gboolean changed = i != hover;
 	hover = i;
-	if (mag_px > ICON) {
+	if (mag_px > ICON && !dock_still) {
 		/* Only over the bar's own height does it magnify (not the room above). */
 		dock_px = dock_last = e->x - dock_bx;
 		if (!mag_timer && mag_amount < 1) mag_timer = g_timeout_add(33, mag_step, NULL);
@@ -3838,7 +3946,9 @@ static GtkWidget *panel(const char *role)
 /* ---- G4 Linux 27: screenshots and recording, Search, folders in the Dock ---- */
 #include "capture.h"
 #include "search.h"
+#include "launchpad.h"
 #include "stacks.h"
+#include "badges.h"
 
 static void make_bar(void)
 {
@@ -4070,6 +4180,8 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 				search_toggle();
 			else if (!g_strcmp0(what, "screenshot"))
 				tb_open();
+			else if (!g_strcmp0(what, "launchpad"))
+				launchpad_toggle();
 			else if (!g_strcmp0(what, "wifi"))
 				on_wifi_settings(NULL, NULL);
 			else if (!g_strcmp0(what, "dock")) {
@@ -4145,8 +4257,10 @@ static void make_dock(void)
 		g_autofree char *icon = g_key_file_get_string(k, *g, "Icon", NULL);
 		g_autofree char *cmd = g_key_file_get_string(k, *g, "Exec", NULL);
 		g_autofree char *folder = g_key_file_get_string(k, *g, "Folder", NULL);
-		Item *it = item_new(*g, folder ? NULL : cmd, g_key_file_get_string_list(k, *g, "Match", NULL, NULL),
-				    icon ? icon_named(icon) : NULL, TRUE);
+		cairo_surface_t *pic = icon ? icon_named(icon) : NULL;
+		if (!pic && !g_strcmp0(icon, "launchpad"))
+			pic = launchpad_icon();      /* (drawn here when the icon set hasn't one) */
+		Item *it = item_new(*g, folder ? NULL : cmd, g_key_file_get_string_list(k, *g, "Match", NULL, NULL), pic, TRUE);
 		it->trash = !g_strcmp0(icon, "trash");
 		g_ptr_array_add(items, it);
 		if (folder) {
@@ -4173,12 +4287,9 @@ static void make_dock(void)
 	g_signal_connect(dock, "button-press-event", G_CALLBACK(on_dock_press), NULL);
 	g_signal_connect(dock, "button-release-event", G_CALLBACK(on_dock_release), NULL);
 	stacks_accept_drops();
+	badges_start();                   /* counts on the icons (badges.h) */
+	launchpad_warm_later();           /* Launchpad's pictures made ahead, once (launchpad.h) */
 
-	tag = gtk_window_new(GTK_WINDOW_POPUP);
-	gtk_window_set_type_hint(GTK_WINDOW(tag), GDK_WINDOW_TYPE_HINT_TOOLTIP);
-	gtk_style_context_add_class(gtk_widget_get_style_context(tag), "g4-tag");
-	tag_label = gtk_label_new("");
-	gtk_container_add(GTK_CONTAINER(tag), tag_label);
 }
 
 static const char *CSS =
@@ -4197,8 +4308,6 @@ static const char *CSS =
 	"menu menuitem:disabled { color: #a9a9ae; }"
 	"menu separator { background: #dcdce0; min-height: 1px; margin: 5px 11px; }"
 	"menu menuitem check, menu menuitem radio { color: inherit; background: none; border: none; box-shadow: none; min-width: 13px; min-height: 13px; margin-right: 5px; }"
-	".g4-tag { background: rgba(246,246,248,1); border: 1px solid #b9b9be; border-radius: 7px; }"
-	".g4-tag label { color: #1d1d1f; font-family: Inter; font-size: 13px; font-weight: 500; padding: 3px 11px 4px; }"
 	".g4-pop { background: #f6f6f8; border: 1px solid #c2c2c7; border-radius: 9px; }"
 	".g4-pop calendar { background: #f6f6f8; color: #1d1d1f; border: none; font-family: Inter; font-size: 13px; padding: 8px; }"
 	".g4-pop calendar.header { border: none; font-weight: 600; background: none; }"
