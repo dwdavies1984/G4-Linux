@@ -64,7 +64,7 @@ static char *lower_ampm(char *s)
 
 static char *time_of(GDateTime *d)
 {
-	char *s = g_date_time_format(d, "%l:%M %p");
+	char *s = g_date_time_format(d, "%-l:%M %p");   /* (no figure space before one-digit hours) */
 	g_strstrip(s);
 	return lower_ampm(s);
 }

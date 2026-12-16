@@ -2,6 +2,7 @@
 [Default Applications]
 x-scheme-handler/http=g4-browser.desktop
 x-scheme-handler/https=g4-browser.desktop
+x-scheme-handler/mailto=g4-mail.desktop
 text/html=g4-browser.desktop
 application/xhtml+xml=g4-browser.desktop
 application/pdf=mupdf.desktop

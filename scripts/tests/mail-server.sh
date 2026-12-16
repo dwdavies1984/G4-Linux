@@ -12,6 +12,7 @@
 #   scripts/tests/mail-server.sh setup     certificates, config, accounts, mailboxes
 #   scripts/tests/mail-server.sh start | stop | status | log
 # Run in the VM: bin/forge run scripts/tests/mail-server.sh setup
+# (needs apt: dovecot-imapd dovecot-lmtpd python3-aiosmtpd socat)
 set -u
 REPO=/Users/dylandavies/Git/PowerBookG4
 S=/tmp/g4mail/srv
@@ -47,7 +48,6 @@ userdb passwd-file {
 ssl = required
 ssl_server_cert_file = $S/server.pem
 ssl_server_key_file = $S/server.key
-auth_allow_cleartext = yes
 
 service imap-login {
   inet_listener imap {
@@ -136,11 +136,12 @@ EOF
 	echo "set up in $S" ;;
 start)
 	"$0" stop >/dev/null 2>&1
+	touch $S/dovecot.log 2>/dev/null; sudo chmod 644 $S/dovecot.log
 	sudo dovecot -c $S/dovecot.conf || { tail -20 $S/dovecot.log; exit 1; }
 	setsid python3 $REPO/scripts/tests/mail-submit.py $S > $S/submit.log 2>&1 < /dev/null &
-	setsid socat openssl-listen:11993,reuseaddr,fork,cert=$S/bad.pem,key=$S/bad.key,verify=0 tcp:127.0.0.1:10143 \
+	setsid socat openssl-listen:11993,bind=127.0.0.1,reuseaddr,fork,cert=$S/bad.pem,key=$S/bad.key,verify=0 tcp:127.0.0.1:10143 \
 		> $S/socat.log 2>&1 < /dev/null &
-	(cd $S/ispdb && setsid python3 -c "
+	(cd $S/ispdb && exec setsid python3 -c "
 import http.server, ssl
 s = http.server.HTTPServer(('127.0.0.1', 10443), http.server.SimpleHTTPRequestHandler)
 c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain('$S/server.pem', '$S/server.key')

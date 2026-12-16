@@ -1,0 +1,1185 @@
+/* Preferences, as Mail's in Mac OS X 10.15 (a row of pictures along the top: General,
+ * Accounts, Viewing, Composing, Signatures), and the sheets: adding an account, a
+ * certificate Mail can't verify, a password the server refused, an account's
+ * connection.
+ *
+ * The certificate sheet never lets a bad certificate through by default: Cancel is
+ * the default, and Connect only works once you've shown the certificate and ticked
+ * "Always trust" for that server; that exact certificate is then trusted there, and
+ * nothing else. */
+#include "mail.h"
+
+static void add_class(GtkWidget *w, const char *c)
+{
+	gtk_style_context_add_class(gtk_widget_get_style_context(w), c);
+}
+
+static GtkWidget *caption(const char *text)
+{
+	GtkWidget *l = gtk_label_new(text);
+	gtk_label_set_xalign(GTK_LABEL(l), 1);
+	add_class(l, "caption");
+	return l;
+}
+
+static GtkWidget *note(const char *text)
+{
+	GtkWidget *l = gtk_label_new(text);
+	gtk_label_set_xalign(GTK_LABEL(l), 0);
+	gtk_label_set_line_wrap(GTK_LABEL(l), TRUE);
+	gtk_label_set_max_width_chars(GTK_LABEL(l), 56);
+	add_class(l, "note");
+	return l;
+}
+
+static GtkWidget *form(void)
+{
+	GtkWidget *g = gtk_grid_new();
+	gtk_grid_set_row_spacing(GTK_GRID(g), 9);
+	gtk_grid_set_column_spacing(GTK_GRID(g), 10);
+	add_class(g, "form");
+	return g;
+}
+
+static void form_row(GtkWidget *g, int row, const char *label, GtkWidget *w)
+{
+	if (label)
+		gtk_grid_attach(GTK_GRID(g), caption(label), 0, row, 1, 1);
+	gtk_widget_set_halign(w, GTK_ALIGN_START);
+	gtk_grid_attach(GTK_GRID(g), w, 1, row, 1, 1);
+}
+
+static GtkWidget *combo(const char *const *ids, const char *const *labels, int n, const char *current)
+{
+	GtkWidget *c = gtk_combo_box_text_new();
+	for (int i = 0; i < n; i++)
+		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(c), ids[i], labels[i]);
+	if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(c), current))
+		gtk_combo_box_set_active(GTK_COMBO_BOX(c), 0);
+	return c;
+}
+
+/* ======================================================================== */
+/* Preferences                                                              */
+/* ======================================================================== */
+
+static GtkWidget *prefs_win, *prefs_stack;
+static GtkWidget *tab_btn[5];
+static const char *TABS[] = {"General", "Accounts", "Viewing", "Composing", "Signatures"};
+static const IconId TAB_ICONS[] = {IC_GENERAL, IC_ACCOUNTS, IC_VIEWING, IC_COMPOSING, IC_SIGNATURE};
+
+static void on_combo_setting(GtkComboBox *c, gpointer key)
+{
+	const char *id = gtk_combo_box_get_active_id(c);
+	if (!id)
+		return;
+	if (!strcmp(key, "check-minutes") || !strcmp(key, "preview-lines"))
+		set_setting_int(key, atoi(id));
+	else
+		set_setting_str(key, id);
+	if (!strcmp(key, "appearance")) {
+		apply_appearance();
+		window_refresh_list();
+	} else if (!strcmp(key, "preview-lines")) {
+		window_refresh_list();
+	} else if (!strcmp(key, "badge")) {
+		window_update_counts();
+	}
+}
+
+static void on_check_setting(GtkToggleButton *b, gpointer key)
+{
+	gboolean on = gtk_toggle_button_get_active(b);
+	if (!strcmp(key, "prefer-plain-inverse"))
+		set_setting_bool("prefer-plain", !on);
+	else
+		set_setting_bool(key, on);
+	if (!strcmp(key, "conversations") || !strcmp(key, "prefer-plain-inverse") || !strcmp(key, "load-remote"))
+		window_refresh_list();
+}
+
+static GtkWidget *check(const char *label, const char *key, gboolean value)
+{
+	GtkWidget *c = gtk_check_button_new_with_label(label);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(c), value);
+	g_signal_connect(c, "toggled", G_CALLBACK(on_check_setting), (gpointer)key);
+	return c;
+}
+
+static void on_downloads(GtkFileChooserButton *b, gpointer u)
+{
+	(void)u;
+	char *p = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(b));
+	if (p)
+		set_setting_str("downloads", p);
+	g_free(p);
+}
+
+static GtkWidget *page_general(void)
+{
+	GtkWidget *g = form();
+	char *v;
+	static const char *const cid[] = {"5", "15", "30", "60"};
+	static const char *const cl[] = {"Automatically", "Every 15 minutes", "Every 30 minutes", "Every hour"};
+	v = g_strdup_printf("%d", setting_int("check-minutes", 5));
+	GtkWidget *c = combo(cid, cl, 4, v);
+	g_free(v);
+	g_signal_connect(c, "changed", G_CALLBACK(on_combo_setting), (gpointer)"check-minutes");
+	form_row(g, 0, "Check for new messages:", c);
+	GtkWidget *cn = note("Automatically: new mail appears as it arrives, on servers that offer IDLE (most do); "
+			     "on others, every five minutes.");
+	gtk_grid_attach(GTK_GRID(g), cn, 1, 1, 1, 1);
+	static const char *const nid[] = {"inbox", "none"};
+	static const char *const nl[] = {"Inbox Only", "None"};
+	v = setting_str("notifications", "inbox");
+	c = combo(nid, nl, 2, v);
+	g_free(v);
+	g_signal_connect(c, "changed", G_CALLBACK(on_combo_setting), (gpointer)"notifications");
+	form_row(g, 2, "New message notifications:", c);
+	v = setting_str("badge", "inbox");
+	c = combo(nid, nl, 2, v);
+	g_free(v);
+	g_signal_connect(c, "changed", G_CALLBACK(on_combo_setting), (gpointer)"badge");
+	form_row(g, 3, "Dock unread count:", c);
+	GtkWidget *dl = gtk_file_chooser_button_new("Downloads Folder", GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER);
+	const char *def = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);
+	v = setting_str("downloads", def ? def : g_get_home_dir());
+	gtk_file_chooser_set_filename(GTK_FILE_CHOOSER(dl), v);
+	g_free(v);
+	g_signal_connect(dl, "file-set", G_CALLBACK(on_downloads), NULL);
+	gtk_widget_set_size_request(dl, 220, -1);
+	form_row(g, 4, "Downloads folder:", dl);
+	static const char *const aid[] = {"light", "dark"};
+	static const char *const al[] = {"Light", "Dark"};
+	v = setting_str("appearance", "light");
+	c = combo(aid, al, 2, v);
+	g_free(v);
+	g_signal_connect(c, "changed", G_CALLBACK(on_combo_setting), (gpointer)"appearance");
+	form_row(g, 5, "Appearance:", c);
+	GtkWidget *pw = note(secret_where());
+	gtk_widget_set_margin_top(pw, 12);
+	gtk_grid_attach(GTK_GRID(g), pw, 0, 6, 2, 1);
+	return g;
+}
+
+static GtkWidget *page_viewing(void)
+{
+	GtkWidget *g = form();
+	static const char *const pid[] = {"0", "1", "2"};
+	static const char *const pl[] = {"None", "1 line", "2 lines"};
+	char *v = g_strdup_printf("%d", setting_int("preview-lines", 2));
+	GtkWidget *c = combo(pid, pl, 3, v);
+	g_free(v);
+	g_signal_connect(c, "changed", G_CALLBACK(on_combo_setting), (gpointer)"preview-lines");
+	form_row(g, 0, "List preview:", c);
+	form_row(g, 1, NULL, check("Organise by conversation", "conversations", setting_bool("conversations", TRUE)));
+	form_row(g, 2, NULL, check("Show messages in HTML when they have it", "prefer-plain-inverse", !setting_bool("prefer-plain", FALSE)));
+	form_row(g, 3, NULL, check("Load remote content in messages", "load-remote", setting_bool("load-remote", FALSE)));
+	gtk_grid_attach(GTK_GRID(g),
+			note("Remote content is pictures and styles a message fetches from the internet when it’s read. Left off, "
+			     "senders can’t tell when (or where) you read their messages; each message has a button to load it."),
+			1, 4, 1, 1);
+	gtk_grid_attach(GTK_GRID(g),
+			note("HTML messages are shown with JavaScript turned off and links opening in the browser."), 1, 5, 1, 1);
+	return g;
+}
+
+static void on_default_account(GtkComboBox *c, gpointer u)
+{
+	(void)u;
+	const char *id = gtk_combo_box_get_active_id(c);
+	if (id)
+		set_setting_str("default-account", id);
+}
+
+static GtkWidget *page_composing(void)
+{
+	GtkWidget *g = form();
+	GtkWidget *c = gtk_combo_box_text_new();
+	for (guint i = 0; i < accounts->len; i++) {
+		Account *a = accounts->pdata[i];
+		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(c), a->id, a->email);
+	}
+	char *v = setting_str("default-account", "");
+	if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(c), v))
+		gtk_combo_box_set_active(GTK_COMBO_BOX(c), 0);
+	g_free(v);
+	g_signal_connect(c, "changed", G_CALLBACK(on_default_account), NULL);
+	form_row(g, 0, "Send new messages from:", c);
+	form_row(g, 1, "Message format:", gtk_label_new("Plain Text"));
+	form_row(g, 2, NULL, check("Quote the text of the original message when replying", "quote", setting_bool("quote", TRUE)));
+	gtk_grid_attach(GTK_GRID(g),
+			note("Drafts are saved to each account’s Drafts mailbox on its server while you write. A copy of each "
+			     "message sent goes to its Sent mailbox, unless the provider keeps its own (Google, Outlook)."),
+			1, 3, 1, 1);
+	return g;
+}
+
+/* ---- Accounts ---- */
+
+typedef struct {
+	GtkWidget *list, *detail;
+	GtkWidget *enabled, *desc, *email, *name, *ihost, *iport, *isec, *iuser, *ohost, *oport, *osec, *ouser, *saves, *conn;
+	Account *a;
+} AccountsPage;
+
+static AccountsPage ap;
+
+static GtkWidget *entry_with(const char *text, int width)
+{
+	GtkWidget *e = gtk_entry_new();
+	gtk_entry_set_text(GTK_ENTRY(e), text ? text : "");
+	gtk_widget_set_size_request(e, width, -1);
+	return e;
+}
+
+static GtkWidget *sec_combo(Security s)
+{
+	static const char *const ids[] = {"tls", "starttls"};
+	static const char *const ls[] = {"TLS (SSL)", "STARTTLS"};
+	return combo(ids, ls, 2, s == SEC_STARTTLS ? "starttls" : "tls");
+}
+
+static void on_account_save(GtkButton *b, gpointer u)
+{
+	(void)b;
+	(void)u;
+	Account *a = ap.a;
+	if (!a)
+		return;
+#define T(e) g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(e))))
+	g_free(a->desc), a->desc = T(ap.desc);
+	g_free(a->email), a->email = T(ap.email);
+	g_free(a->name), a->name = T(ap.name);
+	g_free(a->imap_host), a->imap_host = T(ap.ihost);
+	g_free(a->imap_user), a->imap_user = T(ap.iuser);
+	g_free(a->smtp_host), a->smtp_host = T(ap.ohost);
+	g_free(a->smtp_user), a->smtp_user = T(ap.ouser);
+#undef T
+	a->imap_port = atoi(gtk_entry_get_text(GTK_ENTRY(ap.iport)));
+	a->smtp_port = atoi(gtk_entry_get_text(GTK_ENTRY(ap.oport)));
+	a->imap_sec = !g_strcmp0(gtk_combo_box_get_active_id(GTK_COMBO_BOX(ap.isec)), "starttls") ? SEC_STARTTLS : SEC_TLS;
+	a->smtp_sec = !g_strcmp0(gtk_combo_box_get_active_id(GTK_COMBO_BOX(ap.osec)), "starttls") ? SEC_STARTTLS : SEC_TLS;
+	a->server_saves_sent = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ap.saves));
+	gboolean was = a->enabled;
+	a->enabled = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ap.enabled));
+	if (!*a->desc) {
+		g_free(a->desc);
+		a->desc = g_strdup(a->email);
+	}
+	accounts_save();
+	if (a->enabled)
+		sync_restart(a);
+	else if (was)
+		sync_stop(a);
+	window_accounts_changed();
+}
+
+static void on_change_password(GtkButton *b, gpointer u)
+{
+	(void)b;
+	(void)u;
+	if (ap.a)
+		password_sheet(GTK_WINDOW(prefs_win), ap.a, NULL);
+}
+
+static void show_account(Account *a)
+{
+	ap.a = a;
+	GList *kids = gtk_container_get_children(GTK_CONTAINER(ap.detail));
+	for (GList *l = kids; l; l = l->next)
+		gtk_widget_destroy(l->data);
+	g_list_free(kids);
+	if (!a) {
+		gtk_box_pack_start(GTK_BOX(ap.detail), note("No accounts yet: add one with +."), FALSE, FALSE, 20);
+		gtk_widget_show_all(ap.detail);
+		return;
+	}
+	GtkWidget *g = form();
+	int r = 0;
+	ap.enabled = gtk_check_button_new_with_label("Enable this account");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ap.enabled), a->enabled);
+	form_row(g, r++, NULL, ap.enabled);
+	form_row(g, r++, "Description:", ap.desc = entry_with(a->desc, 240));
+	form_row(g, r++, "Email Address:", ap.email = entry_with(a->email, 240));
+	form_row(g, r++, "Full Name:", ap.name = entry_with(a->name, 240));
+	GtkWidget *h = gtk_label_new("Incoming Mail Server (IMAP)");
+	add_class(h, "big");
+	gtk_label_set_xalign(GTK_LABEL(h), 0);
+	gtk_grid_attach(GTK_GRID(g), h, 0, r++, 2, 1);
+	form_row(g, r++, "Host Name:", ap.ihost = entry_with(a->imap_host, 240));
+	char port[16];
+	g_snprintf(port, sizeof port, "%d", a->imap_port);
+	GtkWidget *pb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_box_pack_start(GTK_BOX(pb), ap.iport = entry_with(port, 60), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(pb), ap.isec = sec_combo(a->imap_sec), FALSE, FALSE, 0);
+	form_row(g, r++, "Port:", pb);
+	form_row(g, r++, "User Name:", ap.iuser = entry_with(a->imap_user, 240));
+	h = gtk_label_new("Outgoing Mail Server (SMTP)");
+	add_class(h, "big");
+	gtk_label_set_xalign(GTK_LABEL(h), 0);
+	gtk_grid_attach(GTK_GRID(g), h, 0, r++, 2, 1);
+	form_row(g, r++, "Host Name:", ap.ohost = entry_with(a->smtp_host, 240));
+	g_snprintf(port, sizeof port, "%d", a->smtp_port);
+	pb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_box_pack_start(GTK_BOX(pb), ap.oport = entry_with(port, 60), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(pb), ap.osec = sec_combo(a->smtp_sec), FALSE, FALSE, 0);
+	form_row(g, r++, "Port:", pb);
+	form_row(g, r++, "User Name:", ap.ouser = entry_with(a->smtp_user, 240));
+	ap.saves = gtk_check_button_new_with_label("The provider keeps its own copy of messages sent");
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ap.saves), a->server_saves_sent);
+	form_row(g, r++, NULL, ap.saves);
+	GtkWidget *pw = gtk_button_new_with_label("Change Password…");
+	g_signal_connect(pw, "clicked", G_CALLBACK(on_change_password), NULL);
+	form_row(g, r++, "Password:", pw);
+	char *c = a->tls_summary ? g_strdup_printf("Connected securely: %s", a->tls_summary)
+				 : g_strdup(a->status ? a->status : "Not connected yet.");
+	ap.conn = note(c);
+	g_free(c);
+	form_row(g, r++, "Connection:", ap.conn);
+	gtk_grid_attach(GTK_GRID(g), note("Mail only connects with TLS: there's no unencrypted choice."), 1, r++, 1, 1);
+	GtkWidget *save = gtk_button_new_with_label("Save");
+	gtk_widget_set_halign(save, GTK_ALIGN_END);
+	g_signal_connect(save, "clicked", G_CALLBACK(on_account_save), NULL);
+	gtk_grid_attach(GTK_GRID(g), save, 1, r++, 1, 1);
+	GtkWidget *sc = gtk_scrolled_window_new(NULL, NULL);
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sc), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+	gtk_container_add(GTK_CONTAINER(sc), g);
+	gtk_box_pack_start(GTK_BOX(ap.detail), sc, TRUE, TRUE, 0);
+	gtk_widget_show_all(ap.detail);
+}
+
+static void fill_account_list(void)
+{
+	GList *kids = gtk_container_get_children(GTK_CONTAINER(ap.list));
+	for (GList *l = kids; l; l = l->next)
+		gtk_widget_destroy(l->data);
+	g_list_free(kids);
+	for (guint i = 0; i < accounts->len; i++) {
+		Account *a = accounts->pdata[i];
+		GtkWidget *b = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
+		GtkWidget *n = gtk_label_new(a->desc);
+		gtk_label_set_xalign(GTK_LABEL(n), 0);
+		gtk_label_set_ellipsize(GTK_LABEL(n), PANGO_ELLIPSIZE_END);
+		GtkWidget *e = note(a->enabled ? "IMAP" : "Off");
+		gtk_box_pack_start(GTK_BOX(b), n, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(b), e, FALSE, FALSE, 0);
+		gtk_list_box_insert(GTK_LIST_BOX(ap.list), b, -1);
+	}
+	gtk_widget_show_all(ap.list);
+	GtkListBoxRow *first = gtk_list_box_get_row_at_index(GTK_LIST_BOX(ap.list), 0);
+	if (first)
+		gtk_list_box_select_row(GTK_LIST_BOX(ap.list), first);
+	else
+		show_account(NULL);
+}
+
+static void on_account_row(GtkListBox *l, GtkListBoxRow *r, gpointer u)
+{
+	(void)l;
+	(void)u;
+	if (!r)
+		return;
+	int i = gtk_list_box_row_get_index(r);
+	if (i >= 0 && (guint)i < accounts->len)
+		show_account(accounts->pdata[i]);
+}
+
+static void on_add_account(GtkButton *b, gpointer u)
+{
+	(void)b;
+	(void)u;
+	setup_account_sheet(GTK_WINDOW(prefs_win));
+}
+
+static void on_remove_account(GtkButton *b, gpointer u)
+{
+	(void)b;
+	(void)u;
+	Account *a = ap.a;
+	if (!a)
+		return;
+	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(prefs_win), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
+					      "Remove the account “%s”?", a->desc);
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d),
+						 "Its mail stays on the server; Mail forgets its copy here, its settings and its password.");
+	gtk_dialog_add_buttons(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL, "Remove", GTK_RESPONSE_OK, NULL);
+	int r = gtk_dialog_run(GTK_DIALOG(d));
+	gtk_widget_destroy(d);
+	if (r != GTK_RESPONSE_OK)
+		return;
+	char *id = g_strdup(a->id);
+	account_remove(a);
+	ap.a = NULL;
+	store_forget_account(ui_db, id);
+	g_free(id);
+	fill_account_list();
+	window_accounts_changed();
+}
+
+static GtkWidget *page_accounts(void)
+{
+	GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	GtkWidget *left = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	gtk_container_set_border_width(GTK_CONTAINER(left), 12);
+	ap.list = gtk_list_box_new();
+	g_signal_connect(ap.list, "row-selected", G_CALLBACK(on_account_row), NULL);
+	GtkWidget *ls = gtk_scrolled_window_new(NULL, NULL);
+	gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(ls), GTK_SHADOW_IN);
+	gtk_widget_set_size_request(ls, 170, -1);
+	gtk_container_add(GTK_CONTAINER(ls), ap.list);
+	gtk_box_pack_start(GTK_BOX(left), ls, TRUE, TRUE, 0);
+	GtkWidget *pm = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	gtk_style_context_add_class(gtk_widget_get_style_context(pm), "linked");
+	GtkWidget *plus = gtk_button_new_with_label("+"), *minus = gtk_button_new_with_label("−");
+	gtk_widget_set_tooltip_text(plus, "Add an account");
+	gtk_widget_set_tooltip_text(minus, "Remove this account");
+	g_signal_connect(plus, "clicked", G_CALLBACK(on_add_account), NULL);
+	g_signal_connect(minus, "clicked", G_CALLBACK(on_remove_account), NULL);
+	gtk_box_pack_start(GTK_BOX(pm), plus, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(pm), minus, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(left), pm, FALSE, FALSE, 4);
+	gtk_box_pack_start(GTK_BOX(h), left, FALSE, FALSE, 0);
+	ap.detail = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	gtk_box_pack_start(GTK_BOX(h), ap.detail, TRUE, TRUE, 0);
+	fill_account_list();
+	return h;
+}
+
+/* ---- Signatures ---- */
+
+static GtkWidget *sig_list, *sig_text;
+static Account *sig_account;
+
+static void save_signature(void)
+{
+	if (!sig_account)
+		return;
+	GtkTextBuffer *b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(sig_text));
+	GtkTextIter s, e;
+	gtk_text_buffer_get_bounds(b, &s, &e);
+	char *t = gtk_text_buffer_get_text(b, &s, &e, FALSE);
+	if (g_strcmp0(t, sig_account->signature ? sig_account->signature : "")) {
+		g_free(sig_account->signature);
+		sig_account->signature = t;
+		accounts_save();
+	} else {
+		g_free(t);
+	}
+}
+
+static void on_sig_row(GtkListBox *l, GtkListBoxRow *r, gpointer u)
+{
+	(void)l;
+	(void)u;
+	save_signature();
+	int i = r ? gtk_list_box_row_get_index(r) : -1;
+	sig_account = i >= 0 && (guint)i < accounts->len ? accounts->pdata[i] : NULL;
+	GtkTextBuffer *b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(sig_text));
+	gtk_text_buffer_set_text(b, sig_account && sig_account->signature ? sig_account->signature : "", -1);
+	gtk_widget_set_sensitive(sig_text, sig_account != NULL);
+}
+
+static gboolean on_sig_focus_out(GtkWidget *w, GdkEvent *e, gpointer u)
+{
+	(void)w;
+	(void)e;
+	(void)u;
+	save_signature();
+	return FALSE;
+}
+
+static GtkWidget *page_signatures(void)
+{
+	GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+	gtk_container_set_border_width(GTK_CONTAINER(h), 12);
+	sig_list = gtk_list_box_new();
+	for (guint i = 0; i < accounts->len; i++) {
+		Account *a = accounts->pdata[i];
+		GtkWidget *l = gtk_label_new(a->desc);
+		gtk_label_set_xalign(GTK_LABEL(l), 0);
+		gtk_list_box_insert(GTK_LIST_BOX(sig_list), l, -1);
+	}
+	GtkWidget *ls = gtk_scrolled_window_new(NULL, NULL);
+	gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(ls), GTK_SHADOW_IN);
+	gtk_widget_set_size_request(ls, 170, -1);
+	gtk_container_add(GTK_CONTAINER(ls), sig_list);
+	gtk_box_pack_start(GTK_BOX(h), ls, FALSE, FALSE, 0);
+	GtkWidget *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+	sig_text = gtk_text_view_new();
+	add_class(sig_text, "compose");
+	gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(sig_text), GTK_WRAP_WORD_CHAR);
+	gtk_text_view_set_left_margin(GTK_TEXT_VIEW(sig_text), 8);
+	gtk_text_view_set_top_margin(GTK_TEXT_VIEW(sig_text), 6);
+	g_signal_connect(sig_text, "focus-out-event", G_CALLBACK(on_sig_focus_out), NULL);
+	GtkWidget *ts = gtk_scrolled_window_new(NULL, NULL);
+	gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(ts), GTK_SHADOW_IN);
+	gtk_container_add(GTK_CONTAINER(ts), sig_text);
+	gtk_box_pack_start(GTK_BOX(right), ts, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(right), note("Added to new messages, replies and forwards from this account, after a “-- ” line."),
+			   FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(h), right, TRUE, TRUE, 0);
+	g_signal_connect(sig_list, "row-selected", G_CALLBACK(on_sig_row), NULL);
+	GtkListBoxRow *first = gtk_list_box_get_row_at_index(GTK_LIST_BOX(sig_list), 0);
+	if (first)
+		gtk_list_box_select_row(GTK_LIST_BOX(sig_list), first);
+	else
+		gtk_widget_set_sensitive(sig_text, FALSE);
+	return h;
+}
+
+static void on_tab(GtkToggleButton *b, gpointer u)
+{
+	int i = GPOINTER_TO_INT(u);
+	if (!gtk_toggle_button_get_active(b)) {
+		gboolean any = FALSE;
+		for (int k = 0; k < 5; k++)
+			any |= gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(tab_btn[k]));
+		if (!any)
+			gtk_toggle_button_set_active(b, TRUE);
+		return;
+	}
+	for (int k = 0; k < 5; k++)
+		if (k != i)
+			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tab_btn[k]), FALSE);
+	gtk_stack_set_visible_child_name(GTK_STACK(prefs_stack), TABS[i]);
+	gtk_window_set_title(GTK_WINDOW(prefs_win), TABS[i]);
+}
+
+static void on_prefs_destroy(GtkWidget *w, gpointer u)
+{
+	(void)w;
+	(void)u;
+	save_signature();
+	sig_account = NULL;
+	prefs_win = NULL;
+	memset(&ap, 0, sizeof ap);
+}
+
+static gboolean on_prefs_key(GtkWidget *w, GdkEventKey *e, gpointer u)
+{
+	(void)u;
+	guint mods = e->state & gtk_accelerator_get_default_mod_mask();
+	if (e->keyval == GDK_KEY_Escape || (mods == GDK_CONTROL_MASK && (e->keyval == GDK_KEY_w || e->keyval == GDK_KEY_comma))) {
+		gtk_widget_destroy(w);
+		return TRUE;
+	}
+	return FALSE;
+}
+
+void prefs_show(int page)
+{
+	if (prefs_win) {
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tab_btn[CLAMP(page, 0, 4)]), TRUE);
+		gtk_window_present(GTK_WINDOW(prefs_win));
+		return;
+	}
+	prefs_win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	gtk_window_set_application(GTK_WINDOW(prefs_win), app);
+	add_class(prefs_win, "g4mail-aux");
+	gtk_window_set_default_size(GTK_WINDOW(prefs_win), 640, 500);
+	gtk_window_set_resizable(GTK_WINDOW(prefs_win), TRUE);
+	if (main_window)
+		gtk_window_set_transient_for(GTK_WINDOW(prefs_win), main_window);
+	g_signal_connect(prefs_win, "destroy", G_CALLBACK(on_prefs_destroy), NULL);
+	g_signal_connect(prefs_win, "key-press-event", G_CALLBACK(on_prefs_key), NULL);
+	GtkWidget *vb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	gtk_container_add(GTK_CONTAINER(prefs_win), vb);
+	GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+	add_class(bar, "prefbar");
+	gtk_box_pack_start(GTK_BOX(vb), bar, FALSE, FALSE, 0);
+	prefs_stack = gtk_stack_new();
+	gtk_stack_add_named(GTK_STACK(prefs_stack), page_general(), TABS[0]);
+	gtk_stack_add_named(GTK_STACK(prefs_stack), page_accounts(), TABS[1]);
+	gtk_stack_add_named(GTK_STACK(prefs_stack), page_viewing(), TABS[2]);
+	gtk_stack_add_named(GTK_STACK(prefs_stack), page_composing(), TABS[3]);
+	gtk_stack_add_named(GTK_STACK(prefs_stack), page_signatures(), TABS[4]);
+	gtk_box_pack_start(GTK_BOX(vb), prefs_stack, TRUE, TRUE, 0);
+	for (int i = 0; i < 5; i++) {
+		tab_btn[i] = gtk_toggle_button_new();
+		GtkWidget *b = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+		gtk_box_pack_start(GTK_BOX(b), color_icon_widget(TAB_ICONS[i], 32), FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(b), gtk_label_new(TABS[i]), FALSE, FALSE, 0);
+		gtk_container_add(GTK_CONTAINER(tab_btn[i]), b);
+		gtk_widget_set_can_focus(tab_btn[i], FALSE);
+		g_signal_connect(tab_btn[i], "toggled", G_CALLBACK(on_tab), GINT_TO_POINTER(i));
+		gtk_box_pack_start(GTK_BOX(bar), tab_btn[i], FALSE, FALSE, 0);
+	}
+	gtk_widget_show_all(prefs_win);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tab_btn[CLAMP(page, 0, 4)]), TRUE);
+	gtk_window_set_title(GTK_WINDOW(prefs_win), TABS[CLAMP(page, 0, 4)]);
+}
+
+/* ======================================================================== */
+/* The certificate sheet                                                    */
+/* ======================================================================== */
+
+static void on_trust_toggled(GtkToggleButton *b, GtkWidget *connect)
+{
+	gtk_widget_set_sensitive(connect, gtk_toggle_button_get_active(b));
+}
+
+static void on_show_cert(GtkButton *b, GtkWidget *details)
+{
+	gboolean show = !gtk_widget_get_visible(details);
+	gtk_widget_set_visible(details, show);
+	gtk_button_set_label(b, show ? "Hide Certificate" : "Show Certificate");
+}
+
+/* TRUE if the person chose to trust it (and it's now trusted). */
+static gboolean cert_ask(GtkWindow *parent, CertInfo *c)
+{
+	GtkWidget *d = gtk_dialog_new();
+	gtk_window_set_transient_for(GTK_WINDOW(d), parent);
+	gtk_window_set_modal(GTK_WINDOW(d), TRUE);
+	gtk_window_set_title(GTK_WINDOW(d), "Verify Certificate");
+	add_class(d, "g4mail-aux");
+	GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(d));
+	gtk_container_set_border_width(GTK_CONTAINER(area), 18);
+	gtk_box_set_spacing(GTK_BOX(area), 10);
+	GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
+	GtkWidget *ic = icon_widget(IC_LOCK, 44);
+	gtk_widget_set_valign(ic, GTK_ALIGN_START);
+	gtk_box_pack_start(GTK_BOX(top), ic, FALSE, FALSE, 0);
+	GtkWidget *words = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+	char *t = g_strdup_printf("Mail can’t verify the identity of the server “%s”.", c->host);
+	GtkWidget *h = gtk_label_new(t);
+	g_free(t);
+	add_class(h, "big");
+	gtk_label_set_xalign(GTK_LABEL(h), 0);
+	gtk_label_set_line_wrap(GTK_LABEL(h), TRUE);
+	gtk_label_set_max_width_chars(GTK_LABEL(h), 52);
+	gtk_box_pack_start(GTK_BOX(words), h, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(words), note(c->problem ? c->problem : ""), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(words),
+			   note("Someone could be pretending to be this server to read your password and your mail. Unless you know "
+				"why its certificate isn’t trusted (a server at home with a certificate it made itself, say), "
+				"don’t connect."),
+			   FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(top), words, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(area), top, FALSE, FALSE, 0);
+
+	GtkWidget *details = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+	GtkWidget *g = gtk_grid_new();
+	gtk_grid_set_column_spacing(GTK_GRID(g), 10);
+	gtk_grid_set_row_spacing(GTK_GRID(g), 4);
+	const char *keys[] = {"Issued to:", "Issued by:", "Names:", "Valid from:", "Expires:", "SHA-256:"};
+	const char *vals[] = {c->subject, c->issuer, c->names, c->not_before, c->not_after, c->sha256};
+	for (int i = 0; i < 6; i++) {
+		GtkWidget *k = caption(keys[i]);
+		gtk_label_set_yalign(GTK_LABEL(k), 0);
+		GtkWidget *v = gtk_label_new(vals[i] && *vals[i] ? vals[i] : "—");
+		gtk_label_set_xalign(GTK_LABEL(v), 0);
+		gtk_label_set_line_wrap(GTK_LABEL(v), TRUE);
+		gtk_label_set_line_wrap_mode(GTK_LABEL(v), PANGO_WRAP_WORD_CHAR);
+		gtk_label_set_max_width_chars(GTK_LABEL(v), 48);
+		gtk_label_set_selectable(GTK_LABEL(v), TRUE);
+		if (i == 5)
+			add_class(v, "mono");
+		gtk_grid_attach(GTK_GRID(g), k, 0, i, 1, 1);
+		gtk_grid_attach(GTK_GRID(g), v, 1, i, 1, 1);
+	}
+	gtk_box_pack_start(GTK_BOX(details), g, FALSE, FALSE, 0);
+	char *ct = g_strdup_printf("Always trust this certificate when connecting to “%s” (port %d)", c->host, c->port);
+	GtkWidget *trust = gtk_check_button_new_with_label(ct);
+	g_free(ct);
+	gtk_box_pack_start(GTK_BOX(details), trust, FALSE, FALSE, 4);
+	gtk_box_pack_start(GTK_BOX(area), details, FALSE, FALSE, 0);
+
+	GtkWidget *show = gtk_dialog_add_button(GTK_DIALOG(d), "Show Certificate", 1);
+	gtk_dialog_add_button(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL);
+	GtkWidget *connect = gtk_dialog_add_button(GTK_DIALOG(d), "Connect", GTK_RESPONSE_ACCEPT);
+	gtk_widget_set_sensitive(connect, FALSE);
+	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_CANCEL);
+	g_signal_connect(trust, "toggled", G_CALLBACK(on_trust_toggled), connect);
+	gtk_widget_show_all(details);
+	gtk_widget_set_no_show_all(details, TRUE);
+	gtk_widget_hide(details);
+	gtk_widget_show_all(d);
+	gboolean ok = FALSE;
+	for (;;) {
+		int r = gtk_dialog_run(GTK_DIALOG(d));
+		if (r == 1) {
+			on_show_cert(GTK_BUTTON(show), details);
+			continue;
+		}
+		ok = r == GTK_RESPONSE_ACCEPT && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(trust)) && c->sha256;
+		break;
+	}
+	gtk_widget_destroy(d);
+	if (ok)
+		tls_trust(c->host, c->port, c->sha256);
+	return ok;
+}
+
+void cert_sheet(GtkWindow *parent, Account *a, CertInfo *c)
+{
+	char *id = a ? g_strdup(a->id) : NULL;
+	gboolean ok = cert_ask(parent, c);
+	Account *still = id ? account_by_id(id) : NULL;
+	if (ok && still) {
+		g_clear_pointer(&still->status, g_free);
+		sync_restart(still);
+	}
+	window_cert_closed(id);
+	window_show_status(still);
+	g_free(id);
+}
+
+/* ======================================================================== */
+/* Passwords and an account's connection                                    */
+/* ======================================================================== */
+
+static GHashTable *asking;   /* account ids with a password sheet up */
+
+void password_sheet(GtkWindow *parent, Account *a, const char *why)
+{
+	if (!asking)
+		asking = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+	if (g_hash_table_contains(asking, a->id))
+		return;
+	char *id = g_strdup(a->id);
+	g_hash_table_add(asking, g_strdup(id));
+	GtkWidget *d = gtk_dialog_new_with_buttons("Password", parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, "Cancel",
+						   GTK_RESPONSE_CANCEL, "OK", GTK_RESPONSE_OK, NULL);
+	add_class(d, "g4mail-aux");
+	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
+	GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(d));
+	gtk_container_set_border_width(GTK_CONTAINER(area), 18);
+	gtk_box_set_spacing(GTK_BOX(area), 8);
+	char *t = g_strdup_printf("Enter the password for “%s”.", a->email);
+	GtkWidget *h = gtk_label_new(t);
+	g_free(t);
+	add_class(h, "big");
+	gtk_label_set_xalign(GTK_LABEL(h), 0);
+	gtk_box_pack_start(GTK_BOX(area), h, FALSE, FALSE, 0);
+	if (why) {
+		char *w = g_strdup_printf("The server said: %s", why);
+		gtk_box_pack_start(GTK_BOX(area), note(w), FALSE, FALSE, 0);
+		g_free(w);
+	}
+	const Provider *p = provider_by_id(a->provider);
+	if (p && p->note)
+		gtk_box_pack_start(GTK_BOX(area), note(p->note), FALSE, FALSE, 0);
+	GtkWidget *e = gtk_entry_new();
+	gtk_entry_set_visibility(GTK_ENTRY(e), FALSE);
+	gtk_entry_set_input_purpose(GTK_ENTRY(e), GTK_INPUT_PURPOSE_PASSWORD);
+	gtk_entry_set_activates_default(GTK_ENTRY(e), TRUE);
+	gtk_box_pack_start(GTK_BOX(area), e, FALSE, FALSE, 4);
+	gtk_box_pack_start(GTK_BOX(area), note(secret_where()), FALSE, FALSE, 0);
+	gtk_widget_show_all(d);
+	int r = gtk_dialog_run(GTK_DIALOG(d));
+	Account *still = account_by_id(id);
+	if (r == GTK_RESPONSE_OK && still && *gtk_entry_get_text(GTK_ENTRY(e))) {
+		GError *err = NULL;
+		if (!secret_store(still->id, gtk_entry_get_text(GTK_ENTRY(e)), &err)) {
+			message_dialog(parent, GTK_MESSAGE_WARNING, "Mail couldn’t keep the password.", err ? err->message : NULL);
+			g_clear_error(&err);
+		} else {
+			g_clear_pointer(&still->status, g_free);
+			sync_restart(still);
+			window_show_status(still);
+		}
+	}
+	/* the entry's text, gone */
+	gtk_entry_set_text(GTK_ENTRY(e), "");
+	gtk_widget_destroy(d);
+	g_hash_table_remove(asking, id);
+	g_free(id);
+}
+
+void account_info_sheet(GtkWindow *parent, Account *a)
+{
+	GtkWidget *d = gtk_dialog_new_with_buttons(a->desc, parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+						   "Change Password…", 2, "Try Again", 1, "Close", GTK_RESPONSE_CLOSE, NULL);
+	add_class(d, "g4mail-aux");
+	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_CLOSE);
+	GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(d));
+	gtk_container_set_border_width(GTK_CONTAINER(area), 18);
+	gtk_box_set_spacing(GTK_BOX(area), 8);
+	GtkWidget *h = gtk_label_new(a->desc);
+	add_class(h, "big");
+	gtk_label_set_xalign(GTK_LABEL(h), 0);
+	gtk_box_pack_start(GTK_BOX(area), h, FALSE, FALSE, 0);
+	char *who = g_strdup_printf("%s · %s:%d (IMAP) and %s:%d (SMTP)", a->email, a->imap_host, a->imap_port, a->smtp_host, a->smtp_port);
+	gtk_box_pack_start(GTK_BOX(area), note(who), FALSE, FALSE, 0);
+	g_free(who);
+	if (a->status) {
+		char *s = g_strdup_printf("Problem: %s", a->status);
+		gtk_box_pack_start(GTK_BOX(area), note(s), FALSE, FALSE, 0);
+		g_free(s);
+	}
+	char *tls = a->tls_summary ? g_strdup_printf("Last connected securely with %s.", a->tls_summary)
+				   : g_strdup("Not connected yet.");
+	gtk_box_pack_start(GTK_BOX(area), note(tls), FALSE, FALSE, 0);
+	g_free(tls);
+	gtk_widget_show_all(d);
+	int r = gtk_dialog_run(GTK_DIALOG(d));
+	gtk_widget_destroy(d);
+	if (r == 1) {
+		g_clear_pointer(&a->status, g_free);
+		sync_restart(a);
+		window_show_status(a);
+	} else if (r == 2) {
+		password_sheet(parent, a, NULL);
+	}
+}
+
+/* ======================================================================== */
+/* Adding an account                                                        */
+/* ======================================================================== */
+
+typedef struct {
+	GtkWidget *dlg, *stack, *name, *email, *password, *note_l, *status, *spinner, *signin, *manual;
+	GtkWidget *ihost, *iport, *isec, *iuser, *ohost, *oport, *osec, *ouser;
+	GtkWidget *provider_list;
+	const Provider *provider;
+	gboolean busy, manual_shown;
+	/* the thread's answer */
+	Account *a;
+	char *pass;
+	GError *err;
+	CertInfo *cert;
+	char *log;
+	gboolean ok;
+	GThread *thread;
+} Setup;
+
+static gboolean setup_done_cb(gpointer u);
+
+static void setup_free(Setup *s)
+{
+	account_free(s->a);
+	wipe_free(s->pass);
+	g_clear_error(&s->err);
+	cert_info_free(s->cert);
+	g_free(s->log);
+	g_free(s);
+}
+
+static Account *setup_account(Setup *s)
+{
+	Account *a = account_new();
+	a->name = g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(s->name))));
+	a->email = g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(s->email))));
+	g_free(a->provider);
+	a->provider = g_strdup(s->provider ? s->provider->id : "other");
+	if (s->manual_shown) {
+#define T(e) g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(e))))
+		a->imap_host = T(s->ihost);
+		a->imap_user = T(s->iuser);
+		a->smtp_host = T(s->ohost);
+		a->smtp_user = T(s->ouser);
+#undef T
+		a->imap_port = atoi(gtk_entry_get_text(GTK_ENTRY(s->iport)));
+		a->smtp_port = atoi(gtk_entry_get_text(GTK_ENTRY(s->oport)));
+		a->imap_sec = !g_strcmp0(gtk_combo_box_get_active_id(GTK_COMBO_BOX(s->isec)), "starttls") ? SEC_STARTTLS : SEC_TLS;
+		a->smtp_sec = !g_strcmp0(gtk_combo_box_get_active_id(GTK_COMBO_BOX(s->osec)), "starttls") ? SEC_STARTTLS : SEC_TLS;
+	}
+	return a;
+}
+
+/* In a thread: find the settings, log in by IMAP, log in by SMTP. */
+static gpointer setup_thread(gpointer u)
+{
+	Setup *s = u;
+	Account *a = s->a;
+	GString *log = g_string_new(NULL);
+	gboolean ok = TRUE;
+	if (!a->imap_host || !*a->imap_host)
+		ok = autoconfig_find(a, log, &s->err);
+	if (ok) {
+		const char *user = a->imap_user && *a->imap_user ? a->imap_user : a->email;
+		Imap *im = imap_connect(a->imap_host, a->imap_port, a->imap_sec == SEC_TLS, user, s->pass, &s->err);
+		if (!im) {
+			ok = FALSE;
+			if (s->err->code == MAIL_ERR_CERT)
+				s->cert = conn_take_cert_problem();
+		} else {
+			g_free(a->tls_summary);
+			a->tls_summary = g_strdup(imap_tls_summary(im));
+			imap_close(im);
+		}
+	}
+	if (ok) {
+		const char *user = a->smtp_user && *a->smtp_user ? a->smtp_user : a->email;
+		ok = smtp_check(a->smtp_host, a->smtp_port, a->smtp_sec == SEC_TLS, user, s->pass, &s->err);
+		if (!ok && s->err->code == MAIL_ERR_CERT)
+			s->cert = conn_take_cert_problem();
+		if (!ok)
+			g_prefix_error(&s->err, "Sending mail: ");
+	}
+	s->log = g_string_free(log, FALSE);
+	s->ok = ok;
+	/* the main loop takes it from here (and joins this thread) */
+	g_main_context_invoke(NULL, setup_done_cb, s);
+	return GINT_TO_POINTER(ok);
+}
+
+static void set_busy(Setup *s, gboolean busy, const char *text)
+{
+	s->busy = busy;
+	gtk_widget_set_sensitive(s->signin, !busy);
+	if (busy)
+		gtk_spinner_start(GTK_SPINNER(s->spinner));
+	else
+		gtk_spinner_stop(GTK_SPINNER(s->spinner));
+	gtk_label_set_text(GTK_LABEL(s->status), text ? text : "");
+}
+
+static void show_manual(Setup *s, Account *a)
+{
+	s->manual_shown = TRUE;
+	gtk_entry_set_text(GTK_ENTRY(s->ihost), a && a->imap_host ? a->imap_host : "");
+	gtk_entry_set_text(GTK_ENTRY(s->ohost), a && a->smtp_host ? a->smtp_host : "");
+	const char *email = gtk_entry_get_text(GTK_ENTRY(s->email));
+	gtk_entry_set_text(GTK_ENTRY(s->iuser), a && a->imap_user ? a->imap_user : email);
+	gtk_entry_set_text(GTK_ENTRY(s->ouser), a && a->smtp_user ? a->smtp_user : email);
+	char p[16];
+	g_snprintf(p, sizeof p, "%d", a && a->imap_port ? a->imap_port : 993);
+	gtk_entry_set_text(GTK_ENTRY(s->iport), p);
+	g_snprintf(p, sizeof p, "%d", a && a->smtp_port ? a->smtp_port : 465);
+	gtk_entry_set_text(GTK_ENTRY(s->oport), p);
+	gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->isec), a && a->imap_sec == SEC_STARTTLS ? "starttls" : "tls");
+	gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->osec), a && a->smtp_sec == SEC_STARTTLS ? "starttls" : "tls");
+	gtk_widget_show_all(s->manual);
+}
+
+static void start_signin(Setup *s);
+
+static gboolean setup_done_cb(gpointer u)
+{
+	Setup *s = u;
+	g_thread_join(s->thread);
+	s->thread = NULL;
+	gboolean ok = s->ok;
+	if (ok) {
+		Account *a = s->a;
+		s->a = NULL;
+		if (!a->desc || !*a->desc) {
+			g_free(a->desc);
+			a->desc = g_strdup(s->provider && s->provider->imap_host ? s->provider->label : a->email);
+		}
+		g_ptr_array_add(accounts, a);
+		accounts_save();       /* (gives it its id) */
+		GError *e = NULL;
+		if (!secret_store(a->id, s->pass, &e)) {
+			message_dialog(GTK_WINDOW(s->dlg), GTK_MESSAGE_WARNING, "Mail couldn’t keep the password.", e ? e->message : NULL);
+			g_clear_error(&e);
+		}
+		if (accounts->len == 1)
+			set_setting_str("default-account", a->id);
+		sync_start(a);
+		window_accounts_changed();
+		if (prefs_win) {
+			fill_account_list();
+		}
+		gtk_widget_destroy(s->dlg);
+		setup_free(s);
+		return G_SOURCE_REMOVE;
+	}
+	g_clear_pointer(&s->log, g_free);
+	set_busy(s, FALSE, NULL);
+	if (s->cert) {
+		CertInfo *c = s->cert;
+		s->cert = NULL;
+		gboolean trusted = cert_ask(GTK_WINDOW(s->dlg), c);
+		cert_info_free(c);
+		if (trusted) {
+			/* again, with the same settings, now the certificate is chosen */
+			Account *a = s->a;
+			s->a = NULL;
+			show_manual(s, a);
+			account_free(a);
+			start_signin(s);
+			return G_SOURCE_REMOVE;
+		}
+		gtk_label_set_text(GTK_LABEL(s->status), "Not connected: the server’s certificate wasn’t trusted.");
+	} else {
+		const char *msg = s->err ? s->err->message : "Mail couldn’t sign in.";
+		char *t = s->err && s->err->code == MAIL_ERR_AUTH
+				  ? g_strdup_printf("The name or password was refused. %s", s->provider && s->provider->note ? s->provider->note : "")
+				  : g_strdup(msg);
+		gtk_label_set_text(GTK_LABEL(s->status), t);
+		g_free(t);
+	}
+	/* show what was tried, to change by hand */
+	if (!s->manual_shown)
+		show_manual(s, s->a);
+	account_free(s->a);
+	s->a = NULL;
+	g_clear_error(&s->err);
+	return G_SOURCE_REMOVE;
+}
+
+static void start_signin(Setup *s)
+{
+	const char *email = gtk_entry_get_text(GTK_ENTRY(s->email));
+	const char *pass = gtk_entry_get_text(GTK_ENTRY(s->password));
+	if (!addr_valid(email)) {
+		gtk_label_set_text(GTK_LABEL(s->status), "Enter your email address.");
+		return;
+	}
+	if (!*pass) {
+		gtk_label_set_text(GTK_LABEL(s->status), "Enter your password.");
+		return;
+	}
+	wipe_free(s->pass);
+	s->pass = g_strdup(pass);
+	account_free(s->a);
+	s->a = setup_account(s);
+	set_busy(s, TRUE, s->manual_shown ? "Signing in…" : "Looking up your provider’s settings…");
+	/* the work in a thread, which can't touch GTK: it hands back to the main loop */
+	s->thread = g_thread_new("mail-setup", setup_thread, s);
+}
+
+static void on_setup_response(GtkDialog *d, int r, Setup *s)
+{
+	(void)d;
+	if (r == 1) {
+		if (!s->busy)
+			start_signin(s);
+		return;
+	}
+	if (r == 2) {
+		/* Continue: from the providers to the form */
+		GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(s->provider_list));
+		int i = row ? gtk_list_box_row_get_index(row) : -1;
+		s->provider = i >= 0 && providers[i].id ? &providers[i] : NULL;
+		gtk_label_set_text(GTK_LABEL(s->note_l), s->provider && s->provider->note ? s->provider->note
+										    : "Mail looks up the settings for your address.");
+		gtk_stack_set_visible_child_name(GTK_STACK(s->stack), "form");
+		gtk_widget_hide(gtk_dialog_get_widget_for_response(GTK_DIALOG(s->dlg), 2));
+		gtk_widget_show(s->signin);
+		gtk_dialog_set_default_response(GTK_DIALOG(s->dlg), 1);
+		gtk_widget_grab_focus(s->name);
+		return;
+	}
+	if (s->busy)
+		return;   /* (wait for the thread) */
+	gtk_widget_destroy(s->dlg);
+	setup_free(s);
+}
+
+static void on_provider_activated(GtkListBox *l, GtkListBoxRow *r, Setup *s)
+{
+	(void)l;
+	(void)r;
+	on_setup_response(GTK_DIALOG(s->dlg), 2, s);
+}
+
+void setup_account_sheet(GtkWindow *parent)
+{
+	Setup *s = g_new0(Setup, 1);
+	s->dlg = gtk_dialog_new();
+	gtk_window_set_title(GTK_WINDOW(s->dlg), "Add Account");
+	gtk_window_set_transient_for(GTK_WINDOW(s->dlg), parent);
+	gtk_window_set_modal(GTK_WINDOW(s->dlg), TRUE);
+	gtk_window_set_default_size(GTK_WINDOW(s->dlg), 480, 470);
+	add_class(s->dlg, "g4mail-aux");
+	GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(s->dlg));
+	s->stack = gtk_stack_new();
+	gtk_box_pack_start(GTK_BOX(area), s->stack, TRUE, TRUE, 0);
+
+	/* the providers */
+	GtkWidget *pv = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+	gtk_container_set_border_width(GTK_CONTAINER(pv), 16);
+	GtkWidget *ph = gtk_label_new("Choose a Mail account provider…");
+	add_class(ph, "big");
+	gtk_label_set_xalign(GTK_LABEL(ph), 0);
+	gtk_box_pack_start(GTK_BOX(pv), ph, FALSE, FALSE, 0);
+	s->provider_list = gtk_list_box_new();
+	for (int i = 0; providers[i].id; i++) {
+		GtkWidget *l = gtk_label_new(providers[i].label);
+		gtk_label_set_xalign(GTK_LABEL(l), 0);
+		GtkWidget *b = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+		add_class(b, "provider");
+		gtk_box_pack_start(GTK_BOX(b), l, TRUE, TRUE, 0);
+		gtk_list_box_insert(GTK_LIST_BOX(s->provider_list), b, -1);
+	}
+	GtkWidget *other = gtk_label_new("Other Mail Account…");
+	gtk_label_set_xalign(GTK_LABEL(other), 0);
+	GtkWidget *ob = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	add_class(ob, "provider");
+	gtk_box_pack_start(GTK_BOX(ob), other, TRUE, TRUE, 0);
+	gtk_list_box_insert(GTK_LIST_BOX(s->provider_list), ob, -1);
+	gtk_list_box_select_row(GTK_LIST_BOX(s->provider_list), gtk_list_box_get_row_at_index(GTK_LIST_BOX(s->provider_list), 0));
+	/* chosen, then Continue (or a double-click), as on the Mac */
+	gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(s->provider_list), FALSE);
+	g_signal_connect(s->provider_list, "row-activated", G_CALLBACK(on_provider_activated), s);
+	GtkWidget *psc = gtk_scrolled_window_new(NULL, NULL);
+	gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(psc), GTK_SHADOW_IN);
+	gtk_container_add(GTK_CONTAINER(psc), s->provider_list);
+	gtk_box_pack_start(GTK_BOX(pv), psc, TRUE, TRUE, 0);
+	gtk_stack_add_named(GTK_STACK(s->stack), pv, "providers");
+
+	/* the form */
+	GtkWidget *fv = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+	gtk_container_set_border_width(GTK_CONTAINER(fv), 16);
+	GtkWidget *fh = gtk_label_new("Add a Mail Account");
+	add_class(fh, "big");
+	gtk_label_set_xalign(GTK_LABEL(fh), 0);
+	gtk_box_pack_start(GTK_BOX(fv), fh, FALSE, FALSE, 0);
+	s->note_l = note("");
+	gtk_box_pack_start(GTK_BOX(fv), s->note_l, FALSE, FALSE, 0);
+	GtkWidget *g = form();
+	gtk_container_set_border_width(GTK_CONTAINER(g), 0);
+	s->name = entry_with(g_get_real_name() && strcmp(g_get_real_name(), "Unknown") ? g_get_real_name() : "", 250);
+	s->email = entry_with("", 250);
+	gtk_entry_set_placeholder_text(GTK_ENTRY(s->email), "you@example.com");
+	gtk_entry_set_input_purpose(GTK_ENTRY(s->email), GTK_INPUT_PURPOSE_EMAIL);
+	s->password = entry_with("", 250);
+	gtk_entry_set_visibility(GTK_ENTRY(s->password), FALSE);
+	gtk_entry_set_input_purpose(GTK_ENTRY(s->password), GTK_INPUT_PURPOSE_PASSWORD);
+	gtk_entry_set_activates_default(GTK_ENTRY(s->password), TRUE);
+	form_row(g, 0, "Name:", s->name);
+	form_row(g, 1, "Email Address:", s->email);
+	form_row(g, 2, "Password:", s->password);
+	gtk_box_pack_start(GTK_BOX(fv), g, FALSE, FALSE, 4);
+	s->manual = form();
+	gtk_container_set_border_width(GTK_CONTAINER(s->manual), 0);
+	int r = 0;
+	GtkWidget *mh = gtk_label_new("Incoming (IMAP)");
+	gtk_label_set_xalign(GTK_LABEL(mh), 0);
+	add_class(mh, "note");
+	gtk_grid_attach(GTK_GRID(s->manual), mh, 1, r++, 1, 1);
+	form_row(s->manual, r++, "Server:", s->ihost = entry_with("", 250));
+	GtkWidget *pb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_box_pack_start(GTK_BOX(pb), s->iport = entry_with("993", 60), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(pb), s->isec = sec_combo(SEC_TLS), FALSE, FALSE, 0);
+	form_row(s->manual, r++, "Port:", pb);
+	form_row(s->manual, r++, "User Name:", s->iuser = entry_with("", 250));
+	mh = gtk_label_new("Outgoing (SMTP)");
+	gtk_label_set_xalign(GTK_LABEL(mh), 0);
+	add_class(mh, "note");
+	gtk_grid_attach(GTK_GRID(s->manual), mh, 1, r++, 1, 1);
+	form_row(s->manual, r++, "Server:", s->ohost = entry_with("", 250));
+	pb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_box_pack_start(GTK_BOX(pb), s->oport = entry_with("465", 60), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(pb), s->osec = sec_combo(SEC_TLS), FALSE, FALSE, 0);
+	form_row(s->manual, r++, "Port:", pb);
+	form_row(s->manual, r++, "User Name:", s->ouser = entry_with("", 250));
+	GtkWidget *msc = gtk_scrolled_window_new(NULL, NULL);
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(msc), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+	gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(msc), TRUE);
+	gtk_container_add(GTK_CONTAINER(msc), s->manual);
+	gtk_box_pack_start(GTK_BOX(fv), msc, TRUE, TRUE, 0);
+	GtkWidget *st = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	s->spinner = gtk_spinner_new();
+	gtk_box_pack_start(GTK_BOX(st), s->spinner, FALSE, FALSE, 0);
+	s->status = note("");
+	gtk_box_pack_start(GTK_BOX(st), s->status, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(fv), st, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(fv), note(secret_where()), FALSE, FALSE, 0);
+	gtk_stack_add_named(GTK_STACK(s->stack), fv, "form");
+
+	gtk_dialog_add_button(GTK_DIALOG(s->dlg), "Cancel", GTK_RESPONSE_CANCEL);
+	gtk_dialog_add_button(GTK_DIALOG(s->dlg), "Continue", 2);
+	s->signin = gtk_dialog_add_button(GTK_DIALOG(s->dlg), "Sign In", 1);
+	gtk_dialog_set_default_response(GTK_DIALOG(s->dlg), 2);
+	g_signal_connect(s->dlg, "response", G_CALLBACK(on_setup_response), s);
+	gtk_widget_show_all(s->dlg);
+	gtk_widget_hide(s->manual);
+	gtk_widget_hide(s->signin);
+	gtk_stack_set_visible_child_name(GTK_STACK(s->stack), "providers");
+}

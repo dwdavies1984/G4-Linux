@@ -27,7 +27,7 @@ typedef struct {
 	JobKind kind;
 	gint64 folder, msg, dest;
 	GArray *uids;
-	gboolean add, full;
+	gboolean add, full, forever;
 	int flags, role, tries;
 	GBytes *bytes;
 	guint32 replaces;
@@ -412,7 +412,9 @@ static gboolean fetch_some(Worker *w, sqlite3 *db, gint64 folder, const guint32 
 	char *set = uidset_from_array(uids, n);
 	GPtrArray *hs = g_ptr_array_new_with_free_func((GDestroyNotify)imap_header_free);
 	GError *e = NULL;
-	gboolean ok = imap_fetch_headers(w->im, set, previews, hs, &e);
+	/* a server's own previews (PREVIEW) cost nothing: always asked for; the limit is
+	 * for fetching the start of each message where there are none */
+	gboolean ok = imap_fetch_headers(w->im, set, TRUE, hs, &e);
 	g_free(set);
 	if (!ok) {
 		if (is_net(e))
@@ -669,7 +671,7 @@ static gboolean do_change(Worker *w, sqlite3 *db, Job *j)
 		} else {
 			gint64 dest = j->dest;
 			if (j->kind == J_DELETE)
-				dest = f->role == ROLE_TRASH ? 0 : store_folder_role(db, w->a->id, ROLE_TRASH);
+				dest = f->role == ROLE_TRASH || j->forever ? 0 : store_folder_role(db, w->a->id, ROLE_TRASH);
 			Folder *d = dest ? store_folder(db, dest) : NULL;
 			if (d)
 				ok = imap_move(w->im, set, d->path, &e);
@@ -1077,6 +1079,20 @@ void sync_move(Account *a, gint64 folder, GArray *uids, gint64 dest)
 void sync_delete(Account *a, gint64 folder, GArray *uids)
 {
 	change_job(a, J_DELETE, folder, uids, FALSE, 0, 0);
+}
+
+void sync_expunge(Account *a, gint64 folder, GArray *uids)
+{
+	/* change_job, marked to skip the Trash */
+	Worker *w = W(a);
+	if (!w || !uids || !uids->len)
+		return;
+	Job *j = g_new0(Job, 1);
+	j->kind = J_DELETE;
+	j->forever = TRUE;
+	j->folder = folder;
+	j->uids = g_array_ref(uids);
+	push(w, j, TRUE);
 }
 
 void sync_append(Account *a, int role, GBytes *msg, int flags, guint32 replaces, JobDone done, gpointer user)

@@ -48,6 +48,21 @@ static SSL_CTX *ctx;
 static GMutex trust_lock;
 static GPrivate last_cert = G_PRIVATE_INIT((GDestroyNotify)cert_info_free);
 
+static int first_error_idx = -1;
+
+/* Each problem OpenSSL finds with the certificate is noted (the first one is the one
+ * shown) and the handshake carries on, so the certificate can be shown in the sheet.
+ * handshake() refuses it afterwards, before anything of ours is sent. */
+static int verify_cb(int ok, X509_STORE_CTX *x)
+{
+	if (!ok) {
+		SSL *s = X509_STORE_CTX_get_ex_data(x, SSL_get_ex_data_X509_STORE_CTX_idx());
+		if (s && !SSL_get_ex_data(s, first_error_idx))
+			SSL_set_ex_data(s, first_error_idx, GINT_TO_POINTER(X509_STORE_CTX_get_error(x)));
+	}
+	return 1;
+}
+
 static SSL_CTX *tls_ctx(void)
 {
 	static gsize once;
@@ -55,9 +70,8 @@ static SSL_CTX *tls_ctx(void)
 		SSL_CTX *c = SSL_CTX_new(TLS_client_method());
 		SSL_CTX_set_min_proto_version(c, TLS1_2_VERSION);
 		SSL_CTX_set_default_verify_paths(c);
-		/* We check the result ourselves after the handshake, so that a refused
-		 * certificate can be shown; nothing is sent before that check. */
-		SSL_CTX_set_verify(c, SSL_VERIFY_PEER, NULL);
+		first_error_idx = SSL_get_ex_new_index(0, NULL, NULL, NULL, NULL);
+		SSL_CTX_set_verify(c, SSL_VERIFY_PEER, verify_cb);
 		SSL_CTX_set_mode(c, SSL_MODE_AUTO_RETRY);
 		SSL_CTX_set_options(c, SSL_OP_NO_COMPRESSION | SSL_OP_NO_RENEGOTIATION);
 		ctx = c;
@@ -204,7 +218,11 @@ static CertInfo *describe(X509 *x, const char *host, int port, long err)
 			const GENERAL_NAME *g = sk_GENERAL_NAME_value(sans, i);
 			if (g->type == GEN_DNS) {
 				const unsigned char *d = ASN1_STRING_get0_data(g->d.dNSName);
+#if OPENSSL_VERSION_NUMBER >= 0x40100000L
+				int l = (int)ASN1_STRING_get_length(g->d.dNSName);
+#else
 				int l = ASN1_STRING_length(g->d.dNSName);
+#endif
 				char *s = g_strndup((const char *)d, l);
 				if (g_utf8_validate(s, -1, NULL))
 					g_string_append_printf(names, "%s%s", names->len ? ", " : "", s);
@@ -379,7 +397,7 @@ static gboolean handshake(Conn *c, GError **err)
 		X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(s), c->host);
 	} else {
 		SSL_set_tlsext_host_name(s, c->host);
-		SSL_set1_host(s, c->host);
+		X509_VERIFY_PARAM_set1_host(SSL_get0_param(s), c->host, 0);
 	}
 	SSL_set_fd(s, c->fd);
 	c->ssl = s;
@@ -400,6 +418,9 @@ static gboolean handshake(Conn *c, GError **err)
 	/* The certificate: present, and trusted or chosen. */
 	X509 *peer = SSL_get1_peer_certificate(s);
 	long v = peer ? SSL_get_verify_result(s) : -1;
+	long first = GPOINTER_TO_INT(SSL_get_ex_data(s, first_error_idx));
+	if (peer && first)
+		v = first;
 	if (v != X509_V_OK) {
 		CertInfo *ci = describe(peer, c->host, c->port, v);
 		gboolean ok = peer && ci->sha256 && tls_is_trusted(c->host, c->port, ci->sha256);

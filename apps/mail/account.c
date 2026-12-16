@@ -139,7 +139,7 @@ Account *account_by_id(const char *id)
 {
 	for (guint i = 0; id && accounts && i < accounts->len; i++) {
 		Account *a = accounts->pdata[i];
-		if (!strcmp(a->id, id))
+		if (a->id && !strcmp(a->id, id))   /* (a new one has no id until it's saved) */
 			return a;
 	}
 	return NULL;

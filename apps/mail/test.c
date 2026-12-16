@@ -432,7 +432,7 @@ static Account *test_account(int argc, char **argv, int first)
 
 static int t_imap(int argc, char **argv)
 {
-	if (argc < 7)
+	if (argc < 6)
 		return 2;
 	GError *e = NULL;
 	gint64 t0 = g_get_monotonic_time();
@@ -497,21 +497,21 @@ static int t_imap(int argc, char **argv)
 
 static int t_smtp(int argc, char **argv)
 {
-	if (argc < 9)
+	if (argc < 8)
 		return 2;
 	Outgoing o = {0};
 	o.from_name = "G4 Mail test";
-	o.from_addr = argv[7];
-	o.to = argv[8];
+	o.from_addr = argv[6];
+	o.to = argv[7];
 	o.subject = "Test from mail-test ✉";
 	o.body = "Sent by Mail's tests.\n";
 	GError *e = NULL;
 	GBytes *b = build_message(&o, &e);
 	GPtrArray *r = g_ptr_array_new();
-	g_ptr_array_add(r, argv[8]);
+	g_ptr_array_add(r, argv[7]);
 	gint64 t0 = g_get_monotonic_time();
 	gboolean ok = smtp_send(argv[2], atoi(argv[3]), !strcmp(argv[4], "tls"), argv[5], g_getenv("G4_MAIL_TEST_PASSWORD"),
-				argv[7], r, b, &e);
+				argv[6], r, b, &e);
 	printf("smtp: %s in %d ms\n", ok ? "sent" : e->message, (int)((g_get_monotonic_time() - t0) / 1000));
 	return ok ? 0 : 1;
 }

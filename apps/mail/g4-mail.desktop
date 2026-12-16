@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=Mail
+GenericName=Email
+Comment=Read and write email, safely
+Exec=g4-mail %U
+Icon=mail-client
+Terminal=false
+StartupNotify=true
+StartupWMClass=Mail
+Categories=GTK;Network;Email;
+MimeType=x-scheme-handler/mailto;
+Keywords=email;mail;imap;smtp;inbox;message;
+Actions=new-message;
+
+[Desktop Action new-message]
+Name=New Message
+Exec=g4-mail --compose

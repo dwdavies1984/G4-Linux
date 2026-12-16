@@ -38,6 +38,7 @@ src_install() {
 	done <<-EOF
 	files system-file-manager
 	browser safari web-browser
+	mail mail-client internet-mail thunderbird
 	terminal utilities-terminal
 	chat empathy
 	music rhythmbox audacious

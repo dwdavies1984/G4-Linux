@@ -192,26 +192,22 @@ def kiri():
              "afternoon if that suits I have attached the notes and will send the rest later cheers").split()
     n = 20000
     start = NOW - 6 * 365 * DAY
-    ids, subjects, senders = [], [], []
+    ids, subjects = [], []
     for i in range(n):
         when = start + (NOW - start) * (i / n) + random.randint(0, 3000)
         name = random.choice(first) + " " + random.choice(last)
         email = name.lower().replace(" ", ".").replace("'", "").replace("ā", "a").replace("ī", "i").replace("ō", "o") + "@example.org"
         frm = "%s <%s>" % (hdr(name) if any(ord(c) > 127 for c in name) else name, email)
-        refs = None
+        r = None
         if ids and random.random() < 0.3:
             j = random.randint(max(0, i - 200), i - 1)
             subj = subjects[j] if subjects[j].startswith("Re: ") else "Re: " + subjects[j]
-            refs = ids[j]
+            r = ids[j]            # the chain that message had, ending with its own ID
         else:
-            subj = random.choice(["About ", "Re: ", "Question about ", "Notes on ", "Update: ", ""]).replace("Re: ", "") + \
-                random.choice(topics)
+            subj = random.choice(["About ", "Question about ", "Notes on ", "Update: ", ""]) + random.choice(topics)
             subj = subj[0].upper() + subj[1:]
         body = " ".join(random.choice(words) for _ in range(random.randint(20, 120))).capitalize() + ".\n\n" + name.split()[0] + "\n"
         mid = make_msgid(idstring=str(i), domain="example.org")
-        r = (refs or []) + [ids[j]] if refs is not None else None
-        if refs is not None:
-            r = refs + [ids[j]]
         flags = "" if i > n - 40 else ("S" if random.random() < 0.97 else "")
         if random.random() < 0.01:
             flags += "F"
@@ -221,8 +217,8 @@ def kiri():
         else:
             raw = message(frm, me, subj, when, body, msgid=mid, refs=r)
         put(u, "", when, raw, flags)
-        ids.append(r + [mid] if r else [mid])
-        ids[-1] = ids[-1][-3:]
+        chain = (r or []) + [mid]
+        ids.append(chain if len(chain) <= 5 else [chain[0]] + chain[-4:])   # keep the root first
         subjects.append(subj)
     maildir(u, "Sent")
     maildir(u, "Drafts")

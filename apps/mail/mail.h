@@ -20,6 +20,7 @@
  *   compose.c   writing: new messages, replies, forwards, drafts
  *   prefs.c     Preferences, adding an account, the bad-certificate sheet
  *   notify.c    new-mail notifications and the Dock's badge
+ *   contacts.c  addresses from Contacts' cards (~/.local/share/g4linux/contacts)
  *
  * Nothing here ever logs a password or a message's text: G4_MAIL_DEBUG=1 logs which
  * commands go to the server and the first words of its answers, and no more.
@@ -385,6 +386,7 @@ void sync_fetch_body(Account *a, gint64 msg);
 void sync_set_flags(Account *a, gint64 folder, GArray *uids, gboolean add, int flags);
 void sync_move(Account *a, gint64 folder, GArray *uids, gint64 dest);
 void sync_delete(Account *a, gint64 folder, GArray *uids);   /* to the Trash, or for good from it */
+void sync_expunge(Account *a, gint64 folder, GArray *uids);  /* for good, wherever it is (an old draft) */
 void sync_append(Account *a, int role, GBytes *msg, int flags, guint32 replaces_uid, JobDone done, gpointer user);
 void sync_search(Account *a, gint64 folder, const char *text, guint serial);
 void sync_send(Account *a, GPtrArray *rcpts, GBytes *msg, JobDone done, gpointer user);
@@ -424,7 +426,9 @@ extern GtkWindow *main_window;
 extern sqlite3 *ui_db;
 GtkWindow *window_new(void);
 void window_folders_changed(const char *acct);
+void window_accounts_changed(void);
 void window_show_status(Account *a);
+void window_cert_closed(const char *acct);
 void window_select_message(gint64 msg);
 void window_refresh_list(void);
 void window_update_counts(void);
@@ -444,15 +448,19 @@ void open_attachment(GtkWindow *parent, const Part *p, gboolean save);
 
 /* ---- compose.c ---- */
 typedef enum { C_NEW, C_REPLY, C_REPLY_ALL, C_FORWARD, C_DRAFT } ComposeKind;
-void compose_new(Account *a, const char *mailto);
+void compose_new(Account *a, const char *mailto, char **attach);   /* attach: file paths, or NULL */
 void compose_from(ComposeKind kind, gint64 msg, Message *m);
 gboolean compose_any_open(void);
 
 /* ---- prefs.c ---- */
 void prefs_show(int page);
 void setup_account_sheet(GtkWindow *parent);
+void password_sheet(GtkWindow *parent, Account *a, const char *why);
 void cert_sheet(GtkWindow *parent, Account *a, CertInfo *c);
 void account_info_sheet(GtkWindow *parent, Account *a);
+
+/* ---- contacts.c ---- */
+GPtrArray *contacts_addresses(void);         /* char* "Name <a@b>", from every address book */
 
 /* ---- notify.c ---- */
 void notify_init(void);

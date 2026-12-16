@@ -76,6 +76,7 @@ RDEPEND="
 	g4linux/reminders
 	g4linux/stickies
 	g4linux/voicememos
+	g4linux/mail
 	g4linux/pictures
 	app-arch/xarchiver
 "

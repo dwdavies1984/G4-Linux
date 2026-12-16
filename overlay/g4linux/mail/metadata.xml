@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="project">
+		<name>G4 Linux</name>
+	</maintainer>
+	<longdescription>Mail: G4 Linux's email program, with IMAP IDLE, SMTP and TLS only</longdescription>
+	<use>
+		<flag name="webkit">Show HTML messages in <pkg>net-libs/webkit-gtk</pkg> (JavaScript off, remote content blocked); without it they are shown as text</flag>
+		<flag name="keyring">Keep passwords in the Secret Service through <pkg>app-crypt/libsecret</pkg> when a keyring is running</flag>
+	</use>
+</pkgmetadata>
