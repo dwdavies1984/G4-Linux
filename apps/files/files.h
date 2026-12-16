@@ -162,6 +162,12 @@ typedef struct Win {
 	GtkCellRenderer *name_cell;
 	gboolean list_defer;          /* a click on a selected row waits for release */
 	GtkTreePath *list_defer_path;
+	/* Narrow windows: the toolbar folds what doesn't fit into », the search field
+	 * becomes a button, the sidebar hides itself (window.c, "Narrow windows"). */
+	GtkWidget *side, *tool_nav, *tool_views, *tool_qv, *tool_act, *search_btn, *more_btn, *pathbar_sw;
+	int side_pref, tb_width, page_width;
+	gboolean search_open;
+	guint fold_id, layout_id;
 } Win;
 
 extern GtkApplication *app;

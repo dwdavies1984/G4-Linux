@@ -312,6 +312,22 @@ static gboolean draw_glyph(GtkWidget *w, cairo_t *cr, gpointer data)
 		cairo_move_to(cr, .58, .42);
 		cairo_line_to(cr, .57, .78);
 		cairo_stroke(cr);
+	} else if (!strcmp(name, "more")) {             /* », for what a narrow toolbar folds away */
+		cairo_set_line_width(cr, 1.8 / s);
+		for (int i = 0; i < 2; i++) {
+			cairo_move_to(cr, .26 + i * .26, .3);
+			cairo_line_to(cr, .46 + i * .26, .5);
+			cairo_line_to(cr, .26 + i * .26, .7);
+		}
+		cairo_stroke(cr);
+	} else if (!strcmp(name, "search")) {           /* a magnifying glass */
+		cairo_set_line_width(cr, 1.6 / s);
+		cairo_arc(cr, .43, .43, .25, 0, 2 * G_PI);
+		cairo_stroke(cr);
+		cairo_set_line_width(cr, 2.2 / s);
+		cairo_move_to(cr, .62, .62);
+		cairo_line_to(cr, .86, .86);
+		cairo_stroke(cr);
 	} else if (!strcmp(name, "eject")) {
 		cairo_move_to(cr, .5, .16);
 		cairo_line_to(cr, .86, .56);
@@ -641,6 +657,7 @@ static const char *CSS =
 	"window.g4-files, window.g4-files-aux { background: #f6f6f8; }"
 	".g4-files label, .g4-files entry, .g4-files button, .g4-files-aux label, .g4-files-aux entry, .g4-files-aux button,"
 	" .g4-files treeview, .g4-files-aux treeview { font-family: Inter; font-size: 13px; color: #1d1d1f; }"
+	".g4-files .bar-holder, .g4-files .bar-holder viewport { background: none; border: none; box-shadow: none; }"
 	".g4-files .toolbar { background-image: linear-gradient(#f5f5f7, #e3e3e7); border-bottom: 1px solid #c3c3c8; padding: 6px 10px 7px; }"
 	".g4-files .toolbar button { min-height: 22px; min-width: 26px; padding: 0 7px; border-radius: 5px; border: 1px solid #b4b4ba;"
 	"  background-image: linear-gradient(#ffffff, #eeeef1); box-shadow: 0 1px rgba(0,0,0,.06); color: #4a4a4f; outline: none; }"

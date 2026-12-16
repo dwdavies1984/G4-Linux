@@ -18,6 +18,10 @@ static void sidebar_sync(Win *w);
 static void pathbar_update(Win *w);
 static void try_select_after(Win *w);
 static void update_nav_buttons(Win *w);
+static gboolean scale_fits(Win *w);
+static void open_search(Win *w);
+static void toggle_sidebar(Win *w);
+static void queue_fold(Win *w);
 
 Win *win_for_widget(GtkWidget *wid)
 {
@@ -1231,6 +1235,8 @@ static void win_do(Win *w, const char *a)
 		win_reload(w);
 	} else if (!strcmp(a, "select-all")) {
 		select_all(w);
+	} else if (!strcmp(a, "sidebar")) {
+		toggle_sidebar(w);
 	} else if (g_str_has_prefix(a, "view")) {
 		win_set_mode(w, (ViewMode)(a[4] - '0'));
 	}
@@ -1334,6 +1340,11 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 			g_signal_connect(mi, "activate", G_CALLBACK(on_menu_item), w);
 			gtk_menu_shell_append(GTK_MENU_SHELL(sub), mi);
 		}
+		gtk_menu_shell_append(GTK_MENU_SHELL(sub), gtk_separator_menu_item_new());
+		GtkWidget *sbi = gtk_menu_item_new_with_label(gtk_widget_get_visible(w->side) ? "Hide Sidebar" : "Show Sidebar");
+		g_object_set_data(G_OBJECT(sbi), "action", (gpointer) "sidebar");
+		g_signal_connect(sbi, "activate", G_CALLBACK(on_menu_item), w);
+		gtk_menu_shell_append(GTK_MENU_SHELL(sub), sbi);
 		GtkWidget *view = gtk_menu_item_new_with_label("View");
 		gtk_menu_item_set_submenu(GTK_MENU_ITEM(view), sub);
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), view);
@@ -1408,7 +1419,7 @@ void win_set_mode(Win *w, ViewMode mode)
 		columns_set_root(w->columns, w->model, w->location);
 	else if (mode != VIEW_COLUMNS)
 		columns_set_root(w->columns, NULL, NULL);
-	gtk_widget_set_visible(w->size_scale, mode == VIEW_ICONS);
+	gtk_widget_set_visible(w->size_scale, mode == VIEW_ICONS && scale_fits(w));
 	if (sel)
 		win_select_files(w, sel, TRUE);
 	g_list_free_full(sel, g_object_unref);
@@ -1538,8 +1549,15 @@ gboolean win_key(Win *w, GdkEventKey *e)
 			win_set_mode(w, (ViewMode)(k - GDK_KEY_1));
 			return TRUE;
 		case GDK_KEY_f:
-			gtk_widget_grab_focus(w->search);
+			open_search(w);
 			return TRUE;
+		case GDK_KEY_s:
+		case GDK_KEY_ssharp:   /* Option-S, where Option types characters */
+			if (e->state & (GDK_MOD1_MASK | GDK_MOD5_MASK)) {
+				toggle_sidebar(w);
+				return TRUE;
+			}
+			break;
 		case GDK_KEY_bracketleft:
 			go_back(w);
 			return TRUE;
@@ -2221,6 +2239,278 @@ static void pathbar_update(Win *w)
 	gtk_widget_show_all(w->pathbar);
 }
 
+/* ---- Narrow windows ----
+ * A window can be snapped into a third of a 1024-pixel screen (about 340 pixels), as
+ * Catalina's Finder can. The toolbar sits in a scrolled window that never scrolls,
+ * so it asks for no width of its own; when it is given less than it needs, it folds:
+ * first the search field becomes a button (which opens the field again when clicked),
+ * then Quick View, the action menu and the view buttons go, right to left, into a »
+ * menu at the end. The sidebar hides itself below SIDE_HIDE_BELOW pixels and comes
+ * back from SIDE_SHOW_FROM; View > Hide Sidebar (Option-Cmd-S) decides for it. The
+ * path bar scrolls to show its last part, and the status line loses the icon size. */
+
+#define WINDOW_MIN_W 320
+#define SIDE_HIDE_BELOW 560
+#define SIDE_SHOW_FROM 620
+#define SCALE_HIDE_BELOW 470
+#define SEARCH_FULL 180
+#define SEARCH_OPEN 130
+#define TOOL_GAP 10
+#define TOOL_PAD 20     /* the toolbar's own padding, left and right */
+
+enum { SIDE_AUTO, SIDE_HIDDEN, SIDE_SHOWN };
+
+/* GTK measures a hidden widget as nothing: each item's width is noted while it shows.
+ * The search and » buttons are made like Quick View's, so until they have shown they
+ * are taken to be as wide as it. */
+static int item_width(GtkWidget *wd, GtkWidget *like)
+{
+	if (gtk_widget_get_visible(wd)) {
+		int m = 0, n = 0;
+		gtk_widget_get_preferred_width(wd, &m, &n);
+		g_object_set_data(G_OBJECT(wd), "g4-width", GINT_TO_POINTER(MAX(m, n)));
+		return MAX(m, n);
+	}
+	int k = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(wd), "g4-width"));
+	if (!k && like && like != wd)
+		k = item_width(like, NULL);
+	return k ? k : 40;
+}
+
+static gboolean search_wanted(Win *w)
+{
+	return w->search_open || *gtk_entry_get_text(GTK_ENTRY(w->search)) || gtk_widget_has_focus(w->search);
+}
+
+static void toolbar_fold_now(Win *w)
+{
+	if (w->closing || w->tb_width <= 0)
+		return;
+	int avail = w->tb_width - TOOL_PAD;
+	int nav = item_width(w->tool_nav, NULL), views = item_width(w->tool_views, NULL), qv = item_width(w->tool_qv, NULL);
+	int act = item_width(w->tool_act, NULL), sbtn = item_width(w->search_btn, w->tool_qv), more = item_width(w->more_btn, w->tool_qv);
+	gboolean show_views = TRUE, show_qv = TRUE, show_act = TRUE, entry = TRUE;
+	int entry_w = SEARCH_FULL;
+	gboolean open = search_wanted(w);
+#define TOOL_TOTAL()                                                                                                  \
+	(nav + (show_views ? TOOL_GAP + views : 0) + (show_qv ? TOOL_GAP + qv : 0) + (show_act ? TOOL_GAP + act : 0) + \
+	 TOOL_GAP + entry_w + (!(show_views && show_qv && show_act) ? TOOL_GAP + more : 0))
+	if (TOOL_TOTAL() > avail) {
+		if (open)
+			entry_w = SEARCH_OPEN;
+		else {
+			entry = FALSE;
+			entry_w = sbtn;
+		}
+	}
+	if (TOOL_TOTAL() > avail)
+		show_qv = FALSE;
+	if (TOOL_TOTAL() > avail)
+		show_act = FALSE;
+	if (TOOL_TOTAL() > avail)
+		show_views = FALSE;
+	if (entry && TOOL_TOTAL() > avail)   /* an open search field gives way last, down to a little */
+		entry_w = MAX(70, entry_w - (TOOL_TOTAL() - avail));
+#undef TOOL_TOTAL
+	gboolean folded = !(show_views && show_qv && show_act);
+	gtk_widget_set_visible(w->tool_views, show_views);
+	gtk_widget_set_visible(w->tool_qv, show_qv);
+	gtk_widget_set_visible(w->tool_act, show_act);
+	gtk_widget_set_visible(w->more_btn, folded);
+	gtk_widget_set_visible(w->search_btn, !entry);
+	if (entry)
+		gtk_widget_set_size_request(w->search, entry_w, -1);
+	gtk_widget_set_visible(w->search, entry);
+}
+
+static gboolean toolbar_fold(gpointer p)
+{
+	Win *w = p;
+	w->fold_id = 0;
+	toolbar_fold_now(w);
+	return G_SOURCE_REMOVE;
+}
+
+static void queue_fold(Win *w)
+{
+	if (!w->fold_id && !w->closing)
+		w->fold_id = g_idle_add_full(G_PRIORITY_HIGH_IDLE + 15, toolbar_fold, w, NULL);
+}
+
+static void on_toolbar_size(GtkWidget *sw, GdkRectangle *r, Win *w)
+{
+	(void)sw;
+	if (r->width != w->tb_width) {
+		w->tb_width = r->width;
+		queue_fold(w);
+	}
+}
+
+static void sidebar_apply(Win *w)
+{
+	int W = w->page_width;
+	gboolean narrow = W < SIDE_HIDE_BELOW, wide = W >= SIDE_SHOW_FROM, show = gtk_widget_get_visible(w->side);
+	switch (w->side_pref) {
+	case SIDE_HIDDEN:
+		show = FALSE;
+		break;
+	case SIDE_SHOWN:
+		show = TRUE;
+		if (wide)
+			w->side_pref = SIDE_AUTO;
+		break;
+	default:
+		if (narrow)
+			show = FALSE;
+		else if (wide)
+			show = TRUE;
+	}
+	if (show != gtk_widget_get_visible(w->side))
+		gtk_widget_set_visible(w->side, show);
+	gboolean scale = w->mode == VIEW_ICONS && W >= SCALE_HIDE_BELOW;
+	if (scale != gtk_widget_get_visible(w->size_scale))
+		gtk_widget_set_visible(w->size_scale, scale);
+}
+
+static gboolean scale_fits(Win *w)
+{
+	return w->page_width <= 0 || w->page_width >= SCALE_HIDE_BELOW;
+}
+
+static gboolean layout_idle(gpointer p)
+{
+	Win *w = p;
+	w->layout_id = 0;
+	if (!w->closing)
+		sidebar_apply(w);
+	return G_SOURCE_REMOVE;
+}
+
+static void on_page_size(GtkWidget *page, GdkRectangle *r, Win *w)
+{
+	(void)page;
+	if (r->width != w->page_width) {
+		w->page_width = r->width;
+		if (!w->layout_id && !w->closing)
+			w->layout_id = g_idle_add_full(G_PRIORITY_HIGH_IDLE + 15, layout_idle, w, NULL);
+	}
+}
+
+static void toggle_sidebar(Win *w)
+{
+	if (gtk_widget_get_visible(w->side))
+		w->side_pref = SIDE_HIDDEN;
+	else
+		w->side_pref = w->page_width < SIDE_SHOW_FROM ? SIDE_SHOWN : SIDE_AUTO;
+	gtk_widget_set_visible(w->side, w->side_pref != SIDE_HIDDEN);
+}
+
+/* The search button: the field comes back, taking room from what folds. */
+static void open_search(Win *w)
+{
+	w->search_open = TRUE;
+	toolbar_fold_now(w);
+	gtk_widget_grab_focus(w->search);
+}
+
+static void on_search_btn(GtkButton *b, Win *w)
+{
+	(void)b;
+	open_search(w);
+}
+
+static gboolean on_search_focus_out(GtkWidget *e, GdkEvent *ev, Win *w)
+{
+	(void)ev;
+	if (!*gtk_entry_get_text(GTK_ENTRY(e))) {
+		w->search_open = FALSE;
+		queue_fold(w);
+	}
+	return FALSE;
+}
+
+static void on_more_view(GtkMenuItem *mi, Win *w)
+{
+	if (gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(mi)))
+		win_set_mode(w, (ViewMode)GPOINTER_TO_INT(g_object_get_data(G_OBJECT(mi), "mode")));
+}
+
+static void on_more_sidebar(GtkMenuItem *mi, Win *w)
+{
+	(void)mi;
+	toggle_sidebar(w);
+}
+
+static void on_more(GtkButton *b, Win *w)
+{
+	GtkWidget *menu = gtk_menu_new();
+	if (!gtk_widget_get_visible(w->tool_views)) {
+		const char *names[] = {"as Icons", "as List", "as Columns", "as Covers"};
+		GSList *group = NULL;
+		for (int i = 0; i < 4; i++) {
+			GtkWidget *mi = gtk_radio_menu_item_new_with_label(group, names[i]);
+			group = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(mi));
+			gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(mi), (int)w->mode == i);
+			g_object_set_data(G_OBJECT(mi), "mode", GINT_TO_POINTER(i));
+			g_signal_connect(mi, "activate", G_CALLBACK(on_more_view), w);
+			gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
+		}
+		menu_sep(menu);
+	}
+	if (!gtk_widget_get_visible(w->tool_qv))
+		menu_add(menu, w, "Quick View", "quickview", TRUE);
+	if (!gtk_widget_get_visible(w->tool_act)) {
+		GList *sel = win_selected(w);
+		GtkWidget *sub = build_menu(w, sel != NULL);
+		g_list_free(sel);
+		GtkWidget *mi = gtk_menu_item_new_with_label("Action");
+		gtk_menu_item_set_submenu(GTK_MENU_ITEM(mi), sub);
+		gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
+	}
+	menu_sep(menu);
+	GtkWidget *sb = gtk_menu_item_new_with_label(gtk_widget_get_visible(w->side) ? "Hide Sidebar" : "Show Sidebar");
+	g_signal_connect(sb, "activate", G_CALLBACK(on_more_sidebar), w);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), sb);
+	gtk_widget_show_all(menu);
+	gtk_menu_attach_to_widget(GTK_MENU(menu), w->window, NULL);
+	g_signal_connect(menu, "deactivate", G_CALLBACK(gtk_widget_destroy), NULL);
+	gtk_menu_popup_at_widget(GTK_MENU(menu), GTK_WIDGET(b), GDK_GRAVITY_SOUTH_EAST, GDK_GRAVITY_NORTH_EAST, NULL);
+}
+
+/* A bar that may be narrower than what it holds: a scrolled window that never shows a
+ * scroll bar, so it asks for no width of its own. */
+static GtkWidget *bar_holder(GtkWidget *bar)
+{
+	GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
+	gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(sw), TRUE);
+	gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(sw), GTK_SHADOW_NONE);
+	add_class(sw, "bar-holder");
+	GtkWidget *vp = gtk_viewport_new(NULL, NULL);
+	gtk_viewport_set_shadow_type(GTK_VIEWPORT(vp), GTK_SHADOW_NONE);
+	gtk_container_add(GTK_CONTAINER(vp), bar);
+	gtk_container_add(GTK_CONTAINER(sw), vp);
+	return sw;
+}
+
+/* The path bar, when it is too long: its last part (where you are) shows. */
+static gboolean pathbar_to_end(gpointer p)
+{
+	Win *w = p;
+	if (!g_list_find(windows, w) || !w->pathbar_sw)
+		return G_SOURCE_REMOVE;
+	GtkAdjustment *a = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(w->pathbar_sw));
+	gtk_adjustment_set_value(a, gtk_adjustment_get_upper(a) - gtk_adjustment_get_page_size(a));
+	return G_SOURCE_REMOVE;
+}
+
+static void on_pathbar_size(GtkWidget *sw, GdkRectangle *r, Win *w)
+{
+	(void)sw;
+	(void)r;
+	g_idle_add(pathbar_to_end, w);
+}
+
 /* ---- Making a window ---- */
 
 static GtkWidget *tool_button(const char *glyph, const char *tip, gboolean toggle)
@@ -2241,6 +2531,11 @@ static void on_destroy(GtkWidget *wid, Win *w)
 	windows = g_list_remove(windows, w);
 	if (w->status_id)
 		g_source_remove(w->status_id);
+	if (w->fold_id)
+		g_source_remove(w->fold_id);
+	if (w->layout_id)
+		g_source_remove(w->layout_id);
+	w->fold_id = w->layout_id = 0;
 	if (w->fs_cancel) {
 		g_cancellable_cancel(w->fs_cancel);
 		g_object_unref(w->fs_cancel);
@@ -2342,11 +2637,16 @@ Win *win_new(GFile *location, ViewMode mode)
 
 	GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_add(GTK_CONTAINER(w->window), v);
+	g_signal_connect(v, "size-allocate", G_CALLBACK(on_page_size), w);
+	gtk_widget_set_size_request(v, WINDOW_MIN_W, -1);   /* a third of a 1024-pixel screen fits */
 
-	/* Toolbar */
-	GtkWidget *tb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+	/* Toolbar: in a holder that asks for no width, so the window can be narrow; what
+	 * doesn't fit folds into » (see "Narrow windows"). */
+	GtkWidget *tb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, TOOL_GAP);
 	add_class(tb, "toolbar");
-	gtk_box_pack_start(GTK_BOX(v), tb, FALSE, FALSE, 0);
+	GtkWidget *tbh = bar_holder(tb);
+	g_signal_connect(tbh, "size-allocate", G_CALLBACK(on_toolbar_size), w);
+	gtk_box_pack_start(GTK_BOX(v), tbh, FALSE, FALSE, 0);
 	GtkWidget *nav = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	add_class(nav, "linked");
 	w->back_btn = tool_button("back", "Back (Cmd-[)", FALSE);
@@ -2356,6 +2656,7 @@ Win *win_new(GFile *location, ViewMode mode)
 	gtk_box_pack_start(GTK_BOX(nav), w->back_btn, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(nav), w->fwd_btn, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(tb), nav, FALSE, FALSE, 0);
+	w->tool_nav = nav;
 	GtkWidget *views = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	add_class(views, "linked");
 	const char *glyphs[] = {"icons", "list", "columns", "covers"};
@@ -2367,9 +2668,11 @@ Win *win_new(GFile *location, ViewMode mode)
 		gtk_box_pack_start(GTK_BOX(views), w->view_btn[i], FALSE, FALSE, 0);
 	}
 	gtk_box_pack_start(GTK_BOX(tb), views, FALSE, FALSE, 0);
+	w->tool_views = views;
 	GtkWidget *qvb = tool_button("eye", "Quick View (Space)", FALSE);
 	g_signal_connect(qvb, "clicked", G_CALLBACK(on_qv_btn), w);
 	gtk_box_pack_start(GTK_BOX(tb), qvb, FALSE, FALSE, 0);
+	w->tool_qv = qvb;
 	GtkWidget *act = gtk_button_new();
 	GtkWidget *ah = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
 	gtk_box_pack_start(GTK_BOX(ah), glyph_new("gear", 16), FALSE, FALSE, 0);
@@ -2380,13 +2683,26 @@ Win *win_new(GFile *location, ViewMode mode)
 	gtk_widget_set_valign(act, GTK_ALIGN_CENTER);
 	g_signal_connect(act, "clicked", G_CALLBACK(on_action_button), w);
 	gtk_box_pack_start(GTK_BOX(tb), act, FALSE, FALSE, 0);
+	w->tool_act = act;
+	w->more_btn = tool_button("more", "More", FALSE);
+	gtk_widget_show(gtk_bin_get_child(GTK_BIN(w->more_btn)));
+	g_signal_connect(w->more_btn, "clicked", G_CALLBACK(on_more), w);
+	gtk_widget_set_no_show_all(w->more_btn, TRUE);
+	gtk_box_pack_end(GTK_BOX(tb), w->more_btn, FALSE, FALSE, 0);
 	w->search = gtk_search_entry_new();
 	gtk_entry_set_placeholder_text(GTK_ENTRY(w->search), "Search");
-	gtk_entry_set_width_chars(GTK_ENTRY(w->search), 18);
+	gtk_entry_set_width_chars(GTK_ENTRY(w->search), 4);
+	gtk_widget_set_size_request(w->search, SEARCH_FULL, -1);
 	gtk_widget_set_valign(w->search, GTK_ALIGN_CENTER);
 	g_signal_connect(w->search, "search-changed", G_CALLBACK(on_search), w);
 	g_signal_connect(w->search, "stop-search", G_CALLBACK(on_search_stop), w);
+	g_signal_connect(w->search, "focus-out-event", G_CALLBACK(on_search_focus_out), w);
 	gtk_box_pack_end(GTK_BOX(tb), w->search, FALSE, FALSE, 0);
+	w->search_btn = tool_button("search", "Search (Cmd-F)", FALSE);
+	gtk_widget_show(gtk_bin_get_child(GTK_BIN(w->search_btn)));
+	g_signal_connect(w->search_btn, "clicked", G_CALLBACK(on_search_btn), w);
+	gtk_widget_set_no_show_all(w->search_btn, TRUE);
+	gtk_box_pack_end(GTK_BOX(tb), w->search_btn, FALSE, FALSE, 0);
 
 	/* Sidebar | views */
 	GtkWidget *paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
@@ -2395,13 +2711,15 @@ Win *win_new(GFile *location, ViewMode mode)
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(side), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_widget_set_size_request(side, 168, -1);
 	add_class(side, "sidebar");
+	w->side = side;
 	w->side_list = gtk_list_box_new();
 	gtk_list_box_set_header_func(GTK_LIST_BOX(w->side_list), sidebar_header, NULL, NULL);
 	gtk_container_add(GTK_CONTAINER(side), w->side_list);
 	g_signal_connect(w->side_list, "row-activated", G_CALLBACK(on_place_activated), w);
 	g_signal_connect(w->side_list, "button-press-event", G_CALLBACK(on_side_press), w);
 	drop_setup(w->side_list, side_drop_dest, side_drop_hl, w);
-	gtk_paned_pack1(GTK_PANED(paned), side, FALSE, FALSE);
+	/* May shrink: the window's narrowest is then the views', not the sidebar's too. */
+	gtk_paned_pack1(GTK_PANED(paned), side, FALSE, TRUE);
 
 	GtkWidget *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_paned_pack2(GTK_PANED(paned), right, TRUE, FALSE);
@@ -2428,7 +2746,9 @@ Win *win_new(GFile *location, ViewMode mode)
 
 	w->pathbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	add_class(w->pathbar, "pathbar");
-	gtk_box_pack_start(GTK_BOX(right), w->pathbar, FALSE, FALSE, 0);
+	w->pathbar_sw = bar_holder(w->pathbar);
+	g_signal_connect(w->pathbar_sw, "size-allocate", G_CALLBACK(on_pathbar_size), w);
+	gtk_box_pack_start(GTK_BOX(right), w->pathbar_sw, FALSE, FALSE, 0);
 
 	w->status = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	add_class(w->status, "status");
@@ -2439,6 +2759,8 @@ Win *win_new(GFile *location, ViewMode mode)
 	gtk_scale_set_draw_value(GTK_SCALE(w->size_scale), FALSE);
 	gtk_range_set_value(GTK_RANGE(w->size_scale), w->icon_size);
 	gtk_widget_set_size_request(w->size_scale, 90, -1);
+	gtk_widget_set_no_show_all(w->size_scale, TRUE);
+	gtk_widget_show(w->size_scale);
 	gtk_widget_set_tooltip_text(w->size_scale, "Icon size");
 	gtk_widget_set_can_focus(w->size_scale, FALSE);
 	g_signal_connect(w->size_scale, "value-changed", G_CALLBACK(on_size_changed), w);
