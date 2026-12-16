@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="project">
+		<name>G4 Linux</name>
+	</maintainer>
+	<longdescription>Calculator: G4 Linux's calculator, basic, scientific or for programmers, with a paper tape</longdescription>
+</pkgmetadata>

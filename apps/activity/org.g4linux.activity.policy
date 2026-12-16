@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- Activity Monitor quits another user's process (or the system's) through its helper,
+     g4-activity-signal, which sends one of a few signals to one process, after checking
+     that it is still the process that was chosen and not part of the kernel. As on the
+     Mac, that takes an administrator's password; a few minutes' grace after one. -->
+<policyconfig>
+  <vendor>G4 Linux</vendor>
+  <vendor_url>https://g4linux.com</vendor_url>
+  <action id="org.g4linux.activity.signal">
+    <description>Quit another user's process</description>
+    <message>Activity Monitor needs an administrator's password to quit another user's process.</message>
+    <icon_name>g4-activity</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4linux/g4-activity-signal</annotate>
+  </action>
+</policyconfig>

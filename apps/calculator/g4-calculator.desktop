@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Name=Calculator
+GenericName=Calculator
+Comment=Do sums: basic, scientific or for programmers, with a paper tape
+Exec=g4-calculator
+Icon=g4-calculator
+Terminal=false
+StartupNotify=true
+StartupWMClass=Calculator
+Categories=GTK;Utility;Calculator;
+Keywords=calculator;sum;maths;math;arithmetic;scientific;programmer;hex;binary;
+Actions=scientific;programmer;
+
+[Desktop Action scientific]
+Name=Scientific
+Exec=g4-calculator --scientific
+
+[Desktop Action programmer]
+Name=Programmer
+Exec=g4-calculator --programmer

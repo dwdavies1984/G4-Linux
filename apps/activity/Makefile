@@ -1,0 +1,44 @@
+# g4-activity: G4 Linux's Activity Monitor (GTK 3), and g4-activity-signal, the helper
+# that quits another user's process through pkexec.
+#   make && make DESTDIR=... install
+
+PREFIX ?= /usr
+DESTDIR ?=
+CC ?= cc
+PKG_CONFIG ?= pkg-config
+CFLAGS ?= -O2 -pipe
+LDFLAGS ?=
+
+PKGS = gtk+-3.0
+override CFLAGS += -std=gnu11 -Wall -Wextra
+HELPER = $(PREFIX)/libexec/g4linux/g4-activity-signal
+
+SRC = main.c procs.c system.c window.c panels.c inspect.c quit.c
+OBJ = $(SRC:.c=.o)
+
+all: g4-activity g4-activity-signal
+
+g4-activity: $(OBJ)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) $(shell $(PKG_CONFIG) --libs $(PKGS)) -lm
+
+$(OBJ): %.o: %.c activity.h Makefile
+	$(CC) $(CFLAGS) $(shell $(PKG_CONFIG) --cflags $(PKGS)) -DACT_HELPER='"$(HELPER)"' -c -o $@ $<
+
+quit.o: pidsig.h
+
+# The helper runs as root: plain C, nothing but the C library.
+g4-activity-signal: g4-activity-signal.c pidsig.h Makefile
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ g4-activity-signal.c
+
+install: all
+	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/libexec/g4linux \
+		$(DESTDIR)$(PREFIX)/share/applications $(DESTDIR)$(PREFIX)/share/polkit-1/actions
+	install -m 755 g4-activity $(DESTDIR)$(PREFIX)/bin/g4-activity
+	install -m 755 g4-activity-signal $(DESTDIR)$(HELPER)
+	install -m 644 g4-activity.desktop $(DESTDIR)$(PREFIX)/share/applications/g4-activity.desktop
+	install -m 644 org.g4linux.activity.policy $(DESTDIR)$(PREFIX)/share/polkit-1/actions/org.g4linux.activity.policy
+
+clean:
+	rm -f g4-activity g4-activity-signal $(OBJ)
+
+.PHONY: all install clean

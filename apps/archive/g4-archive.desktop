@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=Archive Utility
+GenericName=Archive Manager
+Comment=Expand archives, and compress files and folders into a zip
+Exec=g4-archive %F
+Icon=g4-archives
+Terminal=false
+StartupNotify=false
+StartupWMClass=Archive Utility
+Categories=GTK;Utility;Archiving;Compression;
+Keywords=zip;unzip;tar;gz;7z;rar;stuffit;sit;dmg;expand;extract;compress;archive;
+MimeType=application/zip;application/x-zip-compressed;application/x-tar;application/x-ustar;application/x-compressed-tar;application/x-bzip2-compressed-tar;application/x-bzip-compressed-tar;application/x-xz-compressed-tar;application/x-zstd-compressed-tar;application/x-lz4-compressed-tar;application/x-lzma-compressed-tar;application/x-tarz;application/gzip;application/x-gzip;application/x-bzip2;application/x-bzip;application/x-xz;application/zstd;application/x-lz4;application/x-lzma;application/x-compress;application/x-7z-compressed;application/x-cpio;application/x-cpio-compressed;application/vnd.efi.iso;application/x-cd-image;application/x-iso9660-image;application/vnd.rar;application/x-rar;application/x-rar-compressed;application/vnd.ms-cab-compressed;application/x-lha;application/x-lzh-compressed;application/x-xar;application/x-stuffit;application/x-stuffitx;application/x-sit;application/stuffit;application/mac-binhex40;application/x-macbinary;application/x-apple-diskimage;
+Actions=compress;
+
+[Desktop Action compress]
+Name=Compress Files…
+Exec=g4-archive --compress %F

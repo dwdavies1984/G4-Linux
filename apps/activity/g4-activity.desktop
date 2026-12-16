@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Activity Monitor
+GenericName=System Monitor
+Comment=See what this Mac is doing
+Exec=g4-activity
+Icon=g4-activity
+Terminal=false
+StartupNotify=true
+StartupWMClass=Activity Monitor
+Categories=GTK;System;Monitor;
+Keywords=process;task;cpu;processor;memory;energy;battery;disk;network;kill;quit;top;htop;
