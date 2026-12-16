@@ -849,7 +849,13 @@ static int on_command_line(GApplication *a, GApplicationCommandLine *cl, gpointe
 		}
 	}
 	if (!files->len && !o.quickview && !o.info) {
-		if (windows)
+		/* Asked for again with no folder (its icon in the Dock or in Applications): if
+		   Files is already in front, another window, as people expect; if not, bring its
+		   window forward (or back from the Dock). */
+		gboolean front = FALSE;
+		for (GList *l = windows; l; l = l->next)
+			front |= gtk_window_is_active(GTK_WINDOW(((Win *)l->data)->window));
+		if (windows && !front)
 			gtk_window_present(GTK_WINDOW(((Win *)g_list_last(windows)->data)->window));
 		else {
 			GFile *home = g_file_new_for_path(g_get_home_dir());
