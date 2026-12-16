@@ -376,7 +376,7 @@ void albums_view_set(GtkWidget *v, GPtrArray *albums)
 	gtk_list_store_clear(store);
 	for (guint i = 0; albums && i < albums->len; i++) {
 		Album *a = albums->pdata[i];
-		g_autofree char *m = g_markup_printf_escaped("<span weight='600'>%s</span>\n<span foreground='#77777d'>%s</span>",
+		g_autofree char *m = g_markup_printf_escaped("<span weight='600'>%s</span>\n<span alpha='60%%'>%s</span>",
 							     a->title, a->artist);
 		gtk_list_store_insert_with_values(store, NULL, -1, A_PIX, placeholder, A_TEXT, m, A_ALBUM, a, A_LOADED,
 						  a->cover == NULL, -1);

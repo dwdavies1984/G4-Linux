@@ -1,0 +1,41 @@
+/* G4 Linux's colours, dark (after Mac OS X 10.15's Dark appearance): the same names as
+ * colors-light.css. The frosted sidebars and menus are flat greys here: on a G4 there
+ * is no compositor to blur behind them for free. */
+
+@define-color g4_accent #0a84ff;
+@define-color g4_highlight mix(@g4_accent, #1e1e1e, 0.55);
+
+@define-color g4_window #323234;
+@define-color g4_content #1e1e1f;
+@define-color g4_sidebar #2a2a2c;
+@define-color g4_toolbar_top #3d3d40;
+@define-color g4_toolbar_bottom #333336;
+@define-color g4_toolbar_line #1a1a1c;
+@define-color g4_header #28282a;
+@define-color g4_row_alt #262628;
+@define-color g4_menu #2c2c2e;
+@define-color g4_menu_border #121214;
+
+@define-color g4_text #e5e5e7;
+@define-color g4_text_secondary #98989d;
+@define-color g4_text_tertiary #6c6c70;
+@define-color g4_text_disabled #636366;
+@define-color g4_link #3b94ff;
+
+@define-color g4_separator #3d3d40;
+@define-color g4_border #1e1e20;
+@define-color g4_control #5a5a5e;
+@define-color g4_control_hover #646468;
+@define-color g4_control_active #76767a;
+@define-color g4_control_disabled #3f3f42;
+@define-color g4_trough #4a4a4e;
+@define-color g4_unfocused_selection #464649;
+@define-color g4_hover rgba(255, 255, 255, 0.06);
+@define-color g4_scroll_slider #5c5c60;
+@define-color g4_scroll_slider_hover #7c7c80;
+@define-color g4_shadow rgba(0, 0, 0, 0.3);
+
+@define-color g4_info_bg #1f3550;
+@define-color g4_warning_bg #4a3c16;
+@define-color g4_error_bg #4e2220;
+@define-color g4_destructive #ff5f57;

@@ -1,0 +1,48 @@
+/* G4 Linux's colours, light (after Mac OS X 10.15's Light appearance). base.css draws
+ * everything from these names. The accent and the highlight are the Mac's blue unless
+ * a theme made from System Settings' General pane (g4-settingsd) says otherwise.
+ * Programs may use any of these names in their own CSS: they follow Light and Dark. */
+
+/* The accent (selections, focus rings, default buttons, switches, sliders) and the
+ * highlight (selected text) */
+@define-color g4_accent #007aff;
+@define-color g4_highlight mix(@g4_accent, #ffffff, 0.7);
+
+/* Surfaces */
+@define-color g4_window #ececec;              /* windows' own grey */
+@define-color g4_content #ffffff;             /* lists, text, the content of a window */
+@define-color g4_sidebar #e6e6e8;             /* the Mac's frosted sidebar, without the frost */
+@define-color g4_toolbar_top #ebebed;         /* a window's toolbar, top to bottom */
+@define-color g4_toolbar_bottom #dcdcdf;
+@define-color g4_toolbar_line #c4c4c8;        /* the line under it */
+@define-color g4_header #f6f6f7;              /* a list's column headings */
+@define-color g4_row_alt #f4f5f5;             /* every other row */
+@define-color g4_menu #f6f6f8;
+@define-color g4_menu_border #c2c2c7;
+
+/* Words */
+@define-color g4_text #1d1d1f;
+@define-color g4_text_secondary #6e6e73;
+@define-color g4_text_tertiary #a5a5aa;
+@define-color g4_text_disabled #b0b0b5;
+@define-color g4_link #0068da;
+
+/* Lines and controls */
+@define-color g4_separator #dcdce0;
+@define-color g4_border #cbcbd0;
+@define-color g4_control #ffffff;             /* buttons, pop-ups, check boxes */
+@define-color g4_control_hover #f3f3f5;
+@define-color g4_control_active #dedee3;
+@define-color g4_control_disabled #f7f7f9;
+@define-color g4_trough #dfdfe3;              /* sliders' and bars' tracks, switches off */
+@define-color g4_unfocused_selection #dcdcdf; /* a selection in a window that isn't in front */
+@define-color g4_hover rgba(0, 0, 0, 0.05);
+@define-color g4_scroll_slider #c1c1c6;
+@define-color g4_scroll_slider_hover #95959b;
+@define-color g4_shadow rgba(0, 0, 0, 0.05);
+
+/* Bars that tell you something */
+@define-color g4_info_bg #e4f0fe;
+@define-color g4_warning_bg #fff3d6;
+@define-color g4_error_bg #fde3e1;
+@define-color g4_destructive #d9251c;

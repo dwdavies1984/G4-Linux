@@ -1924,14 +1924,64 @@ static gboolean test_step(gpointer data)
 
 /* ---- Starting ---- */
 
+/* (in the theme's colours, g4_*: Light and Dark both) */
 static const char base_css[] =
-	".g4text menubar { padding: 0; box-shadow: none; border-bottom: 1px solid #d0d0d4; }\n"
+	".g4text menubar { padding: 0; box-shadow: none; border-bottom: 1px solid @g4_separator; }\n"
 	".g4text menubar > menuitem { padding: 2px 9px; }\n"
-	".g4text .find-bar { padding: 5px 8px; background-color: #ececef; border-bottom: 1px solid #c4c4c8; }\n"
-	".g4text .find-bar entry.error { color: #c4261d; }\n"
-	".g4text .find-count { color: #6e6e73; }\n"
-	".g4text .status { padding: 2px 10px 3px; background-color: #f2f2f4; border-top: 1px solid #d6d6da; }\n"
-	".g4text .status label { color: #6e6e73; font-size: 8.5pt; }\n";
+	".g4text .find-bar { padding: 5px 8px; background-color: @g4_window; border-bottom: 1px solid @g4_toolbar_line; }\n"
+	".g4text .find-bar entry.error { color: @g4_destructive; }\n"
+	".g4text .find-count { color: @g4_text_secondary; }\n"
+	".g4text .status { padding: 2px 10px 3px; background-color: @g4_window; border-top: 1px solid @g4_separator; }\n"
+	".g4text .status label { color: @g4_text_secondary; font-size: 8.5pt; }\n";
+
+/* Is the desktop dark now? (The theme's window colour, darker than half grey.) */
+static gboolean desktop_dark(void)
+{
+	GtkWidgetPath *path = gtk_widget_path_new();
+	gtk_widget_path_append_type(path, GTK_TYPE_WINDOW);
+	GtkStyleContext *sc = gtk_style_context_new();
+	gtk_style_context_set_path(sc, path);
+	gtk_style_context_set_screen(sc, gdk_screen_get_default());
+	GdkRGBA c;
+	gboolean dark = gtk_style_context_lookup_color(sc, "theme_bg_color", &c) && 0.299 * c.red + 0.587 * c.green + 0.114 * c.blue < 0.5;
+	g_object_unref(sc);
+	gtk_widget_path_unref(path);
+	return dark;
+}
+
+/* The code's colours to suit: g4linux in Light, g4linux-dark in Dark. */
+static void choose_scheme(void)
+{
+	GtkSourceStyleSchemeManager *sm = gtk_source_style_scheme_manager_get_default();
+	gboolean dark = desktop_dark();
+	GtkSourceStyleScheme *s = gtk_source_style_scheme_manager_get_scheme(sm, dark ? "g4linux-dark" : "g4linux");
+	if (!s)
+		s = gtk_source_style_scheme_manager_get_scheme(sm, dark ? "oblivion" : "classic");
+	if (s == scheme)
+		return;
+	scheme = s;
+	for (GList *w = gtk_application_get_windows(text_app); w; w = w->next) {
+		Doc *d = g_object_get_data(G_OBJECT(w->data), "text-doc");
+		if (d && scheme)
+			gtk_source_buffer_set_style_scheme(d->buf, scheme);
+	}
+}
+
+static gboolean scheme_later(gpointer u)
+{
+	(void)u;
+	choose_scheme();
+	return G_SOURCE_REMOVE;
+}
+
+static void on_theme_changed(GObject *o, GParamSpec *p, gpointer u)
+{
+	(void)o;
+	(void)p;
+	(void)u;
+	/* (once GTK has read the new theme) */
+	g_idle_add(scheme_later, NULL);
+}
 
 void text_startup(void)
 {
@@ -1945,9 +1995,8 @@ void text_startup(void)
 	const char *data = g_getenv("G4_TEXT_DATA");    /* testing: the colours beside the program */
 	if (data)
 		gtk_source_style_scheme_manager_prepend_search_path(sm, data);
-	scheme = gtk_source_style_scheme_manager_get_scheme(sm, "g4linux");
-	if (!scheme)
-		scheme = gtk_source_style_scheme_manager_get_scheme(sm, "classic");
+	choose_scheme();
+	g_signal_connect(gtk_settings_get_default(), "notify::gtk-theme-name", G_CALLBACK(on_theme_changed), NULL);
 
 	GtkCssProvider *css = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(css, base_css, -1, NULL);

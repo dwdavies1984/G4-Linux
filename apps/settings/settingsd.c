@@ -8,7 +8,11 @@
  *     unplugged is turned off, with the desktop made the size of those left;
  *   - the night tint, on and off at the hours chosen;
  *   - the alert bell's volume; and the sound output, back to the Mac's own while the
- *     card chosen is unplugged.
+ *     card chosen is unplugged;
+ *   - the look: it is the session's XSETTINGS manager, so every GTK program takes its
+ *     theme, icons, fonts and pointer from here, and follows a change at once: Light,
+ *     Dark or Auto (dark from sunset to sunrise) and the accent colour (appearance.h)
+ *     become a theme made for them, and the rest comes from settings.ini.
  *
  * Xlib and GLib only, and asleep in poll() between changes.
  *
@@ -17,8 +21,11 @@
  */
 #define _GNU_SOURCE
 #include "apply.h"
+#include "appearance.h"
 
 #include <X11/extensions/XInput2.h>
+#include <X11/Xatom.h>
+#include <glib/gstdio.h>
 #include <errno.h>
 #include <poll.h>
 #include <signal.h>
@@ -185,6 +192,288 @@ static void apply_sound(void)
 	XFlush(dpy);
 }
 
+
+/* ---- The look: XSETTINGS ---- */
+
+/* The settings GTK programs read from the XSETTINGS manager: what settings.ini says
+ * (the system's, then the person's), with the theme made for Appearance. */
+typedef struct {
+	const char *ini, *xname;
+	gboolean is_int;
+} IniMap;
+
+static const IniMap INI_MAP[] = {
+	{"gtk-icon-theme-name", "Net/IconThemeName", FALSE},
+	{"gtk-font-name", "Gtk/FontName", FALSE},
+	{"gtk-cursor-theme-name", "Gtk/CursorThemeName", FALSE},
+	{"gtk-cursor-theme-size", "Gtk/CursorThemeSize", TRUE},
+	{"gtk-enable-animations", "Gtk/EnableAnimations", TRUE},
+	{"gtk-decoration-layout", "Gtk/DecorationLayout", FALSE},
+	{"gtk-menu-images", "Gtk/MenuImages", TRUE},
+	{"gtk-button-images", "Gtk/ButtonImages", TRUE},
+	{"gtk-xft-antialias", "Xft/Antialias", TRUE},
+	{"gtk-xft-hinting", "Xft/Hinting", TRUE},
+	{"gtk-xft-hintstyle", "Xft/HintStyle", FALSE},
+	{"gtk-xft-rgba", "Xft/RGBA", FALSE},
+	{"gtk-xft-dpi", "Xft/DPI", TRUE},
+};
+
+typedef struct {
+	char *name, *str;
+	int num;
+	gboolean is_int;
+	guint32 changed;          /* the serial it last changed at */
+} XSetting;
+
+static GPtrArray *xsettings;    /* XSetting* */
+static guint32 xs_serial;
+static Window xs_window;
+static Atom xs_selection, xs_atom;
+static gboolean xs_owner;
+static char *theme_css;          /* the Appearance theme's CSS now */
+static int theme_slot;           /* 1 or 2: G4-Appearance-N (a new name makes GTK read it again) */
+static time_t auto_next;         /* when Auto next changes (0: never) */
+
+static void xs_free(gpointer p)
+{
+	XSetting *x = p;
+	g_free(x->name);
+	g_free(x->str);
+	g_free(x);
+}
+
+static XSetting *xs_find(const char *name)
+{
+	for (guint i = 0; i < xsettings->len; i++) {
+		XSetting *x = xsettings->pdata[i];
+		if (!strcmp(x->name, name))
+			return x;
+	}
+	return NULL;
+}
+
+/* Set one; TRUE if it changed. */
+static gboolean xs_put(const char *name, const char *str, int num, gboolean is_int)
+{
+	XSetting *x = xs_find(name);
+	if (x && x->is_int == is_int && (is_int ? x->num == num : !g_strcmp0(x->str, str)))
+		return FALSE;
+	if (!x) {
+		x = g_new0(XSetting, 1);
+		x->name = g_strdup(name);
+		g_ptr_array_add(xsettings, x);
+	}
+	g_free(x->str);
+	x->str = is_int ? NULL : g_strdup(str ? str : "");
+	x->num = num;
+	x->is_int = is_int;
+	x->changed = xs_serial + 1;
+	return TRUE;
+}
+
+static void pad4(GByteArray *b)
+{
+	static const guint8 zero[4] = {0};
+	if (b->len % 4)
+		g_byte_array_append(b, zero, 4 - b->len % 4);
+}
+
+static void put32(GByteArray *b, guint32 v)
+{
+	/* in this processor's own order, which the header says (big-endian on a G4) */
+	g_byte_array_append(b, (const guint8 *)&v, 4);
+}
+
+static void put16(GByteArray *b, guint16 v)
+{
+	g_byte_array_append(b, (const guint8 *)&v, 2);
+}
+
+/* The settings as the XSETTINGS property: byte order, serial, count, then each one. */
+static void xs_publish(void)
+{
+	if (!xs_owner)
+		return;
+	xs_serial++;
+	GByteArray *b = g_byte_array_new();
+	guint8 head[4] = {G_BYTE_ORDER == G_BIG_ENDIAN ? MSBFirst : LSBFirst, 0, 0, 0};
+	g_byte_array_append(b, head, 4);
+	put32(b, xs_serial);
+	put32(b, xsettings->len);
+	for (guint i = 0; i < xsettings->len; i++) {
+		XSetting *x = xsettings->pdata[i];
+		guint8 t[2] = {x->is_int ? 0 : 1, 0};
+		g_byte_array_append(b, t, 2);
+		put16(b, (guint16)strlen(x->name));
+		g_byte_array_append(b, (const guint8 *)x->name, strlen(x->name));
+		pad4(b);
+		put32(b, x->changed);
+		if (x->is_int) {
+			put32(b, (guint32)x->num);
+		} else {
+			put32(b, strlen(x->str));
+			g_byte_array_append(b, (const guint8 *)x->str, strlen(x->str));
+			pad4(b);
+		}
+	}
+	XChangeProperty(dpy, xs_window, xs_atom, xs_atom, 8, PropModeReplace, b->data, (int)b->len);
+	XFlush(dpy);
+	g_byte_array_unref(b);
+}
+
+/* Become the screen's XSETTINGS manager (ICCCM's manager selection, as the XSETTINGS
+ * specification says), and say so to anyone waiting for one. */
+static gboolean xs_take(void)
+{
+	Window root = DefaultRootWindow(dpy);
+	char sel[32];
+	g_snprintf(sel, sizeof sel, "_XSETTINGS_S%d", DefaultScreen(dpy));
+	xs_selection = XInternAtom(dpy, sel, False);
+	xs_atom = XInternAtom(dpy, "_XSETTINGS_SETTINGS", False);
+	Window was = XGetSelectionOwner(dpy, xs_selection);
+	if (was != None)
+		say("another XSETTINGS manager (window 0x%lx) is replaced", was);
+	xs_window = XCreateSimpleWindow(dpy, root, -10, -10, 1, 1, 0, 0, 0);
+	XSelectInput(dpy, xs_window, PropertyChangeMask | StructureNotifyMask);
+	/* a real timestamp, as ICCCM wants: from a property change of our own */
+	unsigned char nothing = 0;
+	XChangeProperty(dpy, xs_window, XA_WM_NAME, XA_STRING, 8, PropModeAppend, &nothing, 0);
+	XEvent ev;
+	XWindowEvent(dpy, xs_window, PropertyChangeMask, &ev);
+	Time t = ev.xproperty.time;
+	XSetSelectionOwner(dpy, xs_selection, xs_window, t);
+	if (XGetSelectionOwner(dpy, xs_selection) != xs_window) {
+		say("couldn't become the XSETTINGS manager");
+		return FALSE;
+	}
+	xs_owner = TRUE;
+	XClientMessageEvent m = {0};
+	m.type = ClientMessage;
+	m.window = root;
+	m.message_type = XInternAtom(dpy, "MANAGER", False);
+	m.format = 32;
+	m.data.l[0] = (long)t;
+	m.data.l[1] = (long)xs_selection;
+	m.data.l[2] = (long)xs_window;
+	XSendEvent(dpy, root, False, StructureNotifyMask, (XEvent *)&m);
+	XFlush(dpy);
+	return TRUE;
+}
+
+/* Write the Appearance theme (only when it changed), in the slot not in use. */
+static const char *appearance_theme(const Appearance *a, gboolean dark)
+{
+	static char name[32];
+	g_autofree char *dir = g4_theme_dir();
+	if (!dir)
+		return "G4";
+	g_autofree char *css = appearance_css(a, dark, dir);
+	if (theme_css && !strcmp(css, theme_css) && theme_slot) {
+		g_snprintf(name, sizeof name, "G4-Appearance-%d", theme_slot);
+		/* (still there? Someone may have cleared ~/.local/share/themes: if not, written again) */
+		g_autofree char *have = g_build_filename(g_get_user_data_dir(), "themes", name, "gtk-3.0", "gtk.css", NULL);
+		if (g_file_test(have, G_FILE_TEST_EXISTS))
+			return name;
+	}
+	int slot = theme_slot == 1 ? 2 : 1;
+	g_autofree char *tdir = g_build_filename(g_get_user_data_dir(), "themes", NULL);
+	g_snprintf(name, sizeof name, "G4-Appearance-%d", slot);
+	g_autofree char *gdir = g_build_filename(tdir, name, "gtk-3.0", NULL);
+	g_mkdir_with_parents(gdir, 0755);
+	g_autofree char *f = g_build_filename(gdir, "gtk.css", NULL);
+	g_autofree char *fd = g_build_filename(gdir, "gtk-dark.css", NULL);
+	/* (a program that asks for dark gets dark, with the same accent) */
+	g_autofree char *css_dark = appearance_css(a, TRUE, dir);
+	g_autofree char *index = g_build_filename(tdir, name, "index.theme", NULL);
+	g_autofree char *idx = g_strdup_printf("[Desktop Entry]\nType=X-GNOME-Metatheme\nName=%s\n"
+					       "Comment=G4, as System Settings' General pane has it (made by g4-settingsd)\n"
+					       "\n[X-GNOME-Metatheme]\nGtkTheme=%s\n", name, name);
+	if (!g_file_set_contents(f, css, -1, NULL) || !g_file_set_contents(fd, css_dark, -1, NULL)) {
+		say("couldn't write the theme in %s", gdir);
+		return "G4";
+	}
+	g_file_set_contents(index, idx, -1, NULL);
+	g_free(theme_css);
+	theme_css = g_steal_pointer(&css);
+	theme_slot = slot;
+	return name;
+}
+
+/* Everything GTK programs take from here, from the files; published if any changed. */
+static void apply_look(void)
+{
+	double t0 = now_ms();
+	if (!xsettings)
+		xsettings = g_ptr_array_new_with_free_func(xs_free);
+	GKeyFile *k = g_key_file_new();
+	g_autofree char *sys = g4_system_path("/etc/gtk-3.0/settings.ini");
+	g_autofree char *user = g_build_filename(g_get_user_config_dir(), "gtk-3.0", "settings.ini", NULL);
+	const char *files[] = {sys, user};
+	gboolean changed = FALSE;
+	g_autofree char *theme = NULL;
+	for (int f = 0; f < 2; f++) {
+		g_key_file_free(k);
+		k = g_key_file_new();
+		if (!g_key_file_load_from_file(k, files[f], G_KEY_FILE_NONE, NULL))
+			continue;
+		for (gsize i = 0; i < G_N_ELEMENTS(INI_MAP); i++) {
+			GError *e = NULL;
+			if (INI_MAP[i].is_int) {
+				/* (true/false or numbers) */
+				g_autofree char *v = g_key_file_get_value(k, "Settings", INI_MAP[i].ini, &e);
+				if (!e && v) {
+					g_strstrip(v);
+					int n = !g_ascii_strcasecmp(v, "true") ? 1 : !g_ascii_strcasecmp(v, "false") ? 0 : atoi(v);
+					changed |= xs_put(INI_MAP[i].xname, NULL, n, TRUE);
+				}
+			} else {
+				g_autofree char *v = g_key_file_get_string(k, "Settings", INI_MAP[i].ini, &e);
+				if (!e && v)
+					changed |= xs_put(INI_MAP[i].xname, g_strstrip(v), 0, FALSE);
+			}
+			g_clear_error(&e);
+		}
+		g_autofree char *tn = g_key_file_get_string(k, "Settings", "gtk-theme-name", NULL);
+		if (tn) {
+			g_free(theme);
+			theme = g_strdup(g_strstrip(tn));
+		}
+	}
+	g_key_file_free(k);
+	/* Appearance is for G4's theme: someone who chose another keeps theirs. */
+	Appearance a;
+	appearance_load(&a);
+	time_t now = time(NULL);
+	gboolean appear_dark = appearance_is_dark(&a, now);
+	auto_next = appearance_next_change(&a, now);
+	const char *name = !theme || !g_ascii_strcasecmp(theme, "G4") ? appearance_theme(&a, appear_dark) : theme;
+	changed |= xs_put("Net/ThemeName", name, 0, FALSE);
+	/* For what isn't GTK (g4-wm's frames, g4-shell's menu bar and Dock, the compositor):
+	 * the same choice on the root window, as "dark accent=#0a84ff", to watch for. */
+	const AccentColor *ac = &accents[a.accent];
+	g_autofree char *look = g_strdup_printf("%s accent=#%06x mode=%s", appear_dark ? "dark" : "light",
+						appear_dark ? ac->dark : ac->light,
+						a.mode == APPEAR_AUTO ? "auto" : appear_dark ? "dark" : "light");
+	static char *last_look;
+	if (g_strcmp0(look, last_look)) {   /* (only when it changes: those watching wake only then) */
+		Atom look_atom = XInternAtom(dpy, "_G4_APPEARANCE", False), utf8 = XInternAtom(dpy, "UTF8_STRING", False);
+		XChangeProperty(dpy, DefaultRootWindow(dpy), look_atom, utf8, 8, PropModeReplace, (const unsigned char *)look,
+				(int)strlen(look));
+		g_free(last_look);
+		last_look = g_strdup(look);
+	}
+	if (changed) {
+		xs_publish();
+		say("look: %s (%s, accent %s)%s, %.0f ms", name, appear_dark ? "dark" : "light", accents[a.accent].id,
+		    a.mode == APPEAR_AUTO ? ", automatic" : "", now_ms() - t0);
+		if (auto_next) {
+			struct tm lt;
+			localtime_r(&auto_next, &lt);
+			say("Auto: %s at %02d:%02d", appear_dark ? "light" : "dark", lt.tm_hour, lt.tm_min);
+		}
+	}
+}
+
 /* ---- Watching ---- */
 
 static volatile sig_atomic_t stop;
@@ -214,6 +503,10 @@ int main(int argc, char **argv)
 	XSync(dpy, False);
 	if (once)
 		return 0;
+	/* (not with --once: the manager is whoever is still running) */
+	xsettings = g_ptr_array_new_with_free_func(xs_free);
+	if (xs_take())
+		apply_look();
 
 	signal(SIGTERM, on_term);
 	signal(SIGINT, on_term);
@@ -232,14 +525,20 @@ int main(int argc, char **argv)
 	int ino = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
 	g_autofree char *conf = g4_config_file("");
 	g_mkdir_with_parents(conf, 0755);
+	int conf_wd = -1, gtk_wd = -1;
+	const uint32_t conf_mask = IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE;
+	/* (settings.ini: the fonts and icons a person may set there) */
+	g_autofree char *gtkconf = g_build_filename(g_get_user_config_dir(), "gtk-3.0", NULL);
 	if (ino >= 0) {
-		inotify_add_watch(ino, conf, IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE);
+		conf_wd = inotify_add_watch(ino, conf, conf_mask);
+		g_mkdir_with_parents(gtkconf, 0755);
+		gtk_wd = inotify_add_watch(ino, gtkconf, conf_mask);
 		g_autofree char *snd = g4_system_path("/dev/snd");
 		inotify_add_watch(ino, snd, IN_CREATE | IN_DELETE);
 	}
 	XSync(dpy, False);
 
-	double input_at = 0, screens_at = 0, sound_at = 0;   /* when to act, after things settle */
+	double input_at = 0, screens_at = 0, sound_at = 0, look_at = 0;   /* when to act, after things settle */
 	gboolean tint_due = FALSE;
 	time_t tint_minute = time(NULL) / 60;
 	while (!stop) {
@@ -253,6 +552,10 @@ int main(int argc, char **argv)
 						input_at = now_ms() + 400;
 				}
 				XFreeEventData(dpy, &e.xcookie);
+			} else if (e.type == SelectionClear && e.xselectionclear.selection == xs_selection && xs_owner) {
+				/* another manager took over: it serves the settings now */
+				xs_owner = FALSE;
+				say("another XSETTINGS manager took over");
 			} else if (rr && (e.type == rr_event + RRScreenChangeNotify || e.type == rr_event + RRNotify)) {
 				XRRUpdateConfiguration(&e);
 				screens_at = now_ms() + 500;
@@ -271,11 +574,19 @@ int main(int argc, char **argv)
 			sound_at = 0;
 			apply_sound();
 		}
+		if (look_at && t >= look_at) {
+			look_at = 0;
+			apply_look();
+		}
 		/* The night tint: when its settings change, and at each new minute. */
 		if (tint_due || time(NULL) / 60 != tint_minute) {
 			tint_due = FALSE;
 			tint_minute = time(NULL) / 60;
 			apply_tint(FALSE);
+			/* Auto's sunset or sunrise (checked on the minute the tint wakes for anyway;
+			 * and each hour, in case the time zone changed) */
+			if (xs_owner && ((auto_next && time(NULL) >= auto_next) || tint_minute % 60 == 0))
+				apply_look();
 		}
 		XFlush(dpy);
 
@@ -283,8 +594,8 @@ int main(int argc, char **argv)
 		 * next minute (the night tint's hours). */
 		time_t wall = time(NULL);
 		double timeout = (60 - wall % 60) * 1000.0 + 50;
-		double due[] = {input_at, screens_at, sound_at};
-		for (int i = 0; i < 3; i++)
+		double due[] = {input_at, screens_at, sound_at, look_at};
+		for (int i = 0; i < 4; i++)
 			if (due[i])
 				timeout = MIN(timeout, MAX(due[i] - now_ms(), 0));
 		struct pollfd fds[2] = {{.fd = ConnectionNumber(dpy), .events = POLLIN}, {.fd = ino, .events = POLLIN}};
@@ -297,7 +608,25 @@ int main(int argc, char **argv)
 				for (char *p = buf; p < buf + n;) {
 					struct inotify_event *ie = (struct inotify_event *)p;
 					const char *name = ie->len ? ie->name : "";
-					if (!strcmp(name, "input"))
+					if ((ie->mask & IN_IGNORED) && (ie->wd == conf_wd || ie->wd == gtk_wd)) {
+						/* The folder itself was taken away (its watch goes with it): made again and
+						 * watched again, and what was in it read afresh (gone: the defaults). */
+						gboolean ours = ie->wd == conf_wd;
+						g_mkdir_with_parents(ours ? conf : gtkconf, 0755);
+						if (ours) {
+							conf_wd = inotify_add_watch(ino, conf, conf_mask);
+							input_at = sound_at = now_ms() + 100;
+							tint_due = TRUE;
+						} else {
+							gtk_wd = inotify_add_watch(ino, gtkconf, conf_mask);
+						}
+						look_at = now_ms() + 50;
+					} else if (ie->wd == gtk_wd) {
+						if (!strcmp(name, "settings.ini"))
+							look_at = now_ms() + 50;
+					} else if (!strcmp(name, "appearance"))
+						look_at = now_ms() + 20;
+					else if (!strcmp(name, "input"))
 						input_at = now_ms() + 100;
 					else if (!strcmp(name, "displays"))
 						tint_due = TRUE;

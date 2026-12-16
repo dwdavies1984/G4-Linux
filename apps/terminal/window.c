@@ -1631,21 +1631,21 @@ static const char base_css[] =
 	".g4term.translucent, .g4term.translucent notebook, .g4term.translucent notebook > stack,"
 	" .g4term.translucent .term-page { background-color: transparent; }\n"
 	".g4term scrollbar slider { min-width: 6px; border-width: 2px; }\n"
-	".g4term notebook > header.top { padding: 0; background-color: #d3d3d7; background-image: none;"
-	" border: none; border-bottom: 1px solid #a8a8ad; box-shadow: none; }\n"
+	".g4term notebook > header.top { padding: 0; background-color: @g4_toolbar_bottom; background-image: none;"
+	" border: none; border-bottom: 1px solid @g4_toolbar_line; box-shadow: none; }\n"
 	".g4term notebook > header > tabs { margin: 0; }\n"
 	".g4term notebook > header > tabs > tab { margin: 0; padding: 1px 4px; min-height: 20px; border: none;"
-	" border-radius: 0; border-left: 1px solid #b6b6bb; background-color: #d3d3d7; background-image: none;"
-	" color: #4a4a4f; box-shadow: none; outline: none; }\n"
+	" border-radius: 0; border-left: 1px solid @g4_toolbar_line; background-color: @g4_toolbar_bottom; background-image: none;"
+	" color: @g4_text_secondary; box-shadow: none; outline: none; }\n"
 	".g4term notebook > header > tabs > tab:first-child { border-left: none; }\n"
-	".g4term notebook > header > tabs > tab:hover { background-color: #dadade; }\n"
-	".g4term notebook > header > tabs > tab:checked { background-color: #ececef; color: #1d1d1f; }\n"
+	".g4term notebook > header > tabs > tab:hover { background-color: mix(@g4_toolbar_bottom, @g4_window, 0.5); }\n"
+	".g4term notebook > header > tabs > tab:checked { background-color: @g4_window; color: @g4_text; }\n"
 	".g4term notebook > header > tabs > tab label { font-weight: normal; }\n"
 	".g4term tab button.tab-close { min-width: 16px; min-height: 16px; padding: 0; margin: 0;"
-	" border-radius: 8px; border: none; background: none; box-shadow: none; color: #7a7a7f; }\n"
-	".g4term tab button.tab-close:hover { background-color: rgba(0,0,0,.14); color: #1d1d1f; }\n"
-	".g4term .find-bar { padding: 4px 8px; background-color: #ececef; border-bottom: 1px solid #c4c4c8; }\n"
-	".g4term .find-bar entry.error { color: #c4261d; }\n";
+	" border-radius: 8px; border: none; background: none; box-shadow: none; color: @g4_text_secondary; }\n"
+	".g4term tab button.tab-close:hover { background-color: @g4_hover; color: @g4_text; }\n"
+	".g4term .find-bar { padding: 4px 8px; background-color: @g4_window; border-bottom: 1px solid @g4_toolbar_line; }\n"
+	".g4term .find-bar entry.error { color: @g4_destructive; }\n";
 
 void term_startup(void)
 {

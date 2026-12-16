@@ -77,10 +77,7 @@ static void on_combo_setting(GtkComboBox *c, gpointer key)
 		set_setting_int(key, atoi(id));
 	else
 		set_setting_str(key, id);
-	if (!strcmp(key, "appearance")) {
-		apply_appearance();
-		window_refresh_list();
-	} else if (!strcmp(key, "preview-lines")) {
+	if (!strcmp(key, "preview-lines")) {
 		window_refresh_list();
 	} else if (!strcmp(key, "badge")) {
 		window_update_counts();
@@ -149,13 +146,8 @@ static GtkWidget *page_general(void)
 	g_signal_connect(dl, "file-set", G_CALLBACK(on_downloads), NULL);
 	gtk_widget_set_size_request(dl, 220, -1);
 	form_row(g, 4, "Downloads folder:", dl);
-	static const char *const aid[] = {"light", "dark"};
-	static const char *const al[] = {"Light", "Dark"};
-	v = setting_str("appearance", "light");
-	c = combo(aid, al, 2, v);
-	g_free(v);
-	g_signal_connect(c, "changed", G_CALLBACK(on_combo_setting), (gpointer)"appearance");
-	form_row(g, 5, "Appearance:", c);
+	GtkWidget *look = note("Light or Dark, and the accent colour: System Settings, General.");
+	gtk_grid_attach(GTK_GRID(g), look, 1, 5, 1, 1);
 	GtkWidget *pw = note(secret_where());
 	gtk_widget_set_margin_top(pw, 12);
 	gtk_grid_attach(GTK_GRID(g), pw, 0, 6, 2, 1);

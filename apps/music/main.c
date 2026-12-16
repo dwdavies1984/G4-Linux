@@ -220,12 +220,50 @@ cairo_surface_t *ui_icon(const char *kind, int size, double r, double g, double 
 	return surf;
 }
 
-static GtkWidget *icon_image(const char *kind, int size, guint32 rgb)
+/* A picture drawn when it's shown, in the theme's colours, so it suits Light and Dark
+ * and follows a change: the accent for what's on (0x0a78f0), the faintest grey for the
+ * big empty-library note (0xb6bcc6), else the words' colour around it. */
+typedef struct {
+	char kind[24];
+	int size;
+	guint32 rgb;
+} LiveIcon;
+
+static gboolean on_live_icon(GtkWidget *w, cairo_t *cr, LiveIcon *li)
+{
+	GtkStyleContext *sc = gtk_widget_get_style_context(w);
+	GdkRGBA c;
+	const char *named = li->rgb == 0x0a78f0 ? "g4_accent" : li->rgb == 0xb6bcc6 ? "g4_text_tertiary" : NULL;
+	if (!named || !gtk_style_context_lookup_color(sc, named, &c))
+		gtk_style_context_get_color(sc, gtk_style_context_get_state(sc), &c);
+	cairo_surface_t *s = ui_icon(li->kind, li->size, c.red, c.green, c.blue);
+	int W = gtk_widget_get_allocated_width(w), H = gtk_widget_get_allocated_height(w);
+	cairo_set_source_surface(cr, s, (W - li->size) / 2, (H - li->size) / 2);
+	cairo_paint_with_alpha(cr, c.alpha);
+	cairo_surface_destroy(s);
+	return FALSE;
+}
+
+/* A picture in a colour of its own (the sidebar's, tinted white when its row is chosen). */
+static GtkWidget *fixed_image(const char *kind, int size, guint32 rgb)
 {
 	cairo_surface_t *s = ui_icon(kind, size, ((rgb >> 16) & 255) / 255.0, ((rgb >> 8) & 255) / 255.0, (rgb & 255) / 255.0);
 	GtkWidget *im = gtk_image_new_from_surface(s);
 	cairo_surface_destroy(s);
 	return im;
+}
+
+static GtkWidget *icon_image(const char *kind, int size, guint32 rgb)
+{
+	LiveIcon *li = g_new0(LiveIcon, 1);
+	g_strlcpy(li->kind, kind, sizeof li->kind);
+	li->size = size;
+	li->rgb = rgb;
+	GtkWidget *d = gtk_drawing_area_new();
+	gtk_widget_set_size_request(d, size, size);
+	g_signal_connect_data(d, "draw", G_CALLBACK(on_live_icon), li, (GClosureNotify)(void (*)(void))g_free, 0);
+	gtk_widget_show(d);
+	return d;
 }
 
 double ui_monotonic(void)
@@ -422,7 +460,7 @@ static GtkWidget *side_row(const char *title, const char *icon, guint32 colour, 
 {
 	GtkWidget *r = gtk_list_box_row_new();
 	GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 7);
-	GtkWidget *im = icon_image(icon, 16, colour);
+	GtkWidget *im = fixed_image(icon, 16, colour);
 	gtk_box_pack_start(GTK_BOX(h), im, FALSE, FALSE, 0);
 	g_object_set_data(G_OBJECT(r), "image", im);
 	g_object_set_data(G_OBJECT(r), "icon", (gpointer)icon);
@@ -470,7 +508,7 @@ static void fill_sidebar(void)
 	gtk_container_add(GTK_CONTAINER(sidebar), side_row("Radio", "radio", 0x3f6fb0, SRC_RADIO, NULL, "LIBRARY"));
 	if (cd_now) {
 		const char *t = cd_now->title ? cd_now->title : "Audio CD";
-		gtk_container_add(GTK_CONTAINER(sidebar), side_row(t, "disc", 0x55595f, SRC_CD, NULL, "DEVICES"));
+		gtk_container_add(GTK_CONTAINER(sidebar), side_row(t, "disc", 0x80858c, SRC_CD, NULL, "DEVICES"));
 	}
 	gtk_container_add(GTK_CONTAINER(sidebar), side_row("Recently Added", "clock", 0x7a5bb5, SRC_RECENT, NULL, "PLAYLISTS"));
 	gtk_container_add(GTK_CONTAINER(sidebar), side_row("Most Played", "star", 0x7a5bb5, SRC_MOST, NULL, "PLAYLISTS"));
@@ -1290,44 +1328,46 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 
 /* ---- The window ---- */
 
+/* (in the theme's colours, g4_*: Light and Dark both; the cover stage stays black) */
 static const char *CSS =
-	"window.g4-music, .g4-music dialog { background: #f6f6f8; }"
+	"window.g4-music, .g4-music dialog { background: @g4_window; }"
 	".g4-music label, .g4-music entry, .g4-music button, .g4-music treeview, .g4-music iconview, .g4-music menuitem {"
 	"  font-family: Inter; font-size: 13px; }"
-	".g4-music label { color: #1d1d1f; }"
-	".g4-music .topbar { background-image: linear-gradient(to bottom, #ececef, #d3d3d8); border-bottom: 1px solid #a2a2a8; }"
+	".g4-music label { color: @g4_text; }"
+	".g4-music .topbar { background-image: linear-gradient(to bottom, @g4_toolbar_top, @g4_toolbar_bottom); border-bottom: 1px solid @g4_toolbar_line; }"
 	".g4-music .topbar scale { padding: 0; }"
-	".g4-music .topbar scale trough { min-height: 4px; background: #8c8c93; border: none; border-radius: 2px; }"
-	".g4-music .topbar scale highlight { background: #55555c; border-radius: 2px; }"
+	".g4-music .topbar scale trough { min-height: 4px; background: mix(@g4_text, @g4_window, 0.55); border: none; border-radius: 2px; }"
+	".g4-music .topbar scale highlight { background: @g4_text_secondary; border-radius: 2px; }"
 	".g4-music .topbar scale slider { min-width: 13px; min-height: 13px; margin: -5px; border-radius: 7px;"
-	"  background-image: linear-gradient(to bottom, #ffffff, #d4d4d9); border: 1px solid #6f6f76; box-shadow: none; }"
-	".g4-music .topbar entry { border-radius: 12px; min-height: 22px; padding: 0 8px; background: #ffffff;"
-	"  border: 1px solid #a4a4aa; box-shadow: inset 0 1px 1px rgba(0,0,0,.12); color: #1d1d1f; }"
-	".g4-music .views button { padding: 1px 10px; min-height: 20px; font-size: 12px; color: #2a2a2e; border-radius: 0;"
-	"  background-image: linear-gradient(to bottom, #fdfdfd, #dcdce1); border: 1px solid #9a9aa0; box-shadow: none; text-shadow: none; }"
+	"  background-image: linear-gradient(to bottom, #ffffff, #d4d4d9); border: 1px solid @g4_border; box-shadow: none; }"
+	".g4-music .topbar entry { border-radius: 12px; min-height: 22px; padding: 0 8px; background: @g4_content;"
+	"  border: 1px solid @g4_border; box-shadow: inset 0 1px 1px rgba(0,0,0,.12); color: @g4_text; }"
+	".g4-music .views button { padding: 1px 10px; min-height: 20px; font-size: 12px; color: @g4_text; border-radius: 0;"
+	"  background-image: linear-gradient(to bottom, @g4_control, shade(@g4_control, 0.9)); border: 1px solid @g4_border; box-shadow: none; text-shadow: none; }"
 	".g4-music .views button:first-child { border-radius: 5px 0 0 5px; }"
 	".g4-music .views button:last-child { border-radius: 0 5px 5px 0; }"
-	".g4-music .views button:checked { background-image: linear-gradient(to bottom, #a6a8b0, #c6c8ce); color: #111; }"
-	".g4-music .views button:disabled label { color: #9a9aa0; }"
-	".g4-music .bottombar { background-image: linear-gradient(to bottom, #e6e6ea, #cfcfd4); border-top: 1px solid #a2a2a8; }"
+	".g4-music .views button:checked { background-image: linear-gradient(to bottom, shade(@g4_control_active, 0.82), @g4_control_active); color: @g4_text; }"
+	".g4-music .views button:disabled label { color: @g4_text_disabled; }"
+	".g4-music .bottombar { background-image: linear-gradient(to bottom, @g4_toolbar_top, @g4_toolbar_bottom); border-top: 1px solid @g4_toolbar_line; }"
 	".g4-music .bottombar button { padding: 2px 6px; min-height: 18px; min-width: 22px; border-radius: 4px; box-shadow: none;"
-	"  background-image: linear-gradient(to bottom, #fbfbfc, #dcdce1); border: 1px solid #a0a0a6; }"
-	".g4-music .bottombar button:checked { background-image: linear-gradient(to bottom, #c4c6cc, #dadbe0); }"
-	".g4-music .bottombar .status { font-size: 11px; color: #3a3a3f; }"
-	".g4-music .side, .g4-music .side list, .g4-music .side viewport { background: #dde3ea; border: none; }"
-	".g4-music .side { border-right: 1px solid #aeb5bf; }"
+	"  background-image: linear-gradient(to bottom, @g4_control, shade(@g4_control, 0.9)); border: 1px solid @g4_border; color: @g4_text_secondary; }"
+	".g4-music .bottombar button:checked { background-image: linear-gradient(to bottom, shade(@g4_control_active, 0.9), @g4_control_active); }"
+	".g4-music .topbar button { color: @g4_text_secondary; }"
+	".g4-music .bottombar .status { font-size: 11px; color: @g4_text_secondary; }"
+	".g4-music .side, .g4-music .side list, .g4-music .side viewport { background: @g4_sidebar; border: none; }"
+	".g4-music .side { border-right: 1px solid @g4_separator; }"
 	".g4-music .side row { padding: 3px 10px 3px 16px; background: none; outline: none; box-shadow: none; border: none; }"
-	".g4-music .side row:selected { background: #0a78f0; }"
+	".g4-music .side row:selected { background: @g4_accent; }"
 	".g4-music .side row:selected label { color: #ffffff; }"
-	".g4-music .side .heading { font-size: 11px; font-weight: 700; color: #6b7584; padding: 11px 12px 3px; }"
-	".g4-music .artwork { background: #dde3ea; border-top: 1px solid #c3cad3; padding: 6px; }"
-	".g4-music treeview.songs { background: #ffffff; color: #1d1d1f; }"
-	".g4-music treeview.songs:selected { background: #0a78f0; color: #ffffff; }"
-	".g4-music treeview.songs header button { background-image: linear-gradient(to bottom, #fbfbfc, #e4e4e8);"
-	"  border: none; border-right: 1px solid #d0d0d5; border-bottom: 1px solid #b4b4ba; padding: 1px 6px; box-shadow: none; }"
-	".g4-music treeview.songs header button label { font-size: 11px; font-weight: 600; color: #3a3a3f; }"
-	".g4-music iconview.albums { background: #ffffff; color: #1d1d1f; }"
-	".g4-music iconview.albums:selected { background: #0a78f0; color: #ffffff; border-radius: 6px; }"
+	".g4-music .side .heading { font-size: 11px; font-weight: 700; color: @g4_text_secondary; padding: 11px 12px 3px; }"
+	".g4-music .artwork { background: @g4_sidebar; border-top: 1px solid @g4_separator; padding: 6px; }"
+	".g4-music treeview.songs { background: @g4_content; color: @g4_text; }"
+	".g4-music treeview.songs:selected { background: @g4_accent; color: #ffffff; }"
+	".g4-music treeview.songs header button { background-image: linear-gradient(to bottom, @g4_header, shade(@g4_header, 0.95));"
+	"  border: none; border-right: 1px solid @g4_separator; border-bottom: 1px solid @g4_separator; padding: 1px 6px; box-shadow: none; }"
+	".g4-music treeview.songs header button label { font-size: 11px; font-weight: 600; color: @g4_text_secondary; }"
+	".g4-music iconview.albums { background: @g4_content; color: @g4_text; }"
+	".g4-music iconview.albums:selected { background: @g4_accent; color: #ffffff; border-radius: 6px; }"
 	".g4-music .covers-stage { background: #000000; }"
 	".g4-music .covers-title { color: #ffffff; font-weight: 600; font-size: 14px; margin-top: 2px; }"
 	".g4-music .covers-artist { color: #a6a6ad; font-size: 12px; }"
@@ -1335,10 +1375,10 @@ static const char *CSS =
 	".g4-music .covers-stage scale highlight { background: none; }"
 	".g4-music .covers-stage scale slider { min-width: 46px; min-height: 9px; margin: -2px 0; border-radius: 5px;"
 	"  background-image: linear-gradient(to bottom, #a9a9b0, #6c6c73); border: 1px solid #2a2a2e; box-shadow: none; }"
-	".g4-music paned > separator { background: #a6a6ac; min-height: 1px; }"
-	".g4-music .empty { background: #ffffff; }"
+	".g4-music paned > separator { background: @g4_separator; min-height: 1px; }"
+	".g4-music .empty { background: @g4_content; }"
 	".g4-music .empty .big { font-size: 22px; font-weight: 600; }"
-	".g4-music .empty .sub { color: #6e6e74; }"
+	".g4-music .empty .sub { color: @g4_text_secondary; }"
 	".g4-music scrolledwindow, .g4-music viewport { border: none; }";
 
 static GtkWidget *bar_button(const char *icon, const char *tip, gboolean toggle)

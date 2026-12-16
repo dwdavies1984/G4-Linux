@@ -4,6 +4,7 @@
  * with back and forward, and search. Each pane reads and writes the settings files the
  * desktop already uses:
  *
+ *   General             ~/.config/g4linux/appearance: Light, Dark, Auto, the accent (g4-settingsd)
  *   Desktop & Dock      ~/.config/g4linux/{wallpaper,dock-size,dock-style,effects}  (g4-shell, g4-compositor)
  *   Displays            the screens through XRandR; ~/.config/g4linux/displays; the backlight
  *   Sound               ALSA's mixer; ~/.asoundrc for the output; ~/.config/g4linux/sound
@@ -20,7 +21,7 @@
  * The choices X forgets at logout (keyboard, trackpad, screens, the night tint) are
  * applied again at login by g4-settingsd (settingsd.c, apply.c).
  *
- *   g4-settings [PANE]    open System Settings (at PANE: desktop, displays, sound,
+ *   g4-settings [PANE]    open System Settings (at PANE: general, desktop, displays, sound,
  *                         keyboard, energy, lock, users, wifi, datetime, update)
  *   g4-settings --apply   apply the session's settings once (g4-settingsd --once)
  */
@@ -66,6 +67,8 @@ void settings_fit(void);        /* the window to the pane's new height (rows sho
 
 /* ---- Each pane: pane-*.c ---- */
 
+GtkWidget *general_build(void);
+void general_shown(void);
 GtkWidget *desktop_build(void);
 void desktop_shown(void);
 GtkWidget *displays_build(void);

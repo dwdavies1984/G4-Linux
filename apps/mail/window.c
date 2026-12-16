@@ -288,6 +288,15 @@ static void mc_preferred_width(GtkCellRenderer *c, GtkWidget *w, gint *min, gint
 		*nat = 300;
 }
 
+/* A colour of the theme's (g4_*: Light or Dark, and the accent), as 0xRRGGBB. */
+static unsigned theme_rgb(GtkWidget *w, const char *name, unsigned fallback)
+{
+	GdkRGBA c;
+	if (!gtk_style_context_lookup_color(gtk_widget_get_style_context(w), name, &c))
+		return fallback;
+	return ((unsigned)(c.red * 255 + .5) << 16) | ((unsigned)(c.green * 255 + .5) << 8) | (unsigned)(c.blue * 255 + .5);
+}
+
 static void set_rgb(cairo_t *cr, unsigned rgb, double a)
 {
 	cairo_set_source_rgba(cr, ((rgb >> 16) & 255) / 255.0, ((rgb >> 8) & 255) / 255.0, (rgb & 255) / 255.0, a);
@@ -328,15 +337,16 @@ static void mc_render(GtkCellRenderer *cell, cairo_t *cr, GtkWidget *w, const Gd
 	Entry *e = &g_array_index(order, Entry, c->row);
 	gboolean sel = (state & GTK_CELL_RENDERER_SELECTED) != 0;
 	gboolean focus = sel && gtk_widget_has_focus(w) && gtk_window_is_active(GTK_WINDOW(gtk_widget_get_toplevel(w)));
-	unsigned text = dark ? 0xe5e5e7 : 0x1d1d1f, grey = dark ? 0x98989d : 0x86868b, blue = 0x0a78f0;
+	unsigned text = theme_rgb(w, "g4_text", 0x1d1d1f), grey = theme_rgb(w, "g4_text_secondary", 0x86868b),
+		 blue = theme_rgb(w, "g4_accent", 0x0a78f0);
 	if (sel) {
-		set_rgb(cr, focus ? 0x0a78f0 : dark ? 0x46464a : 0xdcdcdf, 1);
+		set_rgb(cr, focus ? blue : theme_rgb(w, "g4_unfocused_selection", 0xdcdcdf), 1);
 		cairo_rectangle(cr, bg->x, bg->y, bg->width, bg->height);
 		cairo_fill(cr);
 		if (focus)
 			text = grey = 0xffffff;
 	} else {
-		set_rgb(cr, dark ? 0x38383b : 0xe5e5ea, 1);
+		set_rgb(cr, theme_rgb(w, "g4_separator", 0xe5e5ea), 1);
 		cairo_rectangle(cr, bg->x + 22, bg->y + bg->height - 1, bg->width - 22, 1);
 		cairo_fill(cr);
 	}
@@ -475,9 +485,10 @@ static void sc_render(GtkCellRenderer *cell, cairo_t *cr, GtkWidget *w, const Gd
 	SideCell *c = (SideCell *)cell;
 	gboolean sel = (state & GTK_CELL_RENDERER_SELECTED) != 0 && c->kind == K_ITEM;
 	gboolean focus = sel && gtk_widget_has_focus(w);
-	unsigned text = dark ? 0xe5e5e7 : 0x1d1d1f, grey = dark ? 0x8d8d92 : 0x86868b, ic = dark ? 0xa1a1a6 : 0x6e6e73;
+	unsigned text = theme_rgb(w, "g4_text", 0x1d1d1f), grey = theme_rgb(w, "g4_text_secondary", 0x86868b), ic = grey,
+		 accent = theme_rgb(w, "g4_accent", 0x0a78f0);
 	if (sel) {
-		set_rgb(cr, focus ? 0x0a78f0 : dark ? 0x4a4a4e : 0xd9d9dd, 1);
+		set_rgb(cr, focus ? accent : theme_rgb(w, "g4_unfocused_selection", 0xd9d9dd), 1);
 		cairo_rectangle(cr, bg->x, bg->y, bg->width, bg->height);
 		cairo_fill(cr);
 		if (focus)
@@ -501,8 +512,9 @@ static void sc_render(GtkCellRenderer *cell, cairo_t *cr, GtkWidget *w, const Gd
 		return;
 	}
 	GdkRGBA icol = {((ic >> 16) & 255) / 255.0, ((ic >> 8) & 255) / 255.0, (ic & 255) / 255.0, 1};
-	if (!focus && !dark && (c->icon == IC_INBOX || c->icon == IC_FLAG))
-		icol = c->icon == IC_FLAG ? (GdkRGBA){1, .58, 0, 1} : (GdkRGBA){.04, .47, .94, 1};
+	if (!focus && (c->icon == IC_INBOX || c->icon == IC_FLAG))
+		icol = c->icon == IC_FLAG ? (GdkRGBA){1, .58, 0, 1}
+					  : (GdkRGBA){((accent >> 16) & 255) / 255.0, ((accent >> 8) & 255) / 255.0, (accent & 255) / 255.0, 1};
 	icon_draw(cr, c->icon, area->x + 2, bg->y + 4, 18, &icol);
 	int right = bg->x + bg->width - 10;
 	if (c->count > 0) {
@@ -515,9 +527,9 @@ static void sc_render(GtkCellRenderer *cell, cairo_t *cr, GtkWidget *w, const Gd
 		pango_layout_get_pixel_size(nl, &nw, &nh);
 		double pw = MAX(nw + 12, 20);
 		rounded(cr, right - pw, bg->y + 5, pw, 16, 8);
-		set_rgb(cr, focus ? 0xffffff : dark ? 0x6c6c70 : 0x9a9aa0, 1);
+		set_rgb(cr, focus ? 0xffffff : theme_rgb(w, "g4_text_tertiary", 0x9a9aa0), 1);
 		cairo_fill(cr);
-		set_rgb(cr, focus ? 0x0a78f0 : 0xffffff, 1);
+		set_rgb(cr, focus ? accent : 0xffffff, 1);
 		cairo_move_to(cr, right - pw + (pw - nw) / 2, bg->y + 5 + (16 - nh) / 2.0);
 		pango_cairo_show_layout(cr, nl);
 		g_object_unref(nl);

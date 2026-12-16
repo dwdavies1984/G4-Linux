@@ -28,6 +28,29 @@ static void hex(cairo_t *cr, guint32 c, double a)
 	cairo_set_source_rgba(cr, ((c >> 16) & 255) / 255.0, ((c >> 8) & 255) / 255.0, (c & 255) / 255.0, a);
 }
 
+/* The display's inks: Leopard's grey-green in Light; in Dark a smoked panel, as Catalina's Music has. */
+typedef struct {
+	guint32 top, mid, low, edge, note, title, sub, clock, track, track_edge, played, knob;
+	double shade;
+} Ink;
+static const Ink ink_light = {0xf3f5e9, 0xe8ecda, 0xdce1c9, 0x8c917e, 0x7c826c, 0x20241a, 0x3a3f31, 0x2b3024,
+			      0xfafcf3, 0x666c58, 0x5d6450, 0x2a2e22, 0.13};
+static const Ink ink_dark = {0x3b3b3e, 0x333336, 0x2b2b2e, 0x18181a, 0x6c6c70, 0xececee, 0xb4b4b8, 0xc8c8cc,
+			     0x1e1e1f, 0x6c6c70, 0x98989d, 0xe5e5e7, 0.35};
+
+static gboolean desktop_dark(GtkWidget *w)
+{
+	GdkRGBA c;
+	if (!gtk_style_context_lookup_color(gtk_widget_get_style_context(w), "g4_window", &c))
+		return FALSE;
+	return 0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue < 0.5;
+}
+
+static void stop(cairo_pattern_t *g, double at, guint32 c)
+{
+	cairo_pattern_add_color_stop_rgb(g, at, ((c >> 16) & 255) / 255.0, ((c >> 8) & 255) / 255.0, (c & 255) / 255.0);
+}
+
 /* Text in Inter, centred on cx (or from x when align is 0, to x when 2), its top at y. */
 static double text(cairo_t *cr, const char *s, double x, double y, double max_w, int px, int weight, int align)
 {
@@ -71,23 +94,24 @@ static gboolean on_draw(GtkWidget *wd, cairo_t *cr, gpointer u)
 {
 	(void)u;
 	int w = gtk_widget_get_allocated_width(wd), h = gtk_widget_get_allocated_height(wd);
+	const Ink *k = desktop_dark(wd) ? &ink_dark : &ink_light;
 	/* The panel: a lit glass over grey-green, as on Leopard. */
 	rounded(cr, 0.5, 0.5, w - 1, h - 1, 7);
 	cairo_pattern_t *g = cairo_pattern_create_linear(0, 0, 0, h);
-	cairo_pattern_add_color_stop_rgb(g, 0, 0xf3 / 255.0, 0xf5 / 255.0, 0xe9 / 255.0);
-	cairo_pattern_add_color_stop_rgb(g, 0.5, 0xe8 / 255.0, 0xec / 255.0, 0xda / 255.0);
-	cairo_pattern_add_color_stop_rgb(g, 1, 0xdc / 255.0, 0xe1 / 255.0, 0xc9 / 255.0);
+	stop(g, 0, k->top);
+	stop(g, 0.5, k->mid);
+	stop(g, 1, k->low);
 	cairo_set_source(cr, g);
 	cairo_fill_preserve(cr);
 	cairo_pattern_destroy(g);
-	hex(cr, 0x8c917e, 1);
+	hex(cr, k->edge, 1);
 	cairo_set_line_width(cr, 1);
 	cairo_stroke(cr);
 	/* An inner shadow along the top. */
 	rounded(cr, 1.5, 1.5, w - 3, h - 3, 6);
 	cairo_clip(cr);
 	g = cairo_pattern_create_linear(0, 0, 0, 5);
-	cairo_pattern_add_color_stop_rgba(g, 0, 0, 0, 0, 0.13);
+	cairo_pattern_add_color_stop_rgba(g, 0, 0, 0, 0, k->shade);
 	cairo_pattern_add_color_stop_rgba(g, 1, 0, 0, 0, 0);
 	cairo_set_source(cr, g);
 	cairo_paint(cr);
@@ -95,15 +119,15 @@ static gboolean on_draw(GtkWidget *wd, cairo_t *cr, gpointer u)
 
 	double inner = w - 24;
 	if (!player_track && !player_station) {
-		hex(cr, 0x7c826c, 1);
+		hex(cr, k->note, 1);
 		text(cr, "♫", w / 2.0, h / 2.0 - 15, inner, 24, 400, 1);
 		return FALSE;
 	}
-	hex(cr, 0x20241a, 1);
+	hex(cr, k->title, 1);
 	if (player_station) {
 		const char *song = player_stream_title && *player_stream_title ? player_stream_title : player_station->name;
 		text(cr, song, w / 2.0, 4, inner, 12, 600, 1);
-		hex(cr, 0x3a3f31, 1);
+		hex(cr, k->sub, 1);
 		g_autofree char *line = player_stream_title && *player_stream_title
 						? g_strdup(player_station->name)
 						: g_strdup_printf("%s%s%d kbit/s", player_station->genre ? player_station->genre : "",
@@ -120,7 +144,7 @@ static gboolean on_draw(GtkWidget *wd, cairo_t *cr, gpointer u)
 	}
 	Track *t = player_track;
 	text(cr, t->title, w / 2.0, 4, inner, 12, 600, 1);
-	hex(cr, 0x3a3f31, 1);
+	hex(cr, k->sub, 1);
 	g_autofree char *who = NULL;
 	if (t->artist && t->album)
 		who = g_strdup_printf("%s — %s", t->artist, t->album);
@@ -138,20 +162,20 @@ static gboolean on_draw(GtkWidget *wd, cairo_t *cr, gpointer u)
 	double bx, by, bw, bh;
 	bar_rect(w, &bx, &by, &bw, &bh);
 	g_autofree char *gone = clock_text(p, FALSE), *left = clock_text(MAX(0, len - p), TRUE);
-	hex(cr, 0x2b3024, 1);
+	hex(cr, k->clock, 1);
 	text(cr, gone, bx - 7, by - 3, 50, 10, 500, 2);
 	text(cr, left, bx + bw + 7, by - 3, 50, 10, 500, 0);
 	/* The bar: an outline, filled as far as the song has played, and a diamond. */
 	rounded(cr, bx + 0.5, by + 0.5, bw - 1, bh - 1, 3.5);
-	hex(cr, 0xfafcf3, 0.9);
+	hex(cr, k->track, 0.9);
 	cairo_fill_preserve(cr);
-	hex(cr, 0x666c58, 1);
+	hex(cr, k->track_edge, 1);
 	cairo_stroke(cr);
 	if (frac > 0) {
 		cairo_save(cr);
 		rounded(cr, bx + 0.5, by + 0.5, bw - 1, bh - 1, 3.5);
 		cairo_clip(cr);
-		hex(cr, 0x5d6450, 1);
+		hex(cr, k->played, 1);
 		cairo_rectangle(cr, bx, by, (bw) * frac, bh);
 		cairo_fill(cr);
 		cairo_restore(cr);
@@ -162,7 +186,7 @@ static gboolean on_draw(GtkWidget *wd, cairo_t *cr, gpointer u)
 	cairo_line_to(cr, kx, ky + 5.5);
 	cairo_line_to(cr, kx - 4.5, ky);
 	cairo_close_path(cr);
-	hex(cr, 0x2a2e22, 1);
+	hex(cr, k->knob, 1);
 	cairo_fill(cr);
 	return FALSE;
 }
@@ -279,14 +303,23 @@ static gboolean on_round_draw(GtkWidget *w, cairo_t *cr, Round *r)
 {
 	int W = gtk_widget_get_allocated_width(w), H = gtk_widget_get_allocated_height(w);
 	double cx = W / 2.0, cy = H / 2.0, rad = r->size / 2.0;
-	/* A soft drop below, then the lit dome. */
+	gboolean dark = desktop_dark(w);
+	/* A soft drop below, then the lit dome (in Dark, a smoked one). */
 	cairo_arc(cr, cx, cy + 1, rad, 0, 2 * G_PI);
-	cairo_set_source_rgba(cr, 1, 1, 1, 0.6);
+	cairo_set_source_rgba(cr, 1, 1, 1, dark ? 0.08 : 0.6);
 	cairo_fill(cr);
 	cairo_arc(cr, cx, cy, rad - 0.5, 0, 2 * G_PI);
 	cairo_pattern_t *g = cairo_pattern_create_linear(0, cy - rad, 0, cy + rad);
 	gboolean down = r->down && r->inside;
-	if (down) {
+	if (dark && down) {
+		stop(g, 0, 0x3a3a3d);
+		stop(g, 1, 0x4a4a4e);
+	} else if (dark) {
+		stop(g, 0, 0x6e6e72);
+		stop(g, 0.5, 0x5c5c60);
+		stop(g, 0.52, 0x515155);
+		stop(g, 1, 0x5a5a5e);
+	} else if (down) {
 		cairo_pattern_add_color_stop_rgb(g, 0, 0.62, 0.63, 0.66);
 		cairo_pattern_add_color_stop_rgb(g, 1, 0.86, 0.87, 0.89);
 	} else {
@@ -299,9 +332,15 @@ static gboolean on_round_draw(GtkWidget *w, cairo_t *cr, Round *r)
 	cairo_fill_preserve(cr);
 	cairo_pattern_destroy(g);
 	cairo_set_line_width(cr, 1);
-	cairo_set_source_rgba(cr, 0.33, 0.34, 0.37, r->inside ? 0.9 : 0.75);
+	if (dark)
+		cairo_set_source_rgba(cr, 0, 0, 0, r->inside ? 0.85 : 0.7);
+	else
+		cairo_set_source_rgba(cr, 0.33, 0.34, 0.37, r->inside ? 0.9 : 0.75);
 	cairo_stroke(cr);
-	cairo_set_source_rgb(cr, 0.16, 0.16, 0.18);
+	if (dark)
+		hex(cr, 0xe5e5e7, 1);
+	else
+		cairo_set_source_rgb(cr, 0.16, 0.16, 0.18);
 	glyph(cr, r->glyph, cx + (!strcmp(r->glyph, "play") ? rad * 0.06 : 0), cy, rad * 0.95);
 	return TRUE;
 }

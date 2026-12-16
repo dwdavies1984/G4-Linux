@@ -1,0 +1,325 @@
+/* G4 Linux's GTK 3 theme: the rules. The colours are names, set by colors-light.css or
+ * colors-dark.css (and an accent from System Settings), so one set of rules draws Light
+ * and Dark. It builds on GTK's own Adwaita. Colours are flat and shadows few: on the
+ * PowerBook all of this is drawn by the processor. */
+@import url("resource:///org/gtk/libgtk/theme/Adwaita/gtk-contained.css");
+
+/* GTK's own names, for programs that ask for them */
+@define-color theme_bg_color @g4_window;
+@define-color theme_fg_color @g4_text;
+@define-color theme_base_color @g4_content;
+@define-color theme_text_color @g4_text;
+@define-color theme_selected_bg_color @g4_accent;
+@define-color theme_selected_fg_color #ffffff;
+@define-color theme_unfocused_bg_color @g4_window;
+@define-color theme_unfocused_fg_color @g4_text;
+@define-color theme_unfocused_base_color @g4_content;
+@define-color theme_unfocused_text_color @g4_text;
+@define-color theme_unfocused_selected_bg_color @g4_unfocused_selection;
+@define-color theme_unfocused_selected_fg_color @g4_text;
+@define-color insensitive_fg_color @g4_text_disabled;
+@define-color insensitive_bg_color @g4_control_disabled;
+@define-color borders @g4_border;
+@define-color unfocused_borders @g4_separator;
+@define-color warning_color #f7821b;
+@define-color error_color @g4_destructive;
+@define-color success_color #30c552;
+@define-color link_color @g4_link;
+/* and the accent's shades */
+@define-color g4_accent_hover shade(@g4_accent, 1.12);
+@define-color g4_accent_active shade(@g4_accent, 0.86);
+@define-color g4_accent_border shade(@g4_accent, 0.88);
+@define-color g4_focus_ring alpha(@g4_accent, 0.45);
+
+/* ---- Windows ---- */
+* { text-shadow: none; -gtk-icon-shadow: none; outline-color: @g4_focus_ring; }
+window, .background, dialog, messagedialog { background-color: @g4_window; color: @g4_text; }
+.view, iconview, treeview.view, textview text, list, flowbox { background-color: @g4_content; color: @g4_text; }
+label { color: inherit; }
+label:disabled { color: @g4_text_disabled; }
+separator, paned > separator { background-color: @g4_separator; background-image: none; }
+paned > separator { min-width: 1px; min-height: 1px; border: none; }
+frame > border, .frame, scrolledwindow.frame { border-color: @g4_border; }
+scrolledwindow undershoot, scrolledwindow overshoot { background: none; border: none; box-shadow: none; }
+*:link, button.link { color: @g4_link; }
+*:link:visited { color: @g4_link; }
+
+/* ---- Selections: a list's rows in the accent; selected words in the highlight ---- */
+*:selected, *:selected:focus, *:selected:backdrop, .view:selected, .view:selected:focus, iconview:selected,
+iconview:selected:focus, treeview.view:selected, treeview.view:selected:focus, row:selected, list row:selected,
+flowbox flowboxchild:selected {
+	background-color: @g4_accent; background-image: none; color: #ffffff; }
+row:selected:backdrop, list row:selected:backdrop, treeview.view:selected:backdrop, .view:selected:backdrop,
+iconview:selected:backdrop, flowbox flowboxchild:selected:backdrop {
+	background-color: @g4_unfocused_selection; color: @g4_text; }
+textview text selection, textview text selection:focus, entry selection, entry selection:focus, label selection,
+spinbutton selection {
+	background-color: @g4_highlight; color: @g4_text; }
+iconview:selected, .view:selected { border-radius: 5px; }
+treeview.view:hover { background-color: transparent; }
+treeview.view.cell:selected, treeview.view:selected { border-color: @g4_accent; }
+rubberband, .rubberband, iconview rubberband, .view rubberband { background-color: alpha(@g4_accent, 0.14); border: 1px solid alpha(@g4_accent, 0.6); }
+
+/* ---- Menus ---- */
+menubar, .menubar { background-color: @g4_window; background-image: none; border: none; box-shadow: none; padding: 1px 4px; }
+menubar > menuitem, .menubar > menuitem { padding: 4px 9px; border-radius: 5px; color: @g4_text; }
+menubar > menuitem:hover, .menubar > menuitem:hover { background-color: @g4_control_active; box-shadow: none; color: @g4_text; }
+menu, .menu, .context-menu { background-color: @g4_menu; border: 1px solid @g4_menu_border; border-radius: 0; padding: 5px; margin: 0; }
+.csd menu, .csd .menu, .csd .context-menu { border-radius: 7px; }
+menu menuitem, .menu menuitem { color: @g4_text; padding: 3px 10px; min-height: 17px; border-radius: 5px; }
+menu menuitem:hover, .menu menuitem:hover { background-color: @g4_accent; color: #ffffff; }
+menu menuitem:hover > *, .menu menuitem:hover > * { color: #ffffff; }
+menu menuitem:disabled, menu menuitem label:disabled { color: @g4_text_disabled; }
+menu menuitem accelerator { color: @g4_text_secondary; }
+menu menuitem:hover accelerator { color: #ffffff; }
+menu separator, .menu separator { background-color: @g4_separator; min-height: 1px; margin: 5px 10px; }
+popover.background { background-color: @g4_menu; border: 1px solid @g4_menu_border; border-radius: 9px; }
+tooltip, tooltip.background { background-color: @g4_menu; border: 1px solid @g4_menu_border; border-radius: 0; color: @g4_text; }
+tooltip * { color: @g4_text; background-color: transparent; padding: 1px; }
+
+/* ---- Buttons ---- */
+button, spinbutton button, combobox button, filechooser button {
+	min-height: 18px; padding: 3px 11px; border: 1px solid @g4_border; border-radius: 6px;
+	background-color: @g4_control; background-image: none; color: @g4_text; box-shadow: 0 1px 1px @g4_shadow; }
+button:hover { background-color: @g4_control_hover; background-image: none; }
+button:active, button:checked { background-color: @g4_control_active; background-image: none; color: @g4_text; box-shadow: none; }
+button:disabled { background-color: @g4_control_disabled; background-image: none; border-color: @g4_separator; color: @g4_text_disabled; }
+button:disabled label { color: @g4_text_disabled; }
+button.suggested-action, button.default, dialog button.default, messagedialog button.suggested-action {
+	background-color: @g4_accent; background-image: none; border-color: @g4_accent_border; color: #ffffff; }
+button.suggested-action label, button.default label { color: #ffffff; }
+button.suggested-action:hover, button.default:hover { background-color: @g4_accent_hover; }
+button.suggested-action:active, button.default:active { background-color: @g4_accent_active; }
+button.destructive-action { background-color: @g4_control; background-image: none; border-color: @g4_border; color: @g4_destructive; }
+button.image-button { padding: 3px 6px; }
+button.flat, toolbar button, .toolbar button, .flat, button.link, infobar button.close, tab button {
+	background-color: transparent; background-image: none; border-color: transparent; box-shadow: none; }
+button.flat:hover, toolbar button:hover, .toolbar button:hover { background-color: @g4_hover; border-color: transparent; }
+button.flat:active, toolbar button:active, button.flat:checked, toolbar button:checked { background-color: @g4_control_active; border-color: transparent; }
+toolbar button:disabled, button.flat:disabled { background-color: transparent; border-color: transparent; }
+buttonbox.linked button, .linked > button { border-radius: 0; }
+.linked > button:first-child { border-radius: 6px 0 0 6px; }
+.linked > button:last-child { border-radius: 0 6px 6px 0; }
+.linked > button:only-child { border-radius: 6px; }
+messagedialog .dialog-action-area button { border-radius: 6px; margin: 4px; }
+messagedialog .dialog-vbox, messagedialog .dialog-action-area { background-color: @g4_window; }
+messagedialog .dialog-action-area { padding: 4px 12px 12px; }
+messagedialog label.title { font-weight: 600; }
+/* a pop-up's arrows sit on the accent, as the Mac's do */
+combobox button.combo arrow { color: @g4_text_secondary; }
+
+/* ---- Text boxes ---- */
+entry, spinbutton:not(.vertical) { min-height: 22px; padding: 1px 8px; border: 1px solid @g4_border; border-radius: 6px; background-color: @g4_content; background-image: none; color: @g4_text; box-shadow: none; caret-color: @g4_text; }
+entry:focus, spinbutton:focus:not(.vertical) { border-color: @g4_accent; box-shadow: 0 0 0 2px @g4_focus_ring inset; }
+entry:disabled { background-color: @g4_control_disabled; color: @g4_text_disabled; }
+entry progress { background: none; border-color: @g4_accent; }
+entry image { color: @g4_text_secondary; }
+spinbutton button { border: none; border-radius: 0; background-color: transparent; box-shadow: none; }
+textview text { caret-color: @g4_text; }
+
+/* ---- Ticks, switches, sliders, progress ---- */
+check, radio, treeview.view check, treeview.view radio { border: 1px solid @g4_border; background-color: @g4_control; background-image: none; box-shadow: none; color: #ffffff; min-width: 13px; min-height: 13px; }
+check { border-radius: 4px; }
+check:checked, check:indeterminate, radio:checked, radio:indeterminate, treeview.view check:checked, treeview.view radio:checked,
+treeview.view check:indeterminate, treeview.view radio:indeterminate { background-color: @g4_accent; background-image: none; border-color: @g4_accent_border; color: #ffffff; }
+check:checked:disabled, check:indeterminate:disabled, radio:checked:disabled, radio:indeterminate:disabled,
+check:checked:disabled:backdrop, check:indeterminate:disabled:backdrop, radio:checked:disabled:backdrop, radio:indeterminate:disabled:backdrop {
+	background-color: @g4_control_disabled; background-image: none; border-color: @g4_separator; color: @g4_text_disabled; }
+check:disabled, radio:disabled { background-color: @g4_control_disabled; border-color: @g4_separator; }
+menu menuitem check, menu menuitem radio { color: inherit; background: none; border: none; box-shadow: none; min-width: 13px; min-height: 13px; }
+switch { border: 1px solid @g4_border; border-radius: 13px; background-color: @g4_trough; background-image: none; color: transparent; box-shadow: none; }
+switch:checked { background-color: @g4_accent; border-color: @g4_accent_border; color: transparent; }
+switch slider { border: 1px solid @g4_border; border-radius: 50%; background-color: #ffffff; background-image: none; min-width: 20px; min-height: 18px; box-shadow: none; }
+switch:checked slider, switch:checked slider:backdrop { border-color: @g4_accent_border; }
+scale trough { background-color: @g4_trough; border: none; border-radius: 3px; min-height: 4px; min-width: 4px; }
+scale highlight { background-color: @g4_accent; border: none; border-radius: 3px; }
+scale slider { border: 1px solid @g4_border; background-color: #ffffff; background-image: none; box-shadow: 0 1px 2px rgba(0,0,0,.18); }
+progressbar trough { background-color: @g4_trough; border: none; border-radius: 3px; min-height: 6px; }
+progressbar progress { background-color: @g4_accent; background-image: none; border: none; border-radius: 3px; min-height: 6px; }
+levelbar block.filled { background-color: @g4_accent; border-color: @g4_accent; }
+levelbar block.empty { background-color: @g4_trough; border-color: @g4_trough; }
+
+/* ---- Behind (a window not in front) and disabled: Adwaita's own colours for these
+ * states are light, so each is said again here ---- */
+button:backdrop, combobox button:backdrop, spinbutton button:backdrop { background-color: @g4_control; color: @g4_text; border-color: @g4_border; }
+button:checked:backdrop, button:active:backdrop { background-color: @g4_control_active; color: @g4_text; }
+button:disabled:backdrop, button:checked:disabled, button:checked:disabled:backdrop {
+	background-color: @g4_control_disabled; color: @g4_text_disabled; border-color: @g4_separator; }
+button.flat:backdrop, toolbar button:backdrop, .toolbar button:backdrop, button.link:backdrop { background-color: transparent; border-color: transparent; }
+button.suggested-action:backdrop, button.default:backdrop { background-color: @g4_accent; border-color: @g4_accent_border; color: #ffffff; }
+entry:backdrop, spinbutton:not(.vertical):backdrop { background-color: @g4_content; color: @g4_text; border-color: @g4_border; }
+entry:disabled:backdrop, spinbutton:disabled, spinbutton:disabled:backdrop { background-color: @g4_control_disabled; color: @g4_text_disabled; border-color: @g4_separator; }
+spinbutton:disabled button { background-color: transparent; color: @g4_text_disabled; }
+check:backdrop, radio:backdrop { background-color: @g4_control; border-color: @g4_border; }
+check:checked:backdrop, radio:checked:backdrop, check:indeterminate:backdrop, radio:indeterminate:backdrop { background-color: @g4_accent; border-color: @g4_accent_border; color: #ffffff; }
+check:disabled:backdrop, radio:disabled:backdrop { background-color: @g4_control_disabled; border-color: @g4_separator; }
+switch:backdrop { background-color: @g4_trough; border-color: @g4_border; }
+switch:checked:backdrop { background-color: @g4_accent; border-color: @g4_accent_border; }
+switch:disabled, switch:disabled:backdrop { background-color: @g4_control_disabled; border-color: @g4_separator; }
+switch:disabled slider, switch slider:disabled { background-color: @g4_control_disabled; border-color: @g4_separator; }
+switch slider:backdrop { background-color: #ffffff; border-color: @g4_border; }
+scale trough:backdrop { background-color: @g4_trough; }
+scale highlight:backdrop { background-color: @g4_accent; }
+scale:disabled trough, scale trough:disabled { background-color: @g4_control_disabled; }
+scale:disabled highlight, scale highlight:disabled { background-color: @g4_text_disabled; }
+scale slider:disabled, scale:disabled slider { background-color: @g4_control_disabled; border-color: @g4_separator; }
+scale slider:backdrop { background-color: #ffffff; border-color: @g4_border; }
+progressbar progress:backdrop { background-color: @g4_accent; }
+notebook > header > tabs > tab:backdrop { color: @g4_text_secondary; }
+notebook > header > tabs > tab:checked:backdrop { background-color: @g4_content; color: @g4_text; }
+label:backdrop { color: inherit; }
+label:disabled:backdrop { color: @g4_text_disabled; }
+
+headerbar button, headerbar button:backdrop, .titlebar button, .titlebar button:backdrop {
+	background-color: @g4_control; color: @g4_text; border-color: @g4_border; }
+headerbar button:checked, headerbar button:checked:backdrop, .titlebar button:checked, .titlebar button:checked:backdrop {
+	background-color: @g4_control_active; color: @g4_text; }
+button.toggle:checked:disabled, button:disabled:checked:backdrop, button.toggle:disabled:checked:backdrop {
+	background-color: @g4_control_disabled; color: @g4_text_disabled; border-color: @g4_separator; }
+spinbutton:not(.vertical):disabled, spinbutton:not(.vertical):disabled:backdrop { background-color: @g4_control_disabled; color: @g4_text_disabled; }
+levelbar trough, levelbar trough:backdrop { background-color: transparent; border: none; }
+levelbar block, levelbar block.empty, levelbar block.empty:backdrop { background-color: @g4_trough; border-color: @g4_trough; }
+levelbar block.filled:backdrop { background-color: @g4_accent; border-color: @g4_accent; }
+progressbar trough:backdrop { background-color: @g4_trough; }
+
+/* (Adwaita paints these with background-image, over any colour: taken away, with its own selectors) */
+button:disabled:active, button:disabled:checked, button:checked:backdrop, button:backdrop, button:disabled:backdrop,
+.titlebar:not(headerbar) stackswitcher button:checked, .titlebar:not(headerbar) button.toggle:checked,
+headerbar stackswitcher button:checked, headerbar button.toggle:checked,
+.titlebar:not(headerbar) stackswitcher button:checked:backdrop, .titlebar:not(headerbar) button.toggle:checked:backdrop,
+headerbar stackswitcher button:checked:backdrop, headerbar button.toggle:checked:backdrop { background-image: none; }
+.titlebar:not(headerbar) stackswitcher button:checked, headerbar stackswitcher button:checked,
+.titlebar:not(headerbar) stackswitcher button:checked:backdrop, headerbar stackswitcher button:checked:backdrop,
+headerbar button.toggle:checked, headerbar button.toggle:checked:backdrop {
+	background-color: @g4_control_active; color: @g4_text; border-color: @g4_border; }
+button:disabled:active, button:disabled:checked { background-color: @g4_control_disabled; color: @g4_text_disabled; border-color: @g4_separator; }
+
+/* The rest of Adwaita's own colours, in states and places the rules above don't reach (each with Adwaita's
+ * selector, so it is as specific and comes later). A window behind changes little on the Mac: lists keep
+ * their colours, words stay readable, and a selection turns grey. */
+.background:backdrop { color: @g4_text; background-color: @g4_window; }
+.view:backdrop, iconview:backdrop, .view text:backdrop, iconview text:backdrop, textview text:backdrop { color: @g4_text; background-color: @g4_content; }
+.view:backdrop:disabled, iconview:backdrop:disabled, .view text:backdrop:disabled, iconview text:backdrop:disabled,
+textview text:backdrop:disabled, treeview.view:disabled:backdrop { color: @g4_text_disabled; }
+list:backdrop { color: @g4_text; background-color: @g4_content; border-color: @g4_border; }
+row.activatable:hover, row.activatable.has-open-popup { background-color: @g4_hover; }
+row.activatable:selected:hover, row.activatable:selected.has-open-popup { background-color: @g4_accent_hover; }
+row.activatable:selected:backdrop { background-color: @g4_unfocused_selection; color: @g4_text; }
+label:backdrop selection, label:backdrop:selected, .view text selection:backdrop, textview text selection:backdrop,
+textview text selection:backdrop:focus, iconview text selection:backdrop, entry selection:backdrop,
+spinbutton:not(.vertical) selection:backdrop {
+	background-color: @g4_unfocused_selection; color: @g4_text; }
+.sidebar:backdrop, assistant .sidebar:backdrop { background-color: @g4_sidebar; border-color: @g4_separator; }
+.sidebar .view:backdrop, .sidebar treeview.view:backdrop, placessidebar list:backdrop, stacksidebar list:backdrop { background-color: @g4_sidebar; color: @g4_text; }
+placessidebar row:backdrop, placessidebar row:backdrop:selected { color: @g4_text; }
+separator.sidebar:backdrop, paned > separator.sidebar:backdrop { background-color: @g4_separator; }
+paned > separator:backdrop { background-image: none; }
+paned > separator.wide, paned > separator.wide:backdrop { background-color: @g4_window; background-image: image(@g4_separator), image(@g4_separator); }
+treeview.view header button:backdrop { color: @g4_text_secondary; background-color: @g4_header; background-image: none; border-color: @g4_separator; }
+treeview.view.expander:backdrop, treeview.view.expander:selected:backdrop { color: @g4_text_secondary; }
+treeview.view.separator:backdrop { color: @g4_separator; }
+scrollbar slider:backdrop { background-color: @g4_scroll_slider; }
+scrolledwindow junction, scrolledwindow junction:backdrop { background-color: @g4_content; border-image: none; }
+menubar:backdrop, .menubar:backdrop { background-color: @g4_window; }
+menu:backdrop, .menu:backdrop, .context-menu:backdrop, menu > arrow:backdrop, .menu > arrow:backdrop, .context-menu > arrow:backdrop { background-color: @g4_menu; }
+menu menuitem:backdrop, .menu menuitem:backdrop, .context-menu menuitem:backdrop { color: @g4_text; }
+menu menuitem:backdrop:hover, .menu menuitem:backdrop:hover, .context-menu menuitem:backdrop:hover { background-color: @g4_accent; color: #ffffff; }
+menu menuitem:disabled:backdrop, .menu menuitem:disabled:backdrop, .context-menu menuitem:disabled:backdrop { color: @g4_text_disabled; }
+menu menuitem check:backdrop, menu menuitem radio:backdrop { color: inherit; background: none; border: none; }
+popover.background:backdrop { background-color: @g4_menu; }
+notebook > header:backdrop { background-color: @g4_toolbar_bottom; border-color: @g4_border; }
+notebook > stack:not(:only-child):backdrop { background-color: @g4_content; }
+searchbar > revealer > box, .location-bar, .inline-toolbar:backdrop, searchbar > revealer > box:backdrop, .location-bar:backdrop {
+	background-color: @g4_window; border-color: @g4_separator; }
+.inline-toolbar toolbutton > button, .inline-toolbar toolbutton > button:backdrop {
+	color: @g4_text; background-color: @g4_control; background-image: none; border-color: @g4_border; box-shadow: none; }
+actionbar > revealer > box, actionbar > revealer > box:backdrop { border-color: @g4_separator; }
+frame > border:backdrop, .frame:backdrop { border-color: @g4_border; }
+check:backdrop, radio:backdrop { background-image: none; color: #ffffff; }
+check:checked:backdrop, radio:checked:backdrop, check:indeterminate:backdrop, radio:indeterminate:backdrop { background-image: none; }
+switch:backdrop slider { background-image: none; background-color: #ffffff; border-color: @g4_border; }
+switch:backdrop:checked > slider { border-color: @g4_accent_border; }
+switch:backdrop:disabled slider { background-image: none; background-color: @g4_control_disabled; border-color: @g4_separator; }
+scale slider:backdrop { background-image: none; }
+scale slider:backdrop:disabled { background-image: none; background-color: @g4_control_disabled; border-color: @g4_separator; }
+scale fill, scale fill:backdrop { background-color: alpha(@g4_text, 0.18); border-color: transparent; }
+entry image:backdrop, spinbutton:not(.vertical) image:backdrop { color: @g4_text_secondary; }
+calendar:backdrop { color: @g4_text; border-color: @g4_separator; }
+.keycap, .keycap:backdrop { color: @g4_text; background-color: @g4_content; border-color: @g4_border; box-shadow: inset 0 -2px @g4_separator; }
+infobar.info > revealer > box, infobar.info:backdrop > revealer > box, infobar.question > revealer > box,
+infobar.question:backdrop > revealer > box { background-color: @g4_info_bg; border-bottom: 1px solid @g4_separator; }
+infobar.warning > revealer > box, infobar.warning:backdrop > revealer > box { background-color: @g4_warning_bg; border-bottom: 1px solid @g4_separator; }
+infobar.error > revealer > box, infobar.error:backdrop > revealer > box { background-color: @g4_error_bg; border-bottom: 1px solid @g4_separator; }
+infobar.info > revealer > box label, infobar.info:backdrop > revealer > box label, infobar.question > revealer > box label,
+infobar.question:backdrop > revealer > box label, infobar.warning > revealer > box label, infobar.warning:backdrop > revealer > box label,
+infobar.error > revealer > box label, infobar.error:backdrop > revealer > box label { color: @g4_text; }
+infobar.info button, infobar.question button, infobar.warning button, infobar.error button,
+infobar.info button:hover, infobar.question button:hover, infobar.warning button:hover, infobar.error button:hover,
+infobar.info button:backdrop, infobar.question button:backdrop, infobar.warning button:backdrop, infobar.error button:backdrop {
+	color: @g4_text; background-color: @g4_control; background-image: none; border-color: @g4_border; box-shadow: none; }
+infobar.info button label, infobar.question button label, infobar.warning button label, infobar.error button label,
+infobar.info button:backdrop label, infobar.question button:backdrop label, infobar.warning button:backdrop label,
+infobar.error button:backdrop label { color: @g4_text; }
+
+/* ---- Scroll bars: slim and rounded ---- */
+scrollbar, scrollbar trough { background-color: transparent; background-image: none; border: none; }
+scrollbar.vertical { border-left: 1px solid @g4_separator; background-color: @g4_content; }
+scrollbar.horizontal { border-top: 1px solid @g4_separator; background-color: @g4_content; }
+scrollbar slider { background-color: @g4_scroll_slider; border: 3px solid transparent; border-radius: 10px; min-width: 7px; min-height: 7px; }
+scrollbar slider:hover { background-color: @g4_scroll_slider_hover; }
+scrollbar slider:active { background-color: @g4_text_secondary; }
+scrollbar.vertical slider { min-height: 32px; }
+scrollbar.horizontal slider { min-width: 32px; }
+
+/* ---- Toolbars, tabs, headings, the bottom bar ---- */
+toolbar, .primary-toolbar, toolbar.primary-toolbar, .inline-toolbar, searchbar, actionbar > revealer > box {
+	background-color: @g4_window; background-image: none; border: none; border-bottom: 1px solid @g4_separator; box-shadow: none; padding: 5px 7px; }
+.inline-toolbar { border: 1px solid @g4_separator; }
+headerbar, .titlebar { background-color: @g4_window; background-image: none; border-bottom: 1px solid @g4_border; box-shadow: none; color: @g4_text; min-height: 36px; }
+statusbar { background-color: @g4_window; border-top: 1px solid @g4_separator; color: @g4_text_secondary; font-size: 92%; padding: 1px 6px; }
+notebook { background-color: @g4_content; }
+notebook > header { background-color: @g4_toolbar_bottom; border-color: @g4_border; background-image: none; box-shadow: none; }
+notebook > header > tabs > tab { background: none; border: none; box-shadow: none; color: @g4_text_secondary; padding: 4px 12px; min-height: 20px; margin: 2px; border-radius: 6px; }
+notebook > header > tabs > tab:hover { background-color: @g4_hover; color: @g4_text; box-shadow: none; }
+notebook > header > tabs > tab:checked { background-color: @g4_content; color: @g4_text; box-shadow: 0 1px 1px rgba(0,0,0,.12); }
+notebook > header > tabs > tab label { font-weight: 500; }
+notebook > stack:not(:only-child) { background-color: @g4_content; }
+/* (Adwaita marks the chosen tab with a bar in its own blue, and a hovered one in light grey: here, the accent and the separator) */
+notebook > header.top > tabs > tab:checked { box-shadow: inset 0 -3px @g4_accent; }
+notebook > header.bottom > tabs > tab:checked { box-shadow: inset 0 3px @g4_accent; }
+notebook > header.left > tabs > tab:checked { box-shadow: inset -3px 0 @g4_accent; }
+notebook > header.right > tabs > tab:checked { box-shadow: inset 3px 0 @g4_accent; }
+notebook > header.top > tabs > tab:hover:not(:checked) { box-shadow: inset 0 -3px @g4_separator; }
+notebook > header.bottom > tabs > tab:hover:not(:checked) { box-shadow: inset 0 3px @g4_separator; }
+notebook > header.left > tabs > tab:hover:not(:checked) { box-shadow: inset -3px 0 @g4_separator; }
+notebook > header.right > tabs > tab:hover:not(:checked) { box-shadow: inset 3px 0 @g4_separator; }
+treeview.view header button { background-color: @g4_header; background-image: none; border: none; border-bottom: 1px solid @g4_separator; border-right: 1px solid @g4_separator; border-radius: 0; box-shadow: none; color: @g4_text_secondary; font-weight: 500; padding: 3px 8px; }
+treeview.view header button:hover { background-color: @g4_control_hover; color: @g4_text; }
+treeview.view.expander { color: @g4_text_secondary; }
+infobar, infobar.info, infobar.question { background-color: @g4_info_bg; }
+infobar.warning { background-color: @g4_warning_bg; }
+infobar.error { background-color: @g4_error_bg; }
+infobar > revealer > box { background-color: transparent; border-color: @g4_border; color: @g4_text; }
+calendar { background-color: @g4_content; color: @g4_text; border: 1px solid @g4_separator; }
+calendar:selected { background-color: @g4_accent; color: #ffffff; border-radius: 6px; }
+calendar.header { background-color: @g4_header; border-bottom: 1px solid @g4_separator; }
+
+/* ---- Side bars ---- */
+.sidebar, .sidebar .view, .sidebar treeview.view, placessidebar, placessidebar list, stacksidebar list {
+	background-color: @g4_sidebar; background-image: none; border: none; color: @g4_text; }
+.sidebar treeview.view:selected, .sidebar treeview.view:selected:focus, placessidebar row:selected {
+	background-color: @g4_unfocused_selection; color: @g4_text; border-radius: 6px; }
+placessidebar row { margin: 0 6px; border-radius: 6px; padding: 2px 4px; }
+placessidebar row:hover { background-color: @g4_hover; }
+paned > separator.sidebar { background-color: @g4_separator; }
+
+/* ---- File choosers and other dialogs GTK makes ---- */
+filechooser .path-bar button { color: @g4_text; }
+filechooser placessidebar { background-color: @g4_sidebar; }
+
+/* ---- The terminal: dark in either appearance ---- */
+terminal-window notebook, vte-terminal { background-color: #16181d; }
+vte-terminal { padding: 4px 7px; }
+terminal-window scrollbar, terminal-window scrollbar.vertical { background-color: #16181d; border: none; }
+terminal-window scrollbar slider { background-color: #4b4f59; }
+terminal-window notebook > header { background-color: @g4_window; }

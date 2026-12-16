@@ -18,6 +18,9 @@ GtkWidget *settings_window;
 
 /* Bands: 0, the personal settings; 1, the computer's. */
 static Pane panes[] = {
+	{"general", "General", "preferences-desktop-appearance-symbolic", .50, .51, .56,
+	 "appearance light dark auto night accent colour color highlight theme", FALSE, general_build, general_shown, NULL,
+	 NULL, NULL},
 	{"desktop", "Desktop & Dock", "preferences-desktop-wallpaper-symbolic", .22, .62, .96,
 	 "wallpaper background picture dock icons magnification style glass shade effects shadows genie cube wobbly compositor",
 	 FALSE, desktop_build, desktop_shown, NULL, NULL, NULL},
@@ -113,7 +116,7 @@ static Pane *pane_named(const char *id)
 		if (!strcmp(panes[i].id, id))
 			return &panes[i];
 	/* The Mac's names for them, and a few more people may type. */
-	static const char *also[][2] = {{"general", "desktop"}, {"dock", "desktop"}, {"wallpaper", "desktop"},
+	static const char *also[][2] = {{"dock", "desktop"}, {"wallpaper", "desktop"},
 					{"display", "displays"}, {"keyboard-trackpad", "keyboard"}, {"trackpad", "keyboard"},
 					{"mouse", "keyboard"}, {"power", "energy"}, {"battery", "energy"},
 					{"screensaver", "lock"}, {"accounts", "users"}, {"login", "users"},

@@ -28,6 +28,7 @@ install: g4-text
 	install -m 755 g4-text $(DESTDIR)$(PREFIX)/bin/g4-text
 	install -m 644 g4-text.desktop $(DESTDIR)$(PREFIX)/share/applications/g4-text.desktop
 	install -m 644 g4linux.xml $(DESTDIR)$(PREFIX)/share/gtksourceview-4/styles/g4linux.xml
+	install -m 644 g4linux-dark.xml $(DESTDIR)$(PREFIX)/share/gtksourceview-4/styles/g4linux-dark.xml
 
 clean:
 	rm -f g4-text $(OBJ)

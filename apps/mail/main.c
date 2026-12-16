@@ -147,117 +147,101 @@ void set_setting_str(const char *key, const char *v)
 	".g4mail-aux .provider { padding: 5px 12px; }" \
 	".g4mail-aux .provider label { font-size: 15px; }"
 
-static const char *CSS_LIGHT = CSS_COMMON
-	"window.g4mail, window.g4mail-aux, .g4mail-aux dialog { background-color: #ececec; color: #1d1d1f; }"
-	".g4mail label, .g4mail-aux label { color: #1d1d1f; }"
-	".g4mail .toolbar, .g4mail-aux .toolbar { background-image: linear-gradient(#ebebed, #dfdfe2); border-bottom: 1px solid #c6c6ca; }"
-	".g4mail .toolbar button, .g4mail-aux .toolbar button { background-image: linear-gradient(#fdfdfd, #f3f3f5); border: 1px solid #c6c6cb;"
-	"  color: #6b6b70; }"
-	".g4mail .toolbar button:hover, .g4mail-aux .toolbar button:hover { background-image: linear-gradient(#ffffff, #ececef); }"
-	".g4mail .toolbar button:active, .g4mail .toolbar button:checked { background-image: linear-gradient(#d6d6da, #dfdfe3); color: #3a3a3c; }"
-	".g4mail .toolbar button:disabled, .g4mail-aux .toolbar button:disabled { color: #c2c2c6; background-image: linear-gradient(#f8f8f9, #f1f1f3); }"
-	".g4mail .toolbar entry { background: #ffffff; border: 1px solid #c6c6cb; box-shadow: inset 0 1px rgba(0,0,0,.04); }"
-	".g4mail .toolbar entry:focus { border-color: #0a78f0; box-shadow: 0 0 0 3px rgba(10,120,240,.28); }"
-	".g4mail .favbar { background-color: #e4e4e7; border-bottom: 1px solid #c6c6ca; }"
-	".g4mail .favbar button label { color: #3a3a3c; }"
-	".g4mail .favbar button:hover { background-color: rgba(0,0,0,.05); }"
-	".g4mail .favbar button:checked { background-color: #cfcfd3; }"
-	".g4mail .favbar button:checked label { color: #6b6b70; }"
-	".g4mail .sidebar, .g4mail .sidebar treeview, .g4mail .sidebar viewport { background-color: #f2f2f3; }"
-	".g4mail .sidebar { border-right: 1px solid #d1d1d4; }"
-	".g4mail .sidebar-head, .g4mail .status { color: #86868b; }"
-	".g4mail .listcol, .g4mail .listcol treeview { background-color: #ffffff; }"
-	".g4mail .listcol { border-right: 1px solid #d6d6d9; }"
-	".g4mail .sortbar { background-color: #f6f6f7; border-bottom: 1px solid #e0e0e3; }"
-	".g4mail .sortbar button label { color: #3a3a3c; }"
+/* The colours are the theme's (g4_*), so Mail is Light or Dark, with the accent, as
+ * System Settings' General pane says, and changes with it. */
+static const char *CSS_COLOURS =
+	"window.g4mail, window.g4mail-aux, .g4mail-aux dialog { background-color: @g4_window; color: @g4_text; }"
+	".g4mail label, .g4mail-aux label { color: @g4_text; }"
+	".g4mail .toolbar, .g4mail-aux .toolbar { background-image: linear-gradient(@g4_toolbar_top, @g4_toolbar_bottom); border-bottom: 1px solid @g4_toolbar_line; }"
+	".g4mail .toolbar button, .g4mail-aux .toolbar button { background-image: linear-gradient(@g4_control, shade(@g4_control, 0.96)); border: 1px solid @g4_border;"
+	"  color: @g4_text_secondary; }"
+	".g4mail .toolbar button:hover, .g4mail-aux .toolbar button:hover { background-image: linear-gradient(@g4_control_hover, shade(@g4_control_hover, 0.96)); }"
+	".g4mail .toolbar button:active, .g4mail .toolbar button:checked { background-image: linear-gradient(@g4_control_active, shade(@g4_control_active, 1.03)); color: @g4_text; }"
+	".g4mail .toolbar button:disabled, .g4mail-aux .toolbar button:disabled { color: @g4_text_disabled; background-image: linear-gradient(@g4_control_disabled, @g4_control_disabled); }"
+	".g4mail .toolbar entry { background: @g4_content; border: 1px solid @g4_border; box-shadow: inset 0 1px rgba(0,0,0,.04); color: @g4_text; }"
+	".g4mail .toolbar entry:focus { border-color: @g4_accent; box-shadow: 0 0 0 3px alpha(@g4_accent, .28); }"
+	".g4mail .favbar { background-color: mix(@g4_toolbar_bottom, @g4_sidebar, 0.5); border-bottom: 1px solid @g4_toolbar_line; }"
+	".g4mail .favbar button label { color: @g4_text; }"
+	".g4mail .favbar button:hover { background-color: @g4_hover; }"
+	".g4mail .favbar button:checked { background-color: alpha(@g4_text, .12); }"
+	".g4mail .favbar button:checked label { color: @g4_text; }"
+	".g4mail .sidebar, .g4mail .sidebar treeview, .g4mail .sidebar viewport { background-color: @g4_sidebar; }"
+	".g4mail .sidebar { border-right: 1px solid @g4_separator; }"
+	".g4mail .sidebar-head, .g4mail .status { color: @g4_text_secondary; }"
+	".g4mail .listcol, .g4mail .listcol treeview { background-color: @g4_content; }"
+	".g4mail .listcol { border-right: 1px solid @g4_separator; }"
+	".g4mail .sortbar { background-color: @g4_header; border-bottom: 1px solid @g4_separator; }"
+	".g4mail .sortbar button label { color: @g4_text; }"
+	".g4mail .sortbar button { color: @g4_text_secondary; }"
 	".g4mail treeview.view:selected { background-color: transparent; }"
-	".g4mail .viewer, .g4mail .viewer textview, .g4mail .viewer textview text, .g4mail .viewer viewport { background-color: #ffffff; color: #1d1d1f; }"
-	".g4mail .viewer-head { border-bottom: 1px solid #e6e6e9; }"
-	".g4mail .date, .g4mail .meta, .g4mail .empty { color: #8e8e93; }"
-	".g4mail .details label { color: #0a78f0; }"
-	".g4mail .banner { background-color: #f7f7f8; border-bottom: 1px solid #e6e6e9; }"
-	".g4mail .banner label { color: #4a4a4f; }"
-	".g4mail .chip:hover { background-color: #f1f1f3; border-color: #e1e1e4; }"
-	".g4mail .thread { background-color: #fbfbfc; border-bottom: 1px solid #ececef; }"
-	".g4mail .thread button:hover { background-color: #ececef; }"
-	".g4mail paned > separator { background-color: #d1d1d4; }"
-	".g4mail-aux .field { border-color: #e3e3e6; }"
-	".g4mail-aux .field-label { color: #8e8e93; }"
-	".g4mail-aux .compose-body, .g4mail-aux textview.compose, .g4mail-aux textview.compose text { background-color: #ffffff; color: #1d1d1f; }"
-	".g4mail-aux .fields { background-color: #ffffff; }"
-	".g4mail-aux .prefbar { background-image: linear-gradient(#ebebed, #dfdfe2); border-bottom: 1px solid #c6c6ca; }"
-	".g4mail-aux .prefbar button:checked { background-color: rgba(0,0,0,.09); }"
-	".g4mail-aux .note { color: #6e6e73; }";
+	".g4mail .viewer, .g4mail .viewer textview, .g4mail .viewer textview text, .g4mail .viewer viewport { background-color: @g4_content; color: @g4_text; }"
+	".g4mail .viewer-head { border-bottom: 1px solid @g4_separator; }"
+	".g4mail .date, .g4mail .meta, .g4mail .empty { color: @g4_text_secondary; }"
+	".g4mail .details label { color: @g4_link; }"
+	".g4mail .banner { background-color: mix(@g4_content, @g4_window, 0.5); border-bottom: 1px solid @g4_separator; }"
+	".g4mail .banner label { color: @g4_text_secondary; }"
+	".g4mail .chip:hover { background-color: @g4_hover; border-color: @g4_separator; }"
+	".g4mail .thread { background-color: mix(@g4_content, @g4_window, 0.3); border-bottom: 1px solid @g4_separator; }"
+	".g4mail .thread button:hover { background-color: @g4_hover; }"
+	".g4mail .viewer button.details, .g4mail .viewer button.chip, .g4mail .viewer .thread button {"
+	"  background-image: none; background-color: transparent; border-color: transparent; box-shadow: none; }"
+	".g4mail .viewer button.chip:hover, .g4mail .viewer .thread button:hover { background-color: @g4_hover; }"
+	".g4mail paned > separator { background-color: @g4_separator; }"
+	".g4mail-aux .field { border-color: @g4_separator; }"
+	".g4mail-aux .field-label { color: @g4_text_secondary; }"
+	".g4mail-aux .field entry { color: @g4_text; }"
+	".g4mail-aux .compose-body, .g4mail-aux textview.compose, .g4mail-aux textview.compose text { background-color: @g4_content; color: @g4_text; }"
+	".g4mail-aux .fields { background-color: @g4_content; }"
+	".g4mail-aux .prefbar { background-image: linear-gradient(@g4_toolbar_top, @g4_toolbar_bottom); border-bottom: 1px solid @g4_toolbar_line; }"
+	".g4mail-aux .prefbar button:checked { background-color: alpha(@g4_text, .09); }"
+	".g4mail-aux .note { color: @g4_text_secondary; }";
 
-static const char *CSS_DARK = CSS_COMMON
-	"window.g4mail, window.g4mail-aux, .g4mail-aux dialog { background-color: #323234; color: #e5e5e7; }"
-	".g4mail label, .g4mail-aux label { color: #e5e5e7; }"
-	".g4mail .toolbar, .g4mail-aux .toolbar { background-image: linear-gradient(#3c3c3f, #333336); border-bottom: 1px solid #1c1c1e; }"
-	".g4mail .toolbar button, .g4mail-aux .toolbar button { background-image: linear-gradient(#5d5d61, #545458); border: 1px solid #2a2a2c;"
-	"  color: #d2d2d6; }"
-	".g4mail .toolbar button:hover, .g4mail-aux .toolbar button:hover { background-image: linear-gradient(#66666a, #5c5c60); }"
-	".g4mail .toolbar button:active, .g4mail .toolbar button:checked { background-image: linear-gradient(#77777b, #6d6d71); color: #ffffff; }"
-	".g4mail .toolbar button:disabled, .g4mail-aux .toolbar button:disabled { color: #77777b; background-image: linear-gradient(#48484b, #444447); }"
-	".g4mail .toolbar entry { background: #4a4a4d; border: 1px solid #2a2a2c; color: #e5e5e7; }"
-	".g4mail .toolbar entry:focus { border-color: #2f8bff; box-shadow: 0 0 0 3px rgba(47,139,255,.35); }"
-	".g4mail .favbar { background-color: #2c2c2e; border-bottom: 1px solid #1c1c1e; }"
-	".g4mail .favbar button label { color: #d8d8dc; }"
-	".g4mail .favbar button:hover { background-color: rgba(255,255,255,.06); }"
-	".g4mail .favbar button:checked { background-color: #505054; }"
-	".g4mail .favbar button:checked label { color: #a8a8ad; }"
-	".g4mail .sidebar, .g4mail .sidebar treeview, .g4mail .sidebar viewport { background-color: #29292b; }"
-	".g4mail .sidebar { border-right: 1px solid #141416; }"
-	".g4mail .sidebar-head, .g4mail .status { color: #8d8d92; }"
-	".g4mail .listcol, .g4mail .listcol treeview { background-color: #1f1f21; }"
-	".g4mail .listcol { border-right: 1px solid #141416; }"
-	".g4mail .sortbar { background-color: #262628; border-bottom: 1px solid #141416; }"
-	".g4mail .sortbar button label { color: #e5e5e7; }"
-	".g4mail treeview.view:selected { background-color: transparent; }"
-	".g4mail .viewer, .g4mail .viewer textview, .g4mail .viewer textview text, .g4mail .viewer viewport { background-color: #1f1f21; color: #e5e5e7; }"
-	".g4mail .viewer-head { border-bottom: 1px solid #3a3a3d; }"
-	".g4mail .date, .g4mail .meta, .g4mail .empty { color: #98989d; }"
-	".g4mail .details label { color: #3b94ff; }"
-	".g4mail .banner { background-color: #2a2a2c; border-bottom: 1px solid #3a3a3d; }"
-	".g4mail .banner label { color: #c8c8cc; }"
-	".g4mail .chip:hover { background-color: #2f2f32; border-color: #3d3d40; }"
-	".g4mail .thread { background-color: #252527; border-bottom: 1px solid #333336; }"
-	".g4mail .thread button:hover { background-color: #333336; }"
-	".g4mail paned > separator { background-color: #141416; }"
-	".g4mail-aux .field { border-color: #3a3a3d; }"
-	".g4mail-aux .field-label { color: #98989d; }"
-	".g4mail-aux .field entry { color: #e5e5e7; }"
-	".g4mail-aux .compose-body, .g4mail-aux textview.compose, .g4mail-aux textview.compose text { background-color: #1f1f21; color: #e5e5e7; }"
-	".g4mail-aux .fields { background-color: #1f1f21; }"
-	".g4mail-aux .prefbar { background-image: linear-gradient(#3c3c3f, #333336); border-bottom: 1px solid #1c1c1e; }"
-	".g4mail-aux .prefbar button:checked { background-color: rgba(255,255,255,.12); }"
-	".g4mail-aux .note { color: #98989d; }"
-	".g4mail-aux entry, .g4mail-aux textview text, .g4mail-aux list, .g4mail-aux treeview { background-color: #1f1f21; color: #e5e5e7;"
-	"  border-color: #444447; }"
-	".g4mail-aux button, .g4mail-aux combobox button, .g4mail .viewer button, .g4mail .banner button {"
-	"  background-image: linear-gradient(#5d5d61, #545458); border-color: #2a2a2c; color: #e5e5e7; box-shadow: none; }"
-	".g4mail-aux button:hover, .g4mail .banner button:hover { background-image: linear-gradient(#66666a, #5c5c60); }"
-	".g4mail-aux button:disabled { background-image: linear-gradient(#48484b, #444447); color: #77777b; }"
-	".g4mail-aux button label, .g4mail-aux combobox button label, .g4mail .banner button label { color: #e5e5e7; }"
-	".g4mail-aux .prefbar button, .g4mail .viewer button.details, .g4mail .viewer button.chip, .g4mail .viewer .thread button {"
-	"  background-image: none; border-color: transparent; box-shadow: none; }"
-	".g4mail-aux list row:selected, .g4mail-aux list row:selected label { background-color: #0a78f0; color: #ffffff; }"
-	".g4mail-aux dialog, .g4mail-aux .dialog-action-area { background-color: #323234; }";
+/* Is the theme dark now? (Its window colour, darker than half grey.) Mail's own
+ * drawing (the list's rows, quoted text, icons) asks. */
+static gboolean theme_is_dark(void)
+{
+	GtkWidgetPath *path = gtk_widget_path_new();
+	gtk_widget_path_append_type(path, GTK_TYPE_WINDOW);
+	GtkStyleContext *sc = gtk_style_context_new();
+	gtk_style_context_set_path(sc, path);
+	gtk_style_context_set_screen(sc, gdk_screen_get_default());
+	GdkRGBA c;
+	gboolean d = gtk_style_context_lookup_color(sc, "theme_bg_color", &c) && 0.299 * c.red + 0.587 * c.green + 0.114 * c.blue < 0.5;
+	g_object_unref(sc);
+	gtk_widget_path_unref(path);
+	return d;
+}
+
+static gboolean restyle_later(gpointer u)
+{
+	(void)u;
+	dark = theme_is_dark();
+	if (main_window)
+		window_refresh_list();
+	return G_SOURCE_REMOVE;
+}
+
+static void on_theme_changed(GObject *o, GParamSpec *p, gpointer u)
+{
+	(void)o;
+	(void)p;
+	(void)u;
+	/* (once GTK has read the new theme) */
+	g_idle_add(restyle_later, NULL);
+}
 
 void apply_appearance(void)
 {
-	char *a = setting_str("appearance", "light");
-	dark = !g_strcmp0(a, "dark");
-	g_free(a);
 	if (!css) {
 		css = gtk_css_provider_new();
+		char *all = g_strconcat(CSS_COMMON, CSS_COLOURS, NULL);
+		gtk_css_provider_load_from_data(css, all, -1, NULL);
+		g_free(all);
 		gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
 							  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+		g_signal_connect(gtk_settings_get_default(), "notify::gtk-theme-name", G_CALLBACK(on_theme_changed), NULL);
 	}
-	gtk_css_provider_load_from_data(css, dark ? CSS_DARK : CSS_LIGHT, -1, NULL);
-	/* GTK's own widgets (menus, dialogs) follow where the theme can */
-	g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", dark, NULL);
-	if (main_window)
-		gtk_widget_queue_draw(GTK_WIDGET(main_window));
+	dark = theme_is_dark();
 }
 
 /* ---- Helpers ---- */

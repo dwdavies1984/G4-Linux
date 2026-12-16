@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- G4 Linux: Text's colours for code and settings in Dark, after the colours
+     programmers on the Mac know from its dark appearance: keywords in pink, strings
+     in coral, comments in slate, numbers in gold, types in sky blue. Text uses it
+     whenever the desktop is dark (System Settings, General). -->
+<style-scheme id="g4linux-dark" name="G4 Linux Dark" version="1.0" parent-scheme="classic">
+  <author>G4 Linux</author>
+  <description>Text's colours in Dark: easy on the eyes at night</description>
+
+  <color name="pink"   value="#fc5fa3"/>
+  <color name="coral"  value="#fc6a5d"/>
+  <color name="slate"  value="#7f8c98"/>
+  <color name="gold"   value="#d0bf69"/>
+  <color name="sky"    value="#5dd8ff"/>
+  <color name="mint"   value="#67b7a4"/>
+  <color name="orange" value="#fd8f3f"/>
+  <color name="lilac"  value="#a167e6"/>
+
+  <style name="text"                foreground="#e5e5e7" background="#1e1e1f"/>
+  <style name="selection"           foreground="#ffffff" background="#3f638b"/>
+  <style name="cursor"              foreground="#e5e5e7"/>
+  <style name="line-numbers"        foreground="#6c6c70" background="#252527"/>
+  <style name="current-line"        background="#2a2a2e"/>
+  <style name="current-line-number" foreground="#c8c8cc" background="#2a2a2e"/>
+  <style name="bracket-match"       foreground="#ffffff" background="#5a4b1a"/>
+  <style name="bracket-mismatch"    foreground="#ffffff" background="#a8322e"/>
+  <style name="search-match"        foreground="#ffffff" background="#6b5a10"/>
+  <style name="right-margin"        foreground="#ffffff" background="#ffffff"/>
+
+  <style name="def:comment"         foreground="slate"/>
+  <style name="def:shebang"         foreground="slate" bold="true"/>
+  <style name="def:doc-comment-element" foreground="slate" bold="true"/>
+  <style name="def:constant"        foreground="gold"/>
+  <style name="def:string"          foreground="coral"/>
+  <style name="def:special-char"    foreground="lilac"/>
+  <style name="def:number"          foreground="gold"/>
+  <style name="def:boolean"         foreground="pink" bold="true"/>
+  <style name="def:identifier"      foreground="mint"/>
+  <style name="def:statement"       foreground="pink" bold="true"/>
+  <style name="def:keyword"         foreground="pink" bold="true"/>
+  <style name="def:type"            foreground="sky"/>
+  <style name="def:function"        foreground="mint"/>
+  <style name="def:preprocessor"    foreground="orange"/>
+  <style name="def:builtin"         foreground="lilac"/>
+  <style name="def:heading"         foreground="sky" bold="true"/>
+  <style name="def:emphasis"        italic="true"/>
+  <style name="def:strong-emphasis" bold="true"/>
+  <style name="def:inline-code"     foreground="coral"/>
+  <style name="def:link-text"       foreground="sky"/>
+  <style name="def:link-destination" foreground="slate" underline="true"/>
+  <style name="def:list-marker"     foreground="pink" bold="true"/>
+  <style name="def:preformatted-section" foreground="coral"/>
+  <style name="def:error"           foreground="#ff6b64" underline="error"/>
+  <style name="def:note"            foreground="sky" bold="true"/>
+  <style name="def:net-address"     foreground="sky" underline="true"/>
+
+  <style name="diff:added-line"     foreground="#7ac77a"/>
+  <style name="diff:removed-line"   foreground="#fc6a5d"/>
+  <style name="diff:location"       foreground="lilac" bold="true"/>
+  <style name="sh:variable"         foreground="mint"/>
+  <style name="xml:tags"            foreground="pink"/>
+  <style name="xml:attribute-name"  foreground="orange"/>
+</style-scheme>
