@@ -219,6 +219,7 @@ void restack(void)
 	}
 	reveal_update();
 	seams_update();
+	switcher_raise();
 }
 
 /* ---- Focus ---- */

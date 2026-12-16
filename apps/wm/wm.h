@@ -139,6 +139,8 @@ struct Client {
 	unsigned long serial;       /* the first request of ours about it: events from before
 				     * are about an earlier window with the same id */
 	Time ping_sent, ping_answer;
+	double ping_mono;           /* when the last ping was sent (ms, monotonic) */
+	char *app_key, *app_name, *app_icon;    /* its program, as the Dock sees it (apps.c) */
 	Time close_asked;           /* when closing was last asked of it */
 	bool managing;              /* still being set up */
 };
@@ -170,7 +172,7 @@ extern bool dirty_stack, dirty_lists, dirty_workarea, dirty_titles;
 /* ---- Atoms ---- */
 enum {
 	WM_PROTOCOLS, WM_DELETE_WINDOW, WM_TAKE_FOCUS, WM_STATE, WM_CHANGE_STATE, WM_CLIENT_LEADER,
-	UTF8_STRING, MANAGER, MOTIF_WM_HINTS, GTK_FRAME_EXTENTS, G4_FRAME, G4_WM_TIME, G4_SNAP, G4_WM_SNAP, G4_ASSIST,
+	UTF8_STRING, MANAGER, MOTIF_WM_HINTS, GTK_FRAME_EXTENTS, G4_FRAME, G4_WM_TIME, G4_SNAP, G4_WM_SNAP, G4_ASSIST, G4_SWITCHER, G4_FORCE_QUIT,
 	NET_SUPPORTED, NET_SUPPORTING_WM_CHECK, NET_WM_NAME, NET_WM_VISIBLE_NAME, NET_WM_ICON_NAME,
 	NET_CLIENT_LIST, NET_CLIENT_LIST_STACKING, NET_NUMBER_OF_DESKTOPS, NET_DESKTOP_GEOMETRY,
 	NET_DESKTOP_VIEWPORT, NET_CURRENT_DESKTOP, NET_DESKTOP_NAMES, NET_ACTIVE_WINDOW, NET_WORKAREA,
@@ -342,6 +344,50 @@ void reveal_update(void);
 bool reveal_enter(XCrossingEvent *e);
 long reveal_wait_ms(void);
 void reveal_timer(void);
+
+/* ---- apps.c ---- */
+void apps_refresh(void);
+const char *app_key(Client *c);
+const char *app_name(Client *c);
+void app_forget(Client *c);
+bool app_window(Client *c);
+cairo_surface_t *app_icon(Client *c, int size);
+void apps_note_new(void);
+void apps_warm(void);
+void apps_start(void);
+bool compositor_on(void);
+bool app_protected(Client *c);
+
+/* ---- switcher.c ---- */
+int switcher_icon_size(void);
+void switcher_prepare(void);
+void switcher_prepare_font(void);
+bool switcher_on(void);
+void switcher_start(int dir, Time t);
+void switcher_key(XKeyEvent *e);
+void switcher_release(XKeyEvent *e);
+bool switcher_event(XEvent *e);
+void switcher_forget(Client *c);
+void switcher_raise(void);
+void app_bring_forward(const char *key, Time t);
+void app_hide(Client *c);
+
+/* ---- forcequit.c ---- */
+bool fq_is_own(Window w);
+void ping_client(Client *c, Time t);
+void fq_open(Time t);
+void fq_close(void);
+bool fq_event(XEvent *e);
+void fq_watch_close(Client *c);
+long fq_wait_ms(void);
+void fq_timer(void);
+void fq_ping_answered(Client *c);
+void fq_forget(Client *c);
+void fq_changed(void);
+
+/* ---- input.c (the keys) ---- */
+bool mod4_held(void);
+bool is_mod4_key(KeyCode k);
 
 /* ---- assist.c ---- */
 bool assist_shown(void);

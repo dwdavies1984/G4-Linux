@@ -5,6 +5,7 @@
 #   bin/forge run apps/wm/tests/run.sh all          everything: build, then each test (a fresh X each)
 #   bin/forge run apps/wm/tests/run.sh test [NAME]  the tests (or those whose names contain NAME)
 #   bin/forge run apps/wm/tests/run.sh memcheck     a plain build's memory over 2000 windows
+#   bin/forge run apps/wm/tests/run.sh perf [REF]   memory and idle wake-ups (the tree's, or a commit's)
 #   bin/forge run apps/wm/tests/run.sh ppc [NAME]   the tests against the G4's own (PowerPC) build
 #   bin/forge run apps/wm/tests/run.sh comp         with g4-compositor (a copy, on llvmpipe)
 #   bin/forge run apps/wm/tests/run.sh shell [--comp] with the real menu bar and Dock (a copy)
@@ -24,6 +25,7 @@ export FONTCONFIG_FILE=$T/fonts.conf LANG=C.UTF-8 NO_AT_BRIDGE=1 GTK_OVERLAY_SCR
 export XCURSOR_PATH=$BR/usr/share/icons XCURSOR_THEME=macOS
 export ASAN_OPTIONS=detect_leaks=${LEAKS:-0}:fast_unwind_on_malloc=0:abort_on_error=0:log_path=$T/asan UBSAN_OPTIONS=print_stacktrace=1:log_path=$T/ubsan
 export G4WM_OUT=$REPO/out/g4-wm G4WM_BIN=$T/g4-wm G4WM_GTKTEST=$T/gtktest G4WM_TMP=$T
+export G4_ROOT=$BR          # (g4-wm's dock.conf, icons and Applications: the build root's)
 [ -f $T/fonts.conf ] || cat > $T/fonts.conf <<CONF
 <?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd">
 <fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><dir>$BR/usr/share/fonts/inter</dir><cachedir>$T/fccache</cachedir></fontconfig>
@@ -81,6 +83,17 @@ memcheck)
 	# A plain build, as shipped (-O2, no sanitizers): does its memory stay put?
 	(cd $T/build && make -s clean && make -s CFLAGS="-O2" && cp g4-wm $T/g4-wm-plain && make -s clean)
 	G4WM_BIN=$T/g4-wm-plain python3 "$REPO/apps/wm/tests/memcheck.py" ;;
+perf)
+	# Memory and idle wake-ups of a plain build (-O2, as shipped): of the tree, or of a
+	# commit (run.sh perf fc67562), for before and after.
+	rm -rf $T/perf && mkdir -p $T/perf
+	if [ -n "${2:-}" ]; then
+		git -C "$REPO" archive "$2" apps/wm | tar -x -C $T/perf --strip-components=2
+	else
+		cp "$REPO"/apps/wm/*.c "$REPO"/apps/wm/*.h "$REPO"/apps/wm/Makefile $T/perf/
+	fi
+	(cd $T/perf && make -s CFLAGS="-O2" 2>&1 | grep -E "warning|error") ; [ -x $T/perf/g4-wm ] || exit 1
+	G4WM_BIN=$T/perf/g4-wm python3 "$REPO/apps/wm/tests/perf.py" ${3:-60} ;;
 shot)
 	import -window root "$REPO/out/g4-wm/$2.png" && echo "out/g4-wm/$2.png" ;;
 x)

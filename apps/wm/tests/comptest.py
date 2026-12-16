@@ -87,6 +87,16 @@ def main():
         xdo('mouseup', 1)
         time.sleep(1.5)
         s.shot('comp-snap-split')
+        # The switcher, see-through over them.
+        xdo('keydown', 'super')
+        xdo('key', 'Tab')
+        check(w.wait_for(lambda: w.switcher(s) is not None), 'the switcher')
+        time.sleep(0.8)
+        sw = w.switcher(s)
+        px, py, pw, ph = sw['rect']
+        s.shot('comp-switcher', (px - 40, py - 40, pw + 80, ph + 80))
+        xdo('keyup', 'super')
+        check(w.wait_for(lambda: w.switcher(s) is None), 'gone')
         check(comp.poll() is None, 'the compositor still runs')
         check(s.wm.poll() is None, 'g4-wm still runs')
         text = open(w.T + '/comp.log').read()

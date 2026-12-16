@@ -6,5 +6,7 @@
 BR=/home/dylandavies.linux/work/buildroot-ppc
 d=${DISPLAY:-:88}
 case "$d" in :*) d=127.0.0.1$d ;; esac
-exec sudo QEMU_CPU=7447a chroot $BR /usr/bin/env -i QEMU_CPU=7447a HOME=/tmp/g4wm-ppc DISPLAY=$d LANG=C.UTF-8 \
+# (As the person running the tests, as g4-wm runs on the G4: not as root. Its log is
+# theirs, and Force Quit ends their programs, as it would there.)
+exec sudo QEMU_CPU=7447a chroot --userspec=$(id -u):$(id -g) $BR /usr/bin/env -i QEMU_CPU=7447a HOME=/tmp/g4wm-ppc DISPLAY=$d LANG=C.UTF-8 \
 	XCURSOR_THEME=macOS PATH=/usr/bin:/bin /var/db/repos/g4linux/.shchk/wm/g4-wm "$@"

@@ -12,7 +12,7 @@ Atom atoms[ATOM_COUNT];
 
 static const char *atom_names[ATOM_COUNT] = {
 	"WM_PROTOCOLS", "WM_DELETE_WINDOW", "WM_TAKE_FOCUS", "WM_STATE", "WM_CHANGE_STATE", "WM_CLIENT_LEADER",
-	"UTF8_STRING", "MANAGER", "_MOTIF_WM_HINTS", "_GTK_FRAME_EXTENTS", "_G4_FRAME", "_G4_WM_TIME", "_G4_SNAP", "_G4_WM_SNAP", "_G4_ASSIST",
+	"UTF8_STRING", "MANAGER", "_MOTIF_WM_HINTS", "_GTK_FRAME_EXTENTS", "_G4_FRAME", "_G4_WM_TIME", "_G4_SNAP", "_G4_WM_SNAP", "_G4_ASSIST", "_G4_SWITCHER", "_G4_FORCE_QUIT",
 	"_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "_NET_WM_VISIBLE_NAME", "_NET_WM_ICON_NAME",
 	"_NET_CLIENT_LIST", "_NET_CLIENT_LIST_STACKING", "_NET_NUMBER_OF_DESKTOPS", "_NET_DESKTOP_GEOMETRY",
 	"_NET_DESKTOP_VIEWPORT", "_NET_CURRENT_DESKTOP", "_NET_DESKTOP_NAMES", "_NET_ACTIVE_WINDOW", "_NET_WORKAREA",
@@ -474,8 +474,10 @@ void handle_client_message(XClientMessageEvent *e)
 	}
 	if (t == A(WM_PROTOCOLS) && e->window == root && (Atom)e->data.l[0] == A(NET_WM_PING)) {
 		Client *p = client_of((Window)e->data.l[2]);
-		if (p)
+		if (p) {
 			p->ping_answer = CARD32(e->data.l[1]);
+			fq_ping_answered(p);
+		}
 		return;
 	}
 	if (t == A(NET_REQUEST_FRAME_EXTENTS)) {

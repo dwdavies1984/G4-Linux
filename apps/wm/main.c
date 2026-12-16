@@ -3,7 +3,9 @@
  * Mac OS X's frames (a title bar with its traffic lights, round top corners) around
  * every program's window, drawn with cairo and shaped by X itself so they look right
  * with or without the compositor; workspaces, the Dock's minimising, full screen and
- * zoom; and the ICCCM and EWMH, so every kind of program is at home.
+ * zoom; snapping and tiling (snap.c, assist.c); the Command-Tab switcher (switcher.c)
+ * and Force Quit Applications (forcequit.c), knowing programs as the Dock does (apps.c);
+ * and the ICCCM and EWMH, so every kind of program is at home.
  *
  *   g4-wm [--replace] [--debug]
  *
@@ -291,6 +293,8 @@ static void handle_event(XEvent *e)
 	Client *c;
 	if (assist_shown() && assist_event(e))
 		return;                 /* (Snap Assist's cards, while they show) */
+	if (switcher_event(e) || fq_event(e))
+		return;                 /* (the switcher's panel, Force Quit's window) */
 	if (trace_on && (e->type == MapRequest || e->type == UnmapNotify || e->type == DestroyNotify ||
 			 e->type == ReparentNotify || e->type == CreateNotify))
 		debug("event %d on 0x%lx for 0x%lx, serial %lu (next %lu)", e->type, e->xany.window,
@@ -333,7 +337,8 @@ static void handle_event(XEvent *e)
 		c = client_of(e->xreparent.window);
 		if (c && e->xreparent.parent != c->frame && e->xany.serial >= c->serial) {
 			/* Taken elsewhere by its program (into another, say): not ours now. */
-			XRemoveFromSaveSet(dpy, c->win);
+			if (!fq_is_own(c->win))
+				XRemoveFromSaveSet(dpy, c->win);
 			unmanage(c, U_DESTROYED);
 		}
 		break;
@@ -476,11 +481,16 @@ static void run(void)
 		int top = MAX(xfd, wake[0]);
 		/* (Asleep until an event, or until a program being resized has been waited
 		 * on long enough.) */
-		long wait = drag_wait_ms(), fade = snap_wait_ms(), rv = reveal_wait_ms();
+		apps_warm();               /* (new windows' programs and icons, while it's quiet) */
+		if (XPending(dpy))
+			continue;
+		long wait = drag_wait_ms(), fade = snap_wait_ms(), rv = reveal_wait_ms(), fq = fq_wait_ms();
 		if (fade >= 0 && (wait < 0 || fade < wait))
 			wait = fade;           /* (the snap preview fading in or out) */
 		if (rv >= 0 && (wait < 0 || rv < wait))
 			wait = rv;             /* (a panel over full screen: has the pointer left it?) */
+		if (fq >= 0 && (wait < 0 || fq < wait))
+			wait = fq;             /* (Force Quit: pings, a close watched, a process ending) */
 		struct timeval tv = {wait / 1000, (wait % 1000) * 1000};
 		int n = select(top + 1, &rd, NULL, NULL, wait >= 0 ? &tv : NULL);
 		if (n < 0 && errno != EINTR)
@@ -489,6 +499,7 @@ static void run(void)
 			drag_timer();
 		snap_timer();
 		reveal_timer();
+		fq_timer();
 		if (wake[0] >= 0 && FD_ISSET(wake[0], &rd)) {
 			char b[16];
 			while (read(wake[0], b, sizeof b) > 0) {
@@ -634,6 +645,7 @@ int main(int argc, char **argv)
 	Window was_active = get_window_prop(root, A(NET_ACTIVE_WINDOW));
 	ewmh_init();
 	keys_grab();
+	apps_start();
 	adopt_windows();
 	flush_dirty();
 	Client *c = client_of(was_active);

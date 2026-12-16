@@ -2,8 +2,9 @@
  * moving and resizing, and going round the windows with Command-Tab.
  *
  *   Command-M  minimise          Command-W  close        Command-H  hide the program
- *   Command-Control-F  zoom      Command-Tab, Command-Shift-Tab  the next window
+ *   Command-Control-F  zoom      Command-Tab, Command-Shift-Tab  the switcher (switcher.c)
  *   Command-`  the program's next window (with Shift: the one before)
+ *   Command-Option-Escape  Force Quit Applications (forcequit.c)
  *   Control-Left, Control-Right  the workspace before or after (round from 4 to 1)
  *   Control-Option-Shift-Left, -Right  the window to that workspace, and along
  *
@@ -24,7 +25,7 @@
 #include <X11/extensions/sync.h>
 
 enum { K_MIN, K_CLOSE, K_HIDE, K_ZOOM, K_NEXT, K_PREV, K_DESK_L, K_DESK_R, K_MOVE_L, K_MOVE_R, K_APP_NEXT, K_APP_PREV,
-       K_SNAP };       /* (K_SNAP + a SNAP_ target or action: the snapping keys) */
+       K_FORCE_QUIT, K_SNAP };       /* (K_SNAP + a SNAP_ target or action: the snapping keys) */
 
 static const struct { unsigned mods; KeySym sym; int action; } keys[] = {
 	{Mod4Mask, XK_m, K_MIN},
@@ -39,6 +40,7 @@ static const struct { unsigned mods; KeySym sym; int action; } keys[] = {
 	{ControlMask | Mod1Mask | ShiftMask, XK_Right, K_MOVE_R},
 	{Mod4Mask, XK_grave, K_APP_NEXT},
 	{Mod4Mask | ShiftMask, XK_grave, K_APP_PREV},
+	{Mod4Mask | Mod1Mask, XK_Escape, K_FORCE_QUIT},
 	{Mod4Mask | Mod1Mask, XK_Left, K_SNAP + SNAP_LEFT},
 	{Mod4Mask | Mod1Mask, XK_Right, K_SNAP + SNAP_RIGHT},
 	{Mod4Mask | Mod1Mask, XK_Up, K_SNAP + SNAP_FILL},
@@ -152,6 +154,19 @@ static bool mod4_down(void)
 	return false;
 }
 
+bool mod4_held(void)
+{
+	return mod4_down();
+}
+
+bool is_mod4_key(KeyCode k)
+{
+	for (int i = 0; i < nmod4; i++)
+		if (k == mod4_codes[i])
+			return true;
+	return false;
+}
+
 static void cycle(int dir, bool by_class, Time t)
 {
 	if (cyc.on) {
@@ -161,7 +176,7 @@ static void cycle(int dir, bool by_class, Time t)
 		}
 		return;
 	}
-	if (by_class && (!active || !active->res_class))
+	if (by_class && !active)
 		return;
 	int n = 0;
 	for (Client *c = clients; c; c = c->next)
@@ -175,7 +190,8 @@ static void cycle(int dir, bool by_class, Time t)
 			continue;
 		if (c->type != T_NORMAL && c->type != T_DIALOG && c->type != T_UTILITY && c->type != T_TOOLBAR)
 			continue;
-		if (by_class && (!c->res_class || strcmp(c->res_class, active->res_class)))
+		/* (The program as the Dock sees it: Claude's windows apart from Terminal's.) */
+		if (by_class && strcmp(app_key(c), app_key(active)))
 			continue;
 		list[n++] = c;
 	}
@@ -214,26 +230,16 @@ static void zoom(Client *c)
 	set_maximised(c, !full, !full);
 }
 
-/* Hide the program: all its windows into the Dock (as the menu bar's Hide does). */
+/* Hide the program: all its windows into the Dock (as the menu bar's Hide does); its
+ * program as the Dock sees it (apps.c), so hiding Claude leaves Terminal. A window that
+ * isn't one of a program's (a panel): just it. */
 static void hide_program(Client *c)
 {
-	char *cls = c->res_class ? strdup(c->res_class) : NULL;
-	if (!cls) {
+	if (!app_window(c)) {
 		minimise(c);
 		return;
 	}
-	bool again = true;
-	while (again) {
-		again = false;
-		for (Client *o = clients; o; o = o->next)
-			if (!o->minimised && o->res_class && !strcmp(o->res_class, cls) && !owner_of(o) &&
-			    o->type != T_DOCK && o->type != T_DESKTOP && is_visible_here(o)) {
-				minimise(o);
-				again = true;
-				break;
-			}
-	}
-	free(cls);
+	app_hide(c);
 }
 
 static void drag_key(XKeyEvent *e);
@@ -245,13 +251,20 @@ void handle_key(XKeyEvent *e)
 		drag_key(e);
 		return;
 	}
+	if (switcher_on()) {
+		switcher_key(e);
+		return;
+	}
 	KeySym sym = XLookupKeysym(e, 0);
 	unsigned mods = e->state & MODS;
 	if (cyc.on) {
 		if (sym == XK_Escape)
 			end_cycle(false);
-		else if (sym == XK_Tab || sym == XK_ISO_Left_Tab)
-			cycle(mods & ShiftMask ? -1 : 1, false, e->time);
+		else if (sym == XK_Tab || sym == XK_ISO_Left_Tab) {
+			/* (Going round a program's windows, then Tab: the switcher.) */
+			end_cycle(true);
+			switcher_start(mods & ShiftMask || sym == XK_ISO_Left_Tab ? -1 : 1, e->time);
+		}
 		else if (sym == XK_grave)
 			cycle(mods & ShiftMask ? -1 : 1, true, e->time);
 		else if (sym == XK_Return)
@@ -272,8 +285,9 @@ void handle_key(XKeyEvent *e)
 		case K_CLOSE: if (c) close_client(c, e->time); break;
 		case K_HIDE: if (c) hide_program(c); break;
 		case K_ZOOM: if (c) zoom(c); break;
-		case K_NEXT: cycle(1, false, e->time); break;
-		case K_PREV: cycle(-1, false, e->time); break;
+		case K_NEXT: switcher_start(1, e->time); break;
+		case K_PREV: switcher_start(-1, e->time); break;
+		case K_FORCE_QUIT: fq_open(e->time); break;
 		case K_APP_NEXT: cycle(1, true, e->time); break;
 		case K_APP_PREV: cycle(-1, true, e->time); break;
 		case K_DESK_L: switch_desktop(prev, e->time); break;
@@ -300,6 +314,10 @@ void handle_key(XKeyEvent *e)
 void handle_key_release(XKeyEvent *e)
 {
 	last_time = e->time;
+	if (switcher_on()) {
+		switcher_release(e);
+		return;
+	}
 	if (!cyc.on)
 		return;
 	for (int i = 0; i < nmod4; i++)

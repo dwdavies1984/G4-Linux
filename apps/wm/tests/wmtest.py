@@ -1005,23 +1005,19 @@ def t_move(s):
 
 
 def t_keys(s):
-    """Command-Tab and Command-Shift-Tab go round the windows; Command-` the program's own;
-    Command-Control-F zooms; Command-H hides the program."""
+    """Command-Tab and Command-Shift-Tab go round the programs (the switcher: its own
+    tests); Command-` the program's own windows; Command-Control-F zooms; Command-H hides
+    the program."""
     a = s.make('Key A', 300, 200, cls='Alpha')
     b = s.make('Key B', 300, 200, cls='Beta')
     c = s.make('Key C', 300, 200, cls='Alpha')
     check(wait_for(lambda: s.active() == c), 'C in front')
     xdo('key', 'super+Tab')
-    check(wait_for(lambda: s.active() == b), 'Command-Tab: the one before (B)')
+    check(wait_for(lambda: s.active() == b), 'Command-Tab: the program before (Beta)')
     xdo('key', 'super+Tab')
-    check(wait_for(lambda: s.active() == c), 'again: back to C')
-    xdo('keydown', 'super')
-    xdo('key', 'Tab')
-    xdo('key', 'Tab')
-    xdo('keyup', 'super')
-    check(wait_for(lambda: s.active() == a), 'Tab twice while held: A')
+    check(wait_for(lambda: s.active() == c), 'again: back to Alpha, its window last used (C)')
     xdo('key', 'super+shift+Tab')
-    check(wait_for(lambda: s.active() != a), 'Command-Shift-Tab: another')
+    check(wait_for(lambda: s.active() == b), 'Command-Shift-Tab: Beta')
     s.message(a, '_NET_ACTIVE_WINDOW', 2, 0)
     check(wait_for(lambda: s.active() == a), 'A')
     xdo('key', 'super+grave')
@@ -2261,12 +2257,283 @@ def t_snap_assist(s):
     check(assist(s) is None, 'nothing to offer: no cards')
 
 
+# ---------------------------------------------------------------- the switcher and Force Quit
+
+def switcher(s):
+    """The switcher, if it's up: its panel, how many programs, the one chosen, how long it
+    took to show (us), and each program's window and icon's place."""
+    for k in s.root.query_tree().children:
+        try:
+            if s.prop(k, 'WM_NAME') == 'g4-wm switcher' and k.get_attributes().map_state == X.IsViewable:
+                g = k.get_geometry()
+                v = s.prop(k, '_G4_SWITCHER') or []
+                if len(v) < 3:
+                    return None
+                return dict(rect=(g.x, g.y, g.width, g.height), n=v[0], sel=v[1], us=v[2],
+                            apps=[tuple(v[3 + i * 5:8 + i * 5]) for i in range(v[0])])
+        except error.BadWindow:
+            pass
+    return None
+
+
+def t_switcher(s):
+    """Command-Tab: the switcher, in the middle of the screen, an icon for each program as
+    the Dock has them (G4 Linux's Files, Terminal and Text; Claude, a terminal with the
+    role "claude", apart from Terminal), the one in front first, the one before chosen;
+    shown in under 100 ms. Tab, Shift-Tab, the arrows and the pointer choose; letting go
+    of Command brings the chosen program forward; Escape changes nothing; a quick
+    Command-Tab goes to the one before; Command-H hides the chosen one (chosen again,
+    it's back); Command-Q quits it; a program only on another workspace: round to it."""
+    bars(s)
+    f = open_app(s, 'Files')
+    t = open_app(s, 'Terminal')
+    x = open_app(s, 'Text')
+    cl = s.make('g4-terminal', 500, 300, cls='Terminal', props={'WM_WINDOW_ROLE': (Xatom.STRING, 8, b'claude')})
+    check(wait_for(lambda: s.active() == cl), 'Claude in front')
+    time.sleep(0.5)
+    xdo('keydown', 'super')
+    xdo('key', 'Tab')
+    check(wait_for(lambda: switcher(s) is not None and switcher(s)['us'] > 0), 'the switcher shows')
+    sw = switcher(s)
+    check([a[0] for a in sw['apps']] == [cl, x, t, f], 'Claude, Text, Terminal, Files: %r' %
+          [hex(a[0]) for a in sw['apps']])
+    check(sw['sel'] == 1, 'the one before chosen: %d' % sw['sel'])
+    px, py, pw, ph = sw['rect']
+    check(abs(px + pw // 2 - SW // 2) <= 1 and abs(py + ph // 2 - SH // 2) <= 1, 'in the middle: %r' % (sw['rect'],))
+    check(sw['us'] < 100000 * SLOW, 'shown in %.1f ms' % (sw['us'] / 1000))
+    time.sleep(0.3)
+    s.shot('switcher', (px - 20, py - 20, pw + 40, ph + 40))
+    for key, want in (('Tab', 2), ('shift+Tab', 1), ('Right', 2), ('Left', 1), ('Left', 0), ('Left', 3)):
+        xdo('key', key)
+        check(wait_for(lambda: switcher(s)['sel'] == want), '%s: %d chosen (%d)' % (key, want, switcher(s)['sel']))
+    # The pointer over the third (Terminal).
+    a = switcher(s)['apps'][2]
+    xdo('mousemove', a[1] + a[3] // 2, a[2] + a[4] // 2)
+    check(wait_for(lambda: switcher(s)['sel'] == 2), 'the pointer: Terminal chosen')
+    xdo('keyup', 'super')
+    check(wait_for(lambda: switcher(s) is None), 'Command let go: gone')
+    check(wait_for(lambda: s.active() == t), 'Terminal in front')
+    # A quick Command-Tab: the one before (Claude), no panel.
+    xdo('key', 'super+Tab')
+    check(wait_for(lambda: s.active() == cl), 'a quick Command-Tab: back to Claude')
+    check(switcher(s) is None, 'and no panel left')
+    # Escape: nothing changes.
+    xdo('keydown', 'super')
+    xdo('key', 'Tab')
+    check(wait_for(lambda: switcher(s) is not None), 'up again')
+    xdo('key', 'Escape')
+    check(wait_for(lambda: switcher(s) is None), 'Escape: gone')
+    xdo('keyup', 'super')
+    time.sleep(0.3)
+    check(s.active() == cl, 'and Claude still in front')
+    # Command-H on the chosen (Terminal): hidden; chosen later, back.
+    xdo('keydown', 'super')
+    xdo('key', 'Tab')
+    check(wait_for(lambda: switcher(s) is not None and switcher(s)['apps'][1][0] == t), 'Terminal the one before')
+    xdo('key', 'h')
+    check(wait_for(lambda: s.wm_state(t) == 3), 'Command-H: Terminal hidden')
+    check(switcher(s) is not None and switcher(s)['n'] == 4, 'the switcher still up, Terminal in it')
+    xdo('keyup', 'super')
+    check(wait_for(lambda: s.wm_state(t) == 1 and s.active() == t), 'let go on it: Terminal back, in front')
+    # Command-Q on the chosen: quit.
+    q = s.spawn([sys.executable, HERE + '/xclient.py', 'window', 'Quitter', '--class', 'Quitter'], 'quitter')
+    qw = s.find('Quitter')
+    s.message(t, '_NET_ACTIVE_WINDOW', 2, 0)
+    check(wait_for(lambda: s.active() == t), 'Terminal in front')
+    xdo('keydown', 'super')
+    xdo('key', 'Tab')
+    check(wait_for(lambda: switcher(s) is not None and switcher(s)['apps'][1][0] == qw), 'Quitter the one before')
+    xdo('key', 'q')
+    check(wait_for(lambda: q.poll() is not None and 'delete' in open(T + '/quitter.out').read()),
+          'Command-Q: asked to close, and it did')
+    check(wait_for(lambda: switcher(s) is not None and switcher(s)['n'] == 4), 'gone from the switcher')
+    xdo('key', 'Escape')
+    xdo('keyup', 'super')
+    # A program only on another workspace: round to it.
+    away = s.make('Away', 300, 200, cls='Away')
+    check(wait_for(lambda: s.active() == away), 'Away in front')
+    s.message(away, '_NET_WM_DESKTOP', 2, 2)
+    check(wait_for(lambda: s.prop(s.win(away), '_NET_WM_DESKTOP') == [2]), 'on workspace 3')
+    s.message(f, '_NET_ACTIVE_WINDOW', 2, 0)
+    check(wait_for(lambda: s.active() == f), 'Files in front')
+    xdo('keydown', 'super')
+    xdo('key', 'Tab')
+    check(wait_for(lambda: switcher(s) is not None), 'up')
+    i = [a[0] for a in switcher(s)['apps']].index(away)
+    for _ in range((i - switcher(s)['sel']) % switcher(s)['n']):
+        xdo('key', 'Tab')
+    check(wait_for(lambda: switcher(s)['sel'] == i), 'Away chosen')
+    xdo('keyup', 'super')
+    check(wait_for(lambda: s.prop(s.root, '_NET_CURRENT_DESKTOP') == [2] and s.active() == away),
+          'round to workspace 3, Away in front')
+    s.message(0, '_NET_CURRENT_DESKTOP', 0, 0)
+
+
+def t_switcher_windows(s):
+    """The chosen program's windows all come forward, the one last used in front; the
+    others' stay behind. Command-` goes round the program's own windows (Claude's, not
+    Terminal's, though they share a WM_CLASS)."""
+    a1 = s.make('Alpha One', 300, 200, cls='Alpha')
+    b = s.make('Beta', 300, 200, cls='Beta')
+    a2 = s.make('Alpha Two', 300, 200, cls='Alpha')
+    g = s.make('Gamma', 300, 200, cls='Gamma')
+    check(wait_for(lambda: s.active() == g), 'Gamma in front')
+    s.message(b, '_NET_ACTIVE_WINDOW', 2, 0)
+    check(wait_for(lambda: s.active() == b), 'Beta in front')
+    xdo('keydown', 'super')
+    xdo('key', 'Tab')
+    xdo('key', 'Tab')
+    check(wait_for(lambda: switcher(s) is not None and switcher(s)['apps'][switcher(s)['sel']][0] == a2),
+          'Alpha chosen: %r' % (switcher(s),))
+    xdo('keyup', 'super')
+    check(wait_for(lambda: s.active() == a2), 'Alpha Two in front (Alpha last used)')
+    st = s.stacking()
+    check(st.index(a1) > st.index(b) and st.index(a1) > st.index(g) and st.index(a2) > st.index(a1),
+          'both Alpha windows above Beta and Gamma, Two on top: %r' % [hex(w) for w in st])
+    xdo('key', 'super+grave')
+    check(wait_for(lambda: s.active() == a1), "Command-`: Alpha's other window")
+    # Claude (a terminal with the role "claude") and Terminal share a WM_CLASS, but they're
+    # two programs, as in the Dock: Command-` in Claude stays in Claude.
+    tm = s.make('g4-terminal', 300, 200, cls='Terminal')
+    cl = s.make('g4-terminal', 300, 200, cls='Terminal', props={'WM_WINDOW_ROLE': (Xatom.STRING, 8, b'claude')})
+    check(wait_for(lambda: s.active() == cl), 'Claude in front')
+    xdo('key', 'super+grave')
+    time.sleep(0.5)
+    check(s.active() == cl, "Command-` in Claude: not into Terminal's window (%x)" % s.active())
+
+
+def fq_window(s):
+    for c in s.clients():
+        try:
+            if s.prop(s.win(c), '_NET_WM_NAME') == 'Force Quit Applications':
+                return c
+        except error.BadWindow:
+            pass
+    return None
+
+
+def fq_state(s, c):
+    v = s.prop(s.win(c), '_G4_FORCE_QUIT') or []
+    if len(v) < 2:
+        return None
+    return dict(sheet=v[0], sel=v[1], rows=[(v[2 + 2 * i], v[3 + 2 * i]) for i in range((len(v) - 2) // 2)])
+
+
+def t_force_quit(s):
+    """Command-Option-Escape: Force Quit Applications, a window of the programs open (never
+    the desktop's own, nor itself); one that has stopped shown "(not responding)" within
+    a ping and a round (3 to 6 s); Force Quit asks first (a sheet; Escape: no), then
+    SIGTERM, and SIGKILL 2 s later if that didn't do it; a program that answers SIGTERM
+    goes at once; Escape closes it."""
+    bars(s)
+    calm = s.spawn([sys.executable, HERE + '/xclient.py', 'window', 'Calm', '--pid', '--class', 'Calm'], 'calm')
+    cw = s.find('Calm')
+    stuck = s.spawn([sys.executable, HERE + '/xclient.py', 'window', 'Stuck', '--pid', '--class', 'Stuck'], 'stuck')
+    sw_ = s.find('Stuck')
+    shell = s.make('g4-shell', 300, 100, cls='G4-shell')
+    time.sleep(0.3)
+    xdo('key', 'super+alt+Escape')
+    check(wait_for(lambda: fq_window(s) is not None), 'Force Quit Applications opened')
+    fq = fq_window(s)
+    check(wait_for(lambda: s.active() == fq and fq_state(s, fq) is not None), 'in front')
+    st = fq_state(s, fq)
+    wins = [r[0] for r in st['rows']]
+    check(cw in wins and sw_ in wins, 'Calm and Stuck listed: %r' % [hex(w) for w in wins])
+    check(shell not in wins and fq not in wins, 'not the menu bar, not itself')
+    check(fq_state(s, fq)['rows'][wins.index(sw_)][1] == 0, 'Stuck answering, so far')
+    os.kill(stuck.pid, signal.SIGSTOP)
+    check(wait_for(lambda: dict(fq_state(s, fq)['rows']).get(sw_) == 1, 8), 'stopped: not responding')
+    check(dict(fq_state(s, fq)['rows']).get(cw) == 0, 'Calm still answering')
+    fx, fy, fw, fh = s.geom(s.frame(fq))
+    s.shot('force-quit', (fx - 20, fy - 20, fw + 40, fh + 40))
+    # Stuck chosen (by the pointer), asked, Escape: nothing.
+    row = [r[0] for r in fq_state(s, fq)['rows']].index(sw_)
+    xdo('mousemove', fx + 1 + 60, fy + 26 + 58 + 1 + row * 22 + 11)
+    xdo('click', 1)
+    check(wait_for(lambda: fq_state(s, fq)['sel'] == row), 'Stuck chosen by a click')
+    xdo('mousemove', fx + 1 + 224 + 48, fy + 26 + 232 + 12)
+    xdo('click', 1)
+    check(wait_for(lambda: fq_state(s, fq)['sheet'] == 1), 'Force Quit: asked first')
+    s.shot('force-quit-sheet', (fx - 20, fy - 20, fw + 40, fh + 40))
+    xdo('key', 'Escape')
+    check(wait_for(lambda: fq_state(s, fq)['sheet'] == 0), 'Escape: not')
+    time.sleep(0.3)
+    check(stuck.poll() is None, 'Stuck left alone')
+    # Asked again, and yes: SIGTERM (it's stopped: it can't), then SIGKILL.
+    xdo('key', 'Return')
+    check(wait_for(lambda: fq_state(s, fq)['sheet'] == 1), 'Return: asked')
+    t0 = time.monotonic()
+    xdo('key', 'Return')
+    time.sleep(1.0)
+    check(stuck.poll() is None, 'a second after SIGTERM: still there (stopped, it can\'t act on it)')
+    check(wait_for(lambda: stuck.poll() is not None, 5), 'SIGKILL two seconds after: ended')
+    check(1.5 <= time.monotonic() - t0 <= 5, 'after about 2 s: %.1f' % (time.monotonic() - t0))
+    check(wait_for(lambda: sw_ not in s.clients()), 'its window gone')
+    check(wait_for(lambda: sw_ not in [r[0] for r in fq_state(s, fq)['rows']]), 'and from the list')
+    # Calm: SIGTERM, and it goes at once.
+    row = [r[0] for r in fq_state(s, fq)['rows']].index(cw)
+    while fq_state(s, fq)['sel'] > row:
+        xdo('key', 'Up')
+        time.sleep(0.1)
+    while fq_state(s, fq)['sel'] < row:
+        xdo('key', 'Down')
+        time.sleep(0.1)
+    xdo('key', 'Return')
+    check(wait_for(lambda: fq_state(s, fq)['sheet'] == 1), 'asked')
+    t0 = time.monotonic()
+    xdo('key', 'Return')
+    check(wait_for(lambda: calm.poll() is not None, 3), 'Calm ended')
+    check(time.monotonic() - t0 < 1.5, 'by SIGTERM, at once: %.1f s' % (time.monotonic() - t0))
+    xdo('key', 'Escape')
+    check(wait_for(lambda: fq_window(s) is None), 'Escape: closed')
+    check(shell in s.clients(), 'the menu bar never touched')
+
+
+def t_close_offer(s):
+    """A window whose close button was clicked, still open five seconds later and not
+    answering: Force Quit offered, for it (a sheet saying it isn't responding); yes ends
+    it. One that answers but doesn't close (a "Save changes?"): nothing offered."""
+    bars(s)
+    p = s.spawn([sys.executable, HERE + '/xclient.py', 'window', 'Frozen', '--pid', '--class', 'Frozen'], 'frozen')
+    c = s.find('Frozen')
+    time.sleep(0.3)
+    os.kill(p.pid, signal.SIGSTOP)
+    fx, fy, fw, fh = s.geom(s.frame(c))
+    xdo('mousemove', fx + 15, fy + 13)
+    xdo('click', 1)
+    time.sleep(4)
+    check(fq_window(s) is None, 'not offered before five seconds')
+    check(wait_for(lambda: fq_window(s) is not None, 4), 'offered after five')
+    fq = fq_window(s)
+    st = fq_state(s, fq)
+    check(st['sheet'] == 2 and st['rows'][st['sel']][0] == c, 'for Frozen, saying it isn\'t responding: %r' % (st,))
+    check(wait_for(lambda: s.active() == fq), 'in front')
+    gx, gy, gw, gh = s.geom(s.frame(fq))
+    s.shot('force-quit-offer', (gx - 20, gy - 20, gw + 40, gh + 40))
+    xdo('key', 'Return')
+    check(wait_for(lambda: p.poll() is not None, 5), 'Force Quit: ended')
+    check(wait_for(lambda: c not in s.clients()), 'its window gone')
+    xdo('key', 'Escape')
+    check(wait_for(lambda: fq_window(s) is None), 'closed')
+    k = s.spawn([sys.executable, HERE + '/xclient.py', 'window', 'Keeper', '--pid', '--keep', '--class', 'Keeper'],
+                'keeper')
+    c = s.find('Keeper')
+    fx, fy, fw, fh = s.geom(s.frame(c))
+    xdo('mousemove', fx + 15, fy + 13)
+    xdo('click', 1)
+    check(wait_for(lambda: 'delete' in open(T + '/keeper.out').read()), 'asked to close')
+    time.sleep(6.5)
+    check(fq_window(s) is None and k.poll() is None, 'answering, not closing: nothing offered')
+    k.kill()
+
+
 TESTS = [t_startup, t_xterm, t_gtk, t_chooser, t_csd, t_tk, t_transient, t_modal, t_override, t_selfresize,
          t_hints, t_fullscreen, t_minimise, t_desktops, t_struts, t_crash, t_stress, t_close, t_focus_stealing,
          t_restart, t_replace, t_exit, t_move, t_keys, t_shaped, t_frame_extents, t_argb, t_zenity, t_adopt,
          t_moveresize, t_sync, t_click_focus, t_close_focus, t_layers, t_take_focus, t_screen_resize, t_monitors, t_mpv, t_wmaker, t_titles, t_log, t_snap_drag, t_snap_unsnap, t_snap_keys, t_snap_split,
          t_snap_hints, t_snap_restart, t_fullscreen_reveal, t_reused_ids, t_tile_real, t_tile_minimums,
-         t_tile_seam, t_terminal_padding, t_snap_assist, t_looks]
+         t_tile_seam, t_terminal_padding, t_snap_assist,
+         t_switcher, t_switcher_windows, t_force_quit, t_close_offer, t_looks]
 
 
 def sanitizer_reports():

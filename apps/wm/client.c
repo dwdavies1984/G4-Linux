@@ -873,12 +873,12 @@ void close_client(Client *c, Time t)
 		return;
 	}
 	send_protocol(c, A(WM_DELETE_WINDOW), t);
-	if (c->can_ping && (!c->close_asked || c->ping_answer == c->ping_sent)) {
-		c->ping_sent = t;
-		send_protocol(c, A(NET_WM_PING), t);
-	}
+	if (c->can_ping && (!c->close_asked || c->ping_answer == c->ping_sent))
+		ping_client(c, t);
 	if (!c->close_asked)
 		c->close_asked = t;
+	/* Still open in five seconds, and not answering: Force Quit offered (forcequit.c). */
+	fq_watch_close(c);
 }
 
 /* ---- Taking a window in ---- */
@@ -926,7 +926,9 @@ void manage(Window w, bool adopting)
 		return;
 	}
 	c->serial = serial;
-	XSelectInput(dpy, w, PropertyChangeMask | FocusChangeMask);
+	/* (A window of g4-wm's own (Force Quit's) keeps what it asked for too: the masks are
+	 * per connection, and this is the same one.) */
+	XSelectInput(dpy, w, PropertyChangeMask | FocusChangeMask | (fq_is_own(w) ? wa.your_event_mask : 0));
 	if (has_shape) {
 		int bs, cs, xb, yb, xc, yc;
 		unsigned wb, hb, wc, hc;
@@ -981,7 +983,8 @@ void manage(Window w, bool adopting)
 	}
 
 	frame_create(c);
-	XAddToSaveSet(dpy, w);
+	if (!fq_is_own(w))
+		XAddToSaveSet(dpy, w);     /* (X refuses it for a window of g4-wm's own) */
 	XSetWindowBorderWidth(dpy, w, 0);
 	XReparentWindow(dpy, w, c->frame, c->ext.l, c->ext.t);
 
@@ -1031,6 +1034,8 @@ void manage(Window w, bool adopting)
 	c->never_focused = true;
 	if (c->has_strut)
 		dirty_workarea = true;
+	apps_note_new();                /* (its program's icon read while nothing's happening) */
+	fq_changed();
 	dirty_stack = dirty_lists = true;
 	debug("managing 0x%lx \"%s\" (%s) type %d %dx%d+%d+%d%s%s", w, c->name, c->res_class ? c->res_class : "?",
 	      c->type, c->w, c->h, c->x, c->y, c->decorated ? " framed" : "", c->minimised ? " minimised" : "");
@@ -1094,6 +1099,8 @@ void unmanage(Client *c, int how)
 	drag_forget(c);
 	cycle_forget(c);
 	assist_forget(c);
+	switcher_forget(c);
+	fq_forget(c);
 	bool was_active = c == active;
 	Client *next = was_active && how != U_EXITING ? next_focus(c) : NULL;
 	if (was_active) {
@@ -1122,7 +1129,8 @@ void unmanage(Client *c, int how)
 			XShapeSelectInput(dpy, c->win, 0);
 		XReparentWindow(dpy, c->win, root, rx, ry);
 		XSetWindowBorderWidth(dpy, c->win, c->old_bw);
-		XRemoveFromSaveSet(dpy, c->win);
+		if (!fq_is_own(c->win))
+			XRemoveFromSaveSet(dpy, c->win);
 		XDeleteProperty(dpy, c->win, A(NET_WM_VISIBLE_NAME));
 		XDeleteProperty(dpy, c->win, A(NET_FRAME_EXTENTS));
 		if (how == U_WITHDRAWN) {
@@ -1160,6 +1168,7 @@ void unmanage(Client *c, int how)
 	g_free(c->name);
 	g_free(c->res_name);
 	g_free(c->res_class);
+	app_forget(c);
 	free(c);
 	if (was_active && how != U_EXITING) {
 		if (next)
@@ -1233,8 +1242,10 @@ void property_changed(Client *c, Atom a, int state)
 			refit(c);
 		if (wants_decoration(c) != c->decorated)
 			update_decoration(c);
-	} else if (a == XA_WM_CLASS) {
+	} else if (a == XA_WM_CLASS || a == XInternAtom(dpy, "WM_WINDOW_ROLE", True)) {
 		read_class(c);
+		app_forget(c);           /* (its program worked out again) */
+		apps_note_new();
 	} else if (a == A(NET_WM_PID)) {
 		read_pid(c);
 	}

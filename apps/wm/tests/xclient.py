@@ -2,14 +2,19 @@
 """Test programs for g4-wm's tests, each its own X client (so it can crash, hang or
 be killed without taking the tests with it).
 
-  xclient.py window NAME [--no-delete] [--hang]    a window; says what it's told; with
-                                                   --hang it answers nothing at all
+  xclient.py window NAME [--no-delete] [--hang] [--pid] [--keep] [--class CLASS]
+                                                   a window; says what it's told; with
+                                                   --hang it answers nothing at all; --pid:
+                                                   its _NET_WM_PID and WM_CLIENT_MACHINE
+                                                   set; --keep: answers pings, but asked to
+                                                   close, doesn't (a "Save changes?")
   xclient.py crash N SEED                          N windows, dying at random moments
   xclient.py stress N                              N windows opened, then all closed, fast
   xclient.py flicker N                             one window mapped and unmapped N times
 """
 import os
 import random
+import socket
 import sys
 import time
 
@@ -35,6 +40,12 @@ def new_window(d, name, w=200, h=120, protocols=True):
 def window(name, args):
     d = display.Display()
     win = new_window(d, name, protocols='--no-delete' not in args)
+    if '--class' in args:
+        win.set_wm_class(name.lower(), args[args.index('--class') + 1])
+    if '--pid' in args:
+        win.change_property(d.intern_atom('_NET_WM_PID'), d.intern_atom('CARDINAL'), 32, [os.getpid()])
+        win.change_property(d.intern_atom('WM_CLIENT_MACHINE'), d.intern_atom('STRING'), 8,
+                            socket.gethostname().encode())
     win.map()
     d.flush()
     say('mapped', hex(win.id))
@@ -51,6 +62,8 @@ def window(name, args):
             kind = e.data[1][0]
             if kind == delete:
                 say('delete')
+                if '--keep' in args:
+                    continue
                 return
             if kind == ping:
                 say('ping')

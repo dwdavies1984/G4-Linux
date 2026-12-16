@@ -12,7 +12,7 @@ PKGS = x11 xext xinerama xcursor cairo cairo-xlib pangocairo glib-2.0
 override CFLAGS += -std=gnu11 -Wall -Wextra $(shell $(PKG_CONFIG) --cflags $(PKGS))
 LDLIBS += $(shell $(PKG_CONFIG) --libs $(PKGS)) -lm
 
-SRC = main.c log.c ewmh.c client.c frame.c stack.c desk.c place.c input.c snap.c reveal.c assist.c
+SRC = main.c log.c ewmh.c client.c frame.c stack.c desk.c place.c input.c snap.c reveal.c assist.c apps.c switcher.c forcequit.c
 OBJ = $(SRC:.c=.o)
 
 all: g4-wm
