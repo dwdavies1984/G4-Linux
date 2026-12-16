@@ -673,7 +673,7 @@ static void quad(float x, float y, float w, float h, float u0, float v0, float u
 static void draw_shadow(float x, float y, float w, float h, float alpha, int r, int rb)
 {
 	if (!fx.shadows || alpha <= 0.01f) return;
-	float s = SHADOW;
+	float s = SHADOW, bottom = y + h;   /* the window's own bottom edge */
 	y += SHADOW_DROP;
 	glEnable(GL_BLEND);
 	glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
@@ -691,6 +691,11 @@ static void draw_shadow(float x, float y, float w, float h, float alpha, int r, 
 				if (i == 1 && j == 1) continue;     /* under the window: hidden by it */
 				quad(xs[i], ys[j], xs[i + 1] - xs[i], ys[j + 1] - ys[j], us[i], vs[j], us[i + 1], vs[j + 1]);
 			}
+		/* The shadow sits SHADOW_DROP lower than the window, so the part skipped as
+		   "under the window" reaches below its bottom edge: fill that strip with the
+		   shadow's full darkness, or a bar of bare wallpaper shows under every window. */
+		if (part && yb > bottom)
+			quad(xs[1], bottom, xs[2] - xs[1], yb - bottom, k, k, k + 1, k + 1);
 		glEnd();
 	}
 	glColor4f(1, 1, 1, 1);
@@ -1422,6 +1427,32 @@ static void check_screen(void)
 	asleep = !lit;
 }
 
+static double last_shown_at;   /* when the last frame went to the screen */
+
+/* For --debug: each run of frames (an effect, or a burst of redraws such as the Dock's
+ * as the pointer moves along it), how it went: frames a second, the longest gap, and
+ * how many came late (over 42 ms, a third more than a thirtieth of a second). */
+static struct {
+	double first, last, longest, draw;
+	int frames, late;
+	const char *what;
+} run;
+
+static void run_end(void)
+{
+	if (debug && run.frames >= 4)
+		say("%s: %d frames in %.2f s, %.1f a second; the longest gap %.0f ms, %d late; drawing %.1f ms a frame",
+		    run.what, run.frames, run.last - run.first, (run.frames - 1) / (run.last - run.first + 1e-9),
+		    run.longest * 1e3, run.late, run.draw / run.frames * 1e3);
+	run.frames = 0;
+}
+
+static void run_said(double t)
+{
+	if (run.frames && t - run.last > 0.15)
+		run_end();
+}
+
 static int animating(double t)
 {
 	if (cube.on || spin.on || expo.on) return 1;
@@ -1584,14 +1615,49 @@ static void paint(void)
 		if (y0 < 0) y0 = 0;
 		if (x1 > sw) x1 = sw;
 		if (y1 > sh) y1 = sh;
-		/* At the refresh, so it doesn't tear (and so frames come at the screen's pace). */
-		if (wait_msc) { int64_t ust, msc, sbc; wait_msc(dpy, overlay, 0, 1, 0, &ust, &msc, &sbc); }
+		/* At the refresh, so it doesn't tear. While frames come one after another (an
+		 * effect, the Dock), every other refresh: thirty a second, steady. The GeForce
+		 * FX can't hold sixty, and a frame that misses a refresh makes the motion
+		 * uneven; after a pause, at the next refresh at once. */
+		if (wait_msc) {
+			static int64_t shown;
+			int64_t ust, msc, sbc;
+			int busy = shown && t - last_shown_at < 0.1;
+			if (busy) wait_msc(dpy, overlay, shown + 2, 0, 0, &ust, &msc, &sbc);
+			else wait_msc(dpy, overlay, 0, 1, 0, &ust, &msc, &sbc);
+			shown = msc;
+			last_shown_at = now();
+		}
 		if (x1 > x0 && y1 > y0) copy_sub(dpy, overlay, x0, sh - y1, x1 - x0, y1 - y0);
 		if (!wait_msc) glFinish();    /* (no refresh to wait for: don't run ahead of the GPU) */
 	} else {
 		glXSwapBuffers(dpy, overlay);
 	}
 	swap_s += now() - ts;
+	if (debug) {
+		/* What's playing, for the run's name. */
+		const char *what = expo.on ? "All Windows" : cube.on || spin.on ? "the cube" : NULL;
+		for (Win *w = wins; w && !what; w = w->next)
+			what = w->anim == A_OPEN ? "opening" : w->anim == A_CLOSE ? "closing" : w->anim == A_MIN ? "Genie, minimising"
+			     : w->anim == A_RESTORE ? "Genie, restoring" : NULL;
+		run_said(t);
+		/* (An effect beginning starts a run of its own: not counted with the redraws
+		 * before it.) */
+		if (run.frames && what && !strncmp(run.what, "redraws", 7))
+			run_end();
+		if (!run.frames) {
+			run.first = t; run.longest = 0; run.late = 0; run.draw = 0;
+			run.what = "redraws (the Dock, menus, windows)";
+		} else {
+			double gap = t - run.last;
+			if (gap > run.longest) run.longest = gap;
+			if (gap > 1.25 / 30) run.late++;
+		}
+		if (what && !strncmp(run.what, "redraws", 7)) run.what = what;
+		run.frames++;
+		run.draw += ts - td;
+		run.last = t;
+	}
 	if (debug) {          /* frames a second, while it's drawing, and where the time goes */
 		static int frames, fx_frames; static double since, last, fx_time;
 		frames++;
@@ -1641,7 +1707,9 @@ static void paint(void)
 static void start_anim(Win *w, int kind, double dur)
 {
 	w->anim = kind; w->t0 = now(); w->dur = dur * slow;
-	full_damage = dirty = 1;
+	/* (Where it plays, the Genie's way to the Dock too: a whole-screen first frame
+	 * cost the GeForce FX a dropped frame as each effect began.) */
+	damage_anim(w);
 }
 
 static void on_map(Win *w)
@@ -1736,7 +1804,6 @@ static void settle_first(double t)
 		if (w->hold_damage) { XDamageDestroy(dpy, w->hold_damage); w->hold_damage = 0; }
 		if (w->mapped && fx.fade && !cube.on && here(w)) start_anim(w, A_OPEN, 0.22);
 		damage_win(w);
-		full_damage = dirty = 1;
 	}
 }
 
@@ -1768,7 +1835,7 @@ static void settle_hidden(double t)
 		}
 		/* (Minimised without the Genie, a zero-copy picture is kept too, for coming back.) */
 		if ((!tfp || !w->anim) && !(tfp && w->minimised)) free_pixmap(w);
-		full_damage = dirty = 1;
+		damage_anim(w);
 	}
 }
 
@@ -2123,7 +2190,10 @@ int main(int argc, char **argv)
 				}
 				break;
 			case Expose:
-				full_damage = dirty = 1;
+				/* (Just what was uncovered: windows mapping and going uncover
+				 * parts of the root, and a whole-screen frame each time was a
+				 * dropped frame on the GeForce FX.) */
+				damage_rect(e.xexpose.x, e.xexpose.y, e.xexpose.width, e.xexpose.height);
 				break;
 			case KeyPress: {
 				KeySym k = XLookupKeysym(&e.xkey, 0);
@@ -2159,9 +2229,12 @@ int main(int argc, char **argv)
 				if (e.type == shape_event + ShapeNotify) {
 					XShapeEvent *se = (XShapeEvent *)&e;
 					if ((w = find(se->window)) && se->kind == ShapeBounding) {
+						/* Where it was and where it is now: not the whole screen,
+						 * which cost the GeForce FX a dropped frame for each menu,
+						 * and each name over the Dock. */
 						damage_win(w);
 						learn_shape(w);
-						full_damage = dirty = 1;
+						damage_win(w);
 					}
 				} else if (e.type == damage_event + XDamageNotify) {
 					XDamageNotifyEvent *d = (XDamageNotifyEvent *)&e;
@@ -2244,6 +2317,10 @@ int main(int argc, char **argv)
 				if (now() - w->moved_at >= MOVE_SETTLE) { w->moved_at = 0; damage_win(w); }
 				else waiting = 1;
 			}
+		}
+		if (debug) {
+			run_said(now());
+			if (run.frames) waiting = 1;    /* (back soon, to say how the run went) */
 		}
 		struct timeval tick = {waiting ? 0 : 1, waiting ? 10000 : 0};
 		if (select(fd + 1, &rd, NULL, NULL, &tick) == 0 && heartbeat >= 0 && write(heartbeat, "", 1) < 0) heartbeat = -1;

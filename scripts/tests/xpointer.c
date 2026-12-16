@@ -9,12 +9,15 @@
  *                            and MOD held too if given (ctrl, shift, alt, super)
  *   key KEYSYM [MOD]         press and release a key (names as XStringToKeysym: Escape,
  *                            Right, space, a...), with MOD held if given
+ *   activate CLASS           ask the window manager to bring the first window of that
+ *                            class (WM_CLASS) to the front, from the Dock if minimised
  *   sleep MILLISECONDS
  *
  *   xpointer move 900 12 click sleep 800 move 900 60
  *   (DISPLAY and XAUTHORITY as the desktop's)
  */
 #include <X11/Xlib.h>
+#include <X11/Xutil.h>
 #include <X11/keysym.h>
 #include <X11/extensions/XTest.h>
 #include <math.h>
@@ -43,6 +46,26 @@ static void where(int *x, int *y)
 {
 	Window r, c; int wx, wy; unsigned int m;
 	XQueryPointer(dpy, DefaultRootWindow(dpy), &r, &c, x, y, &wx, &wy, &m);
+}
+
+/* The first top-level window (or its child, the program's own) of class `want`. */
+static Window find_class(Window w, const char *want, int depth)
+{
+	XClassHint h;
+	if (XGetClassHint(dpy, w, &h)) {
+		int yes = (h.res_class && !strcmp(h.res_class, want)) || (h.res_name && !strcmp(h.res_name, want));
+		if (h.res_name) XFree(h.res_name);
+		if (h.res_class) XFree(h.res_class);
+		if (yes) return w;
+	}
+	Window r, p, *kids = NULL;
+	unsigned n = 0;
+	Window found = None;
+	if (depth < 2 && XQueryTree(dpy, w, &r, &p, &kids, &n))
+		for (unsigned i = 0; i < n && !found; i++)
+			found = find_class(kids[i], want, depth + 1);
+	if (kids) XFree(kids);
+	return found;
 }
 
 int main(int argc, char **argv)
@@ -83,6 +106,13 @@ int main(int argc, char **argv)
 			if (mod) XTestFakeKeyEvent(dpy, mod, True, 0);
 			if (k) { XTestFakeKeyEvent(dpy, k, True, 0); XTestFakeKeyEvent(dpy, k, False, 0); }
 			if (mod) XTestFakeKeyEvent(dpy, mod, False, 0);
+		} else if (!strcmp(s, "activate") && i + 1 < argc) {
+			Window w = find_class(DefaultRootWindow(dpy), argv[++i], 0);
+			if (!w) { fprintf(stderr, "xpointer: no window of class %s\n", argv[i]); continue; }
+			XEvent e = {.xclient = {.type = ClientMessage, .window = w, .format = 32,
+						.message_type = XInternAtom(dpy, "_NET_ACTIVE_WINDOW", False)}};
+			e.xclient.data.l[0] = 2;        /* (from a pager: the user asked) */
+			XSendEvent(dpy, DefaultRootWindow(dpy), False, SubstructureRedirectMask | SubstructureNotifyMask, &e);
 		} else if (!strcmp(s, "sleep") && i + 1 < argc) {
 			XFlush(dpy); nap(atoi(argv[++i]) / 1000.0);
 		} else {
