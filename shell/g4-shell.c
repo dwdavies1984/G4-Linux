@@ -8,10 +8,11 @@
  *   g4-shell                  run the desktop
  *   g4-shell --wallpaper FILE change the wallpaper of the one that is running
  *   g4-shell --about          show "About This PowerBook"
- *   g4-shell --open WINDOW    open update, about, wallpaper, activity, search, screenshot or
- *                             wifi in the one that is running; or have it read again what
- *                             System Settings changed: dock (the Dock's size) or clock (the
- *                             24-hour clock, the time zone)
+ *   g4-shell --open WINDOW    open update, about, wallpaper, activity, search, screenshot,
+ *                             launchpad or wifi in the one that is running; or have it read
+ *                             again what System Settings changed: dock (the Dock's size),
+ *                             clock (the clock's options, the time zone), menubar (the menu
+ *                             bar's battery and processor items) or shortcuts (the keys)
  *
  * G4 Linux 27 adds the Mac's screenshots and screen recording (capture.h: Command-Shift-3,
  * 4 and 5), Search (search.h: Command-Space) and folders in the Dock (stacks.h).
@@ -209,6 +210,14 @@ static void reserve(GtkWidget *w, long top, long bottom)
 
 static void run(const char *cmd)
 {
+	if (g_str_has_prefix(cmd, "g4-shell --open ") && !strpbrk(cmd + 16, " ;|&")) {
+		/* One of g4-shell's own (Launchpad, from the Dock, Search or the Programs menu):
+		 * asked of itself, as another program would, without starting a second g4-shell
+		 * to ask (a fifth of a second on a G4). */
+		const char *what = cmd + strlen("g4-shell --open ");
+		XChangeProperty(dpy, root, atom("_G4_OPEN"), XA_STRING, 8, PropModeReplace, (const unsigned char *)what, strlen(what));
+		return;
+	}
 	char *argv[] = {"/bin/sh", "-c", (char *)cmd, NULL};
 	g_spawn_async(g_get_home_dir(), argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
 		      NULL, NULL, NULL, NULL);
@@ -319,6 +328,8 @@ static cairo_surface_t *icon_from_pixbuf(GdkPixbuf *p)
 	return s;
 }
 
+static cairo_surface_t *launchpad_icon(void);
+
 static cairo_surface_t *icon_named(const char *name)
 {
 	/* The Mac's own picture if this system has it (a personal build), then the
@@ -338,6 +349,8 @@ static cairo_surface_t *icon_named(const char *name)
 		p = gdk_pixbuf_new_from_file(ours, NULL);
 	else
 		p = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), name, 128, GTK_ICON_LOOKUP_FORCE_SIZE, NULL);
+	if (!p && !strcmp(name, "launchpad"))
+		return launchpad_icon();          /* (drawn, when the icon set hasn't one: launchpad.h) */
 	return p ? icon_from_pixbuf(p) : NULL;
 }
 
@@ -1165,10 +1178,7 @@ static void launch(Item *it)
 	if (!it->cmd)
 		return;
 	if (g_str_has_prefix(it->cmd, "g4-shell --open ")) {
-		/* One of g4-shell's own (Launchpad): asked of itself, as another program would,
-		 * without starting a second g4-shell to ask. */
-		const char *what = it->cmd + strlen("g4-shell --open ");
-		XChangeProperty(dpy, root, atom("_G4_OPEN"), XA_STRING, 8, PropModeReplace, (const unsigned char *)what, strlen(what));
+		run(it->cmd);                   /* one of g4-shell's own (Launchpad): no hop */
 		return;
 	}
 	run(it->cmd);
@@ -1388,6 +1398,7 @@ static GtkWidget *bar, *app_item, *app_label, *clock_label, *window_menu, *batte
 	*help_item, *help_area;
 static char *help_status;       /* a help session's state, while one runs (g4-help-agent) */
 static GtkWidget *battery_area, *battery_label, *wifi_area, *sound_area;
+static gboolean bar_battery = TRUE, bar_percentage, bar_processor;   /* (the menu bar's options: load_menubar) */
 static cairo_surface_t *bar_glass;
 static gboolean bar_dark;
 static double battery = -1, volume = -1;
@@ -3136,6 +3147,9 @@ static void fill_programs(GtkWidget *menu, gpointer u)
 	g_autoptr(GKeyFile) k = settings("menu.conf");
 	add_menu_d(k);
 	add_store_apps(k);
+	/* Launchpad first: every program, as a grid (launchpad.h). */
+	menu_add(menu, "Launchpad", G_CALLBACK(on_run), "g4-shell --open launchpad");
+	menu_line(menu);
 	/* The submenus in their order, System last (a shelf new to the menu, Games
 	 * say, would otherwise come after it). */
 	g_auto(GStrv) all = g_key_file_get_groups(k, NULL);
@@ -3583,10 +3597,11 @@ static void read_hardware(void)
 		read_wifi();
 		read_sound();
 	}
-	gtk_widget_set_visible(battery_item, battery >= 0);
+	gtk_widget_set_visible(battery_item, battery >= 0 && bar_battery);
 	gtk_widget_set_visible(wifi_item, wifi >= 0);
 	gtk_widget_set_visible(sound_item, volume >= 0);
-	if (battery >= 0) {
+	gtk_widget_set_visible(battery_label, bar_percentage);
+	if (battery >= 0 && bar_percentage) {
 		g_autofree char *t = g_strdup_printf("%.0f%%", battery);
 		gtk_label_set_text(GTK_LABEL(battery_label), t);
 	}
@@ -3605,21 +3620,33 @@ static void ink(GtkWidget *w, cairo_t *cr, double alpha)
 static gboolean draw_battery(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)u;
-	double y = (gtk_widget_get_allocated_height(w) - 11) / 2.;
+	/* As Catalina's: 23 by 12, a nub at the right, the charge inside (red when it's
+	 * low), and a bolt over it while charging. */
+	double y = floor((gtk_widget_get_allocated_height(w) - 12) / 2.);
 	cairo_set_line_width(cr, 1);
-	ink(w, cr, .5);
-	rounded(cr, .5, y + .5, 21, 10, 3);
+	ink(w, cr, .55);
+	rounded(cr, .5, y + .5, 22, 11, 3.2);
 	cairo_stroke(cr);
-	cairo_arc(cr, 23, y + 5.5, 1.8, -G_PI / 2, G_PI / 2);
+	rounded(cr, 23.5, y + 4, 2, 4, 1);
 	cairo_fill(cr);
-	if (battery <= 12 && !charging)
+	if (battery <= 10 && !charging)
 		cairo_set_source_rgb(cr, .93, .22, .2);
-	else if (charging)
-		cairo_set_source_rgb(cr, .18, .72, .32);
 	else
-		ink(w, cr, 1);
-	rounded(cr, 2, y + 2, MAX(3, 18 * battery / 100), 7, 1.6);
+		ink(w, cr, charging ? .5 : 1);
+	rounded(cr, 2, y + 2, MAX(2.5, 19 * CLAMP(battery, 0, 100) / 100), 8, 1.8);
 	cairo_fill(cr);
+	if (charging) {
+		double cx = 11.5, cy = y + 6;
+		cairo_move_to(cr, cx + 1.6, cy - 5.6);
+		cairo_line_to(cr, cx - 3.4, cy + .8);
+		cairo_line_to(cr, cx - .2, cy + .8);
+		cairo_line_to(cr, cx - 1.6, cy + 5.6);
+		cairo_line_to(cr, cx + 3.4, cy - .8);
+		cairo_line_to(cr, cx + .2, cy - .8);
+		cairo_close_path(cr);
+		ink(w, cr, 1);
+		cairo_fill(cr);
+	}
 	return TRUE;
 }
 static gboolean draw_wifi(GtkWidget *w, cairo_t *cr, gpointer u)
@@ -3738,24 +3765,156 @@ static void on_help_menu(GtkWidget *menu, gpointer u)
 	gtk_widget_show_all(menu);
 }
 
-/* The clock: 24-hour or not (~/.config/g4linux/clock: 24-hour=yes, from System
- * Settings), in this Mac's time zone (/etc/timezone, read again when System Settings
- * changes it: GLib keeps the zone it first read for the life of the program). */
-static gboolean clock_24;
+/* ~/.config/g4linux's KEY=VALUE files (System Settings writes them, as kv.c): a key's
+ * value (NULL when it isn't there), or a yes or no (`fallback` when it isn't). */
+static char *conf_get(const char *text, const char *key)
+{
+	size_t n = strlen(key);
+	for (const char *l = text; l && *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL) {
+		while (*l == ' ' || *l == '\t')
+			l++;
+		if (!strncmp(l, key, n) && l[n] == '=') {
+			const char *v = l + n + 1, *end = strchr(v, '\n');
+			return g_strstrip(g_strndup(v, end ? (gsize)(end - v) : strlen(v)));
+		}
+	}
+	return NULL;
+}
+
+static gboolean conf_bool(const char *text, const char *key, gboolean fallback)
+{
+	g_autofree char *v = conf_get(text, key);
+	if (!v)
+		return fallback;
+	return !g_ascii_strcasecmp(v, "yes") || !strcmp(v, "1") || !g_ascii_strcasecmp(v, "true");
+}
+
+/* One key of such a file set, the rest kept as they were. */
+static void conf_set(const char *name, const char *key, const char *value)
+{
+	g_autofree char *f = settings_file(name), *text = NULL, *dir = g_path_get_dirname(f);
+	g_file_get_contents(f, &text, NULL, NULL);
+	g_auto(GStrv) lines = g_strsplit(text ? text : "", "\n", -1);
+	GString *out = g_string_new(NULL);
+	gboolean set = FALSE;
+	size_t n = strlen(key);
+	for (char **l = lines; *l; l++) {
+		if (!**l && !l[1])
+			break;                          /* (after the last line's newline) */
+		const char *k = *l + strspn(*l, " \t");
+		if (!strncmp(k, key, n) && k[n] == '=') {
+			if (!set)
+				g_string_append_printf(out, "%s=%s\n", key, value);
+			set = TRUE;
+		} else
+			g_string_append_printf(out, "%s\n", *l);
+	}
+	if (!set)
+		g_string_append_printf(out, "%s=%s\n", key, value);
+	g_mkdir_with_parents(dir, 0700);
+	g_file_set_contents(f, out->str, out->len, NULL);
+	g_string_free(out, TRUE);
+}
+
+/* The clock, as Catalina's Date & Time > Clock (~/.config/g4linux/clock, from System
+ * Settings): "Thu 9:46 AM" unless told otherwise.
+ *   24-hour=no  show-weekday=yes  show-date=no  flash-separators=no  show-clock=yes
+ * In this Mac's time zone (/etc/timezone, read again when System Settings changes it:
+ * GLib keeps the zone it first read for the life of the program). Its figures are all
+ * as wide (Inter's tabular figures), so it doesn't move as the minutes go by. Flashing,
+ * a timer each second takes the colon away and puts it back; without, the 5-second tick
+ * keeps it. */
+static gboolean clock_24, clock_weekday = TRUE, clock_date, clock_flash, clock_shown = TRUE;
 static GTimeZone *clock_zone;
+static guint clock_flasher;
+static GtkWidget *clock_item;
+static void clock_update(void);
+static gboolean clock_flash_tick(gpointer u);
+
 static void load_clock(void)
 {
 	g_autofree char *f = settings_file("clock"), *text = NULL, *zone = NULL;
-	clock_24 = FALSE;
-	if (g_file_get_contents(f, &text, NULL, NULL)) {
-		g_auto(GStrv) lines = g_strsplit(text, "\n", -1);
-		for (char **l = lines; *l; l++)
-			if (g_str_has_prefix(g_strstrip(*l), "24-hour="))
-				clock_24 = !g_ascii_strcasecmp(*l + 8, "yes") || !strcmp(*l + 8, "1") || !g_ascii_strcasecmp(*l + 8, "true");
-	}
+	g_file_get_contents(f, &text, NULL, NULL);
+	clock_24 = conf_bool(text, "24-hour", FALSE);
+	clock_weekday = conf_bool(text, "show-weekday", TRUE);
+	clock_date = conf_bool(text, "show-date", FALSE);
+	clock_flash = conf_bool(text, "flash-separators", FALSE);
+	clock_shown = conf_bool(text, "show-clock", TRUE);
 	g_clear_pointer(&clock_zone, g_time_zone_unref);
 	if (g_file_get_contents("/etc/timezone", &zone, NULL, NULL) && *g_strstrip(zone))
 		clock_zone = g_time_zone_new_identifier(zone);
+	if (clock_item)
+		gtk_widget_set_visible(clock_item, clock_shown);
+	if (clock_flash && clock_shown && !clock_flasher) {
+		/* From the next second on (so the colon goes with the seconds). */
+		gint64 us = g_get_real_time() % G_USEC_PER_SEC;
+		clock_flasher = g_timeout_add((guint)((G_USEC_PER_SEC - us) / 1000) + 1, clock_flash_tick, GINT_TO_POINTER(1));
+	} else if ((!clock_flash || !clock_shown) && clock_flasher) {
+		g_source_remove(clock_flasher);
+		clock_flasher = 0;
+	}
+}
+
+static void clock_update(void)
+{
+	if (!clock_label || !clock_shown)
+		return;
+	g_autoptr(GDateTime) t = clock_zone ? g_date_time_new_now(clock_zone) : g_date_time_new_now_local();
+	g_autofree char *fmt = g_strconcat(clock_weekday ? "%a " : "", clock_date ? "%-d %b " : "",
+					   clock_24 ? "%H:%M" : "%-I:%M %p", NULL);
+	g_autofree char *text = g_date_time_format(t, fmt);
+	if (clock_flash && g_date_time_get_second(t) % 2) {
+		/* The colon gone for this second: there, but clear, so nothing moves. */
+		g_autofree char *safe = g_markup_escape_text(text, -1);
+		g_auto(GStrv) parts = g_strsplit(safe, ":", 2);
+		g_autofree char *m = g_strjoinv("<span alpha=\"1\">:</span>", parts);
+		gtk_label_set_markup(GTK_LABEL(clock_label), m);
+	} else
+		gtk_label_set_text(GTK_LABEL(clock_label), text);
+}
+
+static gboolean clock_flash_tick(gpointer u)
+{
+	clock_update();
+	if (u) {                                    /* the first, on the second: then each second */
+		clock_flasher = g_timeout_add(1000, clock_flash_tick, NULL);
+		return G_SOURCE_REMOVE;
+	}
+	return G_SOURCE_CONTINUE;
+}
+
+/* The menu bar's other options (~/.config/g4linux/menubar: System Settings' Energy Saver
+ * and Desktop & Dock, and the battery's own menu):
+ *   battery=yes               the battery's item (on a Mac with one)
+ *   battery-percentage=no     its charge in figures beside it
+ *   processor=no              the processor's load and temperature, with Activity
+ *                             Monitor and System Information in its window */
+static GtkWidget *stats_item;
+static guint stats_timer;
+static void read_hardware(void);
+static void take_sample(void);
+static gboolean stats_tick(gpointer u);
+
+static void load_menubar(void)
+{
+	g_autofree char *f = settings_file("menubar"), *text = NULL;
+	g_file_get_contents(f, &text, NULL, NULL);
+	bar_battery = conf_bool(text, "battery", TRUE);
+	bar_percentage = conf_bool(text, "battery-percentage", FALSE);
+	bar_processor = conf_bool(text, "processor", FALSE);
+	if (stats_item) {
+		gtk_widget_set_visible(stats_item, bar_processor);
+		/* Looked at only while it's there to be seen: nothing every 2 s otherwise. */
+		if (bar_processor && !stats_timer) {
+			take_sample();
+			stats_timer = g_timeout_add_seconds(2, stats_tick, NULL);
+		} else if (!bar_processor && stats_timer) {
+			g_source_remove(stats_timer);
+			stats_timer = 0;
+		}
+	}
+	if (battery_item)
+		read_hardware();
 }
 
 static gboolean tick(gpointer u)
@@ -3763,9 +3922,7 @@ static gboolean tick(gpointer u)
 	(void)u;
 	update_trash();
 	read_help();
-	g_autoptr(GDateTime) t = clock_zone ? g_date_time_new_now(clock_zone) : g_date_time_new_now_local();
-	g_autofree char *s = g_date_time_format(t, clock_24 ? "%a %-d %b  %H:%M" : "%a %-d %b  %-I:%M %p");
-	gtk_label_set_text(GTK_LABEL(clock_label), s);
+	clock_update();
 	static int n;
 	if (n++ % 6 == 0)
 		read_hardware();
@@ -3945,6 +4102,7 @@ static GtkWidget *panel(const char *role)
 
 /* ---- G4 Linux 27: screenshots and recording, Search, folders in the Dock ---- */
 #include "capture.h"
+#include "shortcuts.h"
 #include "search.h"
 #include "launchpad.h"
 #include "stacks.h"
@@ -3985,49 +4143,62 @@ static void make_bar(void)
 	style_menu(window_menu);
 	bar_item(left, gtk_label_new("Window"), window_menu);
 
-	/* G4 Linux 27: the recording's stop button, first of the right-hand items (capture.h). */
-	capture_bar_item(right);
+	/* The right-hand side, as Catalina's: the extras first (the recording's stop button,
+	 * Help, the processor when it's asked for), then Wi-Fi, Sound, the battery, the clock,
+	 * Search and the notifications. Each drawing is as wide as what it draws and each
+	 * item has the same padding (.g4-right), so they're all the same distance apart. */
+	gtk_style_context_add_class(gtk_widget_get_style_context(right), "g4-right");
+	capture_bar_item(right);              /* (capture.h) */
 
 	GtkWidget *hm = gtk_menu_new();
 	g_signal_connect(hm, "show", G_CALLBACK(on_help_menu), NULL);
 	menu_add(hm, "Help Session", NULL, NULL);
 	style_menu(hm);
-	help_area = drawing(20, G_CALLBACK(draw_help));
+	help_area = drawing(18, G_CALLBACK(draw_help));
 	help_item = bar_item(right, help_area, hm);
 
-	sound_area = drawing(17, G_CALLBACK(draw_sound));
-	sound_item = bar_item(right, sound_area, NULL);
-	g_signal_connect(sound_item, "button-press-event", G_CALLBACK(on_sound), NULL);
-	gtk_widget_add_events(sound_item, GDK_SCROLL_MASK);
-	g_signal_connect(sound_item, "scroll-event", G_CALLBACK(on_sound_scroll), NULL);
+	stats_area = drawing(46, G_CALLBACK(draw_stats));   /* the bars (21) and "35°" */
+	stats_item = bar_item(right, stats_area, NULL);
+	g_signal_connect(stats_item, "button-press-event", G_CALLBACK(on_stats), NULL);
 
 	GtkWidget *net = gtk_menu_new();
 	g_signal_connect(net, "show", G_CALLBACK(on_wifi_menu), NULL);
 	menu_add(net, "Wi-Fi Networks…", NULL, NULL);
 	style_menu(net);
-	wifi_area = drawing(19, G_CALLBACK(draw_wifi));
+	wifi_area = drawing(17, G_CALLBACK(draw_wifi));
 	wifi_item = bar_item(right, wifi_area, net);
 
-	stats_area = drawing(52, G_CALLBACK(draw_stats));   /* the bars (24) and "35°" must fit */
-	GtkWidget *stats_item = bar_item(right, stats_area, NULL);
-	g_signal_connect(stats_item, "button-press-event", G_CALLBACK(on_stats), NULL);
+	sound_area = drawing(14, G_CALLBACK(draw_sound));
+	sound_item = bar_item(right, sound_area, NULL);
+	g_signal_connect(sound_item, "button-press-event", G_CALLBACK(on_sound), NULL);
+	gtk_widget_add_events(sound_item, GDK_SCROLL_MASK);
+	g_signal_connect(sound_item, "scroll-event", G_CALLBACK(on_sound_scroll), NULL);
 
-	GtkWidget *b = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
+	/* Figures all as wide (Inter's tabular ones): the clock and the charge don't move. */
+	PangoAttrList *tnum = pango_attr_list_new();
+	pango_attr_list_insert(tnum, pango_attr_font_features_new("tnum 1"));
+
+	GtkWidget *b = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
 	battery_label = gtk_label_new("");
-	battery_area = drawing(25, G_CALLBACK(draw_battery));
+	gtk_label_set_attributes(GTK_LABEL(battery_label), tnum);
+	battery_area = drawing(26, G_CALLBACK(draw_battery));
 	gtk_box_pack_start(GTK_BOX(b), battery_label, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(b), battery_area, FALSE, FALSE, 0);
 	battery_item = bar_item(right, b, energy_menu());
 
 	clock_label = gtk_label_new("");
-	GtkWidget *clock = bar_item(right, clock_label, NULL);
-	g_signal_connect(clock, "button-press-event", G_CALLBACK(on_clock), NULL);
-	/* G4 Linux 27: Search's magnifying glass, then the day's notifications at the right-hand
-	 * end (search.h; notify.h, which starts the service). */
-	search_bar_item(right);
-	notify_bar_item(right);
+	gtk_label_set_attributes(GTK_LABEL(clock_label), tnum);
+	pango_attr_list_unref(tnum);
+	clock_item = bar_item(right, clock_label, NULL);
+	g_signal_connect(clock_item, "button-press-event", G_CALLBACK(on_clock), NULL);
+	search_bar_item(right);               /* (search.h) */
+	notify_bar_item(right);               /* (notify.h, which starts the service) */
 	gtk_widget_show_all(box);
 	gtk_widget_set_no_show_all(help_item, TRUE);
+	gtk_widget_set_no_show_all(stats_item, TRUE);
+	gtk_widget_set_no_show_all(battery_label, TRUE);
+	gtk_widget_set_no_show_all(clock_item, TRUE);
+	gtk_widget_hide(stats_item);
 	read_help();
 }
 
@@ -4174,8 +4345,13 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 				about(NULL, NULL);
 			else if (!g_strcmp0(what, "wallpaper"))
 				wallpapers(NULL, NULL);
-			else if (!g_strcmp0(what, "activity") && stats_area)
-				on_stats(gtk_widget_get_parent(stats_area), NULL, NULL);
+			else if (!g_strcmp0(what, "activity")) {
+				/* The processor's window, when its item is in the menu bar; else Activity Monitor. */
+				if (stats_item && gtk_widget_get_visible(stats_item))
+					on_stats(stats_item, NULL, NULL);
+				else
+					run("g4-activity");
+			}
 			else if (!g_strcmp0(what, "search"))
 				search_toggle();
 			else if (!g_strcmp0(what, "screenshot"))
@@ -4192,9 +4368,15 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 				reserve(dock, 0, DOCK_H + DOCK_UP + 3);
 				place_icons();
 			} else if (!g_strcmp0(what, "clock")) {
-				/* System Settings changed the 24-hour clock or the time zone. */
+				/* System Settings changed the clock's options or the time zone. */
 				load_clock();
-				tick(NULL);
+				clock_update();
+			} else if (!g_strcmp0(what, "menubar")) {
+				/* ... the battery's or the processor's item. */
+				load_menubar();
+			} else if (!g_strcmp0(what, "shortcuts")) {
+				/* ... the keyboard shortcuts (shortcuts.h). */
+				shortcuts_changed();
 			}
 		}
 	}
@@ -4301,6 +4483,7 @@ static const char *CSS =
 	".g4-bar.dark menubar > menuitem { color: #fff; }"
 	".g4-bar.dark menubar > menuitem:hover { background: rgba(255,255,255,.22); color: #fff; }"
 	".g4-bar .g4-app { font-weight: 700; }"
+	".g4-bar menubar.g4-right > menuitem { padding: 0 8px; }"
 	"menu { background: #f6f6f8; border: 1px solid #c2c2c7; border-radius: 7px; padding: 5px; margin: 0; }"
 	"menu menuitem { color: #1d1d1f; font-family: Inter; font-size: 13px; font-weight: 400; padding: 3px 11px;"
 	"  min-height: 17px; border-radius: 5px; text-shadow: none; }"
@@ -4446,10 +4629,9 @@ int main(int argc, char **argv)
 	grab_desktop_keys();
 	update_active();
 	load_clock();
+	load_menubar();                       /* (and the processor's sampling, if it's shown) */
 	tick(NULL);
 	g_timeout_add_seconds(5, tick, NULL);
-	take_sample();
-	g_timeout_add_seconds(2, stats_tick, NULL);
 	g_timeout_add_seconds(2, trust_applications, GINT_TO_POINTER(0));
 	g_timeout_add(1500, welcome_once, NULL);
 	wifi_start();

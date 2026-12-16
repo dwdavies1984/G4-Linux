@@ -36,6 +36,9 @@
 #include <X11/extensions/shape.h>
 #include <X11/extensions/XShm.h>
 #include <X11/extensions/dpms.h>
+#include <X11/extensions/sync.h>
+#include <cairo.h>
+#include <dirent.h>
 #include <math.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -49,6 +52,12 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifndef MIN
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#endif
+#ifndef MAX
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#endif
 #ifndef GL_TEXTURE_RECTANGLE_ARB
 #define GL_TEXTURE_RECTANGLE_ARB 0x84F5
 #endif
@@ -67,6 +76,8 @@ enum { A_NONE, A_OPEN, A_CLOSE, A_MIN, A_RESTORE };
 typedef struct Win {
 	Window id, client;
 	int x, y, w, h, bw, depth, mapped, input_only, argb, override, managed;
+	int is_desk;               /* the desktop's own window (Files' icons): part of the wallpaper */
+	int lock_cover;            /* g4-lock's cover: while it's up, nothing is drawn (see locked_over) */
 	long desktop;              /* the client's _NET_WM_DESKTOP; -1 on all */
 	Pixmap pixmap;
 	GLXPixmap glxpm;           /* zero-copy: the pixmap as the GPU's texture */
@@ -75,6 +86,7 @@ typedef struct Win {
 	XserverRegion pending;     /* damage not yet copied */
 	Damage damage;
 	int anim, gone, minimised, shown_once, dmg;
+	int rebind, attached;   /* (zero copy) its picture changed since attached as its texture; attached now */
 	double moved_at;           /* when it last moved: X calls a moved window all changed */
 	XRectangle *shape;         /* its bounding shape, in its own coordinates (NULL: a plain rectangle) */
 	int nshape;
@@ -146,11 +158,119 @@ static struct {
 	double t0, let_go, yaw_at, pitch_at, yaw_to;  /* started; let go, and from where to where it settles */
 } spin = {.expect = -1};
 static int box[4], ring[3][4], ring_n;   /* this frame's damage, and the frames' before it: x0 y0 x1 y1 */
+/* This frame's damage as up to four boxes too, for region copies: a window opening and
+ * its new icon in the Dock far below needn't be one box the size of the screen (such
+ * frames took the GeForce FX 30-60 ms). Boxes close together are merged. */
+#define NBOX 4
+static int boxes[NBOX][4], nbox;
+static int use_boxes;           /* G4_BOXES=1: separate boxes (off for now: see below) */
+static int clip[4];             /* the box being drawn now (all of the screen: 0 0 sw sh) */
 
 static void say(const char *f, ...)
 {
 	if (!debug) return;
 	va_list a; va_start(a, f); fprintf(stderr, "g4-compositor: "); vfprintf(stderr, f, a); fputc('\n', stderr); va_end(a);
+}
+
+/* ---- A trace, for finding stalls: with --debug, while /var/tmp/dock-test/trace is
+ * there, each frame and each window's comings and goings, with the time the X server,
+ * g4-wm, g4-shell and this took since the frame before (from /proc/PID/schedstat, or
+ * stat), the processor's busy time all told, and its time waiting for the disk; and
+ * anything here that took a while: naming and binding windows' pictures. ---- */
+static int tracing;
+static int x_pid, wm_pid, sh_pid;
+static unsigned long long last_x, last_wm, last_me, last_sh, last_all, last_io;
+static double bind_s;           /* this frame's binding of pictures */
+static double trace_checked;
+
+static unsigned long long run_ns(int pid)
+{
+	char path[64], buf[1024];
+	unsigned long long ns = 0;
+	if (pid) snprintf(path, sizeof path, "/proc/%d/schedstat", pid);
+	else snprintf(path, sizeof path, "/proc/self/schedstat");
+	FILE *f = fopen(path, "r");
+	if (f) { int ok = fscanf(f, "%llu", &ns) == 1; fclose(f); if (ok) return ns; }
+	/* (No schedstat in this kernel: stat's user and system ticks.) */
+	if (pid) snprintf(path, sizeof path, "/proc/%d/stat", pid);
+	else snprintf(path, sizeof path, "/proc/self/stat");
+	if (!(f = fopen(path, "r"))) return 0;
+	size_t n = fread(buf, 1, sizeof buf - 1, f);
+	fclose(f);
+	buf[n] = 0;
+	char *p = strrchr(buf, ')');
+	unsigned long long ut = 0, st = 0;
+	if (p && sscanf(p + 2, "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %llu %llu", &ut, &st) == 2)
+		ns = (ut + st) * (1000000000ull / sysconf(_SC_CLK_TCK));
+	return ns;
+}
+
+static int pid_named(const char *a, const char *b)
+{
+	DIR *d = opendir("/proc");
+	struct dirent *e;
+	int found = 0;
+	while (d && !found && (e = readdir(d))) {
+		char path[300], comm[64] = "";
+		if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+		snprintf(path, sizeof path, "/proc/%s/comm", e->d_name);
+		FILE *f = fopen(path, "r");
+		if (!f) continue;
+		if (fgets(comm, sizeof comm, f)) comm[strcspn(comm, "\n")] = 0;
+		fclose(f);
+		if (!strcmp(comm, a) || (b && !strcmp(comm, b))) found = atoi(e->d_name);
+	}
+	if (d) closedir(d);
+	return found;
+}
+
+/* The processor's busy time (every process), or its idle time waiting for the disk, in ns. */
+static unsigned long long system_ns(int io)
+{
+	unsigned long long v[8] = {0};
+	FILE *f = fopen("/proc/stat", "r");
+	if (!f) return 0;
+	int got = fscanf(f, "cpu %llu %llu %llu %llu %llu %llu %llu %llu", v, v + 1, v + 2, v + 3, v + 4, v + 5, v + 6, v + 7);
+	fclose(f);
+	if (got < 7) return 0;
+	return (io ? v[4] : v[0] + v[1] + v[2] + v[5] + v[6] + v[7]) * (1000000000ull / sysconf(_SC_CLK_TCK));
+}
+
+static void trace(const char *f, ...)
+{
+	if (!tracing) return;
+	struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+	va_list a; va_start(a, f);
+	fprintf(stderr, "g4-compositor: trace %.3f ", ts.tv_sec % 1000 + ts.tv_nsec / 1e9);
+	vfprintf(stderr, f, a); fputc('\n', stderr); va_end(a);
+}
+
+static void trace_check(double t)
+{
+	if (!debug || t - trace_checked < 0.5) return;
+	trace_checked = t;
+	int was = tracing;
+	tracing = !access("/var/tmp/dock-test/trace", F_OK);
+	if (tracing && !was) {
+		x_pid = pid_named("X", "Xorg");
+		wm_pid = pid_named("g4-wm", NULL);
+		sh_pid = pid_named("g4-shell", NULL);
+		last_x = run_ns(x_pid); last_wm = run_ns(wm_pid); last_me = run_ns(0); last_sh = run_ns(sh_pid);
+		last_all = system_ns(0); last_io = system_ns(1);
+		say("tracing: X is %d, g4-wm %d, g4-shell %d", x_pid, wm_pid, sh_pid);
+	}
+}
+
+/* Processor time since the last call, in ms: X, g4-wm, g4-shell, this; all of it
+ * (every process), and idle waiting for the disk. */
+static void trace_cpu(double *xm, double *wmm, double *shm, double *mem, double *allm, double *iom)
+{
+	unsigned long long x = run_ns(x_pid), w = run_ns(wm_pid), h = run_ns(sh_pid), m = run_ns(0);
+	unsigned long long a = system_ns(0), io = system_ns(1);
+	*xm = x_pid ? (x - last_x) / 1e6 : 0; *wmm = wm_pid ? (w - last_wm) / 1e6 : 0;
+	*shm = sh_pid ? (h - last_sh) / 1e6 : 0; *mem = (m - last_me) / 1e6;
+	*allm = (a - last_all) / 1e6; *iom = (io - last_io) / 1e6;
+	last_x = x; last_wm = w; last_sh = h; last_me = m; last_all = a; last_io = io;
 }
 
 static void die(const char *why)
@@ -202,6 +322,8 @@ static void read_effects(void)
 	if (access(path, F_OK) == 0) fx.genie = 0;
 	full_damage = dirty = 1;
 	say("effects: shadows %d fade %d genie %d cube %d wobbly %d", fx.shadows, fx.fade, fx.genie, fx.cube, fx.wobbly);
+	if (use_boxes || getenv("G4_PACE")) say("damage: %s%s%s", use_boxes ? "separate boxes (G4_BOXES)" : "one box",
+						getenv("G4_PACE") ? ", frames paced at ms " : "", getenv("G4_PACE") ? getenv("G4_PACE") : "");
 }
 
 /* ---- What changed on screen this frame ---- */
@@ -222,6 +344,29 @@ static void damage_rect(int x, int y, int w, int h)
 		if (y1 > box[3]) box[3] = y1;
 	}
 	dirty = 1;
+	/* (Off until checked on the GeForce FX: g4-compositor-4, with them, showed
+	 * Activity Monitor black, then grey, on the 12-inch PowerBook; the same frames in
+	 * the VM are right, scripts/tests/compositor-truth.sh. G4_BOXES=1 turns them on.) */
+	if (!use_boxes) return;
+	/* Into the boxes: merged with one that it overlaps or lies close to (little drawn
+	 * for nothing), or with the nearest if there are four already. */
+	int r[4] = {x, y, x1, y1};
+	for (;;) {
+		int best = -1;
+		long best_waste = 0;
+		for (int i = 0; i < nbox; i++) {
+			int *b = boxes[i];
+			long u = (long)(MAX(r[2], b[2]) - MIN(r[0], b[0])) * (MAX(r[3], b[3]) - MIN(r[1], b[1]));
+			long waste = u - (long)(r[2] - r[0]) * (r[3] - r[1]) - (long)(b[2] - b[0]) * (b[3] - b[1]);
+			if (best < 0 || waste < best_waste) { best = i; best_waste = waste; }
+		}
+		if (best < 0 || (best_waste > 128 * 128 && nbox < NBOX)) break;
+		int *b = boxes[best];
+		r[0] = MIN(r[0], b[0]); r[1] = MIN(r[1], b[1]); r[2] = MAX(r[2], b[2]); r[3] = MAX(r[3], b[3]);
+		boxes[best][0] = boxes[--nbox][0]; boxes[best][1] = boxes[nbox][1];
+		boxes[best][2] = boxes[nbox][2]; boxes[best][3] = boxes[nbox][3];
+	}
+	memcpy(boxes[nbox++], r, sizeof r);
 }
 
 static void damage_win(Win *w)
@@ -275,6 +420,7 @@ static void learn_client(Win *w)
 		/* The menu bar and the Dock are framed too, but stay put: no effects for them. */
 		long type = w->client ? prop_card(w->client, atom_type, None) : None;
 		if (type == (long)atom_type_dock || type == (long)atom_type_desktop) w->managed = 0;
+		w->is_desk = type == (long)atom_type_desktop;
 	}
 	if (w->client) w->desktop = prop_card(w->client, atom_desktop, -1);
 	if ((unsigned long)w->desktop == 0xFFFFFFFFUL) w->desktop = -1;   /* on every workspace */
@@ -316,6 +462,8 @@ static void learn_shape(Win *w)
 
 static void free_pixmap(Win *w)
 {
+	if (w->glxpm && w->attached) release_tex(dpy, w->glxpm, GLX_FRONT_LEFT_EXT);
+	w->attached = 0;
 	if (w->glxpm) { glXDestroyPixmap(dpy, w->glxpm); w->glxpm = 0; }
 	if (w->pixmap) { XFreePixmap(dpy, w->pixmap); w->pixmap = 0; }
 	w->snap = 0;
@@ -324,8 +472,8 @@ static void free_pixmap(Win *w)
 
 static void free_picture(Win *w)
 {
-	if (w->tex) { glDeleteTextures(1, &w->tex); w->tex = 0; }
 	free_pixmap(w);
+	if (w->tex) { glDeleteTextures(1, &w->tex); w->tex = 0; }
 }
 
 static void start_anim(Win *w, int kind, double dur);
@@ -355,12 +503,19 @@ static void insert_above(Win *w, Window above)
 static void add(Window id, Window above)
 {
 	if (find(id) || id == overlay) return;
+	trace("created %lx", id);
 	XWindowAttributes a;
 	if (!XGetWindowAttributes(dpy, id, &a)) return;
 	Win *w = calloc(1, sizeof *w);
 	w->id = id; w->x = a.x; w->y = a.y; w->w = a.width; w->h = a.height; w->bw = a.border_width;
 	w->depth = a.depth; w->mapped = a.map_state == IsViewable; w->input_only = a.class == InputOnly;
 	w->argb = a.depth == 32; w->override = a.override_redirect; w->desktop = -1;
+	if (w->override && a.class == InputOutput) {
+		XClassHint h = {0};
+		w->lock_cover = XGetClassHint(dpy, id, &h) && h.res_name && !strcmp(h.res_name, "g4-lock");
+		if (h.res_name) XFree(h.res_name);
+		if (h.res_class) XFree(h.res_class);
+	}
 	w->full = 1; w->shown_once = w->mapped;
 	if (!w->input_only) {
 		w->damage = XDamageCreate(dpy, id, XDamageReportNonEmpty);
@@ -388,6 +543,7 @@ static void destroy(Window id)
 {
 	Win *w = find(id);
 	if (!w) return;
+	trace("destroyed %lx%s", id, w->hide_at > 0 ? " (hidden: closing now)" : "");
 	damage_win(w);
 	if (w->hide_at > 0 && fx.fade && !cube.on) {       /* closed: fade it out */
 		w->hide_at = 0;
@@ -462,11 +618,14 @@ static int picture(Win *w)
 		if (!w->tex) glGenTextures(1, &w->tex);
 		if (w->glxpm) return 1;
 		if (!w->mapped || w->hide_at > 0) return 0;
+		double n0 = tracing ? now() : 0;
 		if (!w->pixmap && !(w->pixmap = XCompositeNameWindowPixmap(dpy, w->id))) return 0;
 		int attrs[] = {GLX_TEXTURE_TARGET_EXT, GLX_TEXTURE_RECTANGLE_EXT,
 			       GLX_TEXTURE_FORMAT_EXT, w->argb ? GLX_TEXTURE_FORMAT_RGBA_EXT : GLX_TEXTURE_FORMAT_RGB_EXT, None};
 		w->glxpm = glXCreatePixmap(dpy, w->argb ? tfp_fb32 : tfp_fb24, w->pixmap, attrs);
 		w->tw = tw; w->th = th;
+		w->rebind = 1;
+		trace("named %lx %dx%d: %.1f ms", w->id, tw, th, (now() - n0) * 1e3);
 		return w->glxpm != 0;
 	}
 	if (!w->mapped || w->hide_at > 0 || w->hold_until > 0) return w->tex != 0;
@@ -929,6 +1088,7 @@ static void snapshot(Win *w)
 	w->pixmap = own;
 	w->glxpm = g;
 	w->snap = 1;
+	w->rebind = 1;
 	say("0x%lx: a copy of its picture as it goes into the Dock", w->id);
 }
 
@@ -960,11 +1120,20 @@ static void draw_wallpaper(void)
 	glDisable(GL_TEXTURE_RECTANGLE_ARB);
 }
 
+/* The desktop's own window (Files' icons), over the wallpaper and under everything else,
+ * shaded as the wallpaper is (tint, face_alpha). */
+static void draw_desktop_layer(float alpha)
+{
+	for (Win *w = wins; w; w = w->next)
+		if (w->is_desk && showing(w)) draw_at(w, w->x, w->y, 1, alpha);
+}
+
 /* A workspace as it looked: its wallpaper and its windows (desktop d), drawn in
  * the current transform, for a face of the cube. */
 static void draw_workspace(long d)
 {
 	draw_wallpaper();
+	draw_desktop_layer(face_alpha);
 	for (Win *w = wins; w; w = w->next)
 		if (w->managed && w->tex && (!tfp || w->glxpm || w->snap) && (w->desktop == d || w->desktop == -1) && !w->minimised && w->anim != A_CLOSE && w->anim != A_MIN)
 			draw_plain(w, face_alpha, 1);
@@ -1181,8 +1350,31 @@ static struct {
 	double t0, slow;
 	Win *w[EXPO_MAX], *pick;
 	float tx[EXPO_MAX], ty[EXPO_MAX], ts[EXPO_MAX], ta[EXPO_MAX];   /* where each goes, how big, how solid */
+	float fx[EXPO_MAX], fy[EXPO_MAX], fs[EXPO_MAX];   /* where each was as the grid closed up (one went elsewhere) */
+	double rt0;                                       /* when it did (0: not) */
 } expo = {.hover = -1};
 static Atom atom_active;
+
+/* Mission Control's Spaces bar, in All Windows (F9): see draw_spaces. */
+#define SP_MAX 16
+enum { SP_NONE = -1, SP_PLUS = -2, SP_CLOSE = -3, SP_WIN = 100 };
+static struct {
+	int on, n, made[SP_MAX], dark;
+	GLuint fbo, half, quarter, thumb[SP_MAX], label[SP_MAX];
+	int fw, fh, lw[SP_MAX], lh[SP_MAX];
+	char name[SP_MAX][64];
+	float x[SP_MAX], y, w, h, bar;          /* where each desktop's picture is; the bar's height */
+	float accent[3];
+	int hover;                               /* under the pointer: a desktop, SP_PLUS or SP_CLOSE */
+	int press, px, py, dragging;             /* what the button went down on (a window: SP_WIN + i) */
+	int go;                                  /* the desktop to go to once the overview has closed */
+} sp = {.hover = SP_NONE, .press = SP_NONE, .go = -1};
+static Atom atom_desktop_names, atom_utf8, atom_appearance;
+static int fbo_ok = -1;
+static int sp_mx, sp_my;        /* the pointer, while a window is dragged */
+static void sp_open(void);
+static void sp_send(Window w, Atom type, long a, long b);
+static void fill_rounded(float x, float y, float w, float h, float r);
 
 static int same_program(Window a, Window b)
 {
@@ -1243,7 +1435,7 @@ static void expo_layout(void)
 			} else break;
 		}
 	/* The number of columns that keeps the smallest window largest. */
-	float ax = 40, ay = 24 + 36, aw = sw - 80, ah = sh - ay - 104;
+	float ax = 40, ay = sp.on ? sp.bar + 30 : 24 + 36, aw = sw - 80, ah = sh - ay - 104;
 	int cols = 1; float best = -1;
 	for (int c = 1; c <= m; c++) {
 		int r = (m + c - 1) / c;
@@ -1279,8 +1471,10 @@ static void expo_start(int mode, int shift)
 		if (!w->managed || !w->mapped || w->minimised || !here(w) || !w->tex || (tfp && !w->glxpm && !w->snap) || !w->client) continue;
 		expo.w[expo.n++] = w;
 	}
-	if (!expo.n) return;
-	expo.on = 1; expo.mode = mode; expo.closing = 0; expo.hover = -1; expo.pick = NULL;
+	if (!expo.n && mode != EX_ALL) return;
+	sp.on = mode == EX_ALL;
+	if (sp.on) sp_open();
+	expo.on = 1; expo.mode = mode; expo.closing = 0; expo.hover = -1; expo.pick = NULL; expo.rt0 = 0;
 	expo.slow = shift ? 5 : 1; expo.t0 = now();
 	expo_layout();
 	if (mode == EX_DESKTOP)   /* sticky notes stay on the desktop being shown */
@@ -1308,6 +1502,11 @@ static void expo_start(int mode, int shift)
 		     None, None, CurrentTime);
 	XGrabKeyboard(dpy, root, False, GrabModeAsync, GrabModeAsync, CurrentTime);
 	say("overview %d: %d windows", mode, expo.n);
+	if (debug) {
+		/* (Where each goes, and the desktops' pictures: for tests to find them.) */
+		for (int i = 0; i < expo.n; i++)
+			say("   0x%lx at %.0f,%.0f, %.0fx%.0f", expo.w[i]->client, expo.tx[i], expo.ty[i], expo.w[i]->tw * expo.ts[i], expo.w[i]->th * expo.ts[i]);
+	}
 	full_damage = dirty = 1;
 }
 
@@ -1333,6 +1532,11 @@ static void expo_end(void)
 		XSendEvent(dpy, root, False, SubstructureNotifyMask | SubstructureRedirectMask, &ev);
 	}
 	expo.pick = NULL;
+	if (sp.go >= 0) {          /* a desktop chosen in the Spaces bar: there now (the cube turns to it) */
+		sp_send(root, atom_cur_desktop, sp.go, CurrentTime);
+		sp.go = -1;
+	}
+	sp.on = 0; sp.press = SP_NONE; sp.dragging = 0; sp.hover = SP_NONE;
 	full_damage = dirty = 1;
 }
 
@@ -1347,7 +1551,7 @@ static void expo_motion(int x, int y)
 {
 	if (!expo.on || expo.closing || expo.mode == EX_DESKTOP) return;
 	int h = -1;
-	for (int i = expo.n - 1; i >= 0 && h < 0; i--) {
+	for (int i = expo.n - 1; i >= 0 && h < 0 && !(sp.on && y < sp.bar); i--) {
 		Win *w = expo.w[i];
 		if (expo.ta[i] > 0 && x >= expo.tx[i] && y >= expo.ty[i] &&
 		    x < expo.tx[i] + w->tw * expo.ts[i] && y < expo.ty[i] + w->th * expo.ts[i])
@@ -1362,6 +1566,372 @@ static void expo_click(int x, int y)
 	expo_motion(x, y);
 	expo.pick = expo.hover >= 0 ? expo.w[expo.hover] : NULL;
 	expo_close();
+}
+
+/* ---- Mission Control's Spaces bar (All Windows, F9) ----
+ * As Catalina's: along the top, a picture of each desktop (workspace) with its name
+ * under it, the one shown outlined in the accent colour, and + at the right for one
+ * more. A click on a desktop closes the overview and goes there; a window dragged from
+ * the grid onto one is sent there (_NET_WM_DESKTOP, which g4-wm honours), and dropped
+ * on + it goes to a new one; the x on the last desktop takes it away (its windows go
+ * to the one before, as g4-wm does it). The pictures are drawn as the overview opens,
+ * and again only when a window comes or goes: each desktop drawn into a texture
+ * through a framebuffer object at half the screen's size, then halved twice (each step
+ * the average of four), so it's smooth, not picked at; and kept. Framebuffer objects
+ * are what the GeForce FX does right (glCopyTexSubImage2D gives it black). */
+
+static void sp_send(Window w, Atom type, long a, long b)
+{
+	XEvent ev; memset(&ev, 0, sizeof ev);
+	ev.xclient.type = ClientMessage; ev.xclient.window = w;
+	ev.xclient.message_type = type; ev.xclient.format = 32;
+	ev.xclient.data.l[0] = a; ev.xclient.data.l[1] = b;
+	XSendEvent(dpy, root, False, SubstructureNotifyMask | SubstructureRedirectMask, &ev);
+	XFlush(dpy);
+}
+
+/* Text as a texture (premultiplied, as cairo draws it), w by h. */
+static GLuint text_texture(const char *text, double size, float r, float g, float b, int *w, int *h)
+{
+	cairo_surface_t *one = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
+	cairo_t *c = cairo_create(one);
+	cairo_select_font_face(c, "Inter", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+	cairo_set_font_size(c, size);
+	cairo_text_extents_t te; cairo_font_extents_t fe;
+	cairo_text_extents(c, text, &te); cairo_font_extents(c, &fe);
+	cairo_destroy(c); cairo_surface_destroy(one);
+	*w = (int)ceil(te.x_advance) + 4; *h = (int)ceil(fe.ascent + fe.descent) + 2;
+	if (*w > 400) *w = 400;
+	cairo_surface_t *img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, *w, *h);
+	c = cairo_create(img);
+	cairo_select_font_face(c, "Inter", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+	cairo_set_font_size(c, size);
+	cairo_set_source_rgb(c, r, g, b);
+	cairo_move_to(c, 2, 1 + fe.ascent);
+	cairo_show_text(c, text);
+	cairo_destroy(c);
+	cairo_surface_flush(img);
+	GLuint t = new_texture(*w, *h, 1);      /* (bound) */
+	/* (ARGB in a 32-bit word, as cairo keeps it: BGRA with 8_8_8_8_REV on either endian.) */
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, cairo_image_surface_get_stride(img) / 4);
+	glTexSubImage2D(GL_TEXTURE_RECTANGLE_ARB, 0, 0, 0, *w, *h, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, cairo_image_surface_get_data(img));
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+	cairo_surface_destroy(img);
+	return t;
+}
+
+/* How many desktops, their names, and where each goes in the bar. */
+static void sp_layout(void)
+{
+	sp.n = (int)prop_card(root, atom_num_desktops, 1);
+	if (sp.n < 1) sp.n = 1;
+	if (sp.n > SP_MAX) sp.n = SP_MAX;
+	sp.bar = roundf(sh * 0.15f);
+	float tw = roundf(sw * 0.105f), gap = roundf(tw * 0.24f), room = sw - 2 * 96.0f;
+	if (sp.n * tw + (sp.n - 1) * gap > room) { tw = room / (sp.n + (sp.n - 1) * 0.24f); gap = roundf(tw * 0.24f); }
+	sp.w = floorf(tw); sp.h = floorf(tw * sh / sw);
+	float x0 = (sw - (sp.n * sp.w + (sp.n - 1) * gap)) / 2;
+	for (int k = 0; k < sp.n; k++) sp.x[k] = roundf(x0 + k * (sp.w + gap));
+	sp.y = roundf((sp.bar - sp.h - 17) / 2);
+	if (debug)      /* (for tests to find them) */
+		for (int k = 0; k < sp.n; k++) say("   desktop %d at %.0f,%.0f, %.0fx%.0f", k, sp.x[k], sp.y, sp.w, sp.h);
+}
+
+static void sp_names(void)
+{
+	for (int k = 0; k < SP_MAX; k++) {
+		snprintf(sp.name[k], sizeof sp.name[k], "Desktop %d", k + 1);
+		if (sp.label[k]) { glDeleteTextures(1, &sp.label[k]); sp.label[k] = 0; }
+	}
+	Atom type; int fmt; unsigned long n = 0, after; unsigned char *data = NULL;
+	if (XGetWindowProperty(dpy, root, atom_desktop_names, 0, 4096, False, atom_utf8, &type, &fmt, &n, &after, &data) == Success && data) {
+		unsigned long i = 0;
+		for (int k = 0; i < n && k < SP_MAX; k++) {
+			const char *name = (const char *)data + i;
+			size_t len = strnlen(name, n - i);
+			if (len) snprintf(sp.name[k], sizeof sp.name[k], "%.*s", (int)len, name);
+			i += len + 1;
+		}
+	}
+	if (data) XFree(data);
+}
+
+/* Light or Dark, and the accent, as g4-settingsd sets them (_G4_APPEARANCE). */
+static void sp_look(void)
+{
+	sp.dark = 0; sp.accent[0] = 0.0f; sp.accent[1] = 0.48f; sp.accent[2] = 1.0f;
+	Atom type; int fmt; unsigned long n = 0, after; unsigned char *data = NULL;
+	if (XGetWindowProperty(dpy, root, atom_appearance, 0, 64, False, AnyPropertyType, &type, &fmt, &n, &after, &data) == Success && data && fmt == 8) {
+		char buf[257]; snprintf(buf, sizeof buf, "%.*s", (int)n, (char *)data);
+		sp.dark = !strncmp(buf, "dark", 4);
+		char *a = strstr(buf, "accent=#");
+		unsigned v;
+		if (a && sscanf(a + 8, "%6x", &v) == 1) { sp.accent[0] = (v >> 16 & 255) / 255.0f; sp.accent[1] = (v >> 8 & 255) / 255.0f; sp.accent[2] = (v & 255) / 255.0f; }
+	}
+	if (data) XFree(data);
+}
+
+static void sp_open(void)
+{
+	sp_layout();
+	sp_names();
+	sp_look();
+	for (int k = 0; k < SP_MAX; k++) sp.made[k] = 0;
+	sp.hover = sp.press = SP_NONE; sp.dragging = 0; sp.go = -1;
+}
+
+static int sp_fbo(void)
+{
+	if (fbo_ok == 0) return 0;
+	if (fbo_ok < 0) {
+		const char *ext = (const char *)glGetString(GL_EXTENSIONS);
+		fbo_ok = ext && strstr(ext, "GL_EXT_framebuffer_object") ? 1 : 0;
+		if (!fbo_ok) { say("Spaces: no framebuffer objects: plain tiles"); return 0; }
+		glGenFramebuffersEXT(1, &sp.fbo);
+	}
+	if (sp.fw != sw || sp.fh != sh) {
+		if (sp.half) glDeleteTextures(1, &sp.half);
+		if (sp.quarter) glDeleteTextures(1, &sp.quarter);
+		for (int k = 0; k < SP_MAX; k++) if (sp.thumb[k]) { glDeleteTextures(1, &sp.thumb[k]); sp.thumb[k] = 0; sp.made[k] = 0; }
+		sp.half = new_texture(sw / 2, sh / 2, 0);
+		sp.quarter = new_texture(sw / 4, sh / 4, 0);
+		sp.fw = sw; sp.fh = sh;
+		GLint prev = 0; glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &prev);
+		glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, sp.fbo);
+		glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_RECTANGLE_ARB, sp.half, 0);
+		fbo_ok = glCheckFramebufferStatusEXT(GL_FRAMEBUFFER_EXT) == GL_FRAMEBUFFER_COMPLETE_EXT;
+		glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, (GLuint)prev);
+		say("Spaces: desktops drawn through a framebuffer object: %s", fbo_ok ? "yes" : "no (plain tiles)");
+	}
+	return fbo_ok;
+}
+
+/* from (w by h) into to, half the size: each texel the average of four (sampled
+ * between them, filtered). Bottom-up, as textures are, so nothing turns over. */
+static void sp_halve(GLuint from, int w, int h, GLuint to)
+{
+	glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_RECTANGLE_ARB, to, 0);
+	glViewport(0, 0, w / 2, h / 2);
+	glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(0, w / 2, 0, h / 2, -1, 1); glMatrixMode(GL_MODELVIEW);
+	textured(from);
+	glColor4f(1, 1, 1, 1);
+	glBegin(GL_QUADS); quad(0, 0, w / 2.0f, h / 2.0f, 0, 0, (float)w, (float)h); glEnd();
+	glDisable(GL_TEXTURE_RECTANGLE_ARB);
+}
+
+/* Desktop k's picture: drawn once, kept (sw/8 by sh/8, its top at the texture's top). */
+static void sp_make(int k)
+{
+	GLint prev = 0; glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &prev);
+	GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+	glDisable(GL_SCISSOR_TEST);
+	if (!sp.thumb[k]) sp.thumb[k] = new_texture(sw / 8, sh / 8, 0);
+	glMatrixMode(GL_PROJECTION); glPushMatrix();
+	glMatrixMode(GL_MODELVIEW); glPushMatrix(); glLoadIdentity();
+	glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, sp.fbo);
+	glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_RECTANGLE_ARB, sp.half, 0);
+	glViewport(0, 0, sw / 2, sh / 2);
+	glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(0, sw, sh, 0, -1, 1); glMatrixMode(GL_MODELVIEW);
+	float t0 = tint, a0 = face_alpha;
+	tint = 1; face_alpha = 1;
+	if (!root_pixmap) {
+		glColor4f(0.12f, 0.14f, 0.2f, 1);
+		glBegin(GL_QUADS); glVertex2f(0, 0); glVertex2f(sw, 0); glVertex2f(sw, sh); glVertex2f(0, sh); glEnd();
+		glColor4f(1, 1, 1, 1);
+	}
+	draw_workspace(k);
+	tint = t0; face_alpha = a0;
+	sp_halve(sp.half, sw / 2, sh / 2, sp.quarter);
+	sp_halve(sp.quarter, sw / 4, sh / 4, sp.thumb[k]);
+	glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, (GLuint)prev);
+	glViewport(0, 0, sw, sh);
+	glMatrixMode(GL_PROJECTION); glPopMatrix();
+	glMatrixMode(GL_MODELVIEW); glPopMatrix();
+	if (scissor) glEnable(GL_SCISSOR_TEST);
+	sp.made[k] = 1;
+}
+
+/* What's at x, y in the bar: a desktop, its x (the last's), +, or nothing. */
+static int sp_hit(int x, int y)
+{
+	if (!sp.on || y >= sp.bar) return SP_NONE;
+	if (sp.n > 1) {
+		float cx = sp.x[sp.n - 1], cy = sp.y;
+		if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= 11 * 11 && (sp.hover == sp.n - 1 || sp.hover == SP_CLOSE)) return SP_CLOSE;
+	}
+	for (int k = 0; k < sp.n; k++)
+		if (x >= sp.x[k] - 4 && x < sp.x[k] + sp.w + 4 && y >= sp.y - 4 && y < sp.y + sp.h + 20) return k;
+	if (x >= sw - 70 && y >= sp.y && y < sp.y + sp.h) return SP_PLUS;
+	return SP_NONE;
+}
+
+static void sp_rect(float x, float y, float w, float h)
+{
+	glBegin(GL_QUADS); glVertex2f(x, y); glVertex2f(x + w, y); glVertex2f(x + w, y + h); glVertex2f(x, y + h); glEnd();
+}
+
+/* A window out of the grid (sent to another desktop): the rest close up, sliding. */
+static void expo_drop(int i)
+{
+	double t = now(), p = expo_p(t);
+	for (int j = 0; j < expo.n; j++) {
+		Win *w = expo.w[j];
+		expo.fx[j] = w->x + (expo.tx[j] - w->x) * (float)p;
+		expo.fy[j] = w->y + (expo.ty[j] - w->y) * (float)p;
+		expo.fs[j] = 1 + (expo.ts[j] - 1) * (float)p;
+	}
+	for (int j = i; j < expo.n - 1; j++) {
+		expo.w[j] = expo.w[j + 1]; expo.tx[j] = expo.tx[j + 1]; expo.ty[j] = expo.ty[j + 1];
+		expo.ts[j] = expo.ts[j + 1]; expo.ta[j] = expo.ta[j + 1];
+		expo.fx[j] = expo.fx[j + 1]; expo.fy[j] = expo.fy[j + 1]; expo.fs[j] = expo.fs[j + 1];
+	}
+	expo.n--;
+	expo.hover = -1;
+	expo_layout();          /* (the new places; fx, fy, fs where they are now) */
+	expo.rt0 = t;
+	full_damage = dirty = 1;
+}
+
+/* The button: down, along, up (while All Windows is showing). */
+static void sp_press(int x, int y)
+{
+	sp.px = x; sp.py = y; sp.dragging = 0;
+	sp.press = sp_hit(x, y);
+	if (sp.press != SP_NONE) return;
+	expo_motion(x, y);
+	sp.press = expo.hover >= 0 ? SP_WIN + expo.hover : SP_NONE;
+	if (sp.press == SP_NONE) expo_click(x, y);         /* nothing there: back, as before */
+}
+
+static void sp_motion(int x, int y)
+{
+	int h = sp_hit(x, y);
+	if (h != sp.hover) { sp.hover = h; full_damage = dirty = 1; }
+	if (sp.press >= SP_WIN && !sp.dragging && (abs(x - sp.px) > 5 || abs(y - sp.py) > 5)) sp.dragging = 1;
+	sp_mx = x; sp_my = y;
+	if (sp.dragging) full_damage = dirty = 1;
+}
+
+static void sp_release(int x, int y)
+{
+	int was = sp.press, h = sp_hit(x, y);
+	sp.press = SP_NONE;
+	if (was >= SP_WIN) {
+		int i = was - SP_WIN;
+		if (i >= expo.n) { sp.dragging = 0; return; }
+		Win *w = expo.w[i];
+		if (!sp.dragging) { expo_click(x, y); return; }     /* a click: that one, to the front */
+		sp.dragging = 0;
+		if (h == SP_PLUS && sp.n < SP_MAX) {
+			/* Onto +: a new desktop, and the window to it. */
+			sp_send(root, atom_num_desktops, sp.n + 1, 0);
+			sp_send(w->client, atom_desktop, sp.n, 2);
+			expo_drop(i);
+		} else if (h >= 0 && h != cur_desktop) {
+			sp_send(w->client, atom_desktop, h, 2);
+			expo_drop(i);
+		}
+		full_damage = dirty = 1;
+		return;
+	}
+	if (was != h || was == SP_NONE) return;
+	if (h == SP_PLUS && sp.n < SP_MAX) sp_send(root, atom_num_desktops, sp.n + 1, 0);
+	else if (h == SP_CLOSE && sp.n > 1) sp_send(root, atom_num_desktops, sp.n - 1, 0);
+	else if (h >= 0) {
+		/* A desktop: the overview closes and that one is shown (this one: just closes). */
+		expo.pick = NULL;
+		sp.go = h != cur_desktop ? h : -1;
+		expo_close();
+	}
+}
+
+/* The bar, drawn over the overview (the menu bar and Dock too), sliding down as it
+ * opens; and the window being dragged, over everything. */
+static void draw_spaces(double t)
+{
+	if (!sp.on) return;
+	double p = expo_p(t);
+	float off = -(1 - (float)p) * sp.bar;
+	/* The band: the wallpaper undimmed under a veil, light or dark. */
+	if (root_pixmap && root_tex) {
+		textured(root_tex);
+		glColor4f(1, 1, 1, 1);
+		glBegin(GL_QUADS); quad(0, off, sw, sp.bar, 0, 0, sw, sp.bar); glEnd();
+		glDisable(GL_TEXTURE_RECTANGLE_ARB);
+	}
+	glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+	if (sp.dark) glColor4f(0, 0, 0, 0.38f); else glColor4f(0.36f, 0.36f, 0.36f, 0.36f);
+	sp_rect(0, off, sw, sp.bar);
+	glColor4f(0, 0, 0, sp.dark ? 0.5f : 0.14f);
+	sp_rect(0, off + sp.bar - 1, sw, 1);
+	glDisable(GL_BLEND);
+	float ink = sp.dark ? 0.96f : 0.11f;
+	for (int k = 0; k < sp.n; k++) {
+		float x = sp.x[k], y = sp.y + off;
+		int target = sp.dragging && sp.hover == k && k != cur_desktop;
+		if (k == cur_desktop || target) {
+			glColor4f(sp.accent[0], sp.accent[1], sp.accent[2], 1);
+			sp_rect(x - 3, y - 3, sp.w + 6, sp.h + 6);
+		} else if (k == sp.hover || (k == sp.n - 1 && sp.hover == SP_CLOSE)) {
+			glColor4f(0.92f, 0.92f, 0.94f, 1);
+			sp_rect(x - 2, y - 2, sp.w + 4, sp.h + 4);
+		}
+		if (sp.made[k] && sp.thumb[k]) {
+			textured(sp.thumb[k]);
+			glColor4f(1, 1, 1, 1);
+			glBegin(GL_QUADS); quad(x, y, sp.w, sp.h, 0, sh / 8.0f, sw / 8.0f, 0); glEnd();
+			glDisable(GL_TEXTURE_RECTANGLE_ARB);
+		} else {
+			glColor4f(0.2f, 0.22f, 0.28f, 1);
+			sp_rect(x, y, sp.w, sp.h);
+		}
+		if (!sp.label[k]) sp.label[k] = text_texture(sp.name[k], 12, ink, ink, ink, &sp.lw[k], &sp.lh[k]);
+		glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+		textured(sp.label[k]);
+		glColor4f(1, 1, 1, 1);
+		float lx = roundf(x + (sp.w - sp.lw[k]) / 2), ly = y + sp.h + 3;
+		glBegin(GL_QUADS); quad(lx, ly, sp.lw[k], sp.lh[k], 0, 0, sp.lw[k], sp.lh[k]); glEnd();
+		glDisable(GL_TEXTURE_RECTANGLE_ARB);
+		glDisable(GL_BLEND);
+	}
+	/* x on the last desktop, under the pointer: it goes. */
+	if (sp.n > 1 && (sp.hover == sp.n - 1 || sp.hover == SP_CLOSE) && !sp.dragging) {
+		float cx = sp.x[sp.n - 1], cy = sp.y + off;
+		glColor4f(sp.hover == SP_CLOSE ? 0.15f : 0.3f, sp.hover == SP_CLOSE ? 0.15f : 0.3f, sp.hover == SP_CLOSE ? 0.15f : 0.3f, 1);
+		glBegin(GL_POLYGON);
+		for (int a = 0; a < 20; a++) glVertex2f(cx + 9 * cosf(a * (float)M_PI / 10), cy + 9 * sinf(a * (float)M_PI / 10));
+		glEnd();
+		glColor4f(1, 1, 1, 1);
+		glLineWidth(1.6f);
+		glBegin(GL_LINES);
+		glVertex2f(cx - 3.5f, cy - 3.5f); glVertex2f(cx + 3.5f, cy + 3.5f);
+		glVertex2f(cx + 3.5f, cy - 3.5f); glVertex2f(cx - 3.5f, cy + 3.5f);
+		glEnd();
+		glLineWidth(1);
+	}
+	/* +: one more desktop. */
+	if (sp.n < SP_MAX) {
+		float cx = sw - 40, cy = roundf(sp.y + sp.h / 2) + off;
+		if (sp.hover == SP_PLUS) {
+			glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+			glColor4f(ink * 0.18f, ink * 0.18f, ink * 0.18f, 0.18f);
+			fill_rounded(cx - 20, cy - 20, 40, 40, 8);
+			glDisable(GL_BLEND);
+		}
+		glColor4f(ink, ink, ink, 1);
+		sp_rect(cx - 12, cy - 0.75f, 24, 1.5f);
+		sp_rect(cx - 0.75f, cy - 12, 1.5f, 24);
+	}
+	glColor4f(1, 1, 1, 1);
+	/* The window being dragged: at the pointer, at a desktop picture's scale over the bar. */
+	if (sp.dragging && sp.press >= SP_WIN && sp.press - SP_WIN < expo.n) {
+		int i = sp.press - SP_WIN;
+		Win *w = expo.w[i];
+		float sc = expo.ts[i], over = sp_my < sp.bar ? sp.w / (float)sw : sc;
+		/* (held where it was taken, the grab point kept under the pointer) */
+		float gx = (sp.px - expo.tx[i]) / sc, gy = (sp.py - expo.ty[i]) / sc;
+		draw_at(w, sp_mx - gx * over, sp_my - gy * over, over, 0.92f);
+	}
 }
 
 static void fill_rounded(float x, float y, float w, float h, float r)
@@ -1379,16 +1949,31 @@ static void fill_rounded(float x, float y, float w, float h, float r)
 
 static void draw_expo(double t)
 {
+	if (sp.on && sp_fbo())
+		for (int k = 0; k < sp.n; k++)
+			if (!sp.made[k]) sp_make(k);
 	double p = expo_p(t);
 	tint = expo.mode == EX_DESKTOP ? 1 : (float)(1 - 0.45 * p);   /* the desktop dimmed behind */
 	draw_wallpaper();
+	draw_desktop_layer(1);
 	tint = 1;
 	for (int pass = 0; pass < 2; pass++)          /* the chosen one last: in front as it returns */
 		for (int i = 0; i < expo.n; i++) {
 			Win *w = expo.w[i];
 			if ((w == expo.pick) != (pass == 1)) continue;
+			if (sp.dragging && sp.press == SP_WIN + i) continue;     /* (drawn at the pointer, over the bar) */
 			float x = w->x + (expo.tx[i] - w->x) * (float)p, y = w->y + (expo.ty[i] - w->y) * (float)p;
 			float sc = 1 + (expo.ts[i] - 1) * (float)p, a = 1 + (expo.ta[i] - 1) * (float)p;
+			if (expo.rt0 > 0 && !expo.closing) {
+				/* The grid closing up after one went to another desktop. */
+				double q = (t - expo.rt0) / 0.25;
+				if (q >= 1) expo.rt0 = 0;
+				else {
+					float e = (float)ease(q);
+					x = expo.fx[i] + (x - expo.fx[i]) * e; y = expo.fy[i] + (y - expo.fy[i]) * e;
+					sc = expo.fs[i] + (sc - expo.fs[i]) * e;
+				}
+			}
 			if (a < 0.01f) continue;
 			if (i == expo.hover && !expo.closing) {  /* lit under the pointer */
 				float lit = (float)p, r = 10 * sc + 5;
@@ -1481,6 +2066,49 @@ static int effects_whole(void)
 	return 0;
 }
 
+/* Everything on the screen, back to front, within clip (scissored by the caller). */
+static void draw_scene(double t)
+{
+	if (cube.on || spin.on || expo.on) {
+		if (expo.on) draw_expo(t); else if (spin.on) draw_spin(t); else draw_cube(t);
+		/* The Dock and menu bar stay where they are while the desktop turns. */
+		for (Win *w = wins; w; w = w->next)
+			if (showing(w) && !w->managed && !w->is_desk) draw_win(w, t);
+		if (expo.on) draw_spaces(t);
+	} else {
+		/* No glClear: on the GeForce FX a scissored clear of the kept screen clears
+		 * all of it. The wallpaper (or a plain quad) covers everything anyway. */
+		if (!root_pixmap) {
+			glColor4f(0.12f, 0.14f, 0.2f, 1);
+			glBegin(GL_QUADS); glVertex2f(0, 0); glVertex2f(sw, 0); glVertex2f(sw, sh); glVertex2f(0, sh); glEnd();
+			glColor4f(1, 1, 1, 1);
+		}
+		draw_wallpaper();
+		if (debug && getenv("G4_PROBE")) {
+			static int probes;
+			if (probes++ < 8) {
+				unsigned char c[4] = {0};
+				GLenum e1 = glGetError();
+				glReadPixels(500, 300, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, c);
+				GLint fbo = 0; glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &fbo);
+				say("probe %d: fbo %d, wallpaper pixel %d,%d,%d, gl error %x/%x, root_tex %u scene_tex %u", probes, fbo, c[0], c[1], c[2], e1, glGetError(), root_tex, scene_tex);
+				for (Win *v = wins; v; v = v->next)
+					if (showing(v)) say("   draws %lx %dx%d+%d+%d depth %d override %d managed %d mapped %d shape %d", v->id, v->tw, v->th, v->x, v->y, v->depth, v->override, v->managed, v->mapped, v->nshape);
+			}
+		}
+		for (Win *w = wins; w; w = w->next) {
+			/* (Not where it can't show: outside the screen, or this box. A shadow reaches
+			 * SHADOW beyond it, and SHADOW_DROP lower.) */
+			int m = w->managed ? SHADOW : 0;
+			if (!w->anim && (w->x - m >= clip[2] || w->y - m >= clip[3] || w->x + w->tw + m <= clip[0] ||
+					 w->y + w->th + m + SHADOW_DROP <= clip[1]))
+				continue;
+			if (showing(w) && here(w) && (w->anim || !(w->x >= sw || w->y >= sh || w->x + w->tw <= 0 || w->y + w->th <= 0)))
+				draw_win(w, t);
+		}
+	}
+}
+
 static void paint(void)
 {
 	double t = now();
@@ -1498,12 +2126,29 @@ static void paint(void)
 	double td = now();
 	up_s += td - tu;
 
-	/* Zero copy: every picture bound as its texture for the frame. */
+	/* Zero copy: each picture attached as its texture again only when its program has
+	 * drawn in it since (or it's new), and left attached between frames. Attaching is a
+	 * round trip to the X server (Mesa waits for it with XSync), and attaching every
+	 * window every frame, while X was busy with a program starting, cost the 12-inch
+	 * PowerBook up to 95 ms a frame as a window opened. (G4_TFP_REBIND=1: every
+	 * window, every frame, released after, as before.) */
+	static int rebind_all = -1;
+	if (rebind_all < 0) rebind_all = getenv("G4_TFP_REBIND") != NULL;
+	bind_s = 0;
 	if (tfp)
 		for (Win *w = wins; w; w = w->next)
-			if (bound(w)) {
+			if (bound(w) && (w->rebind || !w->attached || rebind_all)) {
+				double b0 = tracing ? now() : 0;
 				glBindTexture(GL_TEXTURE_RECTANGLE_ARB, w->tex);
+				if (w->attached && !rebind_all) release_tex(dpy, w->glxpm, GLX_FRONT_LEFT_EXT);
 				bind_tex(dpy, w->glxpm, GLX_FRONT_LEFT_EXT, NULL);
+				w->attached = 1;
+				w->rebind = 0;
+				if (tracing) {
+					double b = now() - b0;
+					bind_s += b;
+					if (b > 0.002) trace("bound %lx %dx%d: %.1f ms", w->id, w->tw, w->th, b * 1e3);
+				}
 				glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 				glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 			}
@@ -1540,41 +2185,23 @@ static void paint(void)
 		if (sc[2] <= sc[0]) {       /* nothing to draw */
 			if (scene_ok) glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
 			dirty = 0;
+			nbox = 0;
 			return;
 		}
-		glEnable(GL_SCISSOR_TEST);
-		glScissor(sc[0], sh - sc[3], sc[2] - sc[0], sc[3] - sc[1]);
 	}
 
-	if (cube.on || spin.on || expo.on) {
-		if (expo.on) draw_expo(t); else if (spin.on) draw_spin(t); else draw_cube(t);
-		/* The Dock and menu bar stay where they are while the desktop turns. */
-		for (Win *w = wins; w; w = w->next)
-			if (showing(w) && !w->managed) draw_win(w, t);
-	} else {
-		/* No glClear: on the GeForce FX a scissored clear of the kept screen clears
-		 * all of it. The wallpaper (or a plain quad) covers everything anyway. */
-		if (!root_pixmap) {
-			glColor4f(0.12f, 0.14f, 0.2f, 1);
-			glBegin(GL_QUADS); glVertex2f(0, 0); glVertex2f(sw, 0); glVertex2f(sw, sh); glVertex2f(0, sh); glEnd();
-			glColor4f(1, 1, 1, 1);
+	/* The scene, once for each box (or the whole screen). */
+	int nb = !all && subcopy && nbox > 0 ? nbox : 1, bx[NBOX][4];
+	if (nb > 1 || (!all && subcopy && nbox == 1)) memcpy(bx, boxes, sizeof bx);
+	else memcpy(bx[0], sc, sizeof sc);
+	for (int b = 0; b < nb; b++) {
+		if (all) { clip[0] = 0; clip[1] = 0; clip[2] = sw; clip[3] = sh; }
+		else {
+			memcpy(clip, bx[b], sizeof clip);
+			glEnable(GL_SCISSOR_TEST);
+			glScissor(clip[0], sh - clip[3], clip[2] - clip[0], clip[3] - clip[1]);
 		}
-		draw_wallpaper();
-		if (debug && getenv("G4_PROBE")) {
-			static int probes;
-			if (probes++ < 8) {
-				unsigned char c[4] = {0};
-				GLenum e1 = glGetError();
-				glReadPixels(500, 300, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, c);
-				GLint fbo = 0; glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &fbo);
-				say("probe %d: fbo %d, wallpaper pixel %d,%d,%d, gl error %x/%x, root_tex %u scene_tex %u", probes, fbo, c[0], c[1], c[2], e1, glGetError(), root_tex, scene_tex);
-				for (Win *v = wins; v; v = v->next)
-					if (showing(v)) say("   draws %lx %dx%d+%d+%d depth %d override %d managed %d mapped %d shape %d", v->id, v->tw, v->th, v->x, v->y, v->depth, v->override, v->managed, v->mapped, v->nshape);
-			}
-		}
-		for (Win *w = wins; w; w = w->next)
-			if (showing(w) && here(w) && (w->anim || !(w->x >= sw || w->y >= sh || w->x + w->tw <= 0 || w->y + w->th <= 0)))
-				draw_win(w, t);
+		draw_scene(t);
 	}
 	glDisable(GL_SCISSOR_TEST);
 	if (scene_ok && getenv("G4_PROBE2")) {
@@ -1600,11 +2227,12 @@ static void paint(void)
 			memcpy(last, c, 4); n++;
 		}
 	}
-	if (tfp)
+	if (tfp && rebind_all)
 		for (Win *w = wins; w; w = w->next)
-			if (bound(w)) {
+			if (bound(w) && w->attached) {
 				glBindTexture(GL_TEXTURE_RECTANGLE_ARB, w->tex);
 				release_tex(dpy, w->glxpm, GLX_FRONT_LEFT_EXT);
+				w->attached = 0;
 			}
 	if (debug) glFinish();
 	double ts = now();
@@ -1628,12 +2256,30 @@ static void paint(void)
 			shown = msc;
 			last_shown_at = now();
 		}
-		if (x1 > x0 && y1 > y0) copy_sub(dpy, overlay, x0, sh - y1, x1 - x0, y1 - y0);
+		if (!all && nbox > 1) {
+			for (int b = 0; b < nbox; b++) {
+				int *q = boxes[b];
+				int qx0 = MAX(q[0], 0), qy0 = MAX(q[1], 0), qx1 = MIN(q[2], sw), qy1 = MIN(q[3], sh);
+				if (qx1 > qx0 && qy1 > qy0) copy_sub(dpy, overlay, qx0, sh - qy1, qx1 - qx0, qy1 - qy0);
+			}
+		} else if (x1 > x0 && y1 > y0) copy_sub(dpy, overlay, x0, sh - y1, x1 - x0, y1 - y0);
 		if (!wait_msc) glFinish();    /* (no refresh to wait for: don't run ahead of the GPU) */
 	} else {
 		glXSwapBuffers(dpy, overlay);
 	}
 	swap_s += now() - ts;
+	trace_check(t);
+	if (tracing) {
+		static double last_frame;
+		double xm, wmm, shm, mem, allm, iom;
+		trace_cpu(&xm, &wmm, &shm, &mem, &allm, &iom);
+		int bw = all ? sw : sc[2] - sc[0], bh = all ? sh : sc[3] - sc[1];
+		trace("frame: gap %.0f ms, pictures %.1f, binding %.1f, drawing %.1f, showing %.1f, %dx%d%s in %d; "
+		      "processor since: X %.1f, g4-wm %.1f, g4-shell %.1f, this %.1f, all %.0f; disk wait %.0f",
+		      last_frame ? (t - last_frame) * 1e3 : 0, (td - tu) * 1e3, bind_s * 1e3, (ts - td - bind_s) * 1e3,
+		      (now() - ts) * 1e3, bw, bh, all ? " (all)" : "", all ? 1 : MAX(nbox, 1), xm, wmm, shm, mem, allm, iom);
+		last_frame = t;
+	}
 	if (debug) {
 		/* What's playing, for the run's name. */
 		const char *what = expo.on ? "All Windows" : cube.on || spin.on ? "the cube" : NULL;
@@ -1679,6 +2325,7 @@ static void paint(void)
 	else memcpy(ring[0], box, sizeof box);
 	if (ring_n < 3) ring_n++;
 	box[0] = box[1] = box[2] = box[3] = 0;
+	nbox = 0;
 	full_damage = 0;
 
 	/* Effects that have run their course. */
@@ -1706,6 +2353,7 @@ static void paint(void)
 
 static void start_anim(Win *w, int kind, double dur)
 {
+	trace("effect %s on %lx", kind == A_OPEN ? "opening" : kind == A_CLOSE ? "closing" : kind == A_MIN ? "minimising" : "restoring", w->id);
 	w->anim = kind; w->t0 = now(); w->dur = dur * slow;
 	/* (Where it plays, the Genie's way to the Dock too: a whole-screen first frame
 	 * cost the GeForce FX a dropped frame as each effect began.) */
@@ -1714,6 +2362,7 @@ static void start_anim(Win *w, int kind, double dur)
 
 static void on_map(Win *w)
 {
+	trace("mapped %lx %dx%d%s%s", w->id, w->w, w->h, w->managed ? " managed" : "", w->override ? " override" : "");
 	w->mapped = 1;
 	/* Shown again (back from the Dock, or its workspace come round): X gives it a new,
 	 * empty picture, which the program fills a moment later. Until then its last
@@ -1783,6 +2432,7 @@ static void on_map(Win *w)
  * Maker says which a moment later, so the window stays on screen until then. */
 static void on_unmap(Win *w)
 {
+	trace("unmapped %lx%s", w->id, w->managed ? " managed" : "");
 	expo_forget(w);
 	w->mapped = 0;
 	w->first_until = 0;
@@ -1801,6 +2451,7 @@ static void settle_first(double t)
 		if (w->first_until <= 0) continue;
 		if (t < w->first_until && !(w->drawn_at > 0 && t - w->drawn_at > 0.05)) continue;
 		w->first_until = 0;
+		trace("shown %lx (%s)", w->id, w->drawn_at > 0 ? "its program has drawn" : "waited long enough");
 		if (w->hold_damage) { XDamageDestroy(dpy, w->hold_damage); w->hold_damage = 0; }
 		if (w->mapped && fx.fade && !cube.on && here(w)) start_anim(w, A_OPEN, 0.22);
 		damage_win(w);
@@ -1833,8 +2484,10 @@ static void settle_hidden(double t)
 			if (fx.genie) start_anim(w, A_MIN, 0.48);
 			else w->minimised = 1;
 		}
-		/* (Minimised without the Genie, a zero-copy picture is kept too, for coming back.) */
-		if ((!tfp || !w->anim) && !(tfp && w->minimised)) free_pixmap(w);
+		/* (Minimised without the Genie, a zero-copy picture is kept too, for coming back;
+		 * and sent to another desktop, for the cube and the Spaces bar to show it there.) */
+		int elsewhere = cur_desktop >= 0 && w->desktop >= 0 && w->desktop != 0xFFFFFFFFL && w->desktop != cur_desktop;
+		if ((!tfp || !w->anim) && !(tfp && (w->minimised || elsewhere))) free_pixmap(w);
 		damage_anim(w);
 	}
 }
@@ -1851,7 +2504,7 @@ static void desktop_changed(void)
 	for (Win *w = wins; w; w = w->next)
 		if (w->managed && w->client) w->desktop = prop_card(w->client, atom_desktop, w->desktop);
 	if (d == spin.expect) { spin.expect = -1; spin.on = 0; }   /* turned there by hand: already shown */
-	else start_cube(from, d);
+	else if (from < prop_card(root, atom_num_desktops, 0)) start_cube(from, d);   /* (not from one taken away) */
 	full_damage = dirty = 1;
 }
 
@@ -1891,10 +2544,29 @@ static Win *fills_screen(void)
 	return top;
 }
 
+/* g4-lock's cover up (locked, or the screen saver): the lock screen and the saver are
+ * drawn by X in a window of g4-lock's inside the overlay window, over whatever this
+ * draws. While it's up nothing is drawn here (the desktop underneath would be work for
+ * the graphics chip that no one sees, taken from the saver), and the overlay stays
+ * as it is (not set aside for a full-screen window). With g4-compositor-3, Dylan's
+ * lock screen didn't show on the 12-inch PowerBook: locked, his desktop showing, until
+ * the compositor was stopped. Tied to the cover itself, not to a property: if g4-lock
+ * goes, so does its cover, and drawing starts again. */
+static int locked_over(void)
+{
+	/* (Its 32-bit cover: the one g4-lock makes when it sees a compositor, the lock
+	 * screen in its window in the overlay. Without one, it draws in a 24-bit cover,
+	 * which is drawn here as any window is.) */
+	for (Win *w = wins; w; w = w->next)
+		if (w->lock_cover && w->mapped && w->argb) return 1;
+	return 0;
+}
+
 static void check_fills_screen(double t)
 {
 	static double since;
 	static Window which;
+	if (locked_over() && !bypass) { since = 0; return; }
 	Win *f = fills_screen();
 	if (!bypass) {
 		/* Half a second first, so a window passing through full size changes nothing. */
@@ -1968,8 +2640,18 @@ int main(int argc, char **argv)
 	watchdog();
 	signal(SIGUSR1, on_usr1);
 	signal(SIGUSR2, on_usr2);
+	use_boxes = getenv("G4_BOXES") && atoi(getenv("G4_BOXES"));
 	if (!(dpy = XOpenDisplay(NULL))) die("no display");
 	screen = DefaultScreen(dpy); root = RootWindow(dpy, screen);
+	{
+		/* The X server serves this first when others are waiting too (SYNC's client
+		 * priority, which its scheduler puts before all else): the few requests a frame
+		 * needs, and the round trips under them, needn't wait behind a program that has
+		 * just started and is sending X a great deal. */
+		int ev, er, maj, min;
+		if (XSyncQueryExtension(dpy, &ev, &er) && XSyncInitialize(dpy, &maj, &min) && XSyncSetPriority(dpy, None, 10))
+			say("served first by X (SYNC priority 10)");
+	}
 	sw = DisplayWidth(dpy, screen); sh = DisplayHeight(dpy, screen);
 	int ev, er, maj = 0, min = 0;
 	if (!XCompositeQueryExtension(dpy, &ev, &er) || !XCompositeQueryVersion(dpy, &maj, &min) || (maj == 0 && min < 2))
@@ -2096,6 +2778,9 @@ int main(int argc, char **argv)
 	atom_type_dock = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DOCK", False);
 	atom_type_desktop = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DESKTOP", False);
 	atom_num_desktops = XInternAtom(dpy, "_NET_NUMBER_OF_DESKTOPS", False);
+	atom_desktop_names = XInternAtom(dpy, "_NET_DESKTOP_NAMES", False);
+	atom_utf8 = XInternAtom(dpy, "UTF8_STRING", False);
+	atom_appearance = XInternAtom(dpy, "_G4_APPEARANCE", False);
 	atom_active = XInternAtom(dpy, "_NET_ACTIVE_WINDOW", False);
 	/* F9, F10, F11: the windows laid out (with Shift: slowly). With Caps and Num Lock too. */
 	{
@@ -2159,6 +2844,9 @@ int main(int argc, char **argv)
 					int resized = w->w != e.xconfigure.width || w->h != e.xconfigure.height || w->bw != e.xconfigure.border_width;
 					int moved_ = w->x != e.xconfigure.x || w->y != e.xconfigure.y;
 					if (resized) free_pixmap(w);
+					if (resized || moved_)
+						trace("configured %lx %dx%d+%d+%d%s", w->id, e.xconfigure.width, e.xconfigure.height,
+						      e.xconfigure.x, e.xconfigure.y, resized ? " (resized)" : "");
 					w->x = e.xconfigure.x; w->y = e.xconfigure.y; w->w = e.xconfigure.width;
 					w->h = e.xconfigure.height; w->bw = e.xconfigure.border_width;
 					unlink_win(w); insert_above(w, e.xconfigure.above);
@@ -2179,11 +2867,26 @@ int main(int argc, char **argv)
 				if (e.xproperty.window == root) {
 					if (e.xproperty.atom == atom_rootpmap || e.xproperty.atom == atom_esetroot) wallpaper();
 					else if (e.xproperty.atom == atom_cur_desktop) desktop_changed();
+					else if (sp.on && e.xproperty.atom == atom_num_desktops) {
+						/* One more or one fewer (the Spaces bar's +, or its x): laid out again. */
+						int was = sp.n;
+						sp_layout();
+						for (int k = was; k < sp.n; k++) sp.made[k] = 0;
+						if (sp.n != was) { expo_layout(); expo.rt0 = 0; }
+						full_damage = dirty = 1;
+					} else if (sp.on && e.xproperty.atom == atom_desktop_names) { sp_names(); full_damage = dirty = 1; }
 				} else if (e.xproperty.atom == atom_wm_state && (w = find_by_client(e.xproperty.window)) && w->mapped &&
 					   prop_card(w->client, atom_wm_state, WithdrawnState) == IconicState) {
 					snapshot(w);     /* going into the Dock: keep its picture while we can */
 				} else if (e.xproperty.atom == atom_desktop && (w = find_by_client(e.xproperty.window))) {
+					long was = w->desktop;
 					w->desktop = prop_card(w->client, atom_desktop, -1);
+					/* (Sent to another desktop: both pictures in the Spaces bar again.) */
+					if (sp.on && was != w->desktop) {
+						if (was >= 0 && was < SP_MAX) sp.made[was] = 0;
+						if (w->desktop >= 0 && w->desktop < SP_MAX) sp.made[w->desktop] = 0;
+						full_damage = dirty = 1;
+					}
 				} else if (e.xproperty.atom == atom_g4_frame && (w = find(e.xproperty.window))) {
 					w->round_known = 0;      /* (full screen, or a frame given or taken away) */
 					damage_win(w);
@@ -2208,6 +2911,7 @@ int main(int argc, char **argv)
 				break;
 			}
 			case ButtonPress:
+				if (expo.on && sp.on && !expo.closing && e.xbutton.button == Button1) { sp_press(e.xbutton.x_root, e.xbutton.y_root); break; }
 				if (expo.on) { expo_click(e.xbutton.x_root, e.xbutton.y_root); break; }
 				/* Over the desktop itself (no window): hold on, and turn the cube. */
 				if (e.xbutton.subwindow == None && e.xbutton.button == Button1 && !spin.on) {
@@ -2220,9 +2924,11 @@ int main(int argc, char **argv)
 			case MotionNotify:
 				while (XCheckTypedEvent(dpy, MotionNotify, &e)) {}
 				if (expo.on) expo_motion(e.xmotion.x_root, e.xmotion.y_root);
+				if (expo.on && sp.on) sp_motion(e.xmotion.x_root, e.xmotion.y_root);
 				spin_move(e.xmotion.x_root, e.xmotion.y_root);
 				break;
 			case ButtonRelease:
+				if (expo.on && sp.on && !expo.closing && e.xbutton.button == Button1) sp_release(e.xbutton.x_root, e.xbutton.y_root);
 				spin_release();
 				break;
 			default:
@@ -2253,6 +2959,7 @@ int main(int argc, char **argv)
 						XDamageSubtract(dpy, d->damage, None, None);
 						continue;
 					}
+					if (dw) dw->rebind = 1;     /* (its picture to be attached again: see paint) */
 					/* (Without a frame to tell apart: most of the window.) */
 					if (dw && dw->hold_until > 0 && !dw->drawn_at && !dw->hold_damage &&
 					    2 * d->area.width * d->area.height >= dw->tw * dw->th)
@@ -2303,27 +3010,54 @@ int main(int argc, char **argv)
 			static double beat;
 			if (heartbeat >= 0 && t - beat > 0.5) { beat = t; if (write(heartbeat, "", 1) < 0) heartbeat = -1; }
 		}
+		{
+			static int was_locked;
+			int lk = locked_over();
+			if (lk != was_locked) {
+				say(lk ? "g4-lock's cover is up: not drawing until it goes" : "g4-lock's cover is gone: drawing again");
+				was_locked = lk;
+				if (!lk) { full_damage = dirty = 1; ring_n = 0; }
+			}
+			if (lk) dirty = 0;
+		}
 		if (dirty && !asleep && !bypass) {
+			/* (G4_PACE=ms, for tests: frames no closer than that, so what changes in
+			 * between comes together in one frame, as at the GeForce FX's 30 a second;
+			 * in the VM each change was a frame of its own.) */
+			static double pace = -1, painted;
+			if (pace < 0) pace = getenv("G4_PACE") ? atof(getenv("G4_PACE")) / 1000 : 0;
+			if (pace > 0 && now() - painted < pace) {
+				double wait = pace - (now() - painted);
+				struct timespec ts = {0, (long)(wait * 1e9)};
+				nanosleep(&ts, NULL);
+				continue;      /* (and gather what came meanwhile) */
+			}
+			painted = now();
 			paint();
 			continue;
 		}
 		fd_set rd;
 		FD_ZERO(&rd); FD_SET(fd, &rd);
-		int waiting = 0;
+		/* Asleep until something is due (a window being hidden, one settling after a move,
+		 * with --debug the end of a run of frames) or X has news: never in 10 ms steps,
+		 * which woke it a hundred times a second while the Dock redrew. A second at most,
+		 * for the heartbeat above (the watchdog allows five). */
+		double due = now() + 1;
 		for (Win *w = wins; w; w = w->next) {
-			if (w->hide_at > 0) waiting = 1;
+			if (w->hide_at > 0) due = fmin(due, w->hide_at + 0.001);
 			/* A window that just stopped moving: its picture is due once it settles. */
 			if (w->dmg && w->moved_at > 0) {
 				if (now() - w->moved_at >= MOVE_SETTLE) { w->moved_at = 0; damage_win(w); }
-				else waiting = 1;
+				else due = fmin(due, w->moved_at + MOVE_SETTLE + 0.001);
 			}
 		}
 		if (debug) {
 			run_said(now());
-			if (run.frames) waiting = 1;    /* (back soon, to say how the run went) */
+			if (run.frames) due = fmin(due, run.last + 0.151);    /* (to say how the run went) */
 		}
-		struct timeval tick = {waiting ? 0 : 1, waiting ? 10000 : 0};
-		if (select(fd + 1, &rd, NULL, NULL, &tick) == 0 && heartbeat >= 0 && write(heartbeat, "", 1) < 0) heartbeat = -1;
+		double wait = fmax(0, due - now());
+		struct timeval tick = {(time_t)wait, (suseconds_t)((wait - (time_t)wait) * 1e6)};
+		select(fd + 1, &rd, NULL, NULL, &tick);
 		last = now();
 	}
 }
