@@ -562,6 +562,9 @@ static void walk(Scan *s, const char *dir, int depth)
 			is_file = S_ISREG(st.st_mode);
 		}
 		if (is_dir) {
+			/* Voice Memos keeps its recordings in Music/Voice Memos; they aren't songs. */
+			if (!strcmp(e->d_name, "Voice Memos"))
+				continue;
 			g_ptr_array_add(subdirs, g_build_filename(dir, e->d_name, NULL));
 			continue;
 		}
