@@ -9,6 +9,10 @@
 static GtkWidget *win, *rows;           /* the progress window, and its column of jobs */
 static GList *jobs;                     /* Job *: every job not finished yet */
 static guint tick_id;
+static int asking;                      /* password questions open */
+static gboolean quitting;               /* told to stop (logging out): no more questions */
+
+static void add_row(Job *j);
 
 /* ---- Alerts ---- */
 
@@ -60,6 +64,8 @@ static void on_alert_done(GtkDialog *d, int response, gpointer data)
 
 void arc_error(const char *primary, const char *secondary)
 {
+	if (quitting)
+		return;
 	g_autofree char *sec = secondary ? g_strdup_printf("(%s)", secondary) : NULL;
 	GtkWidget *d = alert_new(primary, sec, NULL);
 	GtkWidget *ok = gtk_dialog_add_button(GTK_DIALOG(d), "OK", GTK_RESPONSE_OK);
@@ -85,6 +91,7 @@ static void pw_answer(Job *j, char *answer)
 	g_cond_signal(&j->pw_cond);
 	g_mutex_unlock(&j->lock);
 	if (d) {
+		asking--;
 		gtk_widget_destroy(d);
 		g_application_release(G_APPLICATION(arc_app));
 	}
@@ -118,7 +125,17 @@ static gboolean pw_show(gpointer data)
 	gtk_style_context_add_class(gtk_widget_get_style_context(ok), "default");
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
 	g_signal_connect(d, "response", G_CALLBACK(on_pw_response), j);
+	/* Asked over the job's row, as a sheet over the progress window on the Mac. */
+	if (!j->row) {
+		if (j->show_id)
+			g_source_remove(j->show_id);
+		j->show_id = 0;
+		add_row(j);
+	}
+	gtk_window_set_transient_for(GTK_WINDOW(d), GTK_WINDOW(win));
+	gtk_window_set_position(GTK_WINDOW(d), GTK_WIN_POS_CENTER_ON_PARENT);
 	j->pw_dialog = d;
+	asking++;
 	g_application_hold(G_APPLICATION(arc_app));
 	gtk_widget_show_all(d);
 	gtk_window_present(GTK_WINDOW(d));
@@ -296,6 +313,7 @@ static void add_row(Job *j)
 	gtk_style_context_add_class(gtk_widget_get_style_context(j->stop), "stop");
 	gtk_widget_set_tooltip_text(j->stop, "Stop");
 	gtk_widget_set_focus_on_click(j->stop, FALSE);
+	gtk_widget_set_can_focus(j->stop, FALSE);       /* Return mustn't stop anything */
 	gtk_widget_set_valign(j->stop, GTK_ALIGN_CENTER);
 	GtkWidget *x = gtk_drawing_area_new();
 	gtk_widget_set_size_request(x, 18, 18);
@@ -309,7 +327,10 @@ static void add_row(Job *j)
 	sync_row(j);
 	if (!tick_id)
 		tick_id = g_timeout_add(100, on_tick, NULL);
-	gtk_window_present(GTK_WINDOW(win));
+	if (asking)
+		gtk_widget_show(win);           /* leave the password question in front */
+	else
+		gtk_window_present(GTK_WINDOW(win));
 }
 
 static gboolean show_later(gpointer data)
@@ -365,6 +386,22 @@ static void on_done(GObject *src, GAsyncResult *res, gpointer data)
 		g_print("%s\n", j->result);
 	job_free(j);
 	g_application_release(G_APPLICATION(arc_app));
+	if (quitting && !jobs)
+		g_application_quit(G_APPLICATION(arc_app));
+}
+
+/* Logging out, or killed: stop every job (each tidies up after itself), then quit. */
+void arc_stop_all(void)
+{
+	quitting = TRUE;
+	for (GList *l = jobs; l; l = l->next) {
+		Job *j = l->data;
+		g_cancellable_cancel(j->cancel);
+		if (j->pw_dialog)
+			pw_answer(j, NULL);
+	}
+	if (!jobs)
+		g_application_quit(G_APPLICATION(arc_app));
 }
 
 void arc_add_job(Job *j)
@@ -377,6 +414,48 @@ void arc_add_job(Job *j)
 }
 
 /* ---- Started on its own: choose archives to expand, or things to compress ---- */
+
+/* GTK's file chooser sizes itself as it is shown (to what it last had, or to fit
+ * everything it might show, bigger than a 1024 x 768 screen): size it after that. */
+static gboolean chooser_size(gpointer data)
+{
+	GtkWindow *d = data;
+	GdkRectangle wa = {0, 0, 1024, 740};
+	GdkDisplay *dpy = gtk_widget_get_display(GTK_WIDGET(d));
+	GdkMonitor *m = gdk_display_get_primary_monitor(dpy);
+	if (!m)
+		m = gdk_display_get_monitor(dpy, 0);
+	if (m)
+		gdk_monitor_get_workarea(m, &wa);
+	int w = MIN(760, wa.width), h = MIN(500, wa.height - 30);
+	gtk_window_resize(d, w, h);
+	gtk_window_move(d, wa.x + (wa.width - w) / 2, wa.y + (wa.height - h) / 3);
+	g_object_unref(d);
+	return G_SOURCE_REMOVE;
+}
+
+static void on_chooser_map(GtkWidget *d, gpointer data)
+{
+	(void)data;
+	gtk_window_resize(GTK_WINDOW(d), 760, 500);
+	g_timeout_add(60, chooser_size, g_object_ref(d));
+}
+
+/* A size that leaves the Dock clear on a 1024 x 768 screen, starting in Downloads. */
+static void chooser_setup(GtkWidget *d)
+{
+	gtk_window_set_application(GTK_WINDOW(d), arc_app);
+	gtk_window_set_default_size(GTK_WINDOW(d), 760, 500);
+	g_signal_connect_after(d, "map", G_CALLBACK(on_chooser_map), NULL);
+	gtk_window_set_position(GTK_WINDOW(d), GTK_WIN_POS_CENTER);
+	gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(d), TRUE);
+	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_ACCEPT);
+	const char *dl = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);
+	g_autofree char *home_dl = g_build_filename(g_get_home_dir(), "Downloads", NULL);
+	if (!dl || !g_file_test(dl, G_FILE_TEST_IS_DIR))
+		dl = g_file_test(home_dl, G_FILE_TEST_IS_DIR) ? home_dl : g_get_home_dir();
+	gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(d), dl);
+}
 
 enum { RESPONSE_COMPRESS = 1 };
 
@@ -424,9 +503,7 @@ void arc_compress_dialog(void)
 {
 	GtkWidget *d = gtk_file_chooser_dialog_new("Choose the Items to Compress", NULL, GTK_FILE_CHOOSER_ACTION_OPEN,
 						   "Cancel", GTK_RESPONSE_CANCEL, "Compress", GTK_RESPONSE_ACCEPT, NULL);
-	gtk_window_set_application(GTK_WINDOW(d), arc_app);
-	gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(d), TRUE);
-	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_ACCEPT);
+	chooser_setup(d);
 	g_signal_connect(d, "response", G_CALLBACK(on_compress_response), NULL);
 	g_application_hold(G_APPLICATION(arc_app));
 	gtk_window_present(GTK_WINDOW(d));
@@ -437,9 +514,7 @@ void arc_open_dialog(void)
 	GtkWidget *d = gtk_file_chooser_dialog_new("Choose Archives to Expand", NULL, GTK_FILE_CHOOSER_ACTION_OPEN,
 						   "Compress Files…", RESPONSE_COMPRESS, "Cancel", GTK_RESPONSE_CANCEL,
 						   "Expand", GTK_RESPONSE_ACCEPT, NULL);
-	gtk_window_set_application(GTK_WINDOW(d), arc_app);
-	gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(d), TRUE);
-	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_ACCEPT);
+	chooser_setup(d);
 	GtkFileFilter *f = gtk_file_filter_new();
 	gtk_file_filter_set_name(f, "Archives");
 	static const char *const PATTERNS[] = {

@@ -9,7 +9,9 @@
  * Files share one progress window. */
 #include "arc.h"
 
+#include <glib-unix.h>
 #include <langinfo.h>
+#include <signal.h>
 #include <locale.h>
 #include <stdio.h>
 #include <string.h>
@@ -76,12 +78,23 @@ static int on_command_line(GApplication *app, GApplicationCommandLine *cl, gpoin
 	return 0;
 }
 
+static gboolean on_signal(gpointer data)
+{
+	(void)data;
+	arc_stop_all();
+	return G_SOURCE_CONTINUE;
+}
+
 static void on_startup(GApplication *app, gpointer data)
 {
 	(void)app;
 	(void)data;
 	gdk_set_program_class("Archive Utility");     /* again, in case starting GTK reset it */
 	arc_startup();
+	/* Logging out (or kill) stops the jobs, which take their half-made folders with them. */
+	g_unix_signal_add(SIGTERM, on_signal, NULL);
+	g_unix_signal_add(SIGINT, on_signal, NULL);
+	g_unix_signal_add(SIGHUP, on_signal, NULL);
 }
 
 /* Started some other way (D-Bus activation): as with nothing to open. */

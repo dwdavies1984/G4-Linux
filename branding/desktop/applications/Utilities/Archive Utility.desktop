@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Archive Utility
+Comment=Open zip, StuffIt and other archives, and make zips
+Exec=g4-archive %F
+Icon=g4-archives
+Terminal=false

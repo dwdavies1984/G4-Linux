@@ -79,3 +79,4 @@ char *arc_ask_password(Job *j);
 void arc_error(const char *primary, const char *secondary);
 void arc_open_dialog(void);
 void arc_compress_dialog(void);
+void arc_stop_all(void);

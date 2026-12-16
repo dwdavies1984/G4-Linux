@@ -26,6 +26,7 @@ pictures|g4-pictures /usr/share/g4linux/wallpapers/AltiVec.jpg|g4-pictures|60
 pdf|mupdf /PDF_FILE|mupdf|60
 netsurf|netsurf-gtk3|netsurf-gtk3|120
 calculator|g4-calculator|g4-calculator|60
+archive|g4-archive|g4-archive|60
 claude|g4-terminal --title=Claude --role=claude -x claude-g4|g4-terminal|60
 chat|g4-terminal --title=WeeChat --role=weechat -x weechat|g4-terminal|60
 geany|geany|geany|90

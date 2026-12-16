@@ -79,5 +79,5 @@ RDEPEND="
 	g4linux/voicememos
 	g4linux/mail
 	g4linux/pictures
-	app-arch/xarchiver
+	g4linux/archive
 "

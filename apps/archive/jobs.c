@@ -152,6 +152,10 @@ static char *where_for(const char *path)
 	const char *dl = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);
 	if (dl && access(dl, W_OK | X_OK) == 0)
 		return g_strdup(dl);
+	char *home_dl = g_build_filename(g_get_home_dir(), "Downloads", NULL);
+	if (access(home_dl, W_OK | X_OK) == 0)
+		return home_dl;
+	g_free(home_dl);
 	return g_strdup(g_get_home_dir());
 }
 
@@ -329,7 +333,7 @@ static char *read_reason(struct archive *a, Job *j)
 		return g_strdup("It is protected by a password.");
 	}
 	if (m && (strstr(m, "Unrecognized archive format") || strstr(m, "unrecognized")))
-		return g_strdup("It isn't a kind of archive Archive Utility can read.");
+		return g_strdup("Archive Utility can't read this kind of file.");
 	int e = archive_errno(a);
 	if (disk_errno(e) && e != EIO)
 		return disk_reason(e, j->dir_name);
@@ -346,7 +350,9 @@ static const char *passphrase(struct archive *a, void *data)
 	Job *j = data;
 	if (stopped(j))
 		return NULL;
+	set_note(j, "Waiting for the password…");
 	char *pw = arc_ask_password(j);
+	set_note(j, NULL);
 	j->pw_tries++;
 	g_free(j->pw);
 	j->pw = pw;
@@ -385,6 +391,7 @@ static TryResult expand_libarchive(Job *j, const char *path, const char *tmp, gb
 	int entries = 0, skipped = 0;
 
 	*raw = FALSE;
+	set_progress(j, 0, total);
 	if (archive_read_open_filename(a, path, BLOCK) != ARCHIVE_OK) {
 		int e = archive_errno(a);
 		if (e == ENOENT || e == EACCES || e == EPERM) {
@@ -417,7 +424,7 @@ static TryResult expand_libarchive(Job *j, const char *path, const char *tmp, gb
 			/* A file that is only compressed. Without a compression it isn't
 			 * anything libarchive knows. */
 			if (archive_filter_count(a) <= 1) {
-				*reason = g_strdup("It isn't a kind of archive Archive Utility can read.");
+				*reason = g_strdup("Archive Utility can't read this kind of file.");
 				res = TRY_UNREADABLE;
 				break;
 			}
@@ -1035,7 +1042,7 @@ static void expand(Job *j)
 		}
 		if (r == TRY_UNREADABLE) {
 			g_clear_pointer(&reason, g_free);
-			reason = g_strdup("It isn't a kind of archive Archive Utility can read.");
+			reason = g_strdup("Archive Utility can't read this kind of file.");
 			r = TRY_FAILED;
 		}
 	}
