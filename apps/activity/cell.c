@@ -17,6 +17,8 @@ struct _ActCell {
 	gboolean odd, with_icon, ellipsize;
 	double xalign;
 	int height;                 /* a row's, from the font: 0 until known */
+	GdkRGBA alt, ink;           /* the theme's row stripe and text colours */
+	gboolean have_colours;
 	GHashTable *layouts;        /* text -> PangoLayout, laid out */
 	GHashTable *surfaces;       /* GdkPixbuf -> cairo_surface_t */
 };
@@ -31,6 +33,7 @@ static void forget(ActCell *c)
 	g_hash_table_remove_all(c->layouts);
 	g_hash_table_remove_all(c->surfaces);
 	c->height = 0;
+	c->have_colours = FALSE;
 }
 
 static PangoLayout *layout_for(ActCell *c, GtkWidget *w, int width)
@@ -55,8 +58,19 @@ static void render(GtkCellRenderer *r, cairo_t *cr, GtkWidget *w, const GdkRecta
 {
 	ActCell *c = ACT_CELL(r);
 	gboolean sel = (flags & GTK_CELL_RENDERER_SELECTED) != 0;
+	/* Every other row, and the words, in the theme's colours: looked up once (and again
+	 * when the theme changes), not for every cell of every frame. */
+	if (!c->have_colours) {
+		GtkStyleContext *sc = gtk_widget_get_style_context(w);
+		c->alt = (GdkRGBA){.957, .961, .961, 1};
+		c->ink = (GdkRGBA){.114, .114, .122, 1};
+		gtk_style_context_lookup_color(sc, "g4_row_alt", &c->alt);
+		gtk_style_context_lookup_color(sc, "g4_text", &c->ink);
+		c->have_colours = TRUE;
+	}
+	GdkRGBA alt = c->alt, ink = c->ink;
 	if (c->odd && !sel) {
-		cairo_set_source_rgb(cr, .957, .961, .961);
+		gdk_cairo_set_source_rgba(cr, &alt);
 		cairo_rectangle(cr, bg->x, bg->y, bg->width, bg->height);
 		cairo_fill(cr);
 	}
@@ -84,7 +98,7 @@ static void render(GtkCellRenderer *r, cairo_t *cr, GtkWidget *w, const GdkRecta
 	if (sel)
 		cairo_set_source_rgb(cr, 1, 1, 1);
 	else
-		cairo_set_source_rgb(cr, .114, .114, .122);
+		gdk_cairo_set_source_rgba(cr, &ink);
 	cairo_move_to(cr, tx, area->y + (area->height - lh) / 2);
 	pango_cairo_show_layout(cr, l);
 }

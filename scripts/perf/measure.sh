@@ -13,7 +13,8 @@
 # started as the user who is logged in, in their desktop, and the page cache can be
 # dropped for the cold starts (as the user, sudo -n is tried, else no cold starts).
 #
-#   Start-up   from starting the program to its first window mapped and drawn: X's
+#   Start-up   from starting the program to its first window mapped and drawn (warm:
+#              the median of three starts; cold: one): X's
 #              Damage extension reports its drawing, and "drawn" is the last drawing
 #              before 300 ms with none (perfwin). Cold: after the page cache is dropped
 #              (echo 3 > /proc/sys/vm/drop_caches), once for each program.
@@ -278,18 +279,29 @@ measure_app() {         # NAME CLASS MODE COMMAND...
 		close_launch
 		sleep 3
 	fi
-	say "$name: warm start"
-	launch "$envs" "$@"
-	read -r pid win mapped drawn owner first < "$TMP/win"
-	if [ "$win" = 0 ]; then
-		say "$name: no window came ($(cat "$TMP/win.err"))"
-		kill -TERM "$pid" 2>/dev/null
-		echo "| $name | $class | no window | $(secs "$cold") | – | – | – | no window within 40 s |" >> "$TMP/apps.md"
-		return
-	fi
-	warm=$drawn
-	[ "$warm" = - ] && warm=$mapped
-	echo "| $name | warm | $(secs "$mapped") | $(secs "$first") | $(secs "$drawn") |" >> "$TMP/detail.md"
+	# Warm: three starts, the median taken (one start on a G4 varies by half a second);
+	# the third stays open for its memory and idle minute.
+	say "$name: warm starts"
+	starts=""
+	for n in 1 2 3; do
+		launch "$envs" "$@"
+		read -r pid win mapped drawn owner first < "$TMP/win"
+		if [ "$win" = 0 ]; then
+			say "$name: no window came ($(cat "$TMP/win.err"))"
+			kill -TERM "$pid" 2>/dev/null
+			echo "| $name | $class | no window | $(secs "$cold") | – | – | – | no window within 40 s |" >> "$TMP/apps.md"
+			return
+		fi
+		t=$drawn
+		[ "$t" = - ] && t=$mapped
+		starts="$starts $t"
+		echo "| $name | warm $n | $(secs "$mapped") | $(secs "$first") | $(secs "$drawn") |" >> "$TMP/detail.md"
+		if [ $n -lt 3 ]; then
+			close_launch
+			sleep 2
+		fi
+	done
+	warm=$(echo $starts | tr ' ' '\n' | sort -n | sed -n 2p)
 	sleep 2
 	pss0=$(pss_kb "$owner")
 	s0=$(sched "$owner"); t0=$(uptime_s)
@@ -321,7 +333,7 @@ measure_app() {         # NAME CLASS MODE COMMAND...
 	[ -n "$over" ] && res="over: ${over#, }"
 	[ -n "$note" ] && res="$res ($note)"
 	echo "| $name | $class | $(secs "$warm") | $(secs "$cold") | $(mb "$pss0") / $(mb "$pss1") | $cpu% | $wake | $res |" >> "$TMP/apps.md"
-	say "$name: warm $warm s, cold $cold s, PSS $pss0 / $pss1 kB, idle $cpu%, $wake wake-ups/s: $res"
+	say "$name: warm $warm s (of$starts), cold $cold s, PSS $pss0 / $pss1 kB, idle $cpu%, $wake wake-ups/s: $res"
 }
 
 # ---- The run ----
@@ -349,7 +361,7 @@ ver=$(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-Linux}")
 	echo "# G4 Linux 27: the performance pass"
 	echo
 	echo "Measured by scripts/perf/measure.sh on $(date '+%-d %B %Y, %H:%M'): $model, ${mhz:-?}, $ram, $ver, Linux $(uname -r)."
-	echo "Targets: docs/plan-27.md, section 4. Start-up is from starting a program to its first window mapped and drawn"
+	echo "Targets: docs/plan-27.md, section 4. Start-up is from starting a program to its first window mapped and drawn, warm the median of three starts"
 	echo "(X Damage: the last drawing before 300 ms without any); cold is after the page cache is dropped. Memory is PSS"
 	echo "(smaps_rollup), 2 s after the window is drawn / after the idle minute. Idle is the processor over $IDLE s with"
 	echo "nothing happening (processor time from /proc/PID/stat), and wake-ups a second (voluntary context switches)."

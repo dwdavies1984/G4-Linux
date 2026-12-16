@@ -65,7 +65,8 @@ static int bench(int n)
 	       n ? cpu / n * 1e6 : 0, worst * 1e6, n ? wall / n * 1e3 : 0, n);
 	printf("  of which the processes: %.0f µs; the rest (processor, memory, disks, network, power): %.0f µs\n",
 	       n ? procs_cpu / n * 1e6 : 0, n ? (cpu - procs_cpu) / n * 1e6 : 0);
-	printf("  at one sample every 2 s: %.3f%% of one processor\n", n ? cpu / n / 2 * 100 : 0);
+	printf("  at one sample every 5 s (2 s): %.3f%% (%.3f%%) of one processor\n", n ? cpu / n / 5 * 100 : 0,
+	       n ? cpu / n / 2 * 100 : 0);
 	return 0;
 }
 

@@ -30,3 +30,5 @@ site/.vercel/
 /apps/savers/glass-g4
 /apps/savers/photos
 /scripts/perf/perfwin
+/scripts/perf/gtkstart
+/scripts/perf/xactivity

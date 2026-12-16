@@ -15,7 +15,8 @@
  *   inspect.c  the Inspect window
  *   quit.c     quitting and signalling processes
  *
- * A G4 has little processor to spare, so it looks every 2 seconds (1 or 5 if chosen),
+ * A G4 has little processor to spare, so it looks every 5 seconds (as the Mac's
+ * "Normally"; 1 or 2 if chosen),
  * reads only a few small files a process, and redraws only what is on show. */
 #pragma once
 

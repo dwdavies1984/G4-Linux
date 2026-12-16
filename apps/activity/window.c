@@ -50,9 +50,14 @@ static const int TAB_SORT[N_TABS] = {C_CPU, C_MEM, C_ENERGY, C_WRITTEN, C_CPU};
 static const char *TAB_NAMES[N_TABS] = {"CPU", "Memory", "Energy", "Disk", "Network"};
 static const char *SHOW_TITLES[3] = {"My Processes", "All Processes", "Other Users' Processes"};
 
-/* What a row shows, to set only what has changed. */
+/* What a row shows, to set only what has changed. The rows are places in the table,
+ * not processes: each sample the processes are sorted here and each place is given
+ * the one now there, so a process that moves up redraws only the rows it passes,
+ * where a sorted GTK list redraws the whole table (on a G4, 80 ms a sample). */
 typedef struct {
 	GtkTreeIter iter;
+	int pid;
+	unsigned long long start;
 	double cpu, time, energy, avg;
 	int threads;
 	guint64 mem, priv, shared;
@@ -73,6 +78,7 @@ static struct {
 	guint timer, first_timer;
 	gboolean hidden, syncing;
 	char *filter;               /* folded to lower case; NULL: none */
+	GPtrArray *slots;           /* Row: the table's rows, top to bottom */
 	uid_t me;
 } W;
 
@@ -150,7 +156,7 @@ static void settings_load(void)
 {
 	W.tab = TAB_CPU;
 	W.show = SHOW_MINE;
-	W.interval = 2;
+	W.interval = 5;             /* as the Mac's "Normally": a G4 has no processor to spare */
 	for (int t = 0; t < N_TABS; t++) {
 		W.sort_col[t] = TAB_SORT[t];
 		W.sort_order[t] = GTK_SORT_DESCENDING;
@@ -264,6 +270,8 @@ static void set_row(Proc *p, Row *r, gboolean all, guint32 mask)
 	double energy = round(p->energy * 10) / 10, avg = round(p->avg_energy * 10) / 10;
 	guint64 priv = p->rss - p->shared;
 	if (all) {
+		r->pid = p->pid;
+		r->start = p->start;
 		const int fixed[] = {C_PID, C_START, C_ICON, C_NAME, C_KEY};
 		for (int i = 0; i < 5; i++)
 			cols[n + i] = fixed[i];
@@ -292,28 +300,54 @@ static void set_row(Proc *p, Row *r, gboolean all, guint32 mask)
 #undef SET
 	if (!n)
 		return;
-	if (all)
-		gtk_list_store_insert_with_valuesv(W.store, &r->iter, -1, cols, vals, n);
-	else
-		gtk_list_store_set_valuesv(W.store, &r->iter, cols, vals, n);
+	gtk_list_store_set_valuesv(W.store, &r->iter, cols, vals, n);
 	for (int i = 0; i < n; i++)
 		g_value_unset(&vals[i]);
 }
 
-static void drop_row(Proc *p)
-{
-	Row *r = p->row;
-	if (!r)
-		return;
-	if (W.store)
-		gtk_list_store_remove(W.store, &r->iter);
-	g_free(r);
-	p->row = NULL;
-}
-
 static void on_gone(Proc *p)
 {
-	drop_row(p);
+	(void)p;            /* (its row goes at the next sync) */
+}
+
+static gboolean numeric(int col)
+{
+	return col != C_KEY && col != C_USER && col != C_PID;
+}
+
+/* The order of the table: by the sorted column, as shown (a tenth of a per cent), then by
+ * name and PID, the same way up whichever way the column is sorted. */
+static int cmp_num(double x, double y)
+{
+	return x < y ? -1 : x > y;
+}
+
+static int compare(const void *pa, const void *pb)
+{
+	const Proc *a = *(Proc *const *)pa, *b = *(Proc *const *)pb;
+	int col = W.sort_col[W.tab], r = 0;
+	switch (col) {
+	case C_KEY: r = g_strcmp0(a->key, b->key); break;
+	case C_USER: r = g_strcmp0(a->user, b->user); break;
+	case C_PID: r = cmp_num(a->pid, b->pid); break;
+	case C_CPU: r = cmp_num(round(a->cpu * 10), round(b->cpu * 10)); break;
+	case C_TIME: r = cmp_num(a->ticks, b->ticks); break;
+	case C_THREADS: r = cmp_num(a->threads, b->threads); break;
+	case C_MEM: r = cmp_num(a->rss, b->rss); break;
+	case C_PRIV: r = cmp_num(a->rss - a->shared, b->rss - b->shared); break;
+	case C_SHARED: r = cmp_num(a->shared, b->shared); break;
+	case C_ENERGY: r = cmp_num(round(a->energy * 10), round(b->energy * 10)); break;
+	case C_AVG: r = cmp_num(round(a->avg_energy * 10), round(b->avg_energy * 10)); break;
+	case C_READ: r = cmp_num(a->rd, b->rd); break;
+	case C_WRITTEN: r = cmp_num(a->wr, b->wr); break;
+	}
+	if (W.sort_order[W.tab] == GTK_SORT_DESCENDING)
+		r = -r;
+	if (r || col == C_PID)
+		return r;
+	if (col != C_KEY && (r = g_strcmp0(a->key, b->key)))
+		return r;
+	return cmp_num(a->pid, b->pid);
 }
 
 static void sync_rows(void)
@@ -321,21 +355,52 @@ static void sync_rows(void)
 	if (!W.store || W.hidden)
 		return;
 	guint32 mask = view_mask();
+	/* The processes on show, in order. */
+	GPtrArray *on = g_ptr_array_new();
 	GHashTableIter it;
 	gpointer k, v;
 	g_hash_table_iter_init(&it, procs_table());
-	while (g_hash_table_iter_next(&it, &k, &v)) {
-		Proc *p = v;
-		gboolean want = wanted(p);
-		if (!want) {
-			drop_row(p);
-		} else if (!p->row) {
-			p->row = g_new0(Row, 1);
-			set_row(p, p->row, TRUE, mask);
-		} else {
-			set_row(p, p->row, FALSE, mask);
-		}
+	while (g_hash_table_iter_next(&it, &k, &v))
+		if (wanted(v))
+			g_ptr_array_add(on, v);
+	g_ptr_array_sort(on, compare);
+	/* Which is chosen, to keep it chosen wherever it goes. */
+	int sel_pid = 0;
+	unsigned long long sel_start = 0;
+	GtkTreeIter sel_it;
+	int sel_at = -1;
+	if (gtk_tree_selection_get_selected(W.sel, NULL, &sel_it)) {
+		guint64 st;
+		gtk_tree_model_get(GTK_TREE_MODEL(W.store), &sel_it, C_PID, &sel_pid, C_START, &st, -1);
+		sel_start = st;
 	}
+	/* As many rows as processes: new ones at the end, spare ones off the end. */
+	while (W.slots->len < on->len) {
+		Row *r = g_new0(Row, 1);
+		gtk_list_store_append(W.store, &r->iter);
+		g_ptr_array_add(W.slots, r);
+	}
+	while (W.slots->len > on->len) {
+		Row *r = W.slots->pdata[W.slots->len - 1];
+		gtk_list_store_remove(W.store, &r->iter);
+		g_ptr_array_remove_index(W.slots, W.slots->len - 1);
+		g_free(r);
+	}
+	/* Each row given its process: all of it if another was there, else what changed. */
+	for (guint i = 0; i < on->len; i++) {
+		Proc *p = on->pdata[i];
+		Row *r = W.slots->pdata[i];
+		set_row(p, r, r->pid != p->pid || r->start != p->start, mask);
+		if (p->pid == sel_pid && p->start == sel_start)
+			sel_at = i;
+	}
+	g_ptr_array_unref(on);
+	W.syncing = TRUE;
+	if (sel_at >= 0)
+		gtk_tree_selection_select_iter(W.sel, &((Row *)W.slots->pdata[sel_at])->iter);
+	else if (sel_pid)
+		gtk_tree_selection_unselect_all(W.sel);
+	W.syncing = FALSE;
 	gboolean any = gtk_tree_selection_get_selected(W.sel, NULL, NULL);
 	gtk_widget_set_sensitive(W.stop, any);
 	gtk_widget_set_sensitive(W.info, any);
@@ -503,78 +568,30 @@ static void cell_text(GtkTreeViewColumn *c, GtkCellRenderer *cell, GtkTreeModel 
 	act_cell_set(cell, s, icon, odd_row(m, it));
 }
 
-/* Equal numbers keep a steady order: by name, then PID, the same way up whichever way
- * the column is sorted. */
-static int compare(GtkTreeModel *m, GtkTreeIter *a, GtkTreeIter *b, gpointer data)
+/* A column's heading clicked: sort by it (a number's biggest first, as on the Mac), or
+ * the other way if it is already sorted by. */
+static void sync_sort_arrows(void)
 {
-	int col = GPOINTER_TO_INT(data), r = 0;
-	GType t = gtk_tree_model_get_column_type(m, col);
-	if (t == G_TYPE_DOUBLE) {
-		double x, y;
-		gtk_tree_model_get(m, a, col, &x, -1);
-		gtk_tree_model_get(m, b, col, &y, -1);
-		r = x < y ? -1 : x > y;
-	} else if (t == G_TYPE_UINT64) {
-		guint64 x, y;
-		gtk_tree_model_get(m, a, col, &x, -1);
-		gtk_tree_model_get(m, b, col, &y, -1);
-		r = x < y ? -1 : x > y;
-	} else if (t == G_TYPE_INT64) {
-		gint64 x, y;
-		gtk_tree_model_get(m, a, col, &x, -1);
-		gtk_tree_model_get(m, b, col, &y, -1);
-		r = x < y ? -1 : x > y;
-	} else if (t == G_TYPE_INT) {
-		int x, y;
-		gtk_tree_model_get(m, a, col, &x, -1);
-		gtk_tree_model_get(m, b, col, &y, -1);
-		r = x < y ? -1 : x > y;
-	} else if (t == G_TYPE_STRING) {
-		g_autofree char *x = NULL, *y = NULL;
-		gtk_tree_model_get(m, a, col, &x, -1);
-		gtk_tree_model_get(m, b, col, &y, -1);
-		r = g_strcmp0(x, y);
+	for (int v = 0; v < N_V; v++) {
+		gboolean on = VCOLS[v].store_col == W.sort_col[W.tab];
+		gtk_tree_view_column_set_sort_indicator(W.cols[v], on);
+		if (on)
+			gtk_tree_view_column_set_sort_order(W.cols[v], W.sort_order[W.tab]);
 	}
-	if (r || col == C_PID)
-		return r;
-	int flip = W.sort_order[W.tab] == GTK_SORT_DESCENDING ? -1 : 1;
-	if (col != C_KEY) {
-		g_autofree char *x = NULL, *y = NULL;
-		gtk_tree_model_get(m, a, C_KEY, &x, -1);
-		gtk_tree_model_get(m, b, C_KEY, &y, -1);
-		r = g_strcmp0(x, y);
-		if (r)
-			return r * flip;
-	}
-	int x, y;
-	gtk_tree_model_get(m, a, C_PID, &x, -1);
-	gtk_tree_model_get(m, b, C_PID, &y, -1);
-	return (x < y ? -1 : x > y) * flip;
 }
 
-static gboolean numeric(int col)
+static void on_heading(GtkTreeViewColumn *c, gpointer data)
 {
-	return col != C_KEY && col != C_USER && col != C_PID;
-}
-
-/* A number's column sorts biggest first when first clicked, as on the Mac. */
-static void on_sort_changed(GtkTreeSortable *s, gpointer u)
-{
-	(void)u;
-	int col;
-	GtkSortType order;
-	if (W.syncing || !gtk_tree_sortable_get_sort_column_id(s, &col, &order))
-		return;
-	if (col != W.sort_col[W.tab] && numeric(col) && order == GTK_SORT_ASCENDING) {
-		order = GTK_SORT_DESCENDING;
+	(void)c;
+	int col = VCOLS[GPOINTER_TO_INT(data)].store_col;
+	if (col == W.sort_col[W.tab]) {
+		W.sort_order[W.tab] = W.sort_order[W.tab] == GTK_SORT_ASCENDING ? GTK_SORT_DESCENDING : GTK_SORT_ASCENDING;
+	} else {
 		W.sort_col[W.tab] = col;
-		W.sort_order[W.tab] = order;
-		W.syncing = TRUE;
-		gtk_tree_sortable_set_sort_column_id(s, col, order);
-		W.syncing = FALSE;
+		W.sort_order[W.tab] = numeric(col) ? GTK_SORT_DESCENDING : GTK_SORT_ASCENDING;
 	}
-	W.sort_col[W.tab] = col;
-	W.sort_order[W.tab] = order;
+	sync_sort_arrows();
+	sync_rows();
 	settings_save();
 }
 
@@ -607,8 +624,8 @@ static void set_tab(int tab)
 		W.sort_col[tab] = col = TAB_SORT[tab];
 		W.sort_order[tab] = GTK_SORT_DESCENDING;
 	}
+	sync_sort_arrows();
 	W.syncing = TRUE;
-	gtk_tree_sortable_set_sort_column_id(GTK_TREE_SORTABLE(W.store), col, W.sort_order[tab]);
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(W.seg[tab]), TRUE);
 	W.syncing = FALSE;
 	panels_show(tab);
@@ -767,7 +784,7 @@ static GtkWidget *action_menu(void)
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
 	GtkWidget *upd = menu_item(m, "Update Frequency", NULL, 0, 0, TRUE);
 	GtkWidget *sub = gtk_menu_new();
-	static const char *ilabels[] = {"Every Second", "Every 2 Seconds", "Every 5 Seconds"};
+	static const char *ilabels[] = {"Very Often (1 sec)", "Often (2 sec)", "Normally (5 sec)"};
 	static const int ivals[] = {1, 2, 5};
 	radio_items(sub, ilabels, ivals, 3, W.interval, G_CALLBACK(on_interval_item));
 	gtk_menu_item_set_submenu(GTK_MENU_ITEM(upd), sub);
@@ -892,12 +909,10 @@ static void on_destroy(GtkWidget *wd, gpointer u)
 		g_source_remove(W.first_timer);
 	W.timer = W.first_timer = 0;
 	/* Forget the rows (the processes stay known). */
-	GHashTableIter it;
-	gpointer k, v;
-	g_hash_table_iter_init(&it, procs_table());
-	while (g_hash_table_iter_next(&it, &k, &v)) {
-		g_free(((Proc *)v)->row);
-		((Proc *)v)->row = NULL;
+	if (W.slots) {
+		for (guint i = 0; i < W.slots->len; i++)
+			g_free(W.slots->pdata[i]);
+		g_ptr_array_set_size(W.slots, 0);
 	}
 	g_clear_object(&W.store);
 	W.win = NULL;
@@ -915,13 +930,18 @@ static gboolean draw_glyph(GtkWidget *wd, cairo_t *cr, gpointer data)
 	double a = b && !gtk_widget_is_sensitive(b) ? .3 : 1;
 	cairo_translate(cr, (w - s) / 2, (h - s) / 2);
 	cairo_scale(cr, s, s);
-	cairo_set_source_rgba(cr, .33, .33, .35, a);
+	/* the theme's grey for words, and the button's own colour for what's cut out of it */
+	GtkStyleContext *sc = gtk_widget_get_style_context(wd);
+	GdkRGBA ink = {.33, .33, .35, 1}, hole = {1, 1, 1, 1};
+	gtk_style_context_lookup_color(sc, "g4_text_secondary", &ink);
+	gtk_style_context_lookup_color(sc, "g4_control", &hole);
+	cairo_set_source_rgba(cr, ink.red, ink.green, ink.blue, a);
 	switch (kind) {
 	case GLYPH_STOP:
 	case GLYPH_INFO:
 		cairo_arc(cr, .5, .5, .47, 0, 2 * G_PI);
 		cairo_fill(cr);
-		cairo_set_source_rgba(cr, 1, 1, 1, 1);
+		gdk_cairo_set_source_rgba(cr, &hole);
 		if (kind == GLYPH_STOP) {
 			cairo_set_line_width(cr, .12);
 			cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
@@ -939,7 +959,7 @@ static gboolean draw_glyph(GtkWidget *wd, cairo_t *cr, gpointer data)
 		break;
 	case GLYPH_GEAR:
 		cairo_push_group(cr);
-		cairo_set_source_rgba(cr, .33, .33, .35, a);
+		cairo_set_source_rgba(cr, ink.red, ink.green, ink.blue, a);
 		cairo_arc(cr, .5, .5, .33, 0, 2 * G_PI);
 		cairo_fill(cr);
 		for (int i = 0; i < 8; i++) {
@@ -1004,7 +1024,8 @@ static GtkTreeViewColumn *table_column(int v)
 	gtk_tree_view_column_set_sizing(c, GTK_TREE_VIEW_COLUMN_FIXED);
 	gtk_tree_view_column_set_fixed_width(c, VCOLS[v].width);
 	gtk_tree_view_column_set_resizable(c, TRUE);
-	gtk_tree_view_column_set_sort_column_id(c, VCOLS[v].store_col);
+	gtk_tree_view_column_set_clickable(c, TRUE);
+	g_signal_connect(c, "clicked", G_CALLBACK(on_heading), GINT_TO_POINTER(v));
 	gtk_tree_view_column_set_alignment(c, 0.5);
 	if (v == V_NAME)
 		gtk_tree_view_column_set_expand(c, TRUE);
@@ -1087,10 +1108,8 @@ static void build(void)
 	W.store = gtk_list_store_new(N_C, G_TYPE_INT, G_TYPE_UINT64, GDK_TYPE_PIXBUF, G_TYPE_STRING, G_TYPE_STRING,
 				     G_TYPE_STRING, G_TYPE_DOUBLE, G_TYPE_DOUBLE, G_TYPE_INT, G_TYPE_UINT64, G_TYPE_UINT64,
 				     G_TYPE_UINT64, G_TYPE_DOUBLE, G_TYPE_DOUBLE, G_TYPE_INT64, G_TYPE_INT64);
-	for (int c = 0; c < N_C; c++)
-		if (c != C_ICON && c != C_NAME && c != C_START)
-			gtk_tree_sortable_set_sort_func(GTK_TREE_SORTABLE(W.store), c, compare, GINT_TO_POINTER(c), NULL);
-	g_signal_connect(W.store, "sort-column-changed", G_CALLBACK(on_sort_changed), NULL);
+	if (!W.slots)
+		W.slots = g_ptr_array_new();
 	W.tree = gtk_tree_view_new_with_model(GTK_TREE_MODEL(W.store));
 	act_add_class(W.tree, "processes");
 	gtk_tree_view_set_enable_search(GTK_TREE_VIEW(W.tree), FALSE);
@@ -1124,9 +1143,8 @@ static gboolean on_dump(gpointer u)
 	(void)u;
 	if (!W.store)
 		return G_SOURCE_CONTINUE;
-	int col;
-	GtkSortType order;
-	gtk_tree_sortable_get_sort_column_id(GTK_TREE_SORTABLE(W.store), &col, &order);
+	int col = W.sort_col[W.tab];
+	GtkSortType order = W.sort_order[W.tab];
 	int rows = gtk_tree_model_iter_n_children(GTK_TREE_MODEL(W.store), NULL);
 	printf("view=%s show=%s sort=%d %s rows=%d filter=%s title=%s\n", TAB_NAMES[W.tab], SHOW_TITLES[W.show], col,
 	       order == GTK_SORT_ASCENDING ? "ascending" : "descending", rows, W.filter ? W.filter : "",
@@ -1167,57 +1185,78 @@ void act_present(void)
 	gtk_window_present(W.win);
 }
 
+/* The G4 theme's colour names (g4_text, g4_accent...), for when another GTK theme is in use: the theme's own
+ * colors-light.css at the lowest priority, so when G4 is the theme its colours (Light or Dark) always win. */
+static void g4_colour_fallback(void)
+{
+	for (const char *const *d = g_get_system_data_dirs(); *d; d++) {
+		char *f = g_build_filename(*d, "themes", "G4", "gtk-3.0", "colors-light.css", NULL);
+		gboolean have = g_file_test(f, G_FILE_TEST_EXISTS);
+		if (have) {
+			GtkCssProvider *p = gtk_css_provider_new();
+			if (gtk_css_provider_load_from_path(p, f, NULL))
+				gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(p),
+									  GTK_STYLE_PROVIDER_PRIORITY_FALLBACK);
+			g_object_unref(p);
+		}
+		g_free(f);
+		if (have)
+			return;
+	}
+}
+
 /* ---- Look ---- */
 
+/* (in the theme's colours, g4_*: Light and Dark both) */
 static const char CSS[] =
-	"window.g4-activity { background: #ececec; }"
-	".g4-activity label, .g4-activity button, .g4-activity entry, .g4-activity treeview { font-family: Inter; color: #1d1d1f; }"
-	".g4-activity .toolbar { background-image: linear-gradient(#e8e8ea, #dadadc); border-bottom: 1px solid #b8b8bc; padding: 7px 12px 8px; }"
-	".g4-activity .toolbar button.tool { min-height: 24px; min-width: 32px; padding: 0 8px; border-radius: 5px; border: 1px solid #bdbdc1;"
-	"  background-image: linear-gradient(#fdfdfd, #f1f1f3); box-shadow: 0 1px rgba(0,0,0,.05); outline: none; }"
-	".g4-activity .toolbar button.tool:hover { background-image: linear-gradient(#ffffff, #ebebee); }"
-	".g4-activity .toolbar button.tool:active { background-image: linear-gradient(#d4d4d8, #dedee2); }"
-	".g4-activity .toolbar button.tool:disabled { background-image: linear-gradient(#f6f6f7, #efeff1); border-color: #cdcdd1; }"
-	".g4-activity .segments button { min-height: 24px; padding: 0 14px; border-radius: 0; border: 1px solid #bdbdc1; border-left-width: 0;"
-	"  background-image: linear-gradient(#fdfdfd, #f1f1f3); box-shadow: 0 1px rgba(0,0,0,.05); outline: none; }"
-	".g4-activity .segments button label { font-size: 13.5px; color: #2c2c2e; }"
+	"window.g4-activity { background: @g4_window; }"
+	".g4-activity label, .g4-activity button, .g4-activity entry, .g4-activity treeview { font-family: Inter; color: @g4_text; }"
+	".g4-activity .toolbar { background-image: linear-gradient(@g4_toolbar_top, @g4_toolbar_bottom); border-bottom: 1px solid @g4_toolbar_line; padding: 7px 12px 8px; }"
+	".g4-activity .toolbar button.tool { min-height: 24px; min-width: 32px; padding: 0 8px; border-radius: 5px; border: 1px solid @g4_border;"
+	"  background-image: linear-gradient(@g4_control, shade(@g4_control, 0.96)); box-shadow: 0 1px @g4_shadow; outline: none; }"
+	".g4-activity .toolbar button.tool:hover { background-image: linear-gradient(@g4_control_hover, shade(@g4_control_hover, 0.96)); }"
+	".g4-activity .toolbar button.tool:active { background-image: linear-gradient(@g4_control_active, shade(@g4_control_active, 1.03)); }"
+	".g4-activity .toolbar button.tool:disabled { background-image: linear-gradient(@g4_control_disabled, @g4_control_disabled); border-color: @g4_separator; }"
+	".g4-activity .segments button { min-height: 24px; padding: 0 14px; border-radius: 0; border: 1px solid @g4_border; border-left-width: 0;"
+	"  background-image: linear-gradient(@g4_control, shade(@g4_control, 0.96)); box-shadow: 0 1px @g4_shadow; outline: none; }"
+	".g4-activity .segments button label { font-size: 13.5px; color: @g4_text; }"
 	".g4-activity .segments button:first-child { border-left-width: 1px; border-radius: 5px 0 0 5px; }"
 	".g4-activity .segments button:last-child { border-radius: 0 5px 5px 0; }"
-	".g4-activity .segments button:hover { background-image: linear-gradient(#ffffff, #ebebee); }"
-	".g4-activity .segments button:checked { background-image: none; background-color: #69696d; border-color: #5a5a5e; box-shadow: none; }"
+	".g4-activity .segments button:hover { background-image: linear-gradient(@g4_control_hover, shade(@g4_control_hover, 0.96)); }"
+	".g4-activity .segments button:checked { background-image: none; background-color: mix(@g4_text_secondary, @g4_window, 0.25); border-color: @g4_border; box-shadow: none; }"
 	".g4-activity .segments button:checked label { color: #ffffff; }"
-	".g4-activity .toolbar entry { min-height: 24px; border-radius: 6px; border: 1px solid #bdbdc1; background: #ffffff; font-size: 13px; }"
-	".g4-activity .toolbar entry image { color: #8a8a8f; }"
+	".g4-activity .toolbar entry { min-height: 24px; border-radius: 6px; border: 1px solid @g4_border; background: @g4_content; font-size: 13px; }"
+	".g4-activity .toolbar entry image { color: @g4_text_secondary; }"
 	".g4-activity treeview.processes { font-size: 12.5px; }"
-	".g4-activity treeview.processes header button { font-size: 12.5px; font-weight: normal; color: #2c2c2e; background: #ffffff;"
-	"  border-bottom: 1px solid #d1d1d5; border-right: 1px solid #e4e4e7; padding: 3px 4px; }"
+	".g4-activity treeview.processes header button { font-size: 12.5px; font-weight: normal; color: @g4_text; background: @g4_content;"
+	"  border-bottom: 1px solid @g4_separator; border-right: 1px solid @g4_separator; padding: 3px 4px; }"
 	/* GTK draws the arrow up for biggest first: the Mac draws it down. */
 	".g4-activity treeview.processes header button image { -gtk-icon-transform: rotate(180deg); }"
-	".g4-activity treeview.processes:selected { background-color: #2463d1; color: #ffffff; }"
-	".g4-activity .under-table { background: #ececec; border-top: 1px solid #c4c4c8; padding: 12px 12px 13px; }"
-	".g4-activity .panel { background: #ffffff; border: 1px solid #c4c4c8; border-radius: 4px; min-height: 100px; }"
+	".g4-activity treeview.processes:selected { background-color: @g4_accent; color: #ffffff; }"
+	".g4-activity .under-table { background: @g4_window; border-top: 1px solid @g4_separator; padding: 12px 12px 13px; }"
+	".g4-activity .panel { background: @g4_content; border: 1px solid @g4_border; border-radius: 4px; min-height: 100px; }"
 	".g4-activity .panel .col { padding: 5px 12px 4px; }"
-	".g4-activity .panel .row { border-bottom: 1px solid #d6d6da; padding: 2px 0 2px; min-height: 18px; }"
+	".g4-activity .panel .row { border-bottom: 1px solid @g4_separator; padding: 2px 0 2px; min-height: 18px; }"
 	".g4-activity .panel .row.last { border-bottom: none; }"
 	".g4-activity .panel label { font-size: 13px; }"
-	".g4-activity .panel .divider { background: #d6d6da; min-width: 1px; }"
+	".g4-activity .panel .divider { background: @g4_separator; min-width: 1px; }"
 	".g4-activity .panel .graph-box { padding: 5px 12px 6px; }"
-	".g4-activity .panel .graph-title { font-size: 10.5px; font-weight: 600; color: #77777c; border-bottom: 1px solid #d6d6da; padding-bottom: 3px; }"
+	".g4-activity .panel .graph-title { font-size: 10.5px; font-weight: 600; color: @g4_text_secondary; border-bottom: 1px solid @g4_separator; padding-bottom: 3px; }"
 	".g4-activity .panel .red { color: #e0443a; }"
 	".g4-activity .panel .blue { color: #3b9de8; }"
-	".g4-activity .panel .dim { color: #8a8a8f; }"
-	".g4-activity-dialog { background: #ececec; }"
-	".g4-activity-dialog label { font-family: Inter; font-size: 13px; color: #1d1d1f; }"
+	".g4-activity .panel .dim { color: @g4_text_secondary; }"
+	".g4-activity-dialog { background: @g4_window; }"
+	".g4-activity-dialog label { font-family: Inter; font-size: 13px; color: @g4_text; }"
 	".g4-activity-dialog .title { font-weight: 700; }"
 	".g4-activity-dialog button { min-width: 74px; }"
-	".g4-inspect { background: #ececec; }"
+	".g4-inspect { background: @g4_window; }"
 	".g4-inspect label { font-family: Inter; font-size: 12.5px; }"
 	".g4-inspect .name { font-size: 15px; font-weight: 600; }"
-	".g4-inspect .key { color: #6e6e73; }"
+	".g4-inspect .key { color: @g4_text_secondary; }"
 	".g4-inspect textview, .g4-inspect textview text { font-family: 'JetBrains Mono', monospace; font-size: 11px; }"
 	".g4-inspect notebook > stack { padding: 10px; }"
-	".g4-inspect .note { color: #8a8a8f; }"
-	".g4-inspect button.link { padding: 0; min-height: 0; border: none; background: none; box-shadow: none; color: #0a62d0; }";
+	".g4-inspect .note { color: @g4_text_secondary; }"
+	".g4-inspect button.link { padding: 0; min-height: 0; border: none; background: none; box-shadow: none; color: @g4_link; }";
 
 void act_startup(void)
 {
@@ -1227,6 +1266,7 @@ void act_startup(void)
 	sys_init();
 	procs_sample();
 	sys_sample(0);
+	g4_colour_fallback();
 	W.css = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(W.css, CSS, -1, NULL);
 	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(W.css),

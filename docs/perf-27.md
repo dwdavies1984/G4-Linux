@@ -98,3 +98,18 @@ place to cut: libraries loaded lazily, and fewer fonts and icon sizes.
 | 179.6 MB (09:43) | not measured cleanly (28–37% while the other session restarted g4-shell) | Files (3 windows), Help, Music | ≤ 200 MB, under 1% | memory passes, with three programs open |
 
 The measuring itself (the script, awk and perfwin) used 3–10 s of processor per run of 4–20 minutes: under 0.1%.
+
+## After the first pass: fixes, measured before and after (17 December, 10:00–10:20)
+
+| What | Before | After | Where measured |
+|---|---|---|---|
+| Activity Monitor, idle (its main thread) | 4.33%, 3.2 wake-ups/s (2 s updates, sorted GTK list) | **1.52%, 0.5 wake-ups/s** (5 s updates as the Mac's "Normally", rows as places, theme colours looked up once) | the PowerBook, 40 s each |
+| Activity Monitor, drawing a sample | ~80 ms, every sample (the whole table redrawn as rows re-sort) | 17–27 ms; 60–89 ms when processes come and go | the PowerBook (G4_ACTIVITY_DEBUG) |
+| The compositor with --debug, a window redrawing 4 times a second | main 86, watchdog 65 wake-ups/s (10 ms polling to close each run of frames) | **main 33, watchdog 6** (asleep until the next thing is due) | the VM (llvmpipe); not yet on the PowerBook |
+| The compositor without --debug | main 28, watchdog 6 | the same | the VM |
+| measure.sh's warm starts | one start (±0.5 s) | the median of three | – |
+
+The table's 88 compositor wake-ups a second were its --debug build, which the effects work runs. The X server's idle
+6.45% follows whoever draws: at 09:49 the Dock redrew 4 times a second (g4-shell: 176 X requests a second), at 09:57 a
+g4-shell build sent 62 ConfigureWindow a second, and at 10:16, with only an Activity Monitor open (2 s updates), X was
+at 4.30% and 5.4 wake-ups a second. `scripts/perf/xactivity` names the client and the kind of request.

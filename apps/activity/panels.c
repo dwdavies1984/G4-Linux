@@ -389,7 +389,7 @@ static gboolean draw_graph(GtkWidget *w, cairo_t *cr, gpointer data)
 		/* In (or read) upwards in blue, out (or written) downwards in red. */
 		HistKind in = tab == TAB_DISK ? H_RD : H_RX, out = tab == TAB_DISK ? H_WR : H_TX;
 		double max = peak(in, out, tab == TAB_DISK ? 65536 : 4096);
-		cairo_set_source_rgb(cr, .88, .88, .9);
+		cairo_set_source_rgba(cr, .5, .5, .53, .35);   /* (the middle line: grey enough for Light and Dark) */
 		cairo_rectangle(cr, 0, floor(H / 2), W, 1);
 		cairo_fill(cr);
 		area(cr, W, H, in, N_H, max, 1, .231, .616, .91);
