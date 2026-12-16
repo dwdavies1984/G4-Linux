@@ -685,6 +685,7 @@ static void redraw_dock(void)
 }
 
 static void shape_dock(void);
+static void prewarm_icons(void);
 static void on_composited_changed(GdkScreen *s, gpointer u)
 {
 	(void)s; (void)u;
@@ -713,6 +714,18 @@ static void shape_dock(void)
 			cairo_rectangle_int_t q = {dock_bx + (int)x[i], dock_head + PAD - 1 + ICON - (int)size[i], (int)ceil(size[i]), (int)size[i] - ICON + PAD};
 			cairo_region_union_rectangle(reg, &q);
 		}
+	/* (Sent to the X server only when it's changed.) */
+	static cairo_region_t *last;
+	static gboolean last_through;
+	gboolean through = dock_see_through();
+	if (last && through == last_through && cairo_region_equal(reg, last)) {
+		cairo_region_destroy(reg);
+		return;
+	}
+	if (last)
+		cairo_region_destroy(last);
+	last = cairo_region_copy(reg);
+	last_through = through;
 	GdkWindow *gw = gtk_widget_get_window(dock);
 	if (dock_see_through()) {
 		/* Drawn see-through and blended by the compositor: the window keeps its
@@ -754,6 +767,92 @@ static void layout_dock(void)
 	}
 	shape_dock();
 	gtk_widget_queue_draw(dock);
+	prewarm_icons();
+}
+
+/* An icon at the size it's drawn, kept on the X server. Scaling a 192-pixel icon in
+ * each frame cost the 12-inch PowerBook some 50 ms a frame of magnification (cairo
+ * does it on the processor, back and forth through X); copying a kept one, under 10
+ * (scripts/tests/dockbench.c). Magnified sizes go in steps of two pixels, to keep few.
+ * They're kept with the icon itself (its user data), so they go when it does. */
+#define KEPT_SIZES 160
+static cairo_user_data_key_t kept_key;
+
+static void free_kept(void *p)
+{
+	cairo_surface_t **k = p;
+	for (int i = 0; i < KEPT_SIZES; i++)
+		if (k[i])
+			cairo_surface_destroy(k[i]);
+	g_free(k);
+}
+
+static cairo_surface_t *icon_kept(cairo_surface_t *icon, cairo_surface_t *like, int px)
+{
+	if (px < 1 || px >= KEPT_SIZES)
+		return NULL;
+	cairo_surface_t **k = cairo_surface_get_user_data(icon, &kept_key);
+	if (!k) {
+		k = g_new0(cairo_surface_t *, KEPT_SIZES);
+		cairo_surface_set_user_data(icon, &kept_key, k, free_kept);
+	}
+	if (!k[px]) {
+		/* Made small here once, with the good filter; then sent to the X server. */
+		cairo_surface_t *img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, px, px);
+		cairo_t *c = cairo_create(img);
+		cairo_scale(c, (double)px / ICON_SRC, (double)px / ICON_SRC);
+		cairo_set_source_surface(c, icon, 0, 0);
+		cairo_pattern_set_filter(cairo_get_source(c), CAIRO_FILTER_GOOD);
+		cairo_paint(c);
+		cairo_destroy(c);
+		k[px] = cairo_surface_create_similar(like, CAIRO_CONTENT_COLOR_ALPHA, px, px);
+		c = cairo_create(k[px]);
+		cairo_set_operator(c, CAIRO_OPERATOR_SOURCE);
+		cairo_set_source_surface(c, img, 0, 0);
+		cairo_paint(c);
+		cairo_destroy(c);
+		cairo_surface_destroy(img);
+	}
+	return k[px];
+}
+
+/* The kept sizes made ahead, two at a time when nothing else is happening, so the
+ * first sweep along the Dock finds them ready (making them as it went cost it frames:
+ * up to 113 ms on the 12-inch). */
+static guint prewarm_id;
+
+static gboolean prewarm_step(gpointer u)
+{
+	(void)u;
+	GdkWindow *gw = gtk_widget_get_realized(dock) ? gtk_widget_get_window(dock) : NULL;
+	if (!gw) {
+		prewarm_id = 0;
+		return FALSE;
+	}
+	cairo_surface_t *like = gdk_window_create_similar_surface(gw, CAIRO_CONTENT_COLOR_ALPHA, 1, 1);
+	int made = 0, top = mag_px > ICON ? ICON + 2 * (int)lround((mag_px - ICON) / 2.0) : ICON;
+	for (guint i = 0; i < items->len && made < 2; i++) {
+		Item *it = items->pdata[i];
+		if (!it->icon)
+			continue;
+		for (int px = ICON; px <= top && px < KEPT_SIZES && made < 2; px += 2) {
+			cairo_surface_t **k = cairo_surface_get_user_data(it->icon, &kept_key);
+			if (!k || !k[px]) {
+				icon_kept(it->icon, like, px);
+				made++;
+			}
+		}
+	}
+	cairo_surface_destroy(like);
+	if (!made)
+		prewarm_id = 0;
+	return made > 0;
+}
+
+static void prewarm_icons(void)
+{
+	if (!prewarm_id)
+		prewarm_id = g_idle_add_full(G_PRIORITY_LOW, prewarm_step, NULL, NULL);
 }
 
 static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
@@ -789,7 +888,7 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 		Item *it = items->pdata[i];
 		double y = PAD - 1 + ICON - size[i];
 		if (it->hop > 0)
-			y -= 7 * fabs(sin(it->hop * G_PI / 10)) * size[i] / ICON;
+			y -= 7 * fabs(sin(it->hop * G_PI / 13.5)) * size[i] / ICON;
 		if (i > 0 && it->x - ((Item *)items->pdata[i - 1])->x > ICON + GAP) {
 			double rx = x[i] - (it->x - ((Item *)items->pdata[i - 1])->x - ICON) / 2;
 			cairo_set_source_rgba(cr, 0, 0, 0, .18);
@@ -799,7 +898,14 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 			cairo_rectangle(cr, rx, 12, 1, DOCK_H - 24);
 			cairo_fill(cr);
 		}
-		if (it->icon) {
+		/* Whole pixels (in twos when magnified), its foot where it was: a plain copy of
+		 * a kept icon. (Pressed, darkened: drawn scaled, as before.) */
+		int px = size[i] > ICON + .5 ? ICON + 2 * (int)lround((size[i] - ICON) / 2) : (int)lround(size[i]);
+		cairo_surface_t *kept = it->icon && (int)i != pressed ? icon_kept(it->icon, cairo_get_target(cr), px) : NULL;
+		if (kept) {
+			cairo_set_source_surface(cr, kept, round(x[i] + (size[i] - px) / 2), round(y + size[i] - px));
+			cairo_paint(cr);
+		} else if (it->icon) {
 			double k = size[i] / ICON_SRC;
 			cairo_save(cr);
 			cairo_translate(cr, x[i], y);
@@ -856,21 +962,33 @@ static double item_size_now(int i, double *xi)
 
 static void show_tag(int i)
 {
+	/* (Its text, size and shape only when it's a different item; while magnifying
+	 * it just moves with the icon.) */
+	static Item *shown;
+	static const char *shown_name;
+	static GtkRequisition r;
 	if (i < 0) {
 		gtk_widget_hide(tag);
+		shown = NULL;
 		return;
 	}
 	Item *it = items->pdata[i];
-	gtk_label_set_text(GTK_LABEL(tag_label), it->name);
-	GtkRequisition r;
-	gtk_widget_show_all(tag_label);
-	gtk_widget_get_preferred_size(tag, NULL, &r);
-	gtk_window_resize(GTK_WINDOW(tag), r.width, r.height);
+	gboolean fresh = it != shown || it->name != shown_name || !gtk_widget_get_visible(tag);
+	if (fresh) {
+		gtk_label_set_text(GTK_LABEL(tag_label), it->name);
+		gtk_widget_show_all(tag_label);
+		gtk_widget_get_preferred_size(tag, NULL, &r);
+		gtk_window_resize(GTK_WINDOW(tag), r.width, r.height);
+		shown = it;
+		shown_name = it->name;
+	}
 	double xi, si = item_size_now(i, &xi);
 	int x = (SW - dock_w) / 2 + (int)(xi + si / 2) - r.width / 2;
 	gtk_window_move(GTK_WINDOW(tag), CLAMP(x, 4, SW - r.width - 4), SH - DOCK_H - DOCK_UP - (int)(si - ICON) - r.height - 7);
-	gtk_widget_show(tag);
-	cut(gtk_widget_get_window(tag), r.width, r.height, 7);
+	if (fresh) {
+		gtk_widget_show(tag);
+		cut(gtk_widget_get_window(tag), r.width, r.height, 7);
+	}
 }
 
 static gboolean hop(gpointer u)
@@ -882,7 +1000,7 @@ static gboolean hop(gpointer u)
 		if (it->hop > 0) {
 			it->hop--;
 			more |= it->hop > 0;
-			gtk_widget_queue_draw(dock);
+			redraw_dock();
 		}
 	}
 	return more;
@@ -893,8 +1011,8 @@ static void launch(Item *it)
 	if (!it->cmd)
 		return;
 	run(it->cmd);
-	it->hop = 40;
-	g_timeout_add(45, hop, NULL);
+	it->hop = 54;                           /* (1.8 s, a hop every 0.45 s, at 30 a second) */
+	g_timeout_add(33, hop, NULL);
 }
 
 static void click_item(Item *it)
@@ -921,34 +1039,60 @@ static void click_item(Item *it)
 		activate(g_array_index(it->wins, Window, i));
 }
 
-/* Magnification eases in as the pointer arrives and out as it leaves. */
-static guint mag_timer;
+/* Magnification eases in as the pointer arrives and out as it leaves. The Dock is
+ * redrawn thirty times a second at most, as the compositor shows it: pointer motion
+ * comes far faster, and each redraw is work for g4-shell, the X server and the
+ * compositor. */
+static guint mag_timer, motion_timer;
+static double redrawn_at;
+
+static void dock_frame(void)
+{
+	redrawn_at = g_get_monotonic_time() / 1e6;
+	shape_dock();
+	redraw_dock();
+	if (hover >= 0) show_tag(hover);
+	else if (gtk_widget_get_visible(tag)) show_tag(-1);
+}
+
 static gboolean mag_step(gpointer u)
 {
 	(void)u;
 	double want = dock_px >= 0 ? 1 : 0;
-	mag_amount += (want - mag_amount) * 0.35;
+	mag_amount += (want - mag_amount) * 0.58;
 	if (fabs(want - mag_amount) < 0.02) mag_amount = want;
-	shape_dock();
-	redraw_dock();
-	if (hover >= 0) show_tag(hover);
+	dock_frame();
 	if (mag_amount == want) { mag_timer = 0; return FALSE; }
 	return TRUE;
+}
+
+static gboolean motion_step(gpointer u)
+{
+	(void)u;
+	motion_timer = 0;
+	if (!mag_timer)
+		dock_frame();
+	return FALSE;
 }
 
 static gboolean on_dock_motion(GtkWidget *w, GdkEventMotion *e, gpointer u)
 {
 	(void)w; (void)u;
+	int i = item_at(e->x);
+	gboolean changed = i != hover;
+	hover = i;
 	if (mag_px > ICON) {
 		/* Only over the bar's own height does it magnify (not the room above). */
 		dock_px = dock_last = e->x - dock_bx;
-		if (!mag_timer && mag_amount < 1) mag_timer = g_timeout_add(16, mag_step, NULL);
-		shape_dock();
-		redraw_dock();
-	}
-	int i = item_at(e->x);
-	if (i != hover || mag_px > ICON) {
-		hover = i;
+		if (!mag_timer && mag_amount < 1) mag_timer = g_timeout_add(33, mag_step, NULL);
+		if (!mag_timer && !motion_timer) {
+			double since = g_get_monotonic_time() / 1e6 - redrawn_at;
+			if (since >= 1 / 30.0)
+				dock_frame();
+			else
+				motion_timer = g_timeout_add(MAX(1, (int)((1 / 30.0 - since) * 1000)), motion_step, NULL);
+		}
+	} else if (changed) {
 		show_tag(i);
 	}
 	return FALSE;
@@ -962,7 +1106,7 @@ static gboolean on_dock_leave(GtkWidget *w, GdkEventCrossing *e, gpointer u)
 	if (mag_px > ICON && dock_px >= 0) {
 		/* Shrinks back about the last point (dock_last), not jumping to the middle. */
 		dock_px = -1;
-		if (!mag_timer) mag_timer = g_timeout_add(16, mag_step, NULL);
+		if (!mag_timer) mag_timer = g_timeout_add(33, mag_step, NULL);
 	}
 	return FALSE;
 }
@@ -3772,7 +3916,7 @@ static void update_windows(void)
 			g_ptr_array_insert(items, (int)right_start(), it);
 		}
 		g_array_append_val(it->wins, v[i]);
-		it->hop = MIN(it->hop, 10);
+		it->hop = MIN(it->hop, 13);     /* (its window is up: this hop is the last) */
 	}
 	if (v)
 		XFree(v);

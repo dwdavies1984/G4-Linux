@@ -627,7 +627,18 @@ static const struct { const char *id, *name, *icon; double r, g, b; const char *
 	{"datetime", "Date & Time", "preferences-system-time-symbolic", .62, .42, .92, "clock time zone 24-hour network time chrony date"},
 };
 
-/* How well a name matches: 3 it starts with it, 2 a word in it does, 1 it's in it. */
+/* Letters and digits only, in lower case: "Wi-Fi" is "wifi", "Date & Time" "datetime". */
+static char *squash(const char *s)
+{
+	GString *o = g_string_new("");
+	for (const char *p = s; *p; p++)
+		if (g_ascii_isalnum(*p) || (guchar)*p >= 0x80)
+			g_string_append_c(o, g_ascii_tolower(*p));
+	return g_string_free(o, FALSE);
+}
+
+/* How well a name matches: 3 it starts with it, 2 a word in it does, 1 it's in it
+ * (counting only letters and digits, so "wifi" finds Wi-Fi). */
 static int name_score(const char *name, const char *low)
 {
 	size_t n = strlen(low);
@@ -641,7 +652,12 @@ static int name_score(const char *name, const char *low)
 	for (const char *p = name; *p; p++)
 		if (!g_ascii_strncasecmp(p, low, n))
 			return 1;
-	return 0;
+	g_autofree char *a = squash(name), *b = squash(low);
+	if (!*b)
+		return 0;
+	if (g_str_has_prefix(a, b))
+		return 3;
+	return strstr(a, b) ? 1 : 0;
 }
 
 static int by_score(gconstpointer a, gconstpointer b)
@@ -901,6 +917,7 @@ static struct {
 	GPtrArray *hits;                 /* Hit, in the order shown */
 	GArray *rows;                    /* per row: index into hits, or -1 - kind for a heading */
 	int sel, top;                    /* the chosen row; the first row shown */
+	gboolean moved;                  /* the row was chosen (keys, a click), not just the first */
 	guint seq, files_timer, gen_seen;
 	FileQuery *files;                /* the last files found, for this text */
 	int w, x, y;
@@ -976,6 +993,7 @@ static void sr_pane_tile(cairo_t *cr, Hit *h, double x, double y, double size)
 /* A globe, for the web. */
 static void sr_globe(cairo_t *cr, double cx, double cy, double r, double alpha)
 {
+	cairo_new_path(cr);         /* (not joined to whatever was drawn before it) */
 	cairo_set_line_width(cr, MAX(1, r / 9));
 	cairo_set_source_rgba(cr, .04, .47, .94, alpha);
 	cairo_arc(cr, cx, cy, r, 0, 2 * G_PI);
@@ -983,6 +1001,7 @@ static void sr_globe(cairo_t *cr, double cx, double cy, double r, double alpha)
 	cairo_save(cr);
 	cairo_translate(cr, cx, cy);
 	cairo_scale(cr, .45, 1);
+	cairo_new_sub_path(cr);
 	cairo_arc(cr, 0, 0, r, 0, 2 * G_PI);
 	cairo_restore(cr);
 	cairo_stroke(cr);
@@ -1428,7 +1447,8 @@ static void fq_done(GObject *s, GAsyncResult *r, gpointer u)
 	/* Keep the chosen row on the same thing if it's still there. */
 	Hit *was = sr.sel >= 0 && sr.sel < (int)sr.rows->len && g_array_index(sr.rows, int, sr.sel) >= 0
 		? sr.hits->pdata[g_array_index(sr.rows, int, sr.sel)] : NULL;
-	g_autofree char *was_name = was ? g_strdup(was->name) : NULL;
+	/* (Only if it was chosen: otherwise the first, as it is for new text.) */
+	g_autofree char *was_name = was && sr.moved ? g_strdup(was->name) : NULL;
 	int was_kind = was ? was->kind : -1;
 	sr_build();
 	for (guint i = 0; was_name && i < sr.rows->len; i++) {
@@ -1484,6 +1504,7 @@ static void sr_changed(GtkEditable *e, gpointer u)
 {
 	(void)e; (void)u;
 	sr.seq++;
+	sr.moved = FALSE;
 	sr_build();
 	sr_resize();
 	gtk_widget_queue_draw(sr.list);
@@ -1561,13 +1582,18 @@ static void sr_move(int by)
 {
 	if (!sr.rows || !sr.rows->len)
 		return;
-	int i = sr.sel;
-	do {
-		i += by;
-	} while (i >= 0 && i < (int)sr.rows->len && g_array_index(sr.rows, int, i) < 0);
-	if (i < 0 || i >= (int)sr.rows->len)
-		return;
-	sr.sel = i;
+	/* A row at a time (over the headings), as far as it can go. */
+	int step = by > 0 ? 1 : -1;
+	for (int k = 0; k < abs(by); k++) {
+		int i = sr.sel;
+		do {
+			i += step;
+		} while (i >= 0 && i < (int)sr.rows->len && g_array_index(sr.rows, int, i) < 0);
+		if (i < 0 || i >= (int)sr.rows->len)
+			break;
+		sr.sel = i;
+	}
+	sr.moved = TRUE;
 	sr_keep_in_view();
 	gtk_widget_queue_draw(sr.list);
 }
@@ -1640,6 +1666,7 @@ static gboolean sr_click(GtkWidget *w, GdkEventButton *e, gpointer u)
 		return TRUE;
 	}
 	sr.sel = row;
+	sr.moved = TRUE;
 	gtk_widget_queue_draw(sr.list);
 	return TRUE;
 }
@@ -1713,7 +1740,7 @@ static void sr_close(void)
 	if (sr.files_timer)
 		g_source_remove(sr.files_timer);
 	sr.files_timer = 0;
-	gdk_seat_ungrab(gdk_display_get_default_seat(gdk_display_get_default()));
+	grab_release();
 	gtk_widget_destroy(sr.win);
 	sr.win = NULL;
 	g_clear_pointer(&sr.glass, cairo_surface_destroy);
@@ -1790,8 +1817,7 @@ static void search_toggle(void)
 	sr_resize();
 	gtk_widget_show(sr.win);
 	gtk_widget_grab_focus(sr.entry);
-	gdk_seat_grab(gdk_display_get_default_seat(gdk_display_get_default()), gtk_widget_get_window(sr.win),
-		      GDK_SEAT_CAPABILITY_ALL, TRUE, NULL, NULL, NULL, NULL);
+	grab_hold(sr.win, NULL, TRUE);
 	sr_load_programs();
 }
 

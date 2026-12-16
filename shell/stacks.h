@@ -166,11 +166,6 @@ static GdkPixbuf *stack_thumb(const char *path, const char *type, gint64 mtime, 
 
 typedef struct { char *path; int sort; guint gen; GPtrArray *ents; Stack *s; } StackLoad;
 
-static int by_added(gconstpointer a, gconstpointer b)
-{
-	const StackEnt *x = *(StackEnt *const *)a, *y = *(StackEnt *const *)b;
-	return x->added != y->added ? (x->added < y->added ? 1 : -1) : g_utf8_collate(x->name, y->name);
-}
 /* By name as people count: "Photo 9" before "Photo 10", any case. */
 static int by_name_natural(gconstpointer a, gconstpointer b)
 {
@@ -178,6 +173,12 @@ static int by_name_natural(gconstpointer a, gconstpointer b)
 	g_autofree char *p = g_utf8_casefold(x->name, -1), *q = g_utf8_casefold(y->name, -1);
 	int c = strverscmp(p, q);
 	return c ? c : strcmp(x->name, y->name);
+}
+/* Newest first; things that came at the same moment, by name. */
+static int by_added(gconstpointer a, gconstpointer b)
+{
+	const StackEnt *x = *(StackEnt *const *)a, *y = *(StackEnt *const *)b;
+	return x->added != y->added ? (x->added < y->added ? 1 : -1) : by_name_natural(a, b);
 }
 
 static void stack_load_thread(GTask *t, gpointer src, gpointer data, GCancellable *c)
@@ -550,13 +551,15 @@ static void fan_draw(cairo_t *cr)
 				cairo_set_source_rgb(cr, 1, 1, 1);
 			else
 				cairo_set_source_rgb(cr, .25, .25, .27);
+			/* An arrow rising from the lower left and curving forward, to the right. */
 			cairo_set_line_width(cr, 2.4);
 			cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-			cairo_arc_negative(cr, 5, 9, 12, G_PI * 1.02, G_PI * 1.5);
+			cairo_move_to(cr, -7, 8);
+			cairo_curve_to(cr, -7, -1, -3, -4, 4, -4);
 			cairo_stroke(cr);
-			cairo_move_to(cr, 1, -8);
-			cairo_line_to(cr, 7, -3);
-			cairo_line_to(cr, 1, 2);
+			cairo_move_to(cr, 3, -9.5);
+			cairo_line_to(cr, 9.5, -4);
+			cairo_line_to(cr, 3, 1.5);
 			cairo_close_path(cr);
 			cairo_fill(cr);
 		}
@@ -728,7 +731,7 @@ static void sp_close(void)
 {
 	if (!sp.win)
 		return;
-	gdk_seat_ungrab(gdk_display_get_default_seat(gdk_display_get_default()));
+	grab_release();
 	gtk_widget_destroy(sp.win);
 	sp.win = NULL;
 	g_clear_pointer(&sp.back, cairo_surface_destroy);
@@ -947,8 +950,7 @@ static void stack_open(Item *it)
 	gtk_widget_realize(sp.win);
 	sp_place();
 	gtk_widget_show(sp.win);
-	gdk_seat_grab(gdk_display_get_default_seat(gdk_display_get_default()), gtk_widget_get_window(sp.win),
-		      GDK_SEAT_CAPABILITY_ALL, TRUE, NULL, NULL, NULL, NULL);
+	grab_hold(sp.win, NULL, TRUE);
 }
 
 /* ---- Keeping them in dock.conf ---- */

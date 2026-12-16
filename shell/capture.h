@@ -206,6 +206,72 @@ static void grab_desktop_keys(void)
 
 /* ------------------------------------------------------------- Grabbing -- */
 
+/* Take the keyboard for a window of ours (all of it: owner_events off, so keys come to it
+ * whichever of our windows the X focus is on) and, if asked, the pointer (owner_events on,
+ * so our other windows, such as the toolbar, still get their clicks; a click anywhere
+ * else comes to this window). X refuses GDK's grab while the key that opened the window
+ * is held (its XGrabKey grab is the older, core kind, which a newer XInput 2 grab can't
+ * take over, even our own), so it's tried again every 25 ms until the key is let go. */
+static struct {
+	GtkWidget *w;
+	GdkCursor *cursor;
+	gboolean pointer;
+	int tries;
+	guint timer;
+} hold;
+
+static void grab_cancel(void)
+{
+	if (hold.timer)
+		g_source_remove(hold.timer);
+	hold.timer = 0;
+	if (hold.w)
+		g_object_remove_weak_pointer(G_OBJECT(hold.w), (gpointer *)&hold.w);
+	hold.w = NULL;
+	g_clear_object(&hold.cursor);
+}
+
+static gboolean grab_try(gpointer u)
+{
+	(void)u;
+	if (!hold.w || !gtk_widget_get_visible(hold.w) || ++hold.tries > 80) {
+		hold.timer = 0;
+		grab_cancel();
+		return G_SOURCE_REMOVE;
+	}
+	GdkSeat *seat = gdk_display_get_default_seat(gdk_display_get_default());
+	GdkWindow *win = gtk_widget_get_window(hold.w);
+	GdkGrabStatus k = gdk_seat_grab(seat, win, GDK_SEAT_CAPABILITY_KEYBOARD, FALSE, NULL, NULL, NULL, NULL);
+	GdkGrabStatus p = hold.pointer ? gdk_seat_grab(seat, win, GDK_SEAT_CAPABILITY_ALL_POINTING, TRUE, hold.cursor, NULL, NULL, NULL)
+				       : GDK_GRAB_SUCCESS;
+	if (k == GDK_GRAB_SUCCESS && p == GDK_GRAB_SUCCESS) {
+		hold.timer = 0;
+		grab_cancel();
+		return G_SOURCE_REMOVE;
+	}
+	return G_SOURCE_CONTINUE;
+}
+
+static void grab_hold(GtkWidget *w, GdkCursor *cursor, gboolean pointer)
+{
+	grab_cancel();
+	hold.w = w;
+	g_object_add_weak_pointer(G_OBJECT(w), (gpointer *)&hold.w);
+	hold.cursor = cursor ? g_object_ref(cursor) : NULL;
+	hold.pointer = pointer;
+	hold.tries = 0;
+	if (grab_try(NULL))
+		hold.timer = g_timeout_add(25, grab_try, NULL);
+}
+
+static void grab_release(void)
+{
+	grab_cancel();
+	gdk_seat_ungrab(gdk_display_get_default_seat(gdk_display_get_default()));
+}
+
+/* ------------------------------------------------------------- Grabbing -- */
+
 /* What is on the screen in a rectangle: read straight from the X server (cairo uses
  * shared memory for it), so it is one copy, however busy the screen. */
 static cairo_surface_t *grab_screen(int x, int y, int w, int h)
@@ -231,7 +297,7 @@ static struct {
 	cairo_surface_t *pic;           /* the shot, small */
 	char *file;
 	gboolean saved, open_when_saved, video, hover, leaving;
-	int w, h, x, tx;
+	int w, h, x, tx, y;
 	guint anim, timer;
 } th;
 
@@ -269,7 +335,7 @@ static gboolean thumb_step(gpointer u)
 	(void)u;
 	int d = th.tx - th.x;
 	th.x += abs(d) <= 2 ? d : d * 2 / 7;
-	gtk_window_move(GTK_WINDOW(th.win), th.x, SH - th.h - 14);
+	gtk_window_move(GTK_WINDOW(th.win), th.x, th.y);
 	if (th.x != th.tx)
 		return G_SOURCE_CONTINUE;
 	th.anim = 0;
@@ -426,7 +492,11 @@ static void thumb_show(cairo_surface_t *shot, const char *file, gboolean video)
 	g_signal_connect(th.win, "drag-end", G_CALLBACK(thumb_drag_end), NULL);
 	th.x = SW + 8;
 	th.tx = SW - th.w - 14;
-	gtk_window_move(GTK_WINDOW(th.win), th.x, SH - th.h - 14);
+	/* In the bottom right corner, or above the Dock if the Dock reaches under it. */
+	th.y = SH - th.h - 14;
+	if ((SW + dock_w) / 2 + 4 > th.tx)
+		th.y = SH - DOCK_H - DOCK_UP - th.h - 10;
+	gtk_window_move(GTK_WINDOW(th.win), th.x, th.y);
 	gtk_widget_realize(th.win);
 	if (!gdk_screen_is_composited(s))
 		cut(gtk_widget_get_window(th.win), th.w, th.h, 7);
@@ -720,8 +790,8 @@ static cairo_surface_t *with_shadow(cairo_surface_t *win, cairo_region_t *shape)
 	cairo_set_source_rgb(cr, 0, 0, 0);
 	cairo_paint(cr);
 	cairo_set_source_rgb(cr, 1, 1, 1);
+	cairo_translate(cr, SHADOW_M, SHADOW_M);     /* the window sits inside the margin */
 	gdk_cairo_region(cr, shape);
-	cairo_translate(cr, 0, 0);
 	cairo_fill(cr);
 	cairo_destroy(cr);
 	cairo_surface_flush(m);
@@ -730,9 +800,9 @@ static cairo_surface_t *with_shadow(cairo_surface_t *win, cairo_region_t *shape)
 	guint32 *tmp = g_new(guint32, MAX(W, H));
 	for (int pass = 0; pass < 3; pass++) {
 		for (int j = 0; j < H; j++)
-			blur_line(px + j * stride, tmp, W, 1, 6);
+			blur_line(px + j * stride, tmp, W, 1, 7);
 		for (int i = 0; i < W; i++)
-			blur_line(px + i, tmp, H, stride, 6);
+			blur_line(px + i, tmp, H, stride, 7);
 	}
 	g_free(tmp);
 	/* Its brightness becomes the shadow's darkness (premultiplied black: only alpha). */
@@ -741,19 +811,16 @@ static cairo_surface_t *with_shadow(cairo_surface_t *win, cairo_region_t *shape)
 	int ostride = cairo_image_surface_get_stride(out) / 4;
 	for (int j = 0; j < H; j++)
 		for (int i = 0; i < W; i++) {
-			int sj = j - 7;                      /* falling a little below it */
+			int sj = j - 8;                      /* falling a little below it */
 			guint32 v = sj >= 0 && sj < H ? px[sj * stride + i] & 255 : 0;
-			o[j * ostride + i] = (guint32)(v * 115 / 255) << 24;
+			o[j * ostride + i] = (guint32)(v * 150 / 255) << 24;
 		}
 	cairo_surface_mark_dirty(out);
 	cairo_surface_destroy(m);
 	cr = cairo_create(out);
 	cairo_translate(cr, SHADOW_M, SHADOW_M);
-	cairo_region_t *local = cairo_region_copy(shape);
-	cairo_region_translate(local, -SHADOW_M, -SHADOW_M);
-	gdk_cairo_region(cr, local);
+	gdk_cairo_region(cr, shape);                 /* (the shape is in the window's own terms) */
 	cairo_clip(cr);
-	cairo_region_destroy(local);
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
 	cairo_set_source_surface(cr, win, 0, 0);
 	cairo_paint(cr);
@@ -994,7 +1061,7 @@ static void pick_close(void)
 {
 	if (!pk.win)
 		return;
-	gdk_seat_ungrab(gdk_display_get_default_seat(gdk_display_get_default()));
+	grab_release();
 	gtk_widget_destroy(pk.win);
 	pk.win = NULL;
 	g_clear_pointer(&pk.shot, cairo_surface_destroy);
@@ -1009,8 +1076,7 @@ static void pick_grab(void)
 	if (!pk.win)
 		return;
 	GdkCursor *c = pk.mode == PICK_WINDOW ? pk.camera : pk.toolbar ? NULL : pk.cross;
-	gdk_seat_grab(gdk_display_get_default_seat(gdk_display_get_default()), gtk_widget_get_window(pk.win),
-		      GDK_SEAT_CAPABILITY_ALL, TRUE, c, NULL, NULL, NULL);
+	grab_hold(pk.win, c, TRUE);
 }
 
 static int pick_window_at(double x, double y)
@@ -1293,7 +1359,10 @@ static struct {
 	GString *err;
 	int fps;
 	gboolean was_down;
+	gboolean boost;                  /* the Mac's own microphone: +20 dB (mic_boost) */
 } rec;
+
+static gboolean mic_boost(const char *dev);
 
 static void tb_meter_stop(void);
 
@@ -1484,8 +1553,24 @@ static void rec_video_args(GPtrArray *a, int fps)
 	g_ptr_array_add(a, g_strdup("-g"));
 	g_ptr_array_add(a, g_strdup_printf("%d", fps * 10));
 }
-static void rec_audio_args(GPtrArray *a)
+/* The built-in microphone's gain. The PowerBooks' sound chips (snd-powermac's Snapper,
+ * Tumbler..., snd-aoa's) have no capture gain in Linux, and their microphone records some
+ * 25-30 dB quieter than speech should be (speech near -45 dBFS, its peaks near -30, on a
+ * 12-inch). So the sound is raised 20 dB, and a limiter stops a loud moment clipping. On
+ * a G4 that costs about 0.3% of the processor (measured on a PC with SIMD off, scaled):
+ * ffmpeg's dynaudnorm, which follows the level as Voice Memos does, costs 2.5% and raises
+ * the hiss between words; a fixed gain doesn't. A USB microphone is left as it is.
+ * (The mixer's "Mic" control is the microphone played back through the speakers: it's
+ * never touched here, or the speakers would howl.) */
+#define MIC_GAIN "volume=20dB,alimiter=limit=0.9:level=false"
+#define MIC_GAIN_FACTOR 10.0            /* 20 dB, for the meter */
+
+static void rec_audio_args(GPtrArray *a, gboolean boost)
 {
+	if (boost) {
+		g_ptr_array_add(a, g_strdup("-af"));
+		g_ptr_array_add(a, g_strdup(MIC_GAIN));
+	}
 	const char *v[] = {"-c:a", "aac", "-b:a", "64k", "-ac", "1"};
 	for (guint i = 0; i < G_N_ELEMENTS(v); i++)
 		g_ptr_array_add(a, g_strdup(v[i]));
@@ -1518,7 +1603,7 @@ static void rec_encode_later(void)
 		g_ptr_array_add(a, g_strdup(head[i]));
 	g_ptr_array_add(a, g_strdup(rec.raw));
 	rec_video_args(a, rec.fps);
-	rec_audio_args(a);
+	rec_audio_args(a, rec.boost);        /* (recorded as it came: the gain is added now) */
 	g_ptr_array_add(a, g_strdup("-f"));
 	g_ptr_array_add(a, g_strdup("mp4"));
 	g_ptr_array_add(a, g_strdup(rec.part));
@@ -1618,6 +1703,7 @@ static void rec_start_now(gpointer data)
 	if (w < 16 || h < 16)
 		return;
 	rec_plan(w, h, &rec.fps, &rec.later);
+	rec.boost = cap.mic && mic_boost(cap.mic);
 	rec.file = cap_name("Screen Recording", "mp4");
 	g_autofree char *dir = g_path_get_dirname(rec.file), *base = g_path_get_basename(rec.file);
 	rec.part = g_strdup_printf("%s/.%s.part", dir, base);
@@ -1657,7 +1743,7 @@ static void rec_start_now(gpointer data)
 	} else {
 		rec_video_args(a, rec.fps);
 		if (cap.mic)
-			rec_audio_args(a);
+			rec_audio_args(a, rec.boost);
 		g_ptr_array_add(a, g_strdup("-f"));
 		g_ptr_array_add(a, g_strdup("mp4"));
 		g_ptr_array_add(a, g_strdup(rec.part));
@@ -1742,6 +1828,8 @@ static struct {
 	snd_pcm_t *pcm;
 	guint meter_timer;
 	double level;
+	gboolean boost;                 /* the meter shows the level after the built-in mic's gain */
+	GtkWidget *menu_meter;          /* the meter in Options, while it's open */
 } tb;
 
 enum { HOT_NONE = -1, HOT_CLOSE = 100, HOT_OPTIONS, HOT_ACTION };
@@ -1749,7 +1837,7 @@ enum { HOT_NONE = -1, HOT_CLOSE = 100, HOT_OPTIONS, HOT_ACTION };
 static gboolean tb_recording_mode(void) { return tb.mode == TB_REC_SCREEN || tb.mode == TB_REC_PORTION; }
 
 /* The microphones: every ALSA device that captures, the Mac's own called Built-in. */
-typedef struct { char *dev, *name; } Mic;
+typedef struct { char *dev, *name; gboolean builtin; } Mic;
 static void mic_free(gpointer p)
 {
 	Mic *m = p;
@@ -1792,6 +1880,7 @@ static GPtrArray *mics_now(void)
 			Mic *m = g_new0(Mic, 1);
 			m->dev = g_strdup_printf("plughw:CARD=%s,DEV=%d", id, dev);
 			m->name = builtin ? g_strdup("Built-in Microphone") : dev ? g_strdup_printf("%s (%d)", name, dev) : g_strdup(name);
+			m->builtin = builtin;
 			g_ptr_array_add(out, m);
 		}
 		snd_ctl_close(ctl);
@@ -1799,8 +1888,21 @@ static GPtrArray *mics_now(void)
 	return out;
 }
 
-/* The microphone's level, for the meter in the toolbar: ALSA read a twentieth of a
- * second at a time, without waiting. */
+/* Is this the Mac's own microphone, which recordings raise by 20 dB (MIC_GAIN)? */
+static gboolean mic_boost(const char *dev)
+{
+	g_autoptr(GPtrArray) mics = mics_now();
+	for (guint i = 0; dev && i < mics->len; i++) {
+		Mic *m = mics->pdata[i];
+		if (!strcmp(m->dev, dev))
+			return m->builtin;
+	}
+	return FALSE;
+}
+
+/* The microphone's level, for the meters in the toolbar and in Options: ALSA read a
+ * twentieth of a second at a time, without waiting, and shown as it will be recorded
+ * (after the built-in microphone's gain), so speech shows as speech. */
 static gboolean tb_meter_tick(gpointer u)
 {
 	(void)u;
@@ -1817,10 +1919,14 @@ static gboolean tb_meter_tick(gpointer u)
 		for (snd_pcm_sframes_t i = 0; i < n; i++)
 			peak = MAX(peak, abs(buf[i]));
 	}
+	if (tb.boost)
+		peak = MIN(32767, (int)(peak * MIC_GAIN_FACTOR));
 	double level = peak > 0 ? CLAMP((20 * log10(peak / 32768.0) + 54) / 54, 0, 1) : 0;
 	tb.level = MAX(level, tb.level * .8);
 	if (tb.win)
 		gtk_widget_queue_draw_area(tb.win, tb.meter.x, 0, tb.meter.w, TB_H);
+	if (tb.menu_meter)
+		gtk_widget_queue_draw(tb.menu_meter);
 	return G_SOURCE_CONTINUE;
 }
 
@@ -1838,8 +1944,9 @@ static void tb_meter_stop(void)
 static void tb_meter_start(void)
 {
 	tb_meter_stop();
-	if (!cap.mic || !tb_recording_mode())
+	if (!cap.mic || (!tb_recording_mode() && !tb.menu_meter))
 		return;
+	tb.boost = mic_boost(cap.mic);
 	if (snd_pcm_open(&tb.pcm, cap.mic, SND_PCM_STREAM_CAPTURE, SND_PCM_NONBLOCK) < 0) {
 		tb.pcm = NULL;
 		return;
@@ -2099,8 +2206,8 @@ static void tb_set_mode(int mode)
 	} else {
 		pick_close();
 		/* Without the picking window, the toolbar keeps the keyboard (Escape, Return). */
-		gdk_seat_grab(gdk_display_get_default_seat(gdk_display_get_default()), gtk_widget_get_window(tb.win),
-			      GDK_SEAT_CAPABILITY_KEYBOARD, TRUE, NULL, NULL, NULL, NULL);
+		grab_release();
+		grab_hold(tb.win, NULL, FALSE);
 	}
 	tb_meter_start();
 	tb_place();
@@ -2115,7 +2222,7 @@ static void tb_close(void)
 	if (pk.win && pk.toolbar)
 		pick_close();
 	if (tb.win) {
-		gdk_seat_ungrab(gdk_display_get_default_seat(gdk_display_get_default()));
+		grab_release();
 		gtk_widget_destroy(tb.win);
 	}
 	tb.win = NULL;
@@ -2187,17 +2294,45 @@ static gboolean tb_tooltip(GtkWidget *w, int x, int y, gboolean kb, GtkTooltip *
 
 /* ---- Options ---- */
 
-static void tb_options_closed(GtkMenuShell *m, gpointer u)
+/* The menu took the pointer and keyboard; give them back to whoever had them. Once GTK
+ * has finished closing the menu, whose own letting go would otherwise undo it. */
+static gboolean tb_regrab(gpointer u)
 {
-	(void)m; (void)u;
-	/* The menu took the pointer and keyboard; give them back to whoever had them. */
+	(void)u;
 	if (pk.win)
 		pick_grab();
 	else if (tb.win)
-		gdk_seat_grab(gdk_display_get_default_seat(gdk_display_get_default()), gtk_widget_get_window(tb.win),
-			      GDK_SEAT_CAPABILITY_KEYBOARD, TRUE, NULL, NULL, NULL, NULL);
+		grab_hold(tb.win, NULL, FALSE);
 	if (tb.win)
 		gtk_widget_queue_draw(tb.win);
+	return G_SOURCE_REMOVE;
+}
+
+static void tb_options_closed(GtkMenuShell *m, gpointer u)
+{
+	(void)m; (void)u;
+	tb.menu_meter = NULL;
+	if (!tb_recording_mode())
+		tb_meter_stop();         /* (the toolbar's own shows only for recording) */
+	g_idle_add(tb_regrab, NULL);
+}
+
+/* The level, in sixteen steps across the menu (green, then amber near the top). */
+static gboolean draw_menu_meter(GtkWidget *w, cairo_t *cr, gpointer u)
+{
+	(void)u;
+	int W = gtk_widget_get_allocated_width(w), H = gtk_widget_get_allocated_height(w);
+	int lit = (int)lround(tb.level * 16);
+	double step = (W - 2) / 16.0;
+	for (int i = 0; i < 16; i++) {
+		rounded(cr, 1 + i * step, (H - 8) / 2.0, step - 2, 8, 1.5);
+		if (i < lit)
+			cairo_set_source_rgb(cr, i >= 13 ? .96 : .2, i >= 13 ? .62 : .72, i >= 13 ? .15 : .35);
+		else
+			cairo_set_source_rgba(cr, 0, 0, 0, .12);
+		cairo_fill(cr);
+	}
+	return TRUE;
 }
 
 static void on_save_to(GtkCheckMenuItem *m, gpointer where)
@@ -2215,7 +2350,7 @@ static void on_other_location(GtkMenuItem *m, gpointer u)
 	g_autofree char *now = cap_folder();
 	gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(d), now);
 	/* The toolbar's grab would keep the dialog from the keyboard. */
-	gdk_seat_ungrab(gdk_display_get_default_seat(gdk_display_get_default()));
+	grab_release();
 	if (gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_ACCEPT) {
 		g_free(cap.other);
 		cap.other = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(d));
@@ -2308,6 +2443,17 @@ static void tb_options(void)
 		if (!tb_recording_mode())
 			gtk_widget_set_sensitive(it, FALSE);
 	}
+	if (cap.mic && known) {
+		/* What the microphone hears, live while the menu is open. */
+		GtkWidget *row = gtk_menu_item_new(), *meter = gtk_drawing_area_new();
+		gtk_widget_set_size_request(meter, 150, 14);
+		g_signal_connect(meter, "draw", G_CALLBACK(draw_menu_meter), NULL);
+		gtk_container_add(GTK_CONTAINER(row), meter);
+		gtk_widget_set_sensitive(row, FALSE);
+		gtk_menu_shell_append(GTK_MENU_SHELL(menu), row);
+		tb.menu_meter = meter;
+		g_signal_connect(meter, "destroy", G_CALLBACK(gtk_widget_destroyed), &tb.menu_meter);
+	}
 	menu_line(menu);
 	menu_head(menu, "Options");
 	menu_check(menu, "Show Floating Thumbnail", cap.thumbnail, G_CALLBACK(on_cap_flag), &cap.thumbnail);
@@ -2321,6 +2467,8 @@ static void tb_options(void)
 	gtk_menu_attach_to_widget(GTK_MENU(menu), tb.win, NULL);
 	GdkRectangle at = {tb.options.x, 0, tb.options.w, 4};
 	gtk_menu_popup_at_rect(GTK_MENU(menu), gtk_widget_get_window(tb.win), &at, GDK_GRAVITY_NORTH_WEST, GDK_GRAVITY_SOUTH_WEST, NULL);
+	if (tb.menu_meter)
+		tb_meter_start();            /* the meter in the menu, live */
 }
 
 static gboolean tb_press(GtkWidget *w, GdkEventButton *e, gpointer u)

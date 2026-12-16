@@ -1,3 +1,7 @@
+# shell-9 (G4 Linux 27): the Mac's screenshots (Command-Shift-3 and 4, with the shutter's
+# sound and the floating picture) and screen recording (Command-Shift-5's toolbar: ffmpeg,
+# with the microphone through ALSA); Search (Command-Space); folders in the Dock (Documents
+# and Downloads at first, and any folder dragged there).
 # shell-8 (G4 Linux 27): notifications in the menu bar (org.freedesktop.Notifications,
 # in place of dunst, which would take the name), the Lock Screen item runs g4-lock, the
 # compositor reads g4-wm's frames (_G4_FRAME), and g4-login runs under g4-dm (--g4-dm:
@@ -31,6 +35,8 @@ DEPEND="
 "
 RDEPEND="${DEPEND}
 	media-fonts/inter
+	media-video/ffmpeg[X,alsa]
+	media-sound/alsa-utils
 	!x11-misc/dunst
 	net-misc/curl
 	sys-auth/polkit
@@ -50,6 +56,9 @@ src_install() {
 	dobin g4-shell g4-login g4-welcome g4-store g4-compositor g4-power g4-sysinfo
 	insinto /usr/share/g4linux/shell
 	doins dock.conf menu.conf store.conf
+	# The shutter, for screenshots (made by make-shutter.py: nothing recorded).
+	insinto /usr/share/g4linux/sounds
+	doins shutter.wav
 	# Programs that packages add to the Programs menu (menu.conf's form).
 	keepdir /usr/share/g4linux/menu.d
 	# The App Store installs and removes with `g4`, as root, with the owner's password.

@@ -42,6 +42,14 @@ build)
 	grep -E 'warning|error' build.log | head -30
 	mkdir -p $T/wm && cp -a $REPO/apps/wm/. $T/wm/ && (cd $T/wm && make -s clean && make -s CFLAGS="-O1" 2>&1 | grep -E 'warning|error' | head -5)
 	gcc -O1 -o $T/vmshot $REPO/overlay/.shchk/files/vm/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
+	# Stand-ins for the programs things open in: each notes how it was asked ($T/opened).
+	mkdir -p $T/bin
+	for p in g4-pictures g4-files g4-settings g4-run xdg-open g4-browser; do
+		printf '#!/bin/sh\necho "%s $*" >> %s/opened\n' "$p" "$T" > $T/bin/$p; chmod 755 $T/bin/$p
+	done
+	# clipimg: what image the clipboard holds (its size), for Control's screenshots.
+	printf '#include <gtk/gtk.h>\nint main(int c, char **v) { gtk_init(&c, &v); GdkPixbuf *p = gtk_clipboard_wait_for_image(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD)); if (p) printf("clipboard: %%dx%%d image\\n", gdk_pixbuf_get_width(p), gdk_pixbuf_get_height(p)); else printf("clipboard: no image\\n"); return 0; }\n' > $T/clipimg.c
+	gcc -O1 -o $T/clipimg $T/clipimg.c $(pkg-config --cflags --libs gtk+-3.0)
 	ls -la $B/g4-shell $B/g4-compositor $T/wm/g4-wm | awk '{print $5, $9}' ;;
 home)
 	rm -rf $T/home && mkdir -p $T/home/{Desktop,Documents/Work/Reports,Downloads,Pictures/Wallpapers,Music,.config/g4linux,.config/gtk-3.0,.hidden}
@@ -84,7 +92,8 @@ start)
 		sleep 2
 	fi
 	pkill -f "$B/g4-shell" 2>/dev/null; sleep .3
-	(cd $T/home && setsid dbus-run-session -- $B/g4-shell > $T/shell.log 2>&1 < /dev/null &)
+	# (All of it redirected, so nothing keeps the caller's output open.)
+	(cd $T/home && exec setsid dbus-run-session -- $B/g4-shell) > $T/shell.log 2>&1 < /dev/null &
 	for _ in $(seq 1 40); do xdotool search --name '^dock$' >/dev/null 2>&1 && break; sleep .3; done
 	sleep 2; pgrep -f "$B/g4-shell" > /dev/null && echo started || { echo died; cat $T/shell.log; } ;;
 shot)

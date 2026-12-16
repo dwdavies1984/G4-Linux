@@ -1,145 +1,115 @@
-# Parked: screenshots and recording, Search, Stacks (g4-shell, G4 Linux 27 "Tasman")
+# Screenshots and recording, Search, Stacks (g4-shell, G4 Linux 27 "Tasman")
 
-Parked 2026-12-17 on the coordinator's word (usage). Nothing committed.
+Updated 2026-12-17: run on a screen and fixed. Ready for the PowerBook. Not committed.
 
-## State of the tree
+## State
 
-- Builds natively in the forge VM (x86-64, GCC, GTK 3.24.49) with `-Wall -Wextra`: **0 warnings**
-  (`bin/forge run scripts/tests/shell-u27.sh build`).
-- Builds for PowerPC in the build root (`bin/forge br /var/db/repos/g4linux/.shchk/u27b.sh`,
-  `-O2 -pipe -mcpu=7450 -maltivec`): **make exit 0, 0 warnings**. g4-shell, g4-login, g4-welcome
-  and g4-store all build (g4-shell is 467 KB, a 32-bit big-endian PowerPC ELF).
-- **Nothing has been run on a screen yet.** All of it compiles; none of it has been tested.
+- `shell/capture.h`, `shell/search.h` and `shell/stacks.h`, included by g4-shell.c. They build
+  with `-Wall -Wextra` and no warnings, natively (forge VM, GCC) and for PowerPC (build root,
+  `-O2 -mcpu=7450 -maltivec`), together with the System Settings builder's edits to g4-shell.c.
+- `shell/dock.conf`: Documents (`Display=auto`) and Downloads (`Display=fan`), both `View=stack`
+  and `Sort=added`, on the right before the Trash.
+- `overlay/g4linux/shell/shell-9.ebuild` (was shell-8; the packer names the tarball by version,
+  so a version bump, not `-r1`):
+  - installs `/usr/share/g4linux/sounds/shutter.wav`;
+  - RDEPEND gains `media-video/ffmpeg[X,alsa]` and `media-sound/alsa-utils`.
 
-## Files
+  The Manifest has `g4-shell-9.tar.gz`, packed from shell/ as it was then. `bin/forge overlay`
+  packs it again if shell/ changes (other builders are editing g4-shell.c).
+- `scripts/tests/shell-u27.sh`: the test harness (build, home, start, shot, x, stop, log) on
+  Xvfb :83 with g4-wm, using the build root's data. Stand-ins in /tmp/u27/bin note what
+  things open with. Helper scripts are in out/shell-u27/bench/.
 
-New:
-- `shell/capture.h` (~2450 lines): Cmd-Shift-3/4/5, the region/window picker, the Catalina-style
-  toolbar with Options, the floating thumbnail, saving, the timer, screen recording through ffmpeg,
-  click rings, the menu-bar stop button, the mic list and level meter, and the root key grabs
-  (`grab_desktop_keys`, `desktop_key`).
-- `shell/search.h` (~1820 lines): Search (Cmd-Space). A Catalina-style wide field with a list and a
-  preview pane. Programs (from /Applications and menu.conf/menu.d/App Store), System Settings panes,
-  a calculator, unit conversion, files and folders from the home index, and the web (DuckDuckGo).
-  The index keeps `~/.cache/g4linux/search.db`, is walked by a thread at nice 19 with idle I/O,
-  and is kept current by inotify. The magnifier menu-bar item is here too.
-- `shell/stacks.h` (~1240 lines): folders in the Dock. Catalina-style fan and grid, a composed
-  stack icon, Files' thumbnail cache (filled when empty), a GFileMonitor, the right-click menu
-  (Sort by / Display as / View content as / Open / Remove from Dock), drops onto the Dock's right
-  end (XDND, text/uri-list), and `dock_save()` writing ~/.config/g4linux/dock.conf.
-- `shell/shutter.wav`: 0.26 s, 22 kHz mono, synthesised. `shell/make-shutter.py` makes it.
-- `scripts/tests/shell-u27.sh`: the native test harness (build, home, start [fx], shot, x, stop,
-  log), on Xvfb :83 with g4-wm and the build root's data.
-- `overlay/.shchk/u27/` (a copy of shell/), `overlay/.shchk/u27b.sh` (the PPC build),
-  `overlay/.shchk/u27chk.sh` and `u27chk2.sh` (checks of what the build root has).
-- `out/shell-u27/bench/codecs.sh` and `codecs2.sh`: the encoder benchmark.
+## Verified on a screen (forge VM, 1024x768): shots in out/shell-u27/
 
-Changed:
-- `shell/g4-shell.c`:
-  - `Item` gains `Stack *stack`, with forward declarations for the stack functions.
-  - `item_free` frees the stack.
-  - `layout_dock` draws a rule before the right-hand end (folders and Trash).
-  - `on_dock_draw` draws the drop marker.
-  - `click_item` opens a stack.
-  - `item_menu` appends the stack menu.
-  - `update_windows` inserts visiting programs at `right_start()`.
-  - `make_dock` reads `Folder=`, `Sort=`, `Display=`, `View=` and calls `stacks_accept_drops()`.
-  - The three headers are included after notify.h.
-  - `make_bar` adds the stop button first on the right, and the magnifier before notifications.
-  - `on_root_event` calls `desktop_key()`; `_G4_OPEN` accepts `search` and `screenshot`.
-  - New `on_any_event`: a global filter that grabs the keys again on MappingNotify.
-  - `main` calls `grab_desktop_keys()`.
-  - CSS for `.g4-search entry`.
-  - The header comment.
-- `shell/Makefile`: pkg-config adds `xcomposite xext`; g4-shell's rule depends on the three new headers.
+| | Shots |
+|---|---|
+| Desktop: magnifier at the menu bar's right; Documents and Downloads on the Dock's right | 00 |
+| Search: keyboard focus, programs, a sum (`2*(3+4)^2` = 98), a conversion (30 °C = 86 °F) | 10–13 |
+| Search: files newest first, a pane (wifi finds Wi-Fi), a picture's preview | 14–18 |
+| Search opens: Return (`g4-settings wifi`); Command-Return reveals in Files; the web row (`g4-run web g4-browser https://duckduckgo.com/?q=…`) | (log) |
+| Fan (Catalina's lean, picture prints, hover, "3 More in Files"); grid with scrolling; stack menu | 20–24 |
+| A folder dragged onto the Dock's right end: drop marker; the new stack; dock.conf rewritten; survives a restart; Remove from Dock | 70–74 |
+| Command-Shift-3 (thumbnail slides in; click opens g4-pictures) | 30, 31 |
+| Command-Shift-4 (drag with size readout); Space for a window; window shot with the compositor | 32, 33, saved/ |
+| Command-Control-Shift-3: no file, a 1024x768 image on the clipboard | (log) |
+| Command-Shift-5 toolbar; Options menu; record a part or the screen; click rings | 40–54 |
+| Stop from the menu bar or Command-Control-Escape; thumbnail with a play mark | 53 |
+| `Encode=later`: QuickTime Animation into ~/.cache, MPEG-4 after, raw file removed | (log) |
+| The 5-second timer: count down, then the shot without it | 58 |
 
-## Findings that shaped it
+## Fixed in this round
 
-- **Build root:** ffmpeg 8.1.3 is there and in the image (VLC pulls it in), with x11grab, alsa,
-  mpeg4 and aac. It has **no libx264**, and it's built with **`--disable-asm`**: no AltiVec in
-  ffmpeg on the G4. Also present: libcanberra 0.30 (pulled in only by vim's sound support and
-  gnubg), aplay and arecord (alsa-utils, in the system set), libXi, and libXtst.
-- **Sound:** played with `aplay -q DATA/sounds/shutter.wav` through `run()`, so g4-shell links
-  no new library.
-- **Encoder benchmark.** The VM is a native i7-10700K. Run with `-cpuflags 0`, one thread, on
-  1024x768 frames of a busy desktop. Cost per frame:
+- **Keys held as a person holds them.** GDK grabs with XInput 2, and X refuses that while the
+  hotkey's own core grab (XGrabKey) lasts. xdotool releases at once, which hid it. Also, keys
+  went to whichever of g4-shell's windows had the X focus (the Dock under PointerRoot).
+  - New `grab_hold()` in capture.h: the keyboard with owner_events off, the pointer with it on,
+    retried every 25 ms until the key is let go.
+  - Used by the picker, the toolbar, Search and the stacks.
+- **The click after the Options menu closed was lost** (my re-grab ran before GTK's own
+  ungrab). The re-grab now runs at idle.
+- **Window shots with the compositor:** the shadow and the window's clip were drawn 30 px off
+  (missing margin). The shadow is now a little deeper.
+- **Search:**
+  - the globe icon's path leaked a line across the list;
+  - the selection jumped to the web row when the file results came late (it now stays on the
+    first row unless you'd chosen one);
+  - "wifi" found nothing (names are now also compared on letters and digits only);
+  - Page Up and Page Down did nothing near the ends.
+- **Stacks:**
+  - things that came at the same moment are sorted by name as people count ("Draft 2"
+    before "Draft 10");
+  - the "More in Files" button had a refresh-like arrow; it now has a forward arrow.
+- **The floating thumbnail** goes above the Dock if the Dock reaches under it.
+- **Microphone (from the real-hardware finding):**
+  - The built-in card (snd-powermac or snd-aoa: id, name or driver names Snapper, Tumbler,
+    PMac, AOA and so on) gets `-af volume=20dB,alimiter=limit=0.9:level=false` in
+    recordings. In "later" mode it's applied at the encode. A USB microphone gets none.
+  - The mixer is never touched (its "Mic" is playback, and would howl).
+  - Cost, measured on the PC with SIMD off and scaled to a G4:
+    | Filter | Share of the processor |
+    |---|---|
+    | volume + limiter | about 0.3% |
+    | speechnorm | about 1.7% |
+    | dynaudnorm | about 2.5% (and it raises the hiss between words) |
+    | AAC encoding itself | about 15% |
+- **Meters:** there is now a live meter row in Options, under the microphone choices, as well
+  as the toolbar's. Both show the level after the gain.
 
-  | Encoder | ms per frame | Note |
-  |---|---|---|
-  | mpeg4 q5 | 24.3 | about 16 of that is BGR→YUV conversion |
-  | qtrle (QuickTime Animation) | 5.7 | |
-  | zmbv | 12.1 | tiny files |
-  | ffvhuff | 16.2 | |
-  | x264 ultrafast | 18.1 | not available on the G4 |
+## Not verified
 
-  Scaled to a 1.5 GHz G4 (about 12 times slower), full-screen MPEG-4 live would run at about 3 fps.
-- **`rec_plan()` in capture.h:**
-  - On PowerPC, MPEG-4 is encoded live only up to 1500 px/s per MHz (small parts of the screen).
-  - Anything bigger records QuickTime Animation at up to 4500 px/s per MHz. That is about 8 fps
-    for the 12" screen at 1.5 GHz and 6 fps at 1 GHz. It is made into an .mp4 after stopping,
-    by `nice -n 19 ffmpeg`, and the menu bar says "Saving…" meanwhile.
-  - Elsewhere: 15 fps for a part, 10 for the whole screen, encoded live.
-  - Overrides in ~/.config/g4linux/screenshot: `Encode=live|later`, `Fps=`.
-  - Encoder settings: mpeg4 `-q:v 5 -bf 0 -mbd simple -g fps*10 -threads 1`; aac 64k mono.
-  - **These numbers are estimates.** They need measuring on the PowerBook.
-- **g4-settings takes the pane as a plain argument** (`g4-settings wifi`), not `--pane`.
-  search.h uses that. Its pane table is copied from apps/settings/main.c, so keep the two in step.
-- **Keys:**
-  - Mod4+Shift+3/4/5, each with and without Control.
-  - Mod4+Space.
-  - Mod4+Control+Escape.
-  - Each is grabbed with the Lock and Num Lock variants; the Num Lock mask is read as g4-wm reads it.
-  - None clash with g4-wm (Mod4+Mod1+…, M, W, H, Tab, `) or the compositor (F9–F11).
-  - GTK has no default accelerators on these. IBus uses Super+Space, but G4 Linux doesn't run it.
+- **Microphone:** the forge VM has no sound card (no /proc/asound), so the microphone list,
+  both meters and recording with sound are untested. On the PowerBook:
+  1. Options › Microphone should list "Built-in Microphone".
+  2. The meter should move with speech.
+  3. A recording's sound should be at a normal level.
+- **G4 speeds** for recording are estimates (rec_plan in capture.h; the earlier benchmark is in
+  the commit's park note): MPEG-4 live only for small parts; otherwise QuickTime Animation at
+  about 8 fps for the 12" screen at 1.5 GHz (6 at 1 GHz), encoded afterwards at nice 19.
+  Worth timing on the PowerBook: a full-screen recording, and the "Saving…" time after it.
+- **g4-compositor** won't run on Xvfb's software OpenGL. Window shots "with the compositor"
+  were tested with out/shell-u27/bench/fakecm.c, which owns `_NET_WM_CM_S0` and redirects
+  windows automatically. That is the same path g4-shell takes (XCompositeNameWindowPixmap).
+- **The fan's arc** follows Catalina's (leaning towards the nearer screen edge). Without the
+  compositor it's shaped from its own alpha over a copy of the screen under it; this was
+  tested without a compositor only.
 
-## Next steps, in order
+## Keys
 
-1. (Done: the PPC build is warning-free. Re-run `u27b.sh` after any change.)
-2. Native tests: `scripts/tests/shell-u27.sh home && … start`. Then use xdotool
-   (`key super+shift+3`, `super+shift+4` with a mouse drag, `space`, `super+shift+5`,
-   `super+space` then type, clicks on Downloads and Documents in the Dock) and take shots to
-   out/shell-u27/. Run once with `start fx` (g4-compositor) for window shots with shadows.
-   Things most likely to need fixing:
-   - whether the GtkEntry in Search's POPUP window gets focus and a caret under the seat grab;
-   - the toolbar's keyboard grab when there's no picker;
-   - the stack fan's shape without the compositor;
-   - the Options menu's re-grab after the menu closes.
-3. Recording test in the VM: record a part and the whole screen. Check that the .mp4 lands on
-   the Desktop, then the thumbnail, then the stop button. Force `Encode=later` to test the
-   qtrle-then-encode path. The VM has no sound card, so the mic list and meter are untested;
-   try `modprobe snd-aloop` if that's allowed.
-4. Drag-and-drop test: a small GTK drag source plus xdotool, dropping a folder on the Dock's
-   right end. Then check ~/.config/g4linux/dock.conf.
-5. Copy shell/ to overlay/.shchk/u27 again and rebuild on PPC after any fixes.
+| Key | Does |
+|---|---|
+| Command-Shift-3 | Screenshot of the whole screen |
+| Command-Shift-4 | Drag out a part (Space for a window, Escape to cancel) |
+| Command-Shift-5 | The toolbar |
+| Control with any of these | To the clipboard instead of a file |
+| Command-Space | Search |
+| Command-Control-Escape | Stop recording |
 
-## Integration still needed (not done)
+No clash with g4-wm (its new Force Quit is Command-Option-Escape) or g4-compositor (F9–F11).
 
-- **`shell/dock.conf` defaults:** add these before `[Trash]`, then refresh the
-  `scripts/tests/shell-u27.sh build` copy:
-  ```
-  [Downloads]
-  Folder=xdg:DOWNLOAD
-  Sort=added
-  Display=fan
-  View=stack
+## Next, if wanted
 
-  [Documents]
-  Folder=xdg:DOCUMENTS
-  Sort=added
-  Display=auto
-  View=stack
-  ```
-  Anyone with their own ~/.config/g4linux/dock.conf won't get these until they drag the
-  folders onto the Dock.
-- **The ebuild** (overlay/g4linux/shell, which would become shell-9):
-  - install the shutter sound: `insinto /usr/share/g4linux/sounds; doins shutter.wav`;
-  - RDEPEND `media-video/ffmpeg[X,alsa]` (recording) and `media-sound/alsa-utils` (aplay);
-    both are already in the image through VLC and the system set;
-  - no new DEPEND: libXcomposite and libXext are already listed.
-- **Releases:** forge/overlay.sh packs shell/, so the new headers and the WAV go with it.
-  Check that the tarball includes `*.h` and `*.wav`.
-- **Possibly:** a "Screenshot" entry in the Programs menu (`g4-shell --open screenshot`) and
-  one for Search (`--open search`).
-- **Possibly:** ffmpeg with AltiVec. out/ff-alti.tar.xz and out/ff-build.sh show someone
-  started a build with the PowerPC Ports patches; it would make live encoding possible on more
-  of the screen.
+- Search could put pictures under their own "Pictures" heading (they're under Documents now).
+- A Programs-menu entry for the toolbar (`g4-shell --open screenshot`).
+- ffmpeg with AltiVec (out/ff-alti.tar.xz shows a start) would allow live MPEG-4 for more of
+  the screen.
