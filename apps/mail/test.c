@@ -1,0 +1,677 @@
+/* Mail's tests, with no window: this file stands in for window.c.
+ *
+ *   mail-test mime                      reading and writing messages (no server)
+ *   mail-test imap HOST PORT tls|starttls USER    log in, list, select, fetch
+ *   mail-test smtp HOST PORT tls|starttls USER FROM TO   send a message
+ *   mail-test sync HOST PORT USER       the worker brings the whole Inbox in (timed)
+ *   mail-test idle HOST PORT USER SECONDS   the worker waits; a delivery must arrive
+ *   mail-test autoconfig EMAIL          find the settings
+ *
+ * The password comes from G4_MAIL_TEST_PASSWORD, never the command line. */
+#include "mail.h"
+#include <stdio.h>
+#include <stdlib.h>
+
+static int fails, passes;
+
+#define CHECK(cond, ...) do { \
+		if (cond) passes++; \
+		else { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } \
+	} while (0)
+#define SAME(got, want) CHECK(!g_strcmp0((got), (want)), "got [%s] want [%s]", (got) ? (got) : "(null)", (want))
+
+/* ---- Stand-ins for the window ---- */
+
+static GMainLoop *loop;
+static GAsyncQueue *events;
+int setting_int(const char *key, int def) { (void)key; return def; }
+
+void ui_event(Event *e)
+{
+	Event *c = g_new0(Event, 1);
+	*c = *e;
+	c->acct = g_strdup(e->acct);
+	c->text = g_strdup(e->text);
+	c->ids = e->ids ? g_array_ref(e->ids) : NULL;
+	c->bytes = e->bytes ? g_bytes_ref(e->bytes) : NULL;
+	c->cert = cert_info_copy(e->cert);
+	if (e->kind == EV_ERROR || e->kind == EV_CERT)
+		printf("  event: %s: %s\n", e->kind == EV_CERT ? "certificate" : "error", e->text ? e->text : "");
+	g_async_queue_push(events, c);
+}
+
+/* ---- MIME ---- */
+
+static Message *parse(const char *s)
+{
+	GBytes *b = g_bytes_new(s, strlen(s));
+	Message *m = mime_parse(b);
+	g_bytes_unref(b);
+	return m;
+}
+
+static void t_headers(void)
+{
+	char *s;
+	s = rfc2047_decode("=?utf-8?q?Hello_W=C3=B6rld?=");
+	SAME(s, "Hello Wörld"); g_free(s);
+	/* adjacent encoded words: the space between goes */
+	s = rfc2047_decode("=?ISO-8859-1?Q?a?= =?ISO-8859-1?Q?b?=");
+	SAME(s, "ab"); g_free(s);
+	s = rfc2047_decode("=?ISO-8859-1?Q?a?= b");
+	SAME(s, "a b"); g_free(s);
+	/* a multibyte character split across two words */
+	s = rfc2047_decode("=?UTF-8?B?8J+Y?= =?UTF-8?B?gA==?=");
+	SAME(s, "😀"); g_free(s);
+	s = rfc2047_decode("=?Shift_JIS?B?k/qWe4zq?=");
+	SAME(s, "日本語"); g_free(s);
+	s = rfc2047_decode("=?koi8-r?B?8NLJ18XU?=");
+	SAME(s, "Привет"); g_free(s);
+	s = rfc2047_decode("=?gb2312?B?xOO6ww==?=");
+	SAME(s, "你好"); g_free(s);
+	s = rfc2047_decode("=?windows-1252?Q?caf=E9_=93quoted=94?=");
+	SAME(s, "café “quoted”"); g_free(s);
+	s = rfc2047_decode("Re:=?utf-8?B?IE3EgW9yaQ==?=");
+	SAME(s, "Re: Māori"); g_free(s);
+	s = rfc2047_decode("=?utf-8*mi?Q?M=C4=81ori?=");
+	SAME(s, "Māori"); g_free(s);
+	s = rfc2047_decode("=?x-unknown?Q?plain?=");
+	SAME(s, "plain"); g_free(s);
+	/* raw Latin-1 in a header */
+	s = rfc2047_decode("caf\xe9");
+	SAME(s, "café"); g_free(s);
+	/* broken words stay as they are */
+	s = rfc2047_decode("=?utf-8?Q?no end");
+	SAME(s, "=?utf-8?Q?no end"); g_free(s);
+	s = rfc2047_decode("=?iso-2022-jp?B?GyRCJEskWyRzGyhC?=");
+	SAME(s, "にほん"); g_free(s);
+}
+
+static void t_encodings(void)
+{
+	const char *qp = "caf=C3=A9 =\r\nmore=3d=XY";
+	GBytes *b = qp_decode(qp, strlen(qp), FALSE);
+	gsize n;
+	const char *d = g_bytes_get_data(b, &n);
+	char *s = g_strndup(d, n);
+	SAME(s, "café more==XY");
+	g_free(s);
+	g_bytes_unref(b);
+	const char *b64 = "SGVs\r\nbG8g\nV29y bGQ";
+	b = b64_decode(b64, strlen(b64));
+	d = g_bytes_get_data(b, &n);
+	s = g_strndup(d, n);
+	SAME(s, "Hello World");
+	g_free(s);
+	g_bytes_unref(b);
+	const char *uu = "begin 644 hi.txt\n,2&5L;&\\@=V]R;&0*\n`\nend\n";
+	b = uu_decode(uu, strlen(uu));
+	d = g_bytes_get_data(b, &n);
+	s = g_strndup(d, n);
+	SAME(s, "Hello world\n");
+	g_free(s);
+	g_bytes_unref(b);
+	/* charsets */
+	s = charset_to_utf8("\x93hi\x94", 4, "iso-8859-1");
+	SAME(s, "“hi”");
+	g_free(s);
+	s = charset_to_utf8("\xfe\xff\x00h\x00i", 6, "utf-16");
+	SAME(s, "hi");
+	g_free(s);
+	s = charset_to_utf8("\x00h\x00i", 4, "utf-16");    /* no mark: big-endian, as RFC 2781 says */
+	SAME(s, "hi");
+	g_free(s);
+	s = charset_to_utf8("bad \xff\xfe utf8", 12, "utf-8");
+	CHECK(g_utf8_validate(s, -1, NULL), "valid utf-8 out of bad input");
+	g_free(s);
+	s = charset_to_utf8("plain", 5, "no-such-charset");
+	SAME(s, "plain");
+	g_free(s);
+	s = mutf7_decode("Entw&APw-rfe");
+	SAME(s, "Entwürfe");
+	char *e = mutf7_encode(s);
+	SAME(e, "Entw&APw-rfe");
+	g_free(s);
+	g_free(e);
+	s = mutf7_decode("&ZeVnLIqe-");
+	SAME(s, "日本語");
+	g_free(s);
+	s = mutf7_decode("A&-B");
+	SAME(s, "A&B");
+	g_free(s);
+	gint64 t = parse_rfc5322_date("Tue, 15 Dec 2026 13:45:00 +1300");
+	CHECK(t == 1797295500, "date %" G_GINT64_FORMAT, t);
+	t = parse_rfc5322_date("15 Dec 26 00:45 GMT");
+	CHECK(t == 1797295500, "two-digit year %" G_GINT64_FORMAT, t);
+	t = parse_rfc5322_date("Tue Dec 15 00:45:00 2026");
+	CHECK(t == 1797295500, "asctime-like %" G_GINT64_FORMAT, t);
+	CHECK(parse_rfc5322_date("garbage") == 0, "garbage date");
+}
+
+static void t_mime(void)
+{
+	const char *msg =
+		"From: =?utf-8?Q?K=C4=ABri?= <kiri@example.nz>\r\n"
+		"To: \"Smith, Ann\" <ann@example.com>, bob@example.com (Bob B)\r\n"
+		"Subject: =?UTF-8?B?VMSTIHJlbyA=?=\r\n"
+		"  =?UTF-8?B?TcSBb3Jp?=\r\n"
+		"Date: Tue, 15 Dec 2026 13:45:00 +1300\r\n"
+		"Message-ID: <abc@example.nz>\r\n"
+		"MIME-Version: 1.0\r\n"
+		"Content-Type: multipart/mixed; boundary=\"outer\"\r\n"
+		"\r\n"
+		"preamble\r\n"
+		"--outer\r\n"
+		"Content-Type: multipart/alternative; boundary=inner\r\n"
+		"\r\n"
+		"--inner\r\n"
+		"Content-Type: text/plain; charset=iso-8859-1\r\n"
+		"Content-Transfer-Encoding: quoted-printable\r\n"
+		"\r\n"
+		"Caf=E9 au lait\r\n"
+		"--inner\r\n"
+		"Content-Type: text/html; charset=utf-8\r\n"
+		"\r\n"
+		"<p>Caf\xc3\xa9 <b>au</b> lait</p>\r\n"
+		"--inner--\r\n"
+		"--outer\r\n"
+		"Content-Type: application/pdf; name*0*=UTF-8''%E2%82%AC%20; name*1=\"report.pdf\"\r\n"
+		"Content-Disposition: attachment\r\n"
+		"Content-Transfer-Encoding: base64\r\n"
+		"\r\n"
+		"JVBERi0xLjQK\r\n"
+		"--outer\r\n"
+		"Content-Type: application/octet-stream\r\n"
+		"Content-Disposition: attachment; filename=\"=?utf-8?B?77yh77yi77yj?=.bin\"\r\n"
+		"Content-Transfer-Encoding: x-uuencode\r\n"
+		"\r\n"
+		"begin 644 x\n#86)C\n`\nend\n"
+		"--outer\r\n"
+		"Content-Type: text/plain; name=../../etc/passwd\r\n"
+		"\r\n"
+		"sneaky\r\n"
+		"--outer--\r\n"
+		"epilogue\r\n";
+	Message *m = parse(msg);
+	SAME(m->subject, "Tē reo Māori");
+	SAME(m->from, "Kīri <kiri@example.nz>");
+	SAME(m->msgid, "<abc@example.nz>");
+	CHECK(m->date == 1797295500, "date");
+	gboolean html;
+	const Part *p = mime_best_text(m, FALSE, &html);
+	CHECK(p && !html, "plain chosen");
+	char *t = p ? mime_part_text(p) : NULL;
+	SAME(t, "Café au lait");
+	g_free(t);
+	p = mime_best_text(m, TRUE, &html);
+	CHECK(p && html, "html chosen");
+	GPtrArray *att = g_ptr_array_new();
+	mime_attachments(m, att);
+	CHECK(att->len == 3, "3 attachments, got %u", att->len);
+	if (att->len == 3) {
+		const Part *a = att->pdata[0];
+		SAME(a->filename, "€ report.pdf");
+		GBytes *b = mime_decode_body(a);
+		CHECK(g_bytes_get_size(b) == 9 && !memcmp(g_bytes_get_data(b, NULL), "%PDF-1.4\n", 9), "pdf bytes");
+		g_bytes_unref(b);
+		a = att->pdata[1];
+		SAME(a->filename, "ＡＢＣ.bin");
+		b = mime_decode_body(a);
+		CHECK(g_bytes_get_size(b) == 3 && !memcmp(g_bytes_get_data(b, NULL), "abc", 3), "uuencoded bytes");
+		g_bytes_unref(b);
+		a = att->pdata[2];
+		SAME(a->filename, "passwd");      /* no path, ever */
+	}
+	g_ptr_array_free(att, TRUE);
+	mime_free(m);
+
+	/* no MIME at all, LF line ends, 8-bit body with no charset */
+	m = parse("Subject: hi\nFrom: a@b.c\n\nKia ora \xe2\x80\x94 t\xe9na koe\n");
+	p = mime_best_text(m, FALSE, &html);
+	t = p ? mime_part_text(p) : NULL;
+	CHECK(t && g_utf8_validate(t, -1, NULL) && g_str_has_prefix(t, "Kia ora"), "8-bit without a charset");
+	g_free(t);
+	mime_free(m);
+
+	/* a multipart with no closing boundary, and a boundary-like line that isn't */
+	m = parse("Content-Type: multipart/mixed; boundary=b\n\n--b\nContent-Type: text/plain\n\n--bx not a boundary\nend\n--b\n"
+		  "Content-Type: text/plain\n\nsecond");
+	CHECK(m->root->kids && m->root->kids->len == 2, "unclosed multipart: %u parts", m->root->kids ? m->root->kids->len : 0);
+	p = mime_best_text(m, FALSE, &html);
+	t = p ? mime_part_text(p) : NULL;
+	SAME(t, "--bx not a boundary\nend");
+	g_free(t);
+	mime_free(m);
+
+	/* nesting bombs stop */
+	GString *bomb = g_string_new(NULL);
+	for (int i = 0; i < 200; i++)
+		g_string_append_printf(bomb, "Content-Type: multipart/mixed; boundary=b%d\n\n--b%d\n", i, i);
+	m = parse(bomb->str);
+	CHECK(m->root != NULL, "deep nesting parsed");
+	mime_free(m);
+	g_string_free(bomb, TRUE);
+
+	/* format=flowed */
+	m = parse("Content-Type: text/plain; format=flowed; delsp=no\n\nThis is \nflowed text.\n> quoted \n> more\n-- \nsig\n");
+	p = mime_best_text(m, FALSE, &html);
+	t = mime_part_text(p);
+	SAME(t, "This is flowed text.\n> quoted more\n-- \nsig\n");
+	g_free(t);
+	mime_free(m);
+
+	/* message/rfc822 inside */
+	m = parse("Content-Type: multipart/mixed; boundary=z\n\n--z\nContent-Type: text/plain\n\nSee below\n--z\n"
+		  "Content-Type: message/rfc822\n\nSubject: inner\nFrom: x@y.z\n\nInner body\n--z--\n");
+	att = g_ptr_array_new();
+	mime_attachments(m, att);
+	CHECK(att->len == 1 && !strcmp(((Part *)att->pdata[0])->type, "message"), "forwarded message is an attachment");
+	g_ptr_array_free(att, TRUE);
+	mime_free(m);
+}
+
+static void t_addresses(void)
+{
+	GPtrArray *a = addr_parse("\"Smith, Ann\" <ann@example.com>, bob@example.com (Bob B), =?utf-8?Q?K=C4=ABri?= <k@x.nz>,"
+				  " Team: c@d.e, f@g.h;, <bare@angle.nz>");
+	CHECK(a->len == 6, "6 addresses, got %u", a->len);
+	if (a->len == 6) {
+		SAME(((Addr *)a->pdata[0])->name, "Smith, Ann");
+		SAME(((Addr *)a->pdata[0])->addr, "ann@example.com");
+		SAME(((Addr *)a->pdata[1])->name, "Bob B");
+		SAME(((Addr *)a->pdata[2])->name, "Kīri");
+		SAME(((Addr *)a->pdata[3])->addr, "c@d.e");
+		SAME(((Addr *)a->pdata[5])->addr, "bare@angle.nz");
+		char *f = addr_format(a->pdata[0]);
+		SAME(f, "\"Smith, Ann\" <ann@example.com>");
+		g_free(f);
+	}
+	addr_list_free(a);
+	CHECK(addr_valid("a@b.nz") && !addr_valid("a@b") && !addr_valid("a b@c.nz") && !addr_valid("@c.nz") &&
+	      addr_valid("x@localhost"), "address validity");
+}
+
+static void t_html(void)
+{
+	const char *h = "<html><head><title>T</title><style>p{color:red}</style></head><body>"
+			"<p>Kia&nbsp;ora &amp; welcome</p><script>alert(1)</script>"
+			"<ul><li>one</li><li>two</li></ul><a href=\"https://g4linux.com/x\">the site</a>"
+			"<blockquote>quoted<br>line</blockquote>&#x1F600;&#8212;</body></html>";
+	char *t = html_to_text(h, strlen(h));
+	SAME(t, "Kia ora & welcome\n\n• one\n• two\nthe site <https://g4linux.com/x>\n> quoted\n> line\n😀—");
+	g_free(t);
+	CHECK(html_has_remote("<img src=\"https://t.example/pixel.gif\">"), "remote img");
+	CHECK(html_has_remote("<div style=\"background:url( //x.y/z)\">"), "remote css");
+	CHECK(!html_has_remote("<img src=\"cid:abc\"><a href=\"https://x\">link</a>"), "cid and links aren't remote");
+	t = make_preview("Hi Ann,\n\nThe photos are attached.\n\nOn Tue, Bob wrote:\n> old stuff\n", 200);
+	SAME(t, "Hi Ann, The photos are attached.");
+	g_free(t);
+}
+
+static void t_build(void)
+{
+	Outgoing o = {0};
+	o.from_name = "Kīri Te Kanawa";
+	o.from_addr = "kiri@g4test.nz";
+	o.to = "\"Smith, Ann\" <ann@example.com>, Bjørn <bjorn@example.no>";
+	o.cc = "";
+	o.bcc = "secret@example.com";
+	o.subject = "Hui at the marae — Tēnā koutou, a long subject line that must be folded properly across lines";
+	o.body = "Kia ora koutou,\n\nFrom now on, = signs and long lines like this one which goes on and on past seventy-six columns are fine.\n.\n-- \nKīri\n";
+	o.attachments = g_ptr_array_new_with_free_func((GDestroyNotify)attach_free);
+	Attach *a = g_new0(Attach, 1);
+	a->data = g_bytes_new("\x00\x01\x02\xff", 4);
+	a->name = g_strdup("Pānui €.bin");
+	g_ptr_array_add(o.attachments, a);
+	GError *e = NULL;
+	GBytes *b = build_message(&o, &e);
+	CHECK(b != NULL, "built: %s", e ? e->message : "");
+	if (b) {
+		gsize n;
+		const char *d = g_bytes_get_data(b, &n);
+		/* every line ends CRLF and is at most 78 characters */
+		gboolean crlf = TRUE, short_lines = TRUE;
+		const char *line = d;
+		for (gsize i = 0; i < n; i++)
+			if (d[i] == '\n') {
+				if (i == 0 || d[i - 1] != '\r')
+					crlf = FALSE;
+				if (d + i - line > 79)
+					short_lines = FALSE;
+				line = d + i + 1;
+			}
+		CHECK(crlf, "CRLF line ends");
+		CHECK(short_lines, "lines of 78 or fewer");
+		CHECK(!g_strstr_len(d, n, "secret@example.com"), "no Bcc in the copy that's sent");
+		CHECK(!g_strstr_len(d, n, "User-Agent") && !g_strstr_len(d, n, "X-Mailer"), "no program name");
+		Message *m = mime_parse(b);
+		SAME(m->subject, o.subject);
+		GPtrArray *to = addr_parse(m->to);
+		CHECK(to->len == 2, "two To");
+		if (to->len == 2) {
+			SAME(((Addr *)to->pdata[0])->name, "Smith, Ann");
+			SAME(((Addr *)to->pdata[1])->name, "Bjørn");
+		}
+		addr_list_free(to);
+		gboolean html;
+		const Part *p = mime_best_text(m, FALSE, &html);
+		char *t = p ? mime_part_text(p) : NULL;
+		SAME(t, o.body);
+		g_free(t);
+		GPtrArray *att = g_ptr_array_new();
+		mime_attachments(m, att);
+		CHECK(att->len == 1, "one attachment back");
+		if (att->len == 1) {
+			SAME(((Part *)att->pdata[0])->filename, "Pānui €.bin");
+			GBytes *ab = mime_decode_body(att->pdata[0]);
+			CHECK(g_bytes_get_size(ab) == 4 && !memcmp(g_bytes_get_data(ab, NULL), "\x00\x01\x02\xff", 4), "attachment bytes");
+			g_bytes_unref(ab);
+		}
+		g_ptr_array_free(att, TRUE);
+		mime_free(m);
+		g_bytes_unref(b);
+	}
+	o.include_bcc = TRUE;
+	g_clear_pointer(&o.msgid, g_free);
+	b = build_message(&o, NULL);
+	CHECK(b && g_strstr_len(g_bytes_get_data(b, NULL), g_bytes_get_size(b), "Bcc: secret@example.com"), "Bcc kept in a draft");
+	if (b)
+		g_bytes_unref(b);
+	o.to = "not an address";
+	g_clear_pointer(&o.msgid, g_free);
+	b = build_message(&o, &e);
+	CHECK(!b && e, "a bad address is refused");
+	g_clear_error(&e);
+	g_ptr_array_free(o.attachments, TRUE);
+	g_free(o.msgid);
+}
+
+static void t_imap_parse(void)
+{
+	const char *l = "(UID 42 FLAGS (\\Seen $Forwarded) ENVELOPE (\"Tue, 15 Dec 2026 13:45:00 +1300\" "
+			"\"=?utf-8?Q?Kia_ora?=\" ((\"Ann\" NIL \"ann\" \"example.com\")) NIL NIL NIL NIL NIL NIL \"<m@x>\") "
+			"BODY[HEADER.FIELDS (REFERENCES)] \"\")";
+	Node *n = imap_parse_string(l, strlen(l));
+	CHECK(n && n->kids->len == 1, "one list");
+	Node *f = n ? n->kids->pdata[0] : NULL;
+	CHECK(f && f->t == N_LIST && f->kids->len == 8, "8 items, got %u", f ? f->kids->len : 0);
+	if (f && f->kids->len == 8) {
+		Node *k = f->kids->pdata[6];
+		SAME(k->s, "BODY[HEADER.FIELDS (REFERENCES)]");
+		CHECK(flags_from_node(f->kids->pdata[3]) == (F_SEEN | F_FORWARDED), "flags");
+	}
+	node_free(n);
+	guint32 u[] = {1, 2, 3, 5, 7, 8, 9, 20};
+	char *s = uidset_from_array(u, 8);
+	SAME(s, "1:3,5,7:9,20");
+	g_free(s);
+}
+
+/* ---- Against a server ---- */
+
+static Account *test_account(int argc, char **argv, int first)
+{
+	Account *a = account_new();
+	a->id = g_strdup("t1");
+	a->imap_host = g_strdup(argv[first]);
+	a->imap_port = atoi(argv[first + 1]);
+	a->imap_sec = SEC_TLS;
+	a->email = g_strdup(argc > first + 2 ? argv[first + 2] : "test@example.com");
+	a->imap_user = g_strdup(a->email);
+	a->smtp_host = g_strdup(argv[first]);
+	a->smtp_port = 465;
+	a->desc = g_strdup("Test");
+	const char *pw = g_getenv("G4_MAIL_TEST_PASSWORD");
+	if (pw)
+		secret_store(a->id, pw, NULL);
+	if (!accounts)
+		accounts = g_ptr_array_new();
+	g_ptr_array_add(accounts, a);
+	return a;
+}
+
+static int t_imap(int argc, char **argv)
+{
+	if (argc < 7)
+		return 2;
+	GError *e = NULL;
+	gint64 t0 = g_get_monotonic_time();
+	Imap *im = imap_connect(argv[2], atoi(argv[3]), !strcmp(argv[4], "tls"), argv[5], g_getenv("G4_MAIL_TEST_PASSWORD"), &e);
+	if (!im) {
+		printf("connect: %s (code %d)\n", e->message, e->code);
+		CertInfo *c = conn_take_cert_problem();
+		if (c)
+			printf("certificate: %s | %s | %s\n", c->subject, c->sha256, c->problem);
+		cert_info_free(c);
+		return 1;
+	}
+	printf("connected in %d ms: %s\n", (int)((g_get_monotonic_time() - t0) / 1000), imap_tls_summary(im));
+	printf("IDLE %d CONDSTORE %d ESEARCH %d MOVE %d UIDPLUS %d PREVIEW %d LIST-STATUS %d SPECIAL-USE %d\n",
+	       imap_has(im, "IDLE"), imap_has(im, "CONDSTORE"), imap_has(im, "ESEARCH"), imap_has(im, "MOVE"),
+	       imap_has(im, "UIDPLUS"), imap_has(im, "PREVIEW"), imap_has(im, "LIST-STATUS"), imap_has(im, "SPECIAL-USE"));
+	GPtrArray *fs = g_ptr_array_new();
+	if (!imap_list(im, fs, &e)) {
+		printf("list: %s\n", e->message);
+		return 1;
+	}
+	for (guint i = 0; i < fs->len; i++) {
+		ImapFolder *f = fs->pdata[i];
+		printf("  folder %-20s role %d total %d unseen %d\n", f->name, f->role, f->total, f->unseen);
+	}
+	ImapSelected sel;
+	if (!imap_select(im, "INBOX", FALSE, &sel, &e)) {
+		printf("select: %s\n", e->message);
+		return 1;
+	}
+	printf("INBOX: %u messages, uidvalidity %u, uidnext %u, modseq %" G_GUINT64_FORMAT "\n", sel.exists, sel.uidvalidity,
+	       sel.uidnext, sel.modseq);
+	GArray *uids = g_array_new(FALSE, FALSE, sizeof(guint32));
+	t0 = g_get_monotonic_time();
+	imap_uid_search(im, "ALL", uids, &e);
+	printf("UID SEARCH ALL: %u in %d ms\n", uids->len, (int)((g_get_monotonic_time() - t0) / 1000));
+	if (uids->len) {
+		guint take = MIN(uids->len, 400);
+		char *set = uidset_from_array(&g_array_index(uids, guint32, uids->len - take), take);
+		GPtrArray *hs = g_ptr_array_new_with_free_func((GDestroyNotify)imap_header_free);
+		t0 = g_get_monotonic_time();
+		gboolean ok = imap_fetch_headers(im, set, TRUE, hs, &e);
+		printf("headers of the newest %u: %s, %u in %d ms\n", take, ok ? "ok" : e->message, hs->len,
+		       (int)((g_get_monotonic_time() - t0) / 1000));
+		if (hs->len) {
+			ImapHeader *h = hs->pdata[hs->len - 1];
+			printf("  newest: uid %u from [%s] subject [%s] attach %d preview [%.60s] text %s/%s/%s\n", h->uid,
+			       h->from_name ? h->from_name : h->from_addr, h->subject, h->attach, h->preview ? h->preview : "",
+			       h->text_section ? h->text_section : "-", h->text_encoding ? h->text_encoding : "-",
+			       h->text_charset ? h->text_charset : "-");
+			GBytes *b = imap_fetch_message(im, h->uid, &e);
+			printf("  whole message: %" G_GSIZE_FORMAT " bytes\n", b ? g_bytes_get_size(b) : 0);
+			if (b)
+				g_bytes_unref(b);
+		}
+		g_ptr_array_free(hs, TRUE);
+		g_free(set);
+	}
+	imap_close(im);
+	return 0;
+}
+
+static int t_smtp(int argc, char **argv)
+{
+	if (argc < 9)
+		return 2;
+	Outgoing o = {0};
+	o.from_name = "G4 Mail test";
+	o.from_addr = argv[7];
+	o.to = argv[8];
+	o.subject = "Test from mail-test ✉";
+	o.body = "Sent by Mail's tests.\n";
+	GError *e = NULL;
+	GBytes *b = build_message(&o, &e);
+	GPtrArray *r = g_ptr_array_new();
+	g_ptr_array_add(r, argv[8]);
+	gint64 t0 = g_get_monotonic_time();
+	gboolean ok = smtp_send(argv[2], atoi(argv[3]), !strcmp(argv[4], "tls"), argv[5], g_getenv("G4_MAIL_TEST_PASSWORD"),
+				argv[7], r, b, &e);
+	printf("smtp: %s in %d ms\n", ok ? "sent" : e->message, (int)((g_get_monotonic_time() - t0) / 1000));
+	return ok ? 0 : 1;
+}
+
+/* Wait for events until `until` says so (or the time's up). */
+static Event *wait_event(int seconds, EventKind kind)
+{
+	gint64 end = g_get_monotonic_time() + (gint64)seconds * G_USEC_PER_SEC;
+	while (g_get_monotonic_time() < end) {
+		g_main_context_iteration(NULL, FALSE);
+		Event *e = g_async_queue_timeout_pop(events, 20000);
+		if (!e)
+			continue;
+		if (e->kind == kind)
+			return e;
+		event_free(e);
+	}
+	return NULL;
+}
+
+static int t_sync(int argc, char **argv)
+{
+	Account *a = test_account(argc, argv, 2);
+	sqlite3 *db = store_open();
+	gint64 t0 = g_get_monotonic_time();
+	sync_start(a);
+	gint64 inbox = 0;
+	int first_ms = -1, total = 0, want = -1;
+	while ((g_get_monotonic_time() - t0) < 600 * G_USEC_PER_SEC) {
+		Event *e = wait_event(5, EV_FOLDER_CHANGED);
+		if (!inbox)
+			inbox = store_folder_role(db, a->id, ROLE_INBOX);
+		if (!inbox)
+			continue;
+		Folder *f = store_folder(db, inbox);
+		GArray *u = store_uids(db, inbox);
+		total = u->len;
+		g_array_unref(u);
+		if (f && want < 0) {
+			ImapSelected s;
+			GError *er = NULL;
+			char *pw = secret_lookup(a->id);
+			Imap *im = imap_connect(a->imap_host, a->imap_port, TRUE, a->imap_user, pw, &er);
+			wipe_free(pw);
+			if (im && imap_select(im, "INBOX", TRUE, &s, &er))
+				want = s.exists;
+			imap_close(im);
+		}
+		if (total > 0 && first_ms < 0) {
+			first_ms = (int)((g_get_monotonic_time() - t0) / 1000);
+			printf("first %d headers in the cache after %d ms\n", total, first_ms);
+		}
+		folder_free(f);
+		if (e)
+			event_free(e);
+		if (want >= 0 && total >= want)
+			break;
+	}
+	printf("all %d of %d headers in the cache after %d ms\n", total, want, (int)((g_get_monotonic_time() - t0) / 1000));
+	/* a page of the list, as the window reads it */
+	t0 = g_get_monotonic_time();
+	sqlite3_stmt *s;
+	sqlite3_prepare_v2(db, "SELECT id, thread, flags FROM msgs WHERE folder=? ORDER BY date DESC", -1, &s, NULL);
+	sqlite3_bind_int64(s, 1, inbox);
+	GHashTable *threads = g_hash_table_new(g_int64_hash, g_int64_equal);
+	int rows = 0;
+	static gint64 keys[100000];
+	while (sqlite3_step(s) == SQLITE_ROW) {
+		keys[rows % 100000] = sqlite3_column_int64(s, 1);
+		g_hash_table_add(threads, &keys[rows % 100000]);
+		rows++;
+	}
+	sqlite3_finalize(s);
+	printf("ordering %d messages into %u conversations: %d ms\n", rows, g_hash_table_size(threads),
+	       (int)((g_get_monotonic_time() - t0) / 1000));
+	g_hash_table_unref(threads);
+	sync_stop(a);
+	store_close(db);
+	g_usleep(500000);
+	return want >= 0 && total >= want ? 0 : 1;
+}
+
+static int t_idle(int argc, char **argv)
+{
+	Account *a = test_account(argc, argv, 2);
+	int secs = argc > 5 ? atoi(argv[5]) : 60;
+	sync_start(a);
+	/* the first sync isn't "new mail" */
+	Event *e;
+	while ((e = wait_event(30, EV_FOLDER_CHANGED))) {
+		sqlite3 *db = store_open();
+		gint64 inbox = store_folder_role(db, a->id, ROLE_INBOX);
+		store_close(db);
+		gboolean is_inbox = e->folder == inbox;
+		event_free(e);
+		if (is_inbox)
+			break;
+	}
+	printf("ready: deliver a message now (waiting %d s)\n", secs);
+	fflush(stdout);
+	gint64 t0 = g_get_monotonic_time();
+	e = wait_event(secs, EV_NEW_MAIL);
+	if (e) {
+		printf("new mail: %u message(s) after %d ms\n", e->ids->len, (int)((g_get_monotonic_time() - t0) / 1000));
+		event_free(e);
+	} else {
+		printf("no new mail seen\n");
+	}
+	sync_stop(a);
+	g_usleep(300000);
+	return e ? 0 : 1;
+}
+
+static int t_autoconfig(const char *email)
+{
+	Account *a = account_new();
+	a->email = g_strdup(email);
+	GString *log = g_string_new(NULL);
+	GError *e = NULL;
+	gboolean ok = autoconfig_find(a, log, &e);
+	printf("%s", log->str);
+	if (ok)
+		printf("IMAP %s:%d %s user %s\nSMTP %s:%d %s user %s\n", a->imap_host, a->imap_port,
+		       a->imap_sec == SEC_TLS ? "TLS" : "STARTTLS", a->imap_user, a->smtp_host, a->smtp_port,
+		       a->smtp_sec == SEC_TLS ? "TLS" : "STARTTLS", a->smtp_user);
+	else
+		printf("not found: %s\n", e->message);
+	return ok ? 0 : 1;
+}
+
+int main(int argc, char **argv)
+{
+	mail_debug = g_getenv("G4_MAIL_DEBUG") != NULL;
+	events = g_async_queue_new();
+	loop = g_main_loop_new(NULL, FALSE);
+	const char *what = argc > 1 ? argv[1] : "mime";
+	int r = 0;
+	if (!strcmp(what, "mime")) {
+		t_headers();
+		t_encodings();
+		t_mime();
+		t_addresses();
+		t_html();
+		t_build();
+		t_imap_parse();
+		printf("%d passed, %d failed\n", passes, fails);
+		r = fails ? 1 : 0;
+	} else if (!strcmp(what, "imap")) {
+		r = t_imap(argc, argv);
+	} else if (!strcmp(what, "smtp")) {
+		r = t_smtp(argc, argv);
+	} else if (!strcmp(what, "sync") && argc >= 4) {
+		r = t_sync(argc, argv);
+	} else if (!strcmp(what, "idle") && argc >= 4) {
+		r = t_idle(argc, argv);
+	} else if (!strcmp(what, "autoconfig") && argc >= 3) {
+		r = t_autoconfig(argv[2]);
+	} else {
+		printf("see the top of test.c\n");
+		r = 2;
+	}
+	return r;
+}

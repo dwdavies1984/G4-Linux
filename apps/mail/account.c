@@ -1,0 +1,792 @@
+/* Accounts: their settings (~/.config/g4linux/mail/accounts.conf, no passwords in
+ * it), the providers Mail knows, finding the settings for any other address, and
+ * keeping passwords.
+ *
+ * Finding settings, in order: the providers built in; the domain's own autoconfig
+ * file (https://autoconfig.DOMAIN/mail/config-v1.1.xml, then its .well-known);
+ * Mozilla's ISPDB (which learns only the domain, never the address); the domain's
+ * MX record (an address at your own domain hosted by Google, Microsoft, Fastmail...);
+ * and last, a guess (imap.DOMAIN, mail.DOMAIN) that must answer with a good
+ * certificate. Only HTTPS is used: settings fetched in the clear could send your
+ * password to someone else's server.
+ *
+ * Passwords: in the Secret Service (a keyring) when Mail is built with libsecret
+ * and one is running; otherwise in ~/.local/share/g4linux/mail/passwords, a file
+ * only you can read (mode 600, in a folder only you can open). That file isn't
+ * encrypted: anything running as you could read it, as it could read your mail. */
+#include "mail.h"
+#include <curl/curl.h>
+#include <glib/gstdio.h>
+#ifdef HAVE_LIBSECRET
+#include <libsecret/secret.h>
+#endif
+
+GPtrArray *accounts;
+
+const Provider providers[] = {
+	{"icloud", "iCloud", "icloud.com me.com mac.com", "imap.mail.me.com", "smtp.mail.me.com", 993, 587, SEC_TLS, SEC_STARTTLS, FALSE,
+	 "iCloud needs an app-specific password: make one at appleid.apple.com, under Sign-In and Security.", FALSE},
+	{"gmail", "Google", "gmail.com googlemail.com", "imap.gmail.com", "smtp.gmail.com", 993, 465, SEC_TLS, SEC_TLS, TRUE,
+	 "Google needs an app password: turn on 2-Step Verification, then make one at myaccount.google.com/apppasswords.", FALSE},
+	{"yahoo", "Yahoo!", "yahoo.com yahoo.co.nz yahoo.com.au yahoo.co.uk ymail.com rocketmail.com", "imap.mail.yahoo.com",
+	 "smtp.mail.yahoo.com", 993, 465, SEC_TLS, SEC_TLS, FALSE,
+	 "Yahoo needs an app password: Account Info, Account Security, Generate app password.", FALSE},
+	{"outlook", "Outlook.com", "outlook.com hotmail.com live.com msn.com passport.com hotmail.co.nz outlook.co.nz live.co.nz",
+	 "outlook.office365.com", "smtp-mail.outlook.com", 993, 587, SEC_TLS, SEC_STARTTLS, TRUE,
+	 "Since September 2024 Microsoft only lets mail programs sign in to Outlook.com through its own web page (OAuth2), "
+	 "which Mail can’t do yet. A password will be refused.", TRUE},
+	{"fastmail", "Fastmail", "fastmail.com fastmail.fm fastmail.net fastmail.org fastmail.co.uk fastmail.us messagingengine.com",
+	 "imap.fastmail.com", "smtp.fastmail.com", 993, 465, SEC_TLS, SEC_TLS, FALSE,
+	 "Fastmail needs an app password: Settings, Privacy & Security, Manage app passwords.", FALSE},
+	{"xtra", "Spark (Xtra Mail)", "xtra.co.nz", "imap.xtra.co.nz", "send.xtra.co.nz", 993, 465, SEC_TLS, SEC_TLS, FALSE,
+	 "Use your Xtra Mail address and password.", FALSE},
+	{"onenz", "One NZ", "vodafone.co.nz vodafone.net.nz clear.net.nz paradise.net.nz ihug.co.nz es.co.nz quik.co.nz wave.co.nz",
+	 NULL, NULL, 0, 0, SEC_TLS, SEC_TLS, FALSE,
+	 "One NZ (Vodafone) no longer runs its own mail: Mail looks up where your address is kept now.", FALSE},
+	{NULL, NULL, NULL, NULL, NULL, 0, 0, 0, 0, FALSE, NULL, FALSE},
+};
+
+const Provider *provider_by_id(const char *id)
+{
+	for (const Provider *p = providers; id && p->id; p++)
+		if (!strcmp(p->id, id))
+			return p;
+	return NULL;
+}
+
+static char *domain_of(const char *email)
+{
+	const char *at = email ? strrchr(email, '@') : NULL;
+	return at && at[1] ? g_ascii_strdown(at + 1, -1) : NULL;
+}
+
+static gboolean in_words(const char *words, const char *w)
+{
+	gchar **v = g_strsplit(words, " ", -1);
+	gboolean r = FALSE;
+	for (int i = 0; v[i] && !r; i++)
+		r = !g_ascii_strcasecmp(v[i], w);
+	g_strfreev(v);
+	return r;
+}
+
+const Provider *provider_for_email(const char *email)
+{
+	char *d = domain_of(email);
+	const Provider *r = NULL;
+	for (const Provider *p = providers; d && p->id && !r; p++)
+		if (in_words(p->domains, d))
+			r = p;
+	g_free(d);
+	return r;
+}
+
+/* ---- Settings ---- */
+
+Account *account_new(void)
+{
+	Account *a = g_new0(Account, 1);
+	a->imap_port = 993;
+	a->smtp_port = 465;
+	a->imap_sec = a->smtp_sec = SEC_TLS;
+	a->enabled = TRUE;
+	a->provider = g_strdup("other");
+	return a;
+}
+
+void account_free(Account *a)
+{
+	if (!a)
+		return;
+	g_free(a->id);
+	g_free(a->desc);
+	g_free(a->name);
+	g_free(a->email);
+	g_free(a->imap_host);
+	g_free(a->imap_user);
+	g_free(a->smtp_host);
+	g_free(a->smtp_user);
+	g_free(a->signature);
+	g_free(a->provider);
+	g_free(a->status);
+	g_free(a->tls_summary);
+	g_free(a);
+}
+
+Account *account_copy(const Account *a)
+{
+	Account *c = g_new0(Account, 1);
+	c->id = g_strdup(a->id);
+	c->desc = g_strdup(a->desc);
+	c->name = g_strdup(a->name);
+	c->email = g_strdup(a->email);
+	c->imap_host = g_strdup(a->imap_host);
+	c->imap_user = g_strdup(a->imap_user);
+	c->imap_port = a->imap_port;
+	c->imap_sec = a->imap_sec;
+	c->smtp_host = g_strdup(a->smtp_host);
+	c->smtp_user = g_strdup(a->smtp_user);
+	c->smtp_port = a->smtp_port;
+	c->smtp_sec = a->smtp_sec;
+	c->signature = g_strdup(a->signature);
+	c->provider = g_strdup(a->provider);
+	c->server_saves_sent = a->server_saves_sent;
+	c->enabled = a->enabled;
+	return c;
+}
+
+Account *account_by_id(const char *id)
+{
+	for (guint i = 0; id && accounts && i < accounts->len; i++) {
+		Account *a = accounts->pdata[i];
+		if (!strcmp(a->id, id))
+			return a;
+	}
+	return NULL;
+}
+
+static char *conf_path(void)
+{
+	return g_build_filename(dir_config(), "accounts.conf", NULL);
+}
+
+void accounts_load(void)
+{
+	if (!accounts)
+		accounts = g_ptr_array_new();
+	GKeyFile *k = g_key_file_new();
+	char *path = conf_path();
+	g_key_file_load_from_file(k, path, G_KEY_FILE_KEEP_COMMENTS, NULL);
+	gchar **groups = g_key_file_get_groups(k, NULL);
+	for (int i = 0; groups && groups[i]; i++) {
+		if (!g_str_has_prefix(groups[i], "Account "))
+			continue;
+		const char *g = groups[i];
+		Account *a = account_new();
+		a->id = g_strdup(g + 8);
+#define S(field, key) do { g_free(a->field); a->field = g_key_file_get_string(k, g, key, NULL); } while (0)
+		S(desc, "Description");
+		S(name, "Name");
+		S(email, "Email");
+		S(imap_host, "IncomingServer");
+		S(imap_user, "IncomingUser");
+		S(smtp_host, "OutgoingServer");
+		S(smtp_user, "OutgoingUser");
+		S(signature, "Signature");
+		S(provider, "Provider");
+#undef S
+		if (!a->provider)
+			a->provider = g_strdup("other");
+		a->imap_port = g_key_file_get_integer(k, g, "IncomingPort", NULL);
+		a->smtp_port = g_key_file_get_integer(k, g, "OutgoingPort", NULL);
+		char *s = g_key_file_get_string(k, g, "IncomingSecurity", NULL);
+		a->imap_sec = s && !g_ascii_strcasecmp(s, "starttls") ? SEC_STARTTLS : SEC_TLS;
+		g_free(s);
+		s = g_key_file_get_string(k, g, "OutgoingSecurity", NULL);
+		a->smtp_sec = s && !g_ascii_strcasecmp(s, "starttls") ? SEC_STARTTLS : SEC_TLS;
+		g_free(s);
+		if (a->imap_port <= 0)
+			a->imap_port = a->imap_sec == SEC_TLS ? 993 : 143;
+		if (a->smtp_port <= 0)
+			a->smtp_port = a->smtp_sec == SEC_TLS ? 465 : 587;
+		a->server_saves_sent = g_key_file_get_boolean(k, g, "ServerSavesSent", NULL);
+		GError *e = NULL;
+		a->enabled = g_key_file_get_boolean(k, g, "Enabled", &e);
+		if (e) {
+			a->enabled = TRUE;
+			g_error_free(e);
+		}
+		if (!a->email || !a->imap_host || !a->smtp_host) {
+			account_free(a);
+			continue;
+		}
+		if (!a->desc || !*a->desc) {
+			g_free(a->desc);
+			a->desc = g_strdup(a->email);
+		}
+		g_ptr_array_add(accounts, a);
+	}
+	g_strfreev(groups);
+	g_key_file_free(k);
+	g_free(path);
+}
+
+void accounts_save(void)
+{
+	GKeyFile *k = g_key_file_new();
+	for (guint i = 0; i < accounts->len; i++) {
+		Account *a = accounts->pdata[i];
+		if (!a->id) {
+			for (int n = 1;; n++) {
+				char *id = g_strdup_printf("a%d", n);
+				if (!account_by_id(id)) {
+					a->id = id;
+					break;
+				}
+				g_free(id);
+			}
+		}
+		char *g = g_strdup_printf("Account %s", a->id);
+#define S(key, v) g_key_file_set_string(k, g, key, (v) ? (v) : "")
+		S("Description", a->desc);
+		S("Name", a->name);
+		S("Email", a->email);
+		S("IncomingServer", a->imap_host);
+		g_key_file_set_integer(k, g, "IncomingPort", a->imap_port);
+		S("IncomingSecurity", a->imap_sec == SEC_STARTTLS ? "starttls" : "tls");
+		S("IncomingUser", a->imap_user);
+		S("OutgoingServer", a->smtp_host);
+		g_key_file_set_integer(k, g, "OutgoingPort", a->smtp_port);
+		S("OutgoingSecurity", a->smtp_sec == SEC_STARTTLS ? "starttls" : "tls");
+		S("OutgoingUser", a->smtp_user);
+		S("Signature", a->signature);
+		S("Provider", a->provider);
+#undef S
+		g_key_file_set_boolean(k, g, "ServerSavesSent", a->server_saves_sent);
+		g_key_file_set_boolean(k, g, "Enabled", a->enabled);
+		g_free(g);
+	}
+	char *path = conf_path();
+	gsize n;
+	char *data = g_key_file_to_data(k, &n, NULL);
+	g_file_set_contents_full(path, data, n, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL);
+	g_free(data);
+	g_free(path);
+	g_key_file_free(k);
+}
+
+void account_remove(Account *a)
+{
+	sync_stop(a);
+	secret_forget(a->id);
+	g_ptr_array_remove(accounts, a);
+	accounts_save();
+	account_free(a);
+}
+
+/* ---- Autoconfig ---- */
+
+typedef struct {
+	GString *buf;
+} Fetch;
+
+static size_t on_data(char *p, size_t size, size_t n, void *user)
+{
+	Fetch *f = user;
+	if (f->buf->len + size * n > 256 * 1024)
+		return 0;
+	g_string_append_len(f->buf, p, size * n);
+	return size * n;
+}
+
+static char *https_get(const char *url, GString *log)
+{
+	CURL *c = curl_easy_init();
+	if (!c)
+		return NULL;
+	Fetch f = {g_string_new(NULL)};
+	curl_easy_setopt(c, CURLOPT_URL, url);
+	curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "https");
+	curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS_STR, "https");
+	curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
+	curl_easy_setopt(c, CURLOPT_MAXREDIRS, 3L);
+	curl_easy_setopt(c, CURLOPT_TIMEOUT, 12L);
+	curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 8L);
+	curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 1L);
+	curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 2L);
+	curl_easy_setopt(c, CURLOPT_USERAGENT, "G4LinuxMail/1");
+	curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+	curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_data);
+	curl_easy_setopt(c, CURLOPT_WRITEDATA, &f);
+	const char *ca = g_getenv("SSL_CERT_FILE");
+	if (ca && *ca)
+		curl_easy_setopt(c, CURLOPT_CAINFO, ca);
+	CURLcode r = curl_easy_perform(c);
+	long code = 0;
+	curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
+	curl_easy_cleanup(c);
+	if (log)
+		g_string_append_printf(log, "%s: %s\n", url, r != CURLE_OK ? curl_easy_strerror(r) : code == 200 ? "found" : "not there");
+	if (r != CURLE_OK || code != 200 || !f.buf->len) {
+		g_string_free(f.buf, TRUE);
+		return NULL;
+	}
+	return g_string_free(f.buf, FALSE);
+}
+
+typedef struct {
+	char *in_host, *in_user, *out_host, *out_user;
+	int in_port, out_port;
+	Security in_sec, out_sec;
+	gboolean in_ok, out_ok, oauth_only;
+	/* while parsing */
+	int which;            /* 1 imap incoming, 2 smtp outgoing, -1 one we skip */
+	char *elem;
+	char *host, *user, *sock;
+	int port;
+	gboolean password;
+} Cfg;
+
+static void cfg_start(GMarkupParseContext *ctx, const char *name, const char **an, const char **av, gpointer u, GError **e)
+{
+	(void)ctx;
+	(void)e;
+	Cfg *c = u;
+	if (!strcmp(name, "incomingServer") || !strcmp(name, "outgoingServer")) {
+		const char *type = NULL;
+		for (int i = 0; an[i]; i++)
+			if (!strcmp(an[i], "type"))
+				type = av[i];
+		gboolean in = !strcmp(name, "incomingServer");
+		c->which = (in && type && !strcmp(type, "imap") && !c->in_ok) ? 1 :
+			   (!in && type && !strcmp(type, "smtp") && !c->out_ok) ? 2 : -1;
+		g_clear_pointer(&c->host, g_free);
+		g_clear_pointer(&c->user, g_free);
+		g_clear_pointer(&c->sock, g_free);
+		c->port = 0;
+		c->password = FALSE;
+	}
+	g_free(c->elem);
+	c->elem = g_strdup(name);
+}
+
+static void cfg_text(GMarkupParseContext *ctx, const char *text, gsize len, gpointer u, GError **e)
+{
+	(void)ctx;
+	(void)e;
+	Cfg *c = u;
+	if (c->which <= 0 || !c->elem)
+		return;
+	char *t = g_strstrip(g_strndup(text, len));
+	if (!strcmp(c->elem, "hostname"))
+		g_free(c->host), c->host = g_strdup(t);
+	else if (!strcmp(c->elem, "port"))
+		c->port = atoi(t);
+	else if (!strcmp(c->elem, "socketType"))
+		g_free(c->sock), c->sock = g_strdup(t);
+	else if (!strcmp(c->elem, "username"))
+		g_free(c->user), c->user = g_strdup(t);
+	else if (!strcmp(c->elem, "authentication") && (!strcmp(t, "password-cleartext") || !strcmp(t, "plain")))
+		c->password = TRUE;
+	g_free(t);
+}
+
+static void cfg_end(GMarkupParseContext *ctx, const char *name, gpointer u, GError **e)
+{
+	(void)ctx;
+	(void)e;
+	Cfg *c = u;
+	g_clear_pointer(&c->elem, g_free);
+	if ((strcmp(name, "incomingServer") && strcmp(name, "outgoingServer")) || c->which <= 0)
+		return;
+	/* plain-text servers are skipped: TLS or STARTTLS only */
+	gboolean tls = c->sock && !g_ascii_strcasecmp(c->sock, "SSL");
+	gboolean starttls = c->sock && !g_ascii_strcasecmp(c->sock, "STARTTLS");
+	if (c->host && c->port > 0 && (tls || starttls)) {
+		if (!c->password) {
+			c->oauth_only = TRUE;
+		} else if (c->which == 1) {
+			c->in_host = g_strdup(c->host);
+			c->in_port = c->port;
+			c->in_sec = tls ? SEC_TLS : SEC_STARTTLS;
+			c->in_user = g_strdup(c->user);
+			c->in_ok = TRUE;
+		} else {
+			c->out_host = g_strdup(c->host);
+			c->out_port = c->port;
+			c->out_sec = tls ? SEC_TLS : SEC_STARTTLS;
+			c->out_user = g_strdup(c->user);
+			c->out_ok = TRUE;
+		}
+	}
+	c->which = 0;
+}
+
+static char *fill_in(const char *pattern, const char *email)
+{
+	if (!pattern)
+		return g_strdup(email);
+	char *local = g_strndup(email, strcspn(email, "@"));
+	char *dom = domain_of(email);
+	GString *o = g_string_new(pattern);
+	struct { const char *k, *v; } R[] = {{"%EMAILADDRESS%", email}, {"%EMAILLOCALPART%", local}, {"%EMAILDOMAIN%", dom}};
+	for (gsize i = 0; i < G_N_ELEMENTS(R); i++) {
+		char *p;
+		while ((p = strstr(o->str, R[i].k))) {
+			gssize at = p - o->str;
+			g_string_erase(o, at, strlen(R[i].k));
+			g_string_insert(o, at, R[i].v ? R[i].v : "");
+		}
+	}
+	g_free(local);
+	g_free(dom);
+	return g_string_free(o, FALSE);
+}
+
+static gboolean apply_config(Account *a, const char *xml, gboolean *oauth)
+{
+	Cfg c = {0};
+	GMarkupParser p = {cfg_start, cfg_end, cfg_text, NULL, NULL};
+	GMarkupParseContext *ctx = g_markup_parse_context_new(&p, 0, &c, NULL);
+	g_markup_parse_context_parse(ctx, xml, -1, NULL);
+	g_markup_parse_context_free(ctx);
+	gboolean ok = c.in_ok && c.out_ok;
+	if (ok) {
+		g_free(a->imap_host);
+		a->imap_host = fill_in(c.in_host, a->email);
+		a->imap_port = c.in_port;
+		a->imap_sec = c.in_sec;
+		g_free(a->imap_user);
+		a->imap_user = fill_in(c.in_user, a->email);
+		g_free(a->smtp_host);
+		a->smtp_host = fill_in(c.out_host, a->email);
+		a->smtp_port = c.out_port;
+		a->smtp_sec = c.out_sec;
+		g_free(a->smtp_user);
+		a->smtp_user = fill_in(c.out_user, a->email);
+	}
+	if (oauth)
+		*oauth = !ok && c.oauth_only;
+	g_free(c.in_host);
+	g_free(c.in_user);
+	g_free(c.out_host);
+	g_free(c.out_user);
+	g_free(c.host);
+	g_free(c.user);
+	g_free(c.sock);
+	g_free(c.elem);
+	return ok;
+}
+
+static void use_provider(Account *a, const Provider *p)
+{
+	g_free(a->imap_host);
+	g_free(a->smtp_host);
+	g_free(a->imap_user);
+	g_free(a->smtp_user);
+	g_free(a->provider);
+	a->imap_host = g_strdup(p->imap_host);
+	a->smtp_host = g_strdup(p->smtp_host);
+	a->imap_port = p->imap_port;
+	a->smtp_port = p->smtp_port;
+	a->imap_sec = p->imap_sec;
+	a->smtp_sec = p->smtp_sec;
+	/* iCloud's IMAP wants the name before the @ (as Mozilla's database says); the rest, the whole address */
+	a->imap_user = !strcmp(p->id, "icloud") ? g_strndup(a->email, strcspn(a->email, "@")) : g_strdup(a->email);
+	a->smtp_user = g_strdup(a->email);
+	a->server_saves_sent = p->saves_sent;
+	a->provider = g_strdup(p->id);
+}
+
+/* The domain that matters in a host name: "aspmx.l.google.com" -> "google.com",
+ * "mx1.xtra.co.nz" -> "xtra.co.nz". */
+static char *base_domain(const char *host)
+{
+	gchar **l = g_strsplit(host, ".", -1);
+	int n = g_strv_length(l);
+	while (n > 0 && !*l[n - 1])
+		n--;
+	int keep = 2;
+	if (n >= 3 && strlen(l[n - 1]) == 2 &&
+	    (!strcmp(l[n - 2], "co") || !strcmp(l[n - 2], "com") || !strcmp(l[n - 2], "net") || !strcmp(l[n - 2], "org") ||
+	     !strcmp(l[n - 2], "ac") || !strcmp(l[n - 2], "govt") || !strcmp(l[n - 2], "geek") || !strcmp(l[n - 2], "school")))
+		keep = 3;
+	GString *o = g_string_new(NULL);
+	for (int i = MAX(0, n - keep); i < n; i++)
+		g_string_append_printf(o, "%s%s", o->len ? "." : "", l[i]);
+	g_strfreev(l);
+	return g_string_free(o, FALSE);
+}
+
+static char *mx_of(const char *domain)
+{
+	GResolver *r = g_resolver_get_default();
+	GList *recs = g_resolver_lookup_records(r, domain, G_RESOLVER_RECORD_MX, NULL, NULL);
+	char *best = NULL;
+	guint16 pref = 0xffff;
+	for (GList *l = recs; l; l = l->next) {
+		guint16 p;
+		const char *h;
+		g_variant_get(l->data, "(q&s)", &p, &h);
+		if (p < pref && h && *h) {
+			pref = p;
+			g_free(best);
+			best = g_strdup(h);
+		}
+	}
+	g_list_free_full(recs, (GDestroyNotify)g_variant_unref);
+	g_object_unref(r);
+	return best;
+}
+
+static gboolean answers_tls(const char *host, int port)
+{
+	GError *e = NULL;
+	Conn *c = conn_open(host, port, port == 993 || port == 465, 8, &e);
+	if (c) {
+		conn_close(c);
+		return TRUE;
+	}
+	g_clear_error(&e);
+	return FALSE;
+}
+
+static gboolean lookup_domain(Account *a, const char *domain, GString *log, gboolean *oauth)
+{
+	const char *base = g_getenv("G4_MAIL_ISPDB");
+	char *urls[] = {
+		g_strdup_printf("https://autoconfig.%s/mail/config-v1.1.xml", domain),
+		g_strdup_printf("https://%s/.well-known/autoconfig/mail/config-v1.1.xml", domain),
+		g_strdup_printf("%s%s", base && *base ? base : "https://autoconfig.thunderbird.net/v1.1/", domain),
+	};
+	gboolean ok = FALSE;
+	/* (with a test ISPDB, only it) */
+	for (gsize i = base && *base ? 2 : 0; i < G_N_ELEMENTS(urls) && !ok; i++) {
+		char *xml = https_get(urls[i], log);
+		if (xml)
+			ok = apply_config(a, xml, oauth);
+		g_free(xml);
+	}
+	for (gsize i = 0; i < G_N_ELEMENTS(urls); i++)
+		g_free(urls[i]);
+	return ok;
+}
+
+gboolean autoconfig_find(Account *a, GString *log, GError **err)
+{
+	char *domain = domain_of(a->email);
+	if (!domain) {
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "“%s” isn’t an email address.", a->email ? a->email : "");
+		return FALSE;
+	}
+	const Provider *p = provider_for_email(a->email);
+	if (p && p->imap_host) {
+		use_provider(a, p);
+		g_free(domain);
+		return TRUE;
+	}
+	gboolean oauth = FALSE;
+	gboolean ok = lookup_domain(a, domain, log, &oauth);
+	if (!ok && !g_getenv("G4_MAIL_ISPDB")) {
+		/* where the domain's mail goes */
+		char *mx = mx_of(domain);
+		if (mx) {
+			char *mb = base_domain(mx);
+			if (log)
+				g_string_append_printf(log, "MX: %s\n", mx);
+			static const struct { const char *mx, *id; } KNOWN[] = {
+				{"google.com", "gmail"}, {"googlemail.com", "gmail"}, {"outlook.com", "outlook"},
+				{"messagingengine.com", "fastmail"}, {"icloud.com", "icloud"}, {"yahoodns.net", "yahoo"},
+			};
+			for (gsize i = 0; i < G_N_ELEMENTS(KNOWN) && !ok; i++)
+				if (!strcmp(mb, KNOWN[i].mx)) {
+					use_provider(a, provider_by_id(KNOWN[i].id));
+					/* (Google's and Microsoft's own domains save sent mail; a hosted domain does too) */
+					ok = TRUE;
+				}
+			if (!ok && strcmp(mb, domain))
+				ok = lookup_domain(a, mb, log, &oauth);
+			g_free(mb);
+			g_free(mx);
+		}
+	}
+	if (!ok && !oauth) {
+		/* a guess, which must answer TLS with a good certificate */
+		const char *in[] = {"imap", "mail"}, *out[] = {"smtp", "mail"};
+		for (gsize i = 0; i < G_N_ELEMENTS(in) && !a->imap_host; i++) {
+			char *h = g_strdup_printf("%s.%s", in[i], domain);
+			if (answers_tls(h, 993)) {
+				a->imap_host = h;
+				a->imap_port = 993;
+				a->imap_sec = SEC_TLS;
+			} else {
+				g_free(h);
+			}
+		}
+		for (gsize i = 0; i < G_N_ELEMENTS(out) && a->imap_host && !a->smtp_host; i++) {
+			char *h = g_strdup_printf("%s.%s", out[i], domain);
+			if (answers_tls(h, 465)) {
+				a->smtp_host = h;
+				a->smtp_port = 465;
+				a->smtp_sec = SEC_TLS;
+			} else if (answers_tls(h, 587)) {
+				a->smtp_host = h;
+				a->smtp_port = 587;
+				a->smtp_sec = SEC_STARTTLS;
+			} else {
+				g_free(h);
+			}
+		}
+		ok = a->imap_host && a->smtp_host;
+		if (ok) {
+			g_free(a->imap_user);
+			g_free(a->smtp_user);
+			a->imap_user = g_strdup(a->email);
+			a->smtp_user = g_strdup(a->email);
+		}
+		if (log)
+			g_string_append_printf(log, "guessing: %s\n", ok ? "found servers" : "nothing answered");
+	}
+	if (!ok)
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO,
+			    oauth ? "Your provider only lets mail programs sign in through its own web page (OAuth2), which Mail can’t do yet."
+				  : "Mail couldn’t find the settings for %s. Enter them below.", domain);
+	g_free(domain);
+	return ok;
+}
+
+/* ---- Passwords ---- */
+
+#ifdef HAVE_LIBSECRET
+static const SecretSchema *schema(void)
+{
+	static const SecretSchema s = {
+		"org.g4linux.Mail", SECRET_SCHEMA_NONE,
+		{{"account", SECRET_SCHEMA_ATTRIBUTE_STRING}, {NULL, 0}},
+		0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+	};
+	return &s;
+}
+
+static gboolean keyring_ok(void)
+{
+	static int ok = -1;
+	if (ok < 0) {
+		SecretService *s = secret_service_get_sync(SECRET_SERVICE_NONE, NULL, NULL);
+		ok = s != NULL;
+		if (s)
+			g_object_unref(s);
+	}
+	return ok;
+}
+#endif
+
+static char *pw_path(void)
+{
+	return g_build_filename(dir_data(), "passwords", NULL);
+}
+
+/* "id<TAB>base64\n" lines (base64 only so that any character survives) */
+static GHashTable *pw_read(void)
+{
+	GHashTable *t = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)wipe_free);
+	char *path = pw_path(), *data = NULL;
+	gsize n = 0;
+	if (g_file_get_contents(path, &data, &n, NULL)) {
+		gchar **lines = g_strsplit(data, "\n", -1);
+		for (int i = 0; lines[i]; i++) {
+			char *tab = strchr(lines[i], '\t');
+			if (!tab)
+				continue;
+			*tab = 0;
+			gsize bl;
+			guchar *b = g_base64_decode(tab + 1, &bl);
+			char *pw = g_strndup((char *)b, bl);
+			memset(b, 0, bl);
+			g_free(b);
+			g_hash_table_insert(t, g_strdup(lines[i]), pw);
+			memset(tab + 1, 0, strlen(tab + 1));
+		}
+		g_strfreev(lines);
+		memset(data, 0, n);
+		g_free(data);
+	}
+	g_free(path);
+	return t;
+}
+
+static gboolean pw_write(GHashTable *t, GError **err)
+{
+	GString *o = g_string_new(NULL);
+	GHashTableIter it;
+	gpointer k, v;
+	g_hash_table_iter_init(&it, t);
+	while (g_hash_table_iter_next(&it, &k, &v)) {
+		char *b = g_base64_encode(v, strlen(v));
+		g_string_append_printf(o, "%s\t%s\n", (char *)k, b);
+		wipe_free(b);
+	}
+	char *path = pw_path();
+	gboolean ok = g_file_set_contents_full(path, o->str, o->len, G_FILE_SET_CONTENTS_CONSISTENT, 0600, err);
+	g_chmod(path, 0600);
+	g_free(path);
+	memset(o->str, 0, o->len);
+	g_string_free(o, TRUE);
+	return ok;
+}
+
+static GMutex pw_lock;
+
+gboolean secret_store(const char *id, const char *password, GError **err)
+{
+#ifdef HAVE_LIBSECRET
+	if (keyring_ok()) {
+		char *label = g_strdup_printf("Mail account %s", id);
+		gboolean ok = secret_password_store_sync(schema(), SECRET_COLLECTION_DEFAULT, label, password, NULL, err,
+							 "account", id, NULL);
+		g_free(label);
+		return ok;
+	}
+#endif
+	g_mutex_lock(&pw_lock);
+	GHashTable *t = pw_read();
+	g_hash_table_insert(t, g_strdup(id), g_strdup(password));
+	gboolean ok = pw_write(t, err);
+	g_hash_table_unref(t);
+	g_mutex_unlock(&pw_lock);
+	return ok;
+}
+
+char *secret_lookup(const char *id)
+{
+#ifdef HAVE_LIBSECRET
+	if (keyring_ok()) {
+		char *p = secret_password_lookup_sync(schema(), NULL, NULL, "account", id, NULL);
+		char *r = g_strdup(p);
+		if (p)
+			secret_password_free(p);
+		return r;
+	}
+#endif
+	g_mutex_lock(&pw_lock);
+	GHashTable *t = pw_read();
+	char *p = g_strdup(g_hash_table_lookup(t, id));
+	g_hash_table_unref(t);
+	g_mutex_unlock(&pw_lock);
+	return p;
+}
+
+void secret_forget(const char *id)
+{
+#ifdef HAVE_LIBSECRET
+	if (keyring_ok()) {
+		secret_password_clear_sync(schema(), NULL, NULL, "account", id, NULL);
+		return;
+	}
+#endif
+	g_mutex_lock(&pw_lock);
+	GHashTable *t = pw_read();
+	if (g_hash_table_remove(t, id))
+		pw_write(t, NULL);
+	g_hash_table_unref(t);
+	g_mutex_unlock(&pw_lock);
+}
+
+const char *secret_where(void)
+{
+#ifdef HAVE_LIBSECRET
+	if (keyring_ok())
+		return "Your password is kept in your keyring.";
+#endif
+	static char *s;
+	if (!s) {
+		char *p = pw_path();
+		char *home = g_strdup(g_get_home_dir());
+		const char *shown = g_str_has_prefix(p, home) ? p + strlen(home) : p;
+		s = g_strdup_printf("There’s no keyring on this computer, so your password is kept in ~%s, a file only you "
+				    "can read. It isn’t encrypted: programs you run can read it.", shown);
+		g_free(p);
+		g_free(home);
+	}
+	return s;
+}
