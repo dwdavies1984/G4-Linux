@@ -12,6 +12,8 @@
  *   picture-remove             and taking it away
  *   brightness DEVICE LEVEL    /sys/class/backlight/DEVICE/brightness (where elogind can't)
  *   keyboard LAYOUT            the login screen's and console's keyboard (g4-setup --keyboard)
+ *   auto-update on|off         /etc/g4linux/update.conf's AUTO_UPDATE= (Software Update keeps the
+ *                              Mac up to date by itself: /etc/cron.daily/g4-auto-update reads it)
  *
  * Plain C and libc: nothing a caller's environment can reach (it's cleared; pkexec
  * clears it too). Every argument is checked strictly before anything is done; other
@@ -45,6 +47,7 @@
 #endif
 #define ZONEINFO "/usr/share/zoneinfo"
 #define LOGIN_CONF ROOT "/etc/g4linux/login.conf"
+#define UPDATE_CONF ROOT "/etc/g4linux/update.conf"
 #define PICTURES ROOT "/var/lib/g4linux/pictures"
 #define BACKLIGHT ROOT "/sys/class/backlight"
 /* Ordinary accounts' uids, as /etc/login.defs has them (the forge VM's tests start lower). */
@@ -81,7 +84,7 @@ static __attribute__((noreturn)) void usage(void)
 {
 	fputs("usage: pkexec g4-settings-helper timezone ZONE | network-time on|off | set-time SECONDS |\n"
 	      "         autologin on|off | real-name NAME | picture < PNG | picture-remove |\n"
-	      "         brightness DEVICE LEVEL | keyboard LAYOUT\n", stderr);
+	      "         brightness DEVICE LEVEL | keyboard LAYOUT | auto-update on|off\n", stderr);
 	exit(2);
 }
 
@@ -394,6 +397,52 @@ static void autologin(bool on)
 	free(out);
 }
 
+/* ---- auto-update ---- */
+
+/* update.conf with AUTO_UPDATE= set (yes or no): its line replaced where it is, every
+ * other line (REPO=, BASE=: g4-update's own) kept as it was. */
+static void auto_update(bool on)
+{
+	check_dir(ROOT "/etc");
+	make_dir(ROOT "/etc/g4linux", 0755);
+	size_t len = 0;
+	char *text = read_file(UPDATE_CONF, 64 * 1024, &len);
+	const char *value = on ? "AUTO_UPDATE=yes\n" : "AUTO_UPDATE=no\n";
+	size_t cap = len + strlen(value) + 2;
+	char *out = malloc(cap), *o = out;
+	if (!out)
+		fail("out of memory");
+	bool done = false;
+	for (char *line = text, *next; line && *line; line = next) {
+		next = strchr(line, '\n');
+		size_t l = next ? (size_t)(next - line) + 1 : strlen(line);
+		if (next)
+			next++;
+		const char *k = line;
+		while (k < line + l && (*k == ' ' || *k == '\t'))
+			k++;
+		if ((size_t)(line + l - k) > 12 && !strncmp(k, "AUTO_UPDATE=", 12)) {
+			if (!done) {
+				memcpy(o, value, strlen(value));
+				o += strlen(value);
+				done = true;
+			}
+			continue;      /* (a second one: gone) */
+		}
+		memcpy(o, line, l);
+		o += l;
+		if (!next && l && line[l - 1] != '\n')
+			*o++ = '\n';
+	}
+	if (!done) {
+		memcpy(o, value, strlen(value));
+		o += strlen(value);
+	}
+	write_file(UPDATE_CONF, out, (size_t)(o - out), 0644);
+	free(text);
+	free(out);
+}
+
 /* ---- real-name ---- */
 
 /* UTF-8 that is well formed: no overlong forms, no surrogates, nothing past U+10FFFF. */
@@ -582,7 +631,7 @@ int main(int argc, char **argv)
 	/* Each task's arguments, exactly. */
 	struct { const char *op; int args; } ops[] = {
 		{"timezone", 1}, {"network-time", 1}, {"set-time", 1}, {"autologin", 1}, {"real-name", 1},
-		{"picture", 0}, {"picture-remove", 0}, {"brightness", 2}, {"keyboard", 1},
+		{"picture", 0}, {"picture-remove", 0}, {"brightness", 2}, {"keyboard", 1}, {"auto-update", 1},
 	};
 	int want = -1;
 	for (size_t i = 0; i < sizeof ops / sizeof *ops; i++)
@@ -592,7 +641,7 @@ int main(int argc, char **argv)
 		usage();
 	const char *a = argc > 2 ? argv[2] : "";
 	bool on = !strcmp(a, "on");
-	if ((!strcmp(op, "network-time") || !strcmp(op, "autologin")) && !on && strcmp(a, "off"))
+	if ((!strcmp(op, "network-time") || !strcmp(op, "autologin") || !strcmp(op, "auto-update")) && !on && strcmp(a, "off"))
 		usage();
 	if (!strcmp(op, "timezone"))
 		set_timezone(a);
@@ -612,5 +661,7 @@ int main(int argc, char **argv)
 		brightness(a, argv[3]);
 	else if (!strcmp(op, "keyboard"))
 		keyboard(a);
+	else if (!strcmp(op, "auto-update"))
+		auto_update(on);
 	return 0;
 }

@@ -49,8 +49,29 @@ static const char *CSS =
 	".g4s-thumb, .g4s-swatch, .g4s-thumb:hover, .g4s-swatch:hover, .g4s-thumb:active, .g4s-swatch:active {"
 	"  background: none; border: none; box-shadow: none; padding: 0; min-height: 0; min-width: 0; }";
 
+/* The G4 theme's colour names (g4_text, g4_accent...), for when another GTK theme is in use: the theme's own
+ * colors-light.css at the lowest priority, so when G4 is the theme its colours (Light or Dark) always win. */
+static void g4_colour_fallback(void)
+{
+	for (const char *const *d = g_get_system_data_dirs(); *d; d++) {
+		char *f = g_build_filename(*d, "themes", "G4", "gtk-3.0", "colors-light.css", NULL);
+		gboolean have = g_file_test(f, G_FILE_TEST_EXISTS);
+		if (have) {
+			GtkCssProvider *p = gtk_css_provider_new();
+			if (gtk_css_provider_load_from_path(p, f, NULL))
+				gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(p),
+									  GTK_STYLE_PROVIDER_PRIORITY_FALLBACK);
+			g_object_unref(p);
+		}
+		g_free(f);
+		if (have)
+			return;
+	}
+}
+
 void ui_init_css(void)
 {
+	g4_colour_fallback();
 	GtkCssProvider *p = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(p, CSS, -1, NULL);
 	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(p),

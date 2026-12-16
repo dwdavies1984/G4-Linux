@@ -14,7 +14,7 @@
  *   Users & Login       ~/.face, the account's name and password, /etc/g4linux/login.conf
  *   Wi-Fi               the menu bar's own Wi-Fi window
  *   Date & Time         the time zone, network time (chronyd), ~/.config/g4linux/clock
- *   Software Update     the version, and the menu bar's Software Update window
+ *   Software Update     g4-update: up to date or not, Update Now; AUTO_UPDATE= in /etc/g4linux/update.conf
  *
  * What needs root goes through pkexec to one small helper, g4-settings-helper
  * (helper.c), whose polkit actions (org.g4linux.settings.policy) are one per task.

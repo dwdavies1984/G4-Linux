@@ -58,6 +58,8 @@ install: all
 	install -m 755 g4-settings-helper $(DESTDIR)$(LIBEXECDIR)/g4-settings-helper
 	install -m 644 g4-settings.desktop $(DESTDIR)$(PREFIX)/share/applications/g4-settings.desktop
 	install -m 644 org.g4linux.settings.policy $(DESTDIR)$(PREFIX)/share/polkit-1/actions/org.g4linux.settings.policy
+	install -d $(DESTDIR)/etc/cron.daily
+	install -m 755 g4-auto-update.cron $(DESTDIR)/etc/cron.daily/g4-auto-update
 
 clean:
 	rm -f g4-settings g4-settingsd g4-settings-helper g4-settings-helper-test *.o
