@@ -122,6 +122,30 @@ Dylan wants G4 Linux 27 to look and work like macOS 10.15 Catalina, "a nice vers
 | Pictures | planned | WebP; PDFs (taking MuPDF's place as the viewer). |
 | Browser | planned | Cloudflare's "checking your browser" page (Mike); JavaScript speed without a JIT. |
 
+## 4. The performance pass: a release gate (the user's call, 17 December)
+
+Before Tasman is released, once everything is built and working, every app and every part of the desktop gets measured and trimmed. A fast desktop is the sum of every small program, applet and daemon that runs, so the whole set is checked. This runs on the 12" PowerBook (1 GHz, 1.25 GB): the slowest common G4, so others only do better. A Mac mini with a Radeon 9200 is checked too, for the graphics.
+
+**What is measured, for each program**
+- **Start-up time:** from launch to its first window fully drawn, both cold (first run after boot) and warm.
+- **Memory:** PSS from /proc/PID/smaps_rollup (shared libraries split fairly), after start and after ten minutes of use.
+- **Processor when idle:** the % over 5 minutes with nothing happening, and wake-ups a second (/proc/PID/schedstat). The aim is truly asleep: no polling timers and no redraws that nobody sees.
+- **Processor in use:** the typical action of each (opening a 1,000-file folder, scrolling a 5,000-song library, a 70/30 snap drag) against frames per second or time taken.
+
+**Targets on the 1 GHz PowerBook**
+
+| | Start (warm / cold) | Memory (PSS) | Idle processor |
+|---|---|---|---|
+| Small apps (Calculator, Stickies, Notes, Archive Utility…) | ≤ 1 s / 2 s | ≤ 20 MB | 0.0%, under 1 wake-up a second |
+| Big apps (Files, Music, Mail, Calendar, Settings) | ≤ 2 s / 4 s | ≤ 45 MB | 0.0% |
+| Always running (g4-wm, g4-shell, compositor, g4-settingsd, the files and calendar daemons, the lock, notifications, polkit agent) | – | ≤ 15 MB each; shell ≤ 50 MB | together under 1% |
+| The whole desktop after login, nothing open | login to usable ≤ 10 s | ≤ 200 MB used in all (2026.12.5's measured 168 MB) | under 1% |
+
+**How**
+- One script, scripts/perf/measure.sh, runs everything on the PowerBook and writes a table to docs/perf-27.md, so later releases are compared with this one.
+- Each program over its target gets fixed, or the reason why not is written down.
+- Usual fixes: libraries loaded lazily, fewer fonts and icon sizes, timers only while visible, and caches with limits.
+
 ## How it's tested
 
 - Testers get each part early, on their own Macs, through Help sessions and test builds, so it's had weeks of use, not days, before anyone else sees it. 2026.12.5 stays the release on Software Update meanwhile.
