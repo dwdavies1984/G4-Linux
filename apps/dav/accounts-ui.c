@@ -209,6 +209,14 @@ static void on_sign_in(GtkButton *b, Add *ad)
 			ad->insecure_ok = TRUE;
 		}
 		a->insecure_ok = ad->insecure_ok;
+		/* No description: the server's name ("dav.example.com"). */
+		if (!*nm) {
+			g_autoptr(GUri) u = g_uri_parse(*a->caldav ? a->caldav : a->carddav, G_URI_FLAGS_NONE, NULL);
+			if (u && g_uri_get_host(u)) {
+				g_free(a->name);
+				a->name = g_strdup(g_uri_get_host(u));
+			}
+		}
 	}
 	if (ad->kind == DAV_CALDAV && !a->calendars)
 		a->calendars = TRUE;
@@ -248,6 +256,7 @@ static void show_form(Add *ad, Provider p)
 	gtk_stack_set_visible_child_name(GTK_STACK(ad->stack), "form");
 	gtk_widget_show(ad->back);
 	gtk_widget_show(ad->ok);
+	gtk_widget_grab_default(ad->ok);        /* Return signs in (it was hidden till now) */
 	gtk_window_set_title(GTK_WINDOW(ad->dlg), provider_name(p));
 	gtk_widget_grab_focus(ad->user);
 }
@@ -354,6 +363,9 @@ void accounts_add_dialog(GtkWindow *parent, DavKind kind, ChangedFn changed, gpo
 	gtk_entry_set_placeholder_text(GTK_ENTRY(ad->caldav), "https://dav.example.com/");
 	gtk_entry_set_placeholder_text(GTK_ENTRY(ad->carddav), "The same, unless it's elsewhere");
 	gtk_entry_set_width_chars(GTK_ENTRY(ad->caldav), 30);
+	gtk_entry_set_activates_default(GTK_ENTRY(ad->caldav), TRUE);
+	gtk_entry_set_activates_default(GTK_ENTRY(ad->carddav), TRUE);
+	gtk_entry_set_activates_default(GTK_ENTRY(ad->user), TRUE);
 	GtkWidget *l1 = label("Server:", TRUE), *l2 = label("Contacts server:", TRUE);
 	gtk_grid_attach(GTK_GRID(ad->server_rows), l1, 0, 0, 1, 1);
 	gtk_grid_attach(GTK_GRID(ad->server_rows), ad->caldav, 1, 0, 1, 1);

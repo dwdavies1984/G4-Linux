@@ -265,6 +265,21 @@ gint64 day_at(gint64 day, int minutes)
 	return t;
 }
 
+static int julian_of(gint64 t)
+{
+	int y, m, d;
+	ymd(t, &y, &m, &d);
+	GDate g;
+	g_date_clear(&g, 1);
+	g_date_set_dmy(&g, (GDateDay)d, (GDateMonth)m, (GDateYear)y);
+	return (int)g_date_get_julian(&g);
+}
+
+int day_diff(gint64 a, gint64 b)
+{
+	return julian_of(b) - julian_of(a);
+}
+
 int iso_week(gint64 t)
 {
 	GDateTime *dt = local_dt(t);

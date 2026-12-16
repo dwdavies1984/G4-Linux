@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=Calendar
+GenericName=Calendar
+Comment=Keep track of events, on this computer or with iCloud, Fastmail and other calendars
+Exec=g4-calendar %F
+Icon=g4-calendar
+Terminal=false
+StartupNotify=true
+StartupWMClass=Calendar
+Categories=GTK;Office;Calendar;
+MimeType=text/calendar;application/ics;text/x-vcalendar;
+Keywords=calendar;events;appointments;meetings;caldav;icloud;fastmail;ics;
+Actions=new-event;
+
+[Desktop Action new-event]
+Name=New Event
+Exec=g4-calendar

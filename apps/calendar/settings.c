@@ -133,7 +133,24 @@ gboolean use_24h(void)
 {
 	if (settings.time24 >= 0)
 		return settings.time24;
-	/* The locale's clock: a time format without %p (or %r, %l, %I) is 24-hour. */
-	const char *f = nl_langinfo(T_FMT);
-	return !(strstr(f, "%p") || strstr(f, "%r") || strstr(f, "%I") || strstr(f, "%l"));
+	/* As the menu bar's clock: System Settings' choice (~/.config/g4linux/clock,
+	 * "24-hour=yes"), 12-hour unless it says otherwise. Read once a minute at most. */
+	static gint64 read_at;
+	static gboolean h24;
+	gint64 now = g_get_monotonic_time();
+	if (read_at && now - read_at < 60 * G_USEC_PER_SEC)
+		return h24;
+	read_at = now;
+	h24 = FALSE;
+	g_autofree char *path = g_build_filename(g_get_user_config_dir(), "g4linux", "clock", NULL);
+	g_autofree char *text = NULL;
+	if (g_file_get_contents(path, &text, NULL, NULL)) {
+		g_auto(GStrv) lines = g_strsplit(text, "\n", -1);
+		for (char **l = lines; *l; l++) {
+			g_strstrip(*l);
+			if (g_str_has_prefix(*l, "24-hour="))
+				h24 = !g_ascii_strcasecmp(*l + 8, "yes") || !strcmp(*l + 8, "1") || !g_ascii_strcasecmp(*l + 8, "true");
+		}
+	}
+	return h24;
 }

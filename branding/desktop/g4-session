@@ -27,9 +27,13 @@ grep -qs '^file:///Applications' "$HOME/.config/gtk-3.0/bookmarks" ||
 # Files in the background: drives and discs mount and open as they go in.
 # (Notifications are the menu bar's own, in g4-shell.)
 command -v g4-files >/dev/null && g4-files --daemon > /dev/null 2>&1 &
-# Reminders' alerts (Calendar's daemon gives them too once it's there; one steps aside),
+# Alerts for events and reminders (Calendar's helper gives both; Reminders' own if no Calendar),
 # and the sticky notes that were open when the last session ended.
-command -v g4-reminders >/dev/null && g4-reminders --daemon > /dev/null 2>&1 &
+if command -v g4-calendar >/dev/null; then
+	g4-calendar --daemon > /dev/null 2>&1 &     # calendar alerts, syncing, and Reminders' alerts too
+elif command -v g4-reminders >/dev/null; then
+	g4-reminders --daemon > /dev/null 2>&1 &
+fi
 command -v g4-stickies >/dev/null && g4-stickies --login > /dev/null 2>&1 &
 
 # The lock screen and screen saver (g4-lock). If it ever stops while the screen is

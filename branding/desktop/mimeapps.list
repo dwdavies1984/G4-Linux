@@ -63,3 +63,7 @@ application/x-macbinary=g4-archive.desktop
 application/x-apple-diskimage=g4-archive.desktop
 application/x-lha=g4-archive.desktop
 application/vnd.ms-cab-compressed=g4-archive.desktop
+text/calendar=g4-calendar.desktop
+application/ics=g4-calendar.desktop
+text/vcard=g4-contacts.desktop
+text/x-vcard=g4-contacts.desktop

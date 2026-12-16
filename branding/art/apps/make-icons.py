@@ -153,6 +153,22 @@ ICONS["pictures"] = tile("#7fd0ff", "#e9f6ff",
 keys = "".join(f'<rect x="{33 + c * 16.5}" y="{56 + r * 14.5}" width="13" height="11" rx="3" fill="{"#f5821f" if c == 3 else "#6b717d"}"/>' for r in range(3) for c in range(4))
 ICONS["calculator"] = tile("#50545e", "#1b1d22", '<rect x="33" y="30" width="62.5" height="20" rx="4" fill="#cfe3c4"/><path d="M84 34.5v11" stroke="#22301c" stroke-width="3" stroke-linecap="round"/>' + keys, rim=.5)
 
+# ---- Calendar: a page of days, today in red ----
+days = "".join(
+    f'<circle cx="{26 + c * 12.7:.1f}" cy="{52 + r * 13.5:.1f}" r="6.4" fill="#ff3b30"/>' if (r, c) == (2, 4) else
+    f'<rect x="{21 + c * 12.7:.1f}" y="{47 + r * 13.5:.1f}" width="10" height="10" rx="2.6" fill="{"#c9ced8" if c >= 5 else "#dde1e8"}"/>'
+    for r in range(5) for c in range(7))
+rings = "".join(f'<rect x="{x}" y="10" width="5" height="16" rx="2.5" fill="#fff" opacity=".9"/>' for x in (38, 61.5, 85))
+ICONS["calendar"] = tile("#ffffff", "#e3e6ec", '<path d="M4 4h120v30H4z" fill="url(#cr)"/>' + rings + days,
+    '<linearGradient id="cr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff6b5f"/><stop offset="1" stop-color="#e2322a"/></linearGradient>', rim=.9)
+
+# ---- Contacts: a card with a person on it, on warm leather ----
+card = '<rect x="20" y="36" width="88" height="58" rx="9"/>'
+person = '<circle cx="45" cy="57" r="9.5" fill="#9aa3b2"/><path d="M28.5 85a16.5 14 0 0 1 33 0z" fill="#9aa3b2"/>'
+rules = "".join(f'<path d="M70 {y}h{w}" stroke="#c3c9d3" stroke-width="4" stroke-linecap="round"/>' for y, w in [(54, 26), (65, 22), (76, 16)])
+ICONS["contacts"] = tile("#f5c983", "#c47c2e", shadowed(card, 3, .3) + f'<g fill="url(#cw)">{card}</g>' + person + rules,
+    '<linearGradient id="cw" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#eceff4"/></linearGradient>', middle="#e2a454")
+
 # ---- Any other program ----
 sq = "".join(f'<rect x="{38 + (i % 2) * 28}" y="{36 + (i // 2) * 28}" width="24" height="24" rx="6" fill="{c}"/>' for i, c in enumerate(["#61bb46", "#fdb827", "#e03a3e", "#009ddc"]))
 ICONS["program"] = tile("#ffffff", "#d3d8e0", sq, rim=.9)

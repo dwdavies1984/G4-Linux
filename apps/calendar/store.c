@@ -852,7 +852,7 @@ GArray *store_range(gint64 from, gint64 to, gboolean all)
 		for (guint k = 0; k < c->events->len; k++) {
 			Event *e = c->events->pdata[k];
 			if (e->recurs || c->birthdays) {
-				if (e->start < to && e->last + (e->end - e->start) + 2 * DAY >= from)
+				if (e->start < to && (e->last == G_MAXINT64 || e->last + (e->end - e->start) + 2 * DAY >= from))
 					event_occurrences(e, from, to, out);
 				continue;
 			}
@@ -1134,7 +1134,14 @@ gboolean undo_last(void)
 			vdir_write(u->path, u->data, strlen(u->data), NULL);
 		else
 			g_unlink(u->path);
-		g_hash_table_add(dirs, g_path_get_dirname(u->path));
+		/* Read it again even if its time and size look the same (file times are coarse:
+		 * an undo straight after a change can write within the same few milliseconds). */
+		g_autofree char *dir = g_path_get_dirname(u->path), *file = g_path_get_basename(u->path);
+		Calendar *c = store_find_dir(dir);
+		Event *e = c ? g_hash_table_lookup(c->by_file, file) : NULL;
+		if (e)
+			e->mtime = -1;
+		g_hash_table_add(dirs, g_steal_pointer(&dir));
 		undo_free(u);
 	}
 	GHashTableIter it;

@@ -9,6 +9,7 @@ GtkApplication *cal_app;
 GtkWidget *main_window;
 gint64 view_date;
 Occ selected;
+gboolean want_editor;
 
 static GtkWidget *side, *cal_list, *mini, *status_label, *status_spin;
 static GtkWidget *title, *subtitle, *stack, *grid, *month, *year, *results, *results_list;
@@ -203,18 +204,16 @@ static void on_view(GtkToggleButton *b, gpointer u)
 
 /* ---- The sidebar ---- */
 
-static const char *group_name(Calendar *c)
+/* The sidebar heading a calendar comes under (a copy: free it). */
+static char *group_name(Calendar *c)
 {
 	if (c->birthdays)
-		return "Other";
+		return g_strdup("Other");
 	if (!c->account)
-		return "On My Mac";
-	static GPtrArray *accs;
-	if (accs)
-		g_ptr_array_unref(accs);
-	accs = accounts_load();
+		return g_strdup("On My Mac");
+	g_autoptr(GPtrArray) accs = accounts_load();
 	Account *a = account_find(accs, c->account);
-	return a ? a->name : "Account";
+	return g_strdup(a ? a->name : "Account");
 }
 
 static void side_header(GtkListBoxRow *row, GtkListBoxRow *before, gpointer u)
@@ -222,8 +221,9 @@ static void side_header(GtkListBoxRow *row, GtkListBoxRow *before, gpointer u)
 	(void)u;
 	Calendar *c = g_object_get_data(G_OBJECT(row), "cal");
 	Calendar *p = before ? g_object_get_data(G_OBJECT(before), "cal") : NULL;
-	const char *g = group_name(c);
-	if (p && !strcmp(group_name(p), g)) {
+	g_autofree char *g = group_name(c);
+	g_autofree char *pg = p ? group_name(p) : NULL;
+	if (pg && !strcmp(pg, g)) {
 		gtk_list_box_row_set_header(row, NULL);
 		return;
 	}
@@ -848,8 +848,8 @@ void window_show_event(const char *uid, gint64 when)
 			if (!o->allday)
 				grid_scroll_to_hour(grid, minute_of_day(o->start) / 60.0 - 1);
 			/* The popover, once the view has drawn it where it is. */
-			g_object_set_data(G_OBJECT(grid), "open-selected", GINT_TO_POINTER(1));
-			gtk_widget_queue_draw(grid);
+			want_editor = TRUE;
+			gtk_widget_queue_draw(stack);
 			return;
 		}
 	}
@@ -986,7 +986,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 		case GDK_KEY_Right: step(1); return TRUE;
 		case GDK_KEY_e:
 			if (selected.ev) {
-				g_object_set_data(G_OBJECT(grid), "open-selected", GINT_TO_POINTER(1));
+				want_editor = TRUE;
 				gtk_widget_queue_draw(stack);
 			}
 			return TRUE;
@@ -1009,7 +1009,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 		return TRUE;
 	}
 	if ((k == GDK_KEY_Return || k == GDK_KEY_KP_Enter) && selected.ev) {
-		g_object_set_data(G_OBJECT(grid), "open-selected", GINT_TO_POINTER(1));
+		want_editor = TRUE;
 		gtk_widget_queue_draw(stack);
 		return TRUE;
 	}
@@ -1023,8 +1023,8 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 /* ---- The window ---- */
 
 static const char CSS[] =
-	".g4cal .toolbar { padding: 6px 10px; background: shade(@theme_bg_color, 0.97); border-bottom: 1px solid alpha(@theme_fg_color, 0.14); }"
-	".g4cal .toolbar button { padding: 2px 12px; min-height: 20px; }"
+	".g4cal .g4toolbar { padding: 6px 10px; background: shade(@theme_bg_color, 0.97); border-bottom: 1px solid alpha(@theme_fg_color, 0.14); }"
+	".g4cal .g4toolbar button { padding: 2px 12px; min-height: 20px; }"
 	".g4cal .views button { padding: 2px 16px; border-radius: 0; }"
 	".g4cal .views button:first-child { border-radius: 6px 0 0 6px; }"
 	".g4cal .views button:last-child { border-radius: 0 6px 6px 0; }"
@@ -1163,7 +1163,7 @@ void window_new(void)
 
 	/* The toolbar. */
 	GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-	gtk_style_context_add_class(gtk_widget_get_style_context(bar), "toolbar");
+	gtk_style_context_add_class(gtk_widget_get_style_context(bar), "g4toolbar");
 	cal_toggle = gtk_toggle_button_new_with_label("Calendars");
 	gtk_widget_set_tooltip_text(cal_toggle, "Show or hide the calendar list");
 	gtk_widget_set_can_focus(cal_toggle, FALSE);
@@ -1294,6 +1294,7 @@ void window_new(void)
 		view_date = last_day;
 	show_view();
 	gtk_window_present(GTK_WINDOW(main_window));
+	gtk_window_set_focus(GTK_WINDOW(main_window), NULL);
 	grid_scroll_to_hour(grid, -2);
 
 	store_load(loaded, NULL);
@@ -1301,6 +1302,18 @@ void window_new(void)
 	tick_id = g_timeout_add_seconds(30, minute_tick, NULL);
 	sync_timer = g_timeout_add_seconds(60, sync_tick, NULL);
 	window_sync(FALSE);
+}
+
+void window_reload_all(void)
+{
+	window_select(NULL);
+	editor_close();
+	store_free_all();
+	store_init();
+	window_reload_calendars();
+	store_load(loaded, NULL);
+	store_watch(store_changed);
+	window_refresh();
 }
 
 void window_open_ics(GFile *f)

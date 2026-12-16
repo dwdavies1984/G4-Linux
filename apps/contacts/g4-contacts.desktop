@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Contacts
+GenericName=Address Book
+Comment=Keep people's numbers, emails and addresses, on this computer or with iCloud, Fastmail and others
+Exec=g4-contacts %F
+Icon=g4-contacts
+Terminal=false
+StartupNotify=true
+StartupWMClass=Contacts
+Categories=GTK;Office;ContactManagement;
+MimeType=text/vcard;text/x-vcard;text/directory;
+Keywords=contacts;address book;people;phone;email;vcard;carddav;icloud;

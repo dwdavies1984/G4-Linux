@@ -193,6 +193,30 @@ static const SecretSchema schema = {
 	.attributes = {{"account", SECRET_SCHEMA_ATTRIBUTE_STRING}, {NULL, 0}},
 };
 static int keyring_works = -1;          /* not tried yet */
+
+/* Only a keyring that's already running: asking the bus to start one could leave us
+ * waiting on a prompt to unlock it that nobody sees. */
+static gboolean keyring_running(void)
+{
+	static int known = -1;
+	if (known >= 0)
+		return known;
+	known = 0;
+	GDBusConnection *c = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+	if (!c)
+		return FALSE;
+	GVariant *v = g_dbus_connection_call_sync(c, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+						  "NameHasOwner", g_variant_new("(s)", "org.freedesktop.secrets"),
+						  G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NONE, 2000, NULL, NULL);
+	if (v) {
+		gboolean b = FALSE;
+		g_variant_get(v, "(b)", &b);
+		known = b;
+		g_variant_unref(v);
+	}
+	g_object_unref(c);
+	return known;
+}
 #endif
 
 static char *password_file(void)
@@ -221,7 +245,7 @@ static gboolean password_file_save(GKeyFile *k, GError **err)
 const char *password_where(void)
 {
 #ifdef HAVE_LIBSECRET
-	if (keyring_works == 1)
+	if (keyring_works != 0 && keyring_running())
 		return "Passwords are kept in your keyring.";
 #endif
 	return "Passwords are kept in a file only you can read (~/.config/g4linux/account-passwords). "
@@ -231,7 +255,7 @@ const char *password_where(void)
 char *password_get(const char *id)
 {
 #ifdef HAVE_LIBSECRET
-	if (keyring_works != 0) {
+	if (keyring_works != 0 && keyring_running()) {
 		GError *e = NULL;
 		char *p = secret_password_lookup_sync(&schema, NULL, &e, "account", id, NULL);
 		if (e) {
@@ -254,7 +278,7 @@ char *password_get(const char *id)
 gboolean password_set(const char *id, const char *password, GError **err)
 {
 #ifdef HAVE_LIBSECRET
-	if (keyring_works != 0) {
+	if (keyring_works != 0 && keyring_running()) {
 		GError *e = NULL;
 		g_autofree char *label = g_strdup_printf("G4 Linux account %s", id);
 		if (secret_password_store_sync(&schema, SECRET_COLLECTION_DEFAULT, label, password, NULL, &e,
@@ -281,7 +305,7 @@ gboolean password_set(const char *id, const char *password, GError **err)
 void password_forget(const char *id)
 {
 #ifdef HAVE_LIBSECRET
-	if (keyring_works != 0)
+	if (keyring_works != 0 && keyring_running())
 		secret_password_clear_sync(&schema, NULL, NULL, "account", id, NULL);
 #endif
 	g_autoptr(GKeyFile) k = password_file_load();

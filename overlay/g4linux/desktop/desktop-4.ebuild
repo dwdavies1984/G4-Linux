@@ -78,6 +78,8 @@ RDEPEND="
 	g4linux/stickies
 	g4linux/voicememos
 	g4linux/mail
+	g4linux/calendar
+	g4linux/contacts
 	g4linux/pictures
 	g4linux/archive
 "

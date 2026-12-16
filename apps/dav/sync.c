@@ -273,6 +273,7 @@ typedef struct {
 	gboolean changed;
 	int fetched, sent, deleted;
 	gboolean readonly;
+	GKeyFile *state;                /* its .g4sync.ini, for checkpoints */
 } Coll;
 
 static const char *ext_of(const SyncTarget *t) { return t->kind == DAV_CALDAV ? ".ics" : ".vcf"; }
@@ -347,6 +348,8 @@ static gboolean looks_right(const SyncTarget *t, const char *data, gsize len)
 				    t->kind == DAV_CALDAV ? 15 : 11);
 }
 
+static void save_items(Coll *c, GKeyFile *k);
+
 static void got_item(const char *href, const char *etag, const char *data, gsize len, gpointer user)
 {
 	Coll *c = user;
@@ -366,6 +369,10 @@ static void got_item(const char *href, const char *etag, const char *data, gsize
 	g_hash_table_replace(c->file_of, g_strdup(key), g_strdup(file));
 	c->changed = TRUE;
 	c->fetched++;
+	if (c->state && c->fetched % 50 == 0) {
+		save_items(c, c->state);
+		state_save(c->dir, c->state, NULL);
+	}
 }
 
 static void load_items(Coll *c, GKeyFile *k)
@@ -466,6 +473,17 @@ static gboolean send_file(Coll *c, const char *file, const char *href, const cha
 	return TRUE;
 }
 
+/* Record what's been done so far, every so often in a long sync: if it's cut short
+ * (the Mac sleeps, the program quits), the next one carries on rather than starts over. */
+static void checkpoint(Coll *c, GKeyFile *k)
+{
+	static int n;
+	if (++n % 50)
+		return;
+	save_items(c, k);
+	state_save(c->dir, k, NULL);
+}
+
 /* The work of a sync, once the folder's state is loaded. FALSE (and err) if it failed
  * part way: what was done so far is still recorded. */
 static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gboolean force,
@@ -506,8 +524,10 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 		GError *e = NULL;
 		if (!now) {
 			/* Deleted here. */
-			if (rhref && !c->readonly && dav_delete(client, s->href, s->etag, &e)) {
+			g_autofree char *url = dav_resolve(col->href, s->href);
+			if (rhref && !c->readonly && dav_delete(client, url, s->etag, &e)) {
 				c->deleted++;
+				checkpoint(c, k);
 			} else if (rhref) {
 				if (e && !(e->domain == DAV_ERROR && (e->code == DAV_ERR_CONFLICT || e->code == DAV_ERR_AUTH))) {
 					g_propagate_error(err, e);
@@ -521,6 +541,7 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 			/* Changed here. */
 			if (!rhref) {
 				drop_file(c, file);                             /* and deleted there */
+				g_hash_table_remove(files, file);
 			} else if (c->readonly) {
 				g_ptr_array_add(fetch, g_strdup(rhref));
 			} else if (!send_file(c, file, s->href, s->etag, FALSE, &e)) {
@@ -535,6 +556,7 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 			}
 		} else if (!rhref) {
 			drop_file(c, file);                                     /* deleted there */
+			g_hash_table_remove(files, file);
 		} else if (g_strcmp0(retag, s->etag) || !*s->etag) {
 			g_ptr_array_add(fetch, g_strdup(rhref));                /* changed there */
 		}
@@ -546,15 +568,28 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 			continue;
 		GError *e = NULL;
 		g_autofree char *esc = g_uri_escape_string(key, "@+", FALSE);
+		g_autofree char *hk = href_key(col->href, esc);
 		if (!send_file(c, key, esc, NULL, TRUE, &e)) {
-			if (e->domain == DAV_ERROR && (e->code == DAV_ERR_CONFLICT || e->code == DAV_ERR_AUTH)) {
-				g_clear_error(&e);              /* left for the next sync */
+			if (e->domain == DAV_ERROR && e->code == DAV_ERR_CONFLICT) {
+				/* It's there already (an earlier sync was cut short after sending it):
+				 * this file is that item. Take the server's copy of it. */
+				g_clear_error(&e);
+				ItemState *s = g_new0(ItemState, 1);
+				s->etag = g_strdup("");
+				s->sha = g_strdup(val);
+				s->href = g_strdup(esc);
+				g_hash_table_replace(c->items, g_strdup(key), s);
+				g_hash_table_replace(c->file_of, g_strdup(hk), g_strdup(key));
+			} else if (e->domain == DAV_ERROR && e->code == DAV_ERR_AUTH) {
+				g_clear_error(&e);              /* not allowed: left for the next sync */
+				g_hash_table_add(done_keys, g_strdup(hk));
 			} else {
 				g_propagate_error(err, e);
 				return FALSE;
 			}
 		} else {
-			g_hash_table_add(done_keys, href_key(col->href, esc));
+			g_hash_table_add(done_keys, g_strdup(hk));
+			checkpoint(c, k);
 		}
 	}
 	/* New there. */
@@ -587,6 +622,7 @@ static gboolean sync_collection(const SyncTarget *t, DavClient *client, const ch
 		.file_of = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free),
 	};
 	g_autoptr(GKeyFile) k = state_load(dir);
+	c.state = k;
 	load_items(&c, k);
 	g_autoptr(GHashTable) files = local_files(&c);
 	g_autofree char *old_ctag = g_key_file_get_string(k, "Collection", "ctag", NULL);
@@ -821,7 +857,7 @@ typedef struct {
 } Job;
 
 static int running;
-static Job *queued;
+static GQueue queued = G_QUEUE_INIT;       /* jobs waiting, one per target */
 
 static void job_free(Job *j)
 {
@@ -848,11 +884,8 @@ static void job_done(GObject *src, GAsyncResult *res, gpointer data)
 	if (j->done && r)
 		j->done(r, j->user);
 	sync_result_free(r);
-	if (queued && !running) {
-		Job *next = queued;
-		queued = NULL;
-		run(next);
-	}
+	if (!running && !g_queue_is_empty(&queued))
+		run(g_queue_pop_head(&queued));
 }
 
 static void run(Job *j)
@@ -878,17 +911,22 @@ void sync_start(const SyncTarget *t, const char *account_id, gboolean force, Syn
 	j->force = force;
 	j->done = done;
 	j->user = user;
-	if (running) {
-		/* One at a time: the latest request waits for the one running (any
-		 * earlier waiting one is folded into it, as "everything"). */
-		if (queued) {
-			if (g_strcmp0(queued->account, j->account))
-				g_clear_pointer(&j->account, g_free);
-			j->force |= queued->force;
-			job_free(queued);
-		}
-		queued = j;
+	if (!running) {
+		run(j);
 		return;
 	}
-	run(j);
+	/* One at a time. A request for a target already waiting is folded into it (as
+	 * "every account", if they asked for different ones). */
+	for (GList *l = queued.head; l; l = l->next) {
+		Job *q = l->data;
+		if (q->t.kind != j->t.kind || g_strcmp0(q->t.root, j->t.root) || g_strcmp0(q->t.component, j->t.component))
+			continue;
+		if (g_strcmp0(q->account, j->account))
+			g_clear_pointer(&j->account, g_free);
+		j->force |= q->force;
+		job_free(q);
+		l->data = j;
+		return;
+	}
+	g_queue_push_tail(&queued, j);
 }

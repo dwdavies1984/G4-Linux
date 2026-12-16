@@ -85,6 +85,7 @@ int minute_of_day(gint64 t);
 int days_in_month(int y, int m);
 gint64 week_start_of(gint64 t);
 gint64 day_at(gint64 day, int minutes); /* that day at a wall-clock time (minutes from midnight) */
+int day_diff(gint64 a, gint64 b);       /* days from a's day to b's */
 int iso_week(gint64 t);
 
 /* iCalendar times. A time in a property (DTSTART, DTEND, RECURRENCE-ID, EXDATE...)
@@ -273,6 +274,7 @@ void window_sync(gboolean force);
 void window_open_ics(GFile *f);         /* from Files: import it */
 void window_new_event(void);
 void window_reload_calendars(void);
+void window_reload_all(void);           /* read everything again (the time zone changed) */
 void window_show_event(const char *uid, gint64 when);
 gboolean is_dark(void);
 /* Colours for drawing, for light and dark. */
@@ -284,6 +286,16 @@ const Palette *palette_now(void);
 void color_rgb(guint32 c, double *r, double *g, double *b);
 
 /* ---- Views: grid.c, month.c, year.c ---- */
+
+extern gboolean want_editor;            /* open the popover on the selected event when it's next drawn */
+/* Drawing helpers (grid.c). */
+void round_rect(cairo_t *cr, double x, double y, double w, double h, double r);
+typedef struct { double fill[3], bar[3], text[3], dim[3]; } EventInk;
+void event_ink(guint32 color, gboolean sel, EventInk *ink);
+PangoLayout *layout_text(GtkWidget *w, const char *text, double px, int weight);
+void show_layout(cairo_t *cr, PangoLayout *l, double x, double y, const double rgb[3]);
+/* The context menu for an event (Open, Delete, Calendar). */
+void event_menu(GtkWidget *w, GdkEvent *e, const Occ *o, const GdkRectangle *at);
 
 GtkWidget *grid_new(void);              /* Day and Week */
 void grid_set(GtkWidget *g, gint64 first_day, int days);
@@ -319,6 +331,10 @@ int import_ics(const char *path, Calendar *into, GError **err);
 gboolean export_ics(Calendar *c, const char *path, GError **err);
 void import_dialog(GtkWindow *parent, const char *path);
 void export_dialog(GtkWindow *parent, Calendar *c);
+
+/* ---- Tests: selftest.c (g4-calendar --self-test) ---- */
+
+int self_test(void);
 
 /* ---- The daemon: daemon.c ---- */
 
