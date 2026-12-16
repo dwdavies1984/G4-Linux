@@ -108,6 +108,9 @@ The measuring itself (the script, awk and perfwin) used 3–10 s of processor pe
 | The compositor with --debug, a window redrawing 4 times a second | main 86, watchdog 65 wake-ups/s (10 ms polling to close each run of frames) | **main 33, watchdog 6** (asleep until the next thing is due) | the VM (llvmpipe); not yet on the PowerBook |
 | The compositor without --debug | main 28, watchdog 6 | the same | the VM |
 | measure.sh's warm starts | one start (±0.5 s) | the median of three | – |
+| The polkit agent, idle all session | 18.6 MB PSS (GTK, fonts, theme and Mesa loaded) | **0.8 MB PSS** (GLib, GIO and polkit-agent-1; its window is g4-polkit-dialog, run only while asking) | the PowerBook |
+| The password prompt appearing | at once (GTK already in memory) | 1.05–1.3 s (the dialog starts GTK) | the PowerBook |
+| Text: a window | a fresh start: mapped at 0.93–1.95 s | a window from a running Text: 0.41–0.58 s | the PowerBook |
 
 The table's 88 compositor wake-ups a second were its --debug build, which the effects work runs. The X server's idle
 6.45% follows whoever draws: at 09:49 the Dock redrew 4 times a second (g4-shell: 176 X requests a second), at 09:57 a

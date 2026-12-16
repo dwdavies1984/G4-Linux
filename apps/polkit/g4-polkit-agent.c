@@ -10,22 +10,36 @@
  *               Password:  ••••••••
  *                                               [Cancel]  [OK]
  *
- * The password goes to polkit's own helper (polkit-agent-helper-1, which runs PAM as
- * root) through polkit-agent-1, and is wiped here once it's sent. Requests come one at
- * a time; others wait their turn.
+ * It runs all session long, so it is small: GLib, GIO and polkit-agent-1, and no GTK.
+ * The window is another program, g4-polkit-dialog, started for each request and gone
+ * once it's answered: GTK, its fonts and its theme are in memory only while someone is
+ * being asked (on a G4, some 3 MB here instead of 18-20 MB all session).
+ *
+ * The two talk over the dialog's standard input and output, pipes only they hold: this
+ * tells it what to show, it says what was typed (talk.h). The password goes on to
+ * polkit's own helper (polkit-agent-helper-1, which runs PAM as root) through
+ * polkit-agent-1, and is wiped here once it's sent. Requests come one at a time; others
+ * wait their turn.
  *
  * g4-session starts it once per session (and again if it stops). */
 #define _GNU_SOURCE
 #define POLKIT_AGENT_I_KNOW_API_IS_SUBJECT_TO_CHANGE
 #include <polkitagent/polkitagent.h>
-#include <gtk/gtk.h>
+#include <glib-unix.h>
+#include <errno.h>
 #include <grp.h>
-#include <math.h>
 #include <pwd.h>
+#include <signal.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
-#define VERSION "1"
+#include "talk.h"
+
+#define VERSION "2"
+#ifndef DIALOG
+#define DIALOG "/usr/libexec/g4-polkit-dialog"
+#endif
 
 /* ---- Who's asking ---- */
 
@@ -233,11 +247,16 @@ typedef struct {
 	GPtrArray *people;
 	GCancellable *cancellable;
 	gulong cancel_id;
-	GtkWidget *win, *choose, *pass, *note, *ok, *spin;
 	PolkitAgentSession *session;
 	char *typed;            /* the password, until the helper asks for it */
 	gboolean finished;
 	int tries;
+	/* The dialog: its process, the pipe to it and the one from it. */
+	GPid dialog;
+	int to, from;
+	guint from_watch;
+	char in[4096];          /* what it has said, not yet a whole line (wiped as it goes) */
+	size_t in_len;
 } Request;
 
 static GQueue waiting = G_QUEUE_INIT;
@@ -264,6 +283,24 @@ static void session_drop(Request *r)
 	r->session = NULL;
 }
 
+/* The dialog: told to go (its pipe closed; and SIGTERM, should it not). */
+static void dialog_close(Request *r)
+{
+	if (r->from_watch)
+		g_source_remove(r->from_watch);
+	r->from_watch = 0;
+	if (r->to >= 0)
+		close(r->to);
+	if (r->from >= 0)
+		close(r->from);
+	r->to = r->from = -1;
+	if (r->dialog)
+		kill(r->dialog, SIGTERM);
+	r->dialog = 0;
+	explicit_bzero(r->in, sizeof r->in);
+	r->in_len = 0;
+}
+
 /* Done, one way or the other: answer polkit, close the window, and on to the next. */
 static void finish(Request *r, gboolean ok, const char *why)
 {
@@ -275,11 +312,7 @@ static void finish(Request *r, gboolean ok, const char *why)
 	if (r->cancel_id)
 		g_cancellable_disconnect(r->cancellable, r->cancel_id);
 	r->cancel_id = 0;
-	if (r->pass)
-		gtk_entry_set_text(GTK_ENTRY(r->pass), "");
-	if (r->win)
-		gtk_widget_destroy(r->win);
-	r->win = NULL;
+	dialog_close(r);
 	if (ok)
 		g_task_return_boolean(r->task, TRUE);
 	else
@@ -317,29 +350,6 @@ static void on_cancelled(GCancellable *c, gpointer u)
 
 /* ---- Talking to polkit's helper ---- */
 
-static void say_note(Request *r, const char *text, gboolean error)
-{
-	gtk_label_set_text(GTK_LABEL(r->note), text ? text : "");
-	GtkStyleContext *sc = gtk_widget_get_style_context(r->note);
-	if (error)
-		gtk_style_context_add_class(sc, "g4-auth-error");
-	else
-		gtk_style_context_remove_class(sc, "g4-auth-error");
-}
-
-static void busy(Request *r, gboolean on)
-{
-	gtk_widget_set_sensitive(r->pass, !on);
-	gtk_widget_set_sensitive(r->ok, !on);
-	if (r->choose)
-		gtk_widget_set_sensitive(r->choose, !on);
-	if (on)
-		gtk_spinner_start(GTK_SPINNER(r->spin));
-	else
-		gtk_spinner_stop(GTK_SPINNER(r->spin));
-	gtk_widget_set_visible(r->spin, on);
-}
-
 static void on_request(PolkitAgentSession *s, const char *prompt, gboolean echo, gpointer u)
 {
 	Request *r = u;
@@ -349,51 +359,19 @@ static void on_request(PolkitAgentSession *s, const char *prompt, gboolean echo,
 		return;
 	}
 	/* A second question (a code, a new password): asked in the same field. */
-	busy(r, FALSE);
-	say_note(r, prompt, FALSE);
-	gtk_entry_set_visibility(GTK_ENTRY(r->pass), echo);
-	gtk_entry_set_text(GTK_ENTRY(r->pass), "");
-	gtk_widget_grab_focus(r->pass);
+	talk_send(r->to, echo ? "prompt-shown" : "prompt", prompt);
 }
 
 static void on_show_error(PolkitAgentSession *s, const char *text, gpointer u)
 {
 	(void)s;
-	say_note(u, text, TRUE);
+	talk_send(((Request *)u)->to, "error", text);
 }
 
 static void on_show_info(PolkitAgentSession *s, const char *text, gpointer u)
 {
 	(void)s;
-	say_note(u, text, FALSE);
-}
-
-static gboolean shake_step(gpointer u)
-{
-	GtkWidget *w = u;
-	if (gtk_widget_in_destruction(w) || !gtk_widget_get_visible(w))
-		return G_SOURCE_REMOVE;
-	int *n = g_object_get_data(G_OBJECT(w), "g4-shake"), x0 = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "g4-x"));
-	static const int at[] = {-10, 10, -8, 8, -5, 5, -2, 0};
-	int x, y;
-	gtk_window_get_position(GTK_WINDOW(w), &x, &y);
-	gtk_window_move(GTK_WINDOW(w), x0 + at[*n], y);
-	if (++*n < (int)G_N_ELEMENTS(at))
-		return G_SOURCE_CONTINUE;
-	g_object_set_data(G_OBJECT(w), "g4-shake", NULL);
-	return G_SOURCE_REMOVE;
-}
-
-/* Wrong: the window shakes its head, as the Mac's does. */
-static void shake(GtkWidget *w)
-{
-	if (g_object_get_data(G_OBJECT(w), "g4-shake"))
-		return;
-	int x, y;
-	gtk_window_get_position(GTK_WINDOW(w), &x, &y);
-	g_object_set_data_full(G_OBJECT(w), "g4-shake", g_new0(int, 1), g_free);
-	g_object_set_data(G_OBJECT(w), "g4-x", GINT_TO_POINTER(x));
-	g_timeout_add_full(G_PRIORITY_DEFAULT, 40, shake_step, g_object_ref(w), g_object_unref);
+	talk_send(((Request *)u)->to, "note", text);
 }
 
 static void on_completed(PolkitAgentSession *s, gboolean gained, gpointer u)
@@ -406,38 +384,38 @@ static void on_completed(PolkitAgentSession *s, gboolean gained, gpointer u)
 		return;
 	}
 	r->tries++;
-	busy(r, FALSE);
-	gtk_entry_set_visibility(GTK_ENTRY(r->pass), FALSE);
-	gtk_entry_set_text(GTK_ENTRY(r->pass), "");
-	gtk_widget_grab_focus(r->pass);
-	if (!*gtk_label_get_text(GTK_LABEL(r->note)) || !gtk_style_context_has_class(gtk_widget_get_style_context(r->note), "g4-auth-error"))
-		say_note(r, "That password didn’t work. Try again.", TRUE);
-	shake(r->win);
+	talk_send(r->to, "wrong", NULL);       /* (the dialog shakes its head, and asks again) */
 }
 
-static Person *chosen(Request *r)
-{
-	int i = r->choose ? gtk_combo_box_get_active(GTK_COMBO_BOX(r->choose)) : 0;
-	return r->people->pdata[i >= 0 && (guint)i < r->people->len ? i : 0];
-}
+/* ---- What the dialog says ---- */
 
-static void on_ok(GtkWidget *w, gpointer u)
+/* "answer N PASSWORD": OK, with person N and PASSWORD (in base64). */
+static void answer(Request *r, char *line)
 {
-	(void)w;
-	Request *r = u;
-	if (!gtk_widget_get_sensitive(r->ok))
+	char *sp = strchr(line, ' ');
+	if (!sp)
 		return;
+	*sp = 0;
+	int n = atoi(line);
+	char *pass = sp + 1;
+	gsize len = 0;
+	g_base64_decode_inplace(pass, &len);
+	pass[len] = 0;
+	if (memchr(pass, 0, len)) {             /* (no NUL can be in a password) */
+		explicit_bzero(pass, len);
+		return;
+	}
 	wipe(&r->typed);
-	r->typed = g_strdup(gtk_entry_get_text(GTK_ENTRY(r->pass)));
-	say_note(r, "", FALSE);
-	busy(r, TRUE);
+	r->typed = g_strndup(pass, len);
+	explicit_bzero(pass, len);
 	if (r->session) {
 		/* Answering a second question. */
 		polkit_agent_session_response(r->session, r->typed);
 		wipe(&r->typed);
 		return;
 	}
-	r->session = polkit_agent_session_new(chosen(r)->id, r->cookie);
+	Person *p = r->people->pdata[n >= 0 && (guint)n < r->people->len ? n : 0];
+	r->session = polkit_agent_session_new(p->id, r->cookie);
 	g_signal_connect(r->session, "request", G_CALLBACK(on_request), r);
 	g_signal_connect(r->session, "show-error", G_CALLBACK(on_show_error), r);
 	g_signal_connect(r->session, "show-info", G_CALLBACK(on_show_info), r);
@@ -445,195 +423,90 @@ static void on_ok(GtkWidget *w, gpointer u)
 	polkit_agent_session_initiate(r->session);
 }
 
-static void on_cancel(GtkWidget *w, gpointer u)
+/* Lines from the dialog, read straight into r->in (no copies left in buffers). */
+static gboolean on_dialog_said(int fd, GIOCondition cond, gpointer u)
 {
-	(void)w;
-	finish(u, FALSE, "Authentication dialog was dismissed by the user");
-}
-
-static gboolean on_delete(GtkWidget *w, GdkEvent *e, gpointer u)
-{
-	(void)w; (void)e;
-	finish(u, FALSE, "Authentication dialog was dismissed by the user");
-	return TRUE;
-}
-
-static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
-{
-	(void)w;
-	if (e->keyval == GDK_KEY_Escape) {
-		finish(u, FALSE, "Authentication dialog was dismissed by the user");
-		return TRUE;
-	}
-	return FALSE;
-}
-
-/* ---- The window ---- */
-
-/* The Mac's padlock, drawn: the shackle, and the body with a keyhole; the asking
- * program's icon (or the action's) in the corner. */
-static gboolean draw_lock(GtkWidget *w, cairo_t *cr, gpointer u)
-{
-	(void)w;
+	(void)cond;
 	Request *r = u;
-	double cx = 34, top = 6;
-	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-	cairo_arc(cr, cx, top + 19, 13, G_PI, 2 * G_PI);
-	cairo_line_to(cr, cx + 13, top + 30);
-	cairo_move_to(cr, cx - 13, top + 19);
-	cairo_line_to(cr, cx - 13, top + 30);
-	cairo_set_line_width(cr, 6.5);
-	cairo_pattern_t *steel = cairo_pattern_create_linear(cx - 16, 0, cx + 16, 0);
-	cairo_pattern_add_color_stop_rgb(steel, 0, .62, .63, .66);
-	cairo_pattern_add_color_stop_rgb(steel, .45, .92, .93, .95);
-	cairo_pattern_add_color_stop_rgb(steel, 1, .55, .56, .59);
-	cairo_set_source(cr, steel);
-	cairo_stroke(cr);
-	cairo_pattern_destroy(steel);
-	double bx = cx - 22, by = top + 28, bw = 44, bh = 34, rr = 6;
-	cairo_new_sub_path(cr);
-	cairo_arc(cr, bx + bw - rr, by + rr, rr, -G_PI / 2, 0);
-	cairo_arc(cr, bx + bw - rr, by + bh - rr, rr, 0, G_PI / 2);
-	cairo_arc(cr, bx + rr, by + bh - rr, rr, G_PI / 2, G_PI);
-	cairo_arc(cr, bx + rr, by + rr, rr, G_PI, 3 * G_PI / 2);
-	cairo_close_path(cr);
-	cairo_pattern_t *gold = cairo_pattern_create_linear(0, by, 0, by + bh);
-	cairo_pattern_add_color_stop_rgb(gold, 0, .99, .83, .38);
-	cairo_pattern_add_color_stop_rgb(gold, 1, .86, .56, .13);
-	cairo_set_source(cr, gold);
-	cairo_fill_preserve(cr);
-	cairo_pattern_destroy(gold);
-	cairo_set_source_rgba(cr, .45, .28, .02, .55);
-	cairo_set_line_width(cr, 1);
-	cairo_stroke(cr);
-	cairo_arc(cr, cx, by + 13, 4, 0, 2 * G_PI);
-	cairo_move_to(cr, cx - 2, by + 15);
-	cairo_line_to(cr, cx - 3, by + 25);
-	cairo_line_to(cr, cx + 3, by + 25);
-	cairo_line_to(cr, cx + 2, by + 15);
-	cairo_set_source_rgba(cr, .35, .2, .02, .75);
-	cairo_fill(cr);
-	if (r->icon && *r->icon) {
-		g_autoptr(GdkPixbuf) p = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), r->icon, 30,
-								  GTK_ICON_LOOKUP_FORCE_SIZE, NULL);
-		if (p) {
-			gdk_cairo_set_source_pixbuf(cr, p, 40, 42);
-			cairo_paint(cr);
-		}
+	ssize_t n = read(fd, r->in + r->in_len, sizeof r->in - 1 - r->in_len);
+	if (n <= 0) {
+		if (n < 0 && errno == EINTR)
+			return G_SOURCE_CONTINUE;
+		/* It has gone (closed, or crashed): as Cancel. */
+		r->from_watch = 0;
+		finish(r, FALSE, "Authentication dialog was dismissed by the user");
+		return G_SOURCE_REMOVE;
 	}
-	return FALSE;
+	r->in_len += n;
+	char *nl;
+	while (!r->finished && (nl = memchr(r->in, '\n', r->in_len))) {
+		*nl = 0;
+		size_t used = nl - r->in + 1;
+		if (!strcmp(r->in, "cancel")) {
+			finish(r, FALSE, "Authentication dialog was dismissed by the user");
+			return G_SOURCE_REMOVE;         /* (finish removed this watch and freed r) */
+		}
+		if (!strncmp(r->in, "answer ", 7))
+			answer(r, r->in + 7);
+		explicit_bzero(r->in, used);
+		memmove(r->in, r->in + used, r->in_len - used);
+		r->in_len -= used;
+		explicit_bzero(r->in + r->in_len, used);
+	}
+	if (r->in_len >= sizeof r->in - 1) {    /* a line that long is nothing the dialog sends */
+		finish(r, FALSE, "The password prompt said something it shouldn't");
+		return G_SOURCE_REMOVE;
+	}
+	return G_SOURCE_CONTINUE;
 }
 
-static GtkWidget *label(const char *text, const char *class, int width_chars)
+/* The dialog quit (or was killed). */
+static void on_dialog_gone(GPid pid, gint status, gpointer u)
 {
-	GtkWidget *l = gtk_label_new(text);
-	gtk_label_set_xalign(GTK_LABEL(l), 0);
-	gtk_label_set_line_wrap(GTK_LABEL(l), TRUE);
-	if (width_chars)
-		gtk_label_set_max_width_chars(GTK_LABEL(l), width_chars);
-	if (class)
-		gtk_style_context_add_class(gtk_widget_get_style_context(l), class);
-	return l;
+	(void)status;
+	(void)u;
+	g_spawn_close_pid(pid);
+	if (current && current->dialog == pid) {
+		current->dialog = 0;
+		finish(current, FALSE, "Authentication dialog was dismissed by the user");
+	}
 }
 
-static void show_request(Request *r)
+/* The window, as its own program: told who asks, why, and who may answer. */
+static gboolean show_request(Request *r)
 {
-	GtkWidget *w = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	r->win = w;
-	gtk_window_set_title(GTK_WINDOW(w), r->program);
-	gtk_window_set_resizable(GTK_WINDOW(w), FALSE);
-	gtk_window_set_position(GTK_WINDOW(w), GTK_WIN_POS_CENTER);
-	gtk_window_set_keep_above(GTK_WINDOW(w), TRUE);
-	gtk_window_set_type_hint(GTK_WINDOW(w), GDK_WINDOW_TYPE_HINT_DIALOG);
-	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(w), TRUE);
-	gtk_window_set_urgency_hint(GTK_WINDOW(w), TRUE);
-	gtk_window_set_icon_name(GTK_WINDOW(w), "dialog-password");
-	gtk_style_context_add_class(gtk_widget_get_style_context(w), "g4-auth");
-	g_signal_connect(w, "delete-event", G_CALLBACK(on_delete), r);
-	g_signal_connect(w, "key-press-event", G_CALLBACK(on_key), r);
-
-	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
-	gtk_container_set_border_width(GTK_CONTAINER(row), 18);
-	gtk_container_add(GTK_CONTAINER(w), row);
-	GtkWidget *lock = gtk_drawing_area_new();
-	gtk_widget_set_size_request(lock, 72, 76);
-	gtk_widget_set_valign(lock, GTK_ALIGN_START);
-	g_signal_connect(lock, "draw", G_CALLBACK(draw_lock), r);
-	gtk_box_pack_start(GTK_BOX(row), lock, FALSE, FALSE, 0);
-
-	GtkWidget *col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-	gtk_box_pack_start(GTK_BOX(row), col, TRUE, TRUE, 0);
-	g_autofree char *heading = g_strdup_printf("%s wants to make changes.", r->program);
-	gtk_box_pack_start(GTK_BOX(col), label(heading, "g4-auth-title", 36), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(col), label("Enter your password to allow this.", "g4-auth-text", 40), FALSE, FALSE, 0);
-	if (r->message && *r->message)
-		gtk_box_pack_start(GTK_BOX(col), label(r->message, "g4-auth-detail", 46), FALSE, FALSE, 0);
-
-	GtkWidget *grid = gtk_grid_new();
-	gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
-	gtk_grid_set_column_spacing(GTK_GRID(grid), 8);
-	gtk_widget_set_margin_top(grid, 12);
-	GtkWidget *l1 = label("User Name:", "g4-auth-key", 0), *l2 = label("Password:", "g4-auth-key", 0);
-	gtk_label_set_xalign(GTK_LABEL(l1), 1);
-	gtk_label_set_xalign(GTK_LABEL(l2), 1);
-	gtk_grid_attach(GTK_GRID(grid), l1, 0, 0, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), l2, 0, 1, 1, 1);
-	if (r->people->len > 1) {
-		/* Several may answer: the person at the Mac first. */
-		r->choose = gtk_combo_box_text_new();
-		for (guint i = 0; i < r->people->len; i++) {
-			Person *p = r->people->pdata[i];
-			g_autofree char *item = strcmp(p->name, p->login) ? g_strdup_printf("%s (%s)", p->name, p->login) : g_strdup(p->name);
-			gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(r->choose), item);
-		}
-		gtk_combo_box_set_active(GTK_COMBO_BOX(r->choose), 0);
-		gtk_grid_attach(GTK_GRID(grid), r->choose, 1, 0, 1, 1);
-	} else {
-		GtkWidget *name = label(((Person *)r->people->pdata[0])->name, "g4-auth-name", 0);
-		gtk_grid_attach(GTK_GRID(grid), name, 1, 0, 1, 1);
+	char *argv[] = {DIALOG, NULL};
+	GError *e = NULL;
+	if (!g_spawn_async_with_pipes(NULL, argv, NULL, G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_CLOEXEC_PIPES, NULL, NULL,
+				      &r->dialog, &r->to, &r->from, NULL, &e)) {
+		g_printerr("g4-polkit-agent: can't show the password prompt (%s): %s\n", DIALOG, e->message);
+		g_error_free(e);
+		r->dialog = 0;
+		return FALSE;
 	}
-	r->pass = gtk_entry_new();
-	gtk_entry_set_visibility(GTK_ENTRY(r->pass), FALSE);
-	gtk_entry_set_input_purpose(GTK_ENTRY(r->pass), GTK_INPUT_PURPOSE_PASSWORD);
-	gtk_entry_set_activates_default(GTK_ENTRY(r->pass), TRUE);
-	gtk_entry_set_width_chars(GTK_ENTRY(r->pass), 24);
-	gtk_widget_set_hexpand(r->pass, TRUE);
-	gtk_grid_attach(GTK_GRID(grid), r->pass, 1, 1, 1, 1);
-	gtk_box_pack_start(GTK_BOX(col), grid, FALSE, FALSE, 0);
-
-	r->note = label("", "g4-auth-note", 46);
-	gtk_widget_set_margin_top(r->note, 4);
-	gtk_box_pack_start(GTK_BOX(col), r->note, FALSE, FALSE, 0);
-
-	GtkWidget *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	gtk_widget_set_margin_top(buttons, 10);
-	r->spin = gtk_spinner_new();
-	gtk_box_pack_start(GTK_BOX(buttons), r->spin, FALSE, FALSE, 0);
-	r->ok = gtk_button_new_with_label("OK");
-	GtkWidget *cancel = gtk_button_new_with_label("Cancel");
-	gtk_style_context_add_class(gtk_widget_get_style_context(r->ok), "suggested-action");
-	gtk_widget_set_size_request(r->ok, 78, -1);
-	gtk_widget_set_size_request(cancel, 78, -1);
-	gtk_box_pack_end(GTK_BOX(buttons), r->ok, FALSE, FALSE, 0);
-	gtk_box_pack_end(GTK_BOX(buttons), cancel, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(col), buttons, FALSE, FALSE, 0);
-	g_signal_connect(r->ok, "clicked", G_CALLBACK(on_ok), r);
-	g_signal_connect(cancel, "clicked", G_CALLBACK(on_cancel), r);
-	gtk_widget_set_can_default(r->ok, TRUE);
-	gtk_window_set_default(GTK_WINDOW(w), r->ok);
-
-	gtk_widget_show_all(w);
-	gtk_widget_hide(r->spin);
-	gtk_widget_grab_focus(r->pass);
-	gtk_window_present_with_time(GTK_WINDOW(w), GDK_CURRENT_TIME);
+	g_child_watch_add(r->dialog, on_dialog_gone, NULL);
+	r->from_watch = g_unix_fd_add(r->from, G_IO_IN | G_IO_HUP | G_IO_ERR, on_dialog_said, r);
+	talk_send(r->to, "program", r->program);
+	talk_send(r->to, "message", r->message);
+	talk_send(r->to, "icon", r->icon);
+	for (guint i = 0; i < r->people->len; i++) {
+		Person *p = r->people->pdata[i];
+		/* As shown: the name; with the login too where there's a choice to make. */
+		g_autofree char *item = r->people->len > 1 && strcmp(p->name, p->login) ? g_strdup_printf("%s (%s)", p->name, p->login)
+										     : g_strdup(p->name);
+		talk_send(r->to, "person", item);
+	}
+	talk_send(r->to, "show", NULL);
+	return TRUE;
 }
 
 static void request_next(void)
 {
-	if (current || g_queue_is_empty(&waiting))
-		return;
-	current = g_queue_pop_head(&waiting);
-	show_request(current);
+	while (!current && !g_queue_is_empty(&waiting)) {
+		current = g_queue_pop_head(&waiting);
+		if (!show_request(current))
+			finish(current, FALSE, "The password prompt couldn't be shown");
+	}
 }
 
 /* ---- polkit's listener ---- */
@@ -667,6 +540,7 @@ static void initiate(PolkitAgentListener *l, const gchar *action_id, const gchar
 	r->message = g_strdup(message);
 	r->icon = g_strdup(icon_name);
 	r->program = who_asks(action_id, details, message);
+	r->to = r->from = -1;
 	if (cancellable) {
 		r->cancellable = g_object_ref(cancellable);
 		r->cancel_id = g_cancellable_connect(cancellable, G_CALLBACK(on_cancelled), r, NULL);
@@ -690,29 +564,25 @@ static void g4_listener_class_init(G4ListenerClass *c)
 	lc->initiate_authentication_finish = initiate_finish;
 }
 
-static const char *CSS =
-	".g4-auth .g4-auth-title { font-family: Inter; font-weight: 700; font-size: 13px; color: #1d1d1f; }"
-	".g4-auth .g4-auth-text { font-family: Inter; font-size: 12px; color: #1d1d1f; }"
-	".g4-auth .g4-auth-detail { font-family: Inter; font-size: 11px; color: #6e6e73; margin-top: 2px; }"
-	".g4-auth .g4-auth-key { font-family: Inter; font-size: 12px; color: #1d1d1f; }"
-	".g4-auth .g4-auth-name { font-family: Inter; font-size: 12px; font-weight: 600; color: #1d1d1f; }"
-	".g4-auth .g4-auth-note { font-family: Inter; font-size: 11px; color: #6e6e73; }"
-	".g4-auth .g4-auth-note.g4-auth-error { color: #d70015; }";
-
 int main(int argc, char **argv)
 {
-	for (int i = 1; i < argc; i++)
+	gboolean idle = FALSE;
+	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--version")) {
 			printf("g4-polkit-agent %s, for G4 Linux\n", VERSION);
 			return 0;
 		}
+		/* For measuring its size beside the session's own agent: everything it loads
+		 * and its connection to polkit, but not registered, so it asks no one anything. */
+		idle |= !strcmp(argv[i], "--idle");
+	}
 	g_set_prgname("g4-polkit-agent");
-	g_set_application_name("Password");
-	gtk_init(&argc, &argv);
-	GtkCssProvider *css = gtk_css_provider_new();
-	gtk_css_provider_load_from_data(css, CSS, -1, NULL);
-	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
-						  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+	signal(SIGPIPE, SIG_IGN);               /* (a dialog that has gone: its pipe says so) */
+	if (idle) {
+		g_autoptr(PolkitAuthority) a = polkit_authority_get_sync(NULL, NULL);
+		g_main_loop_run(g_main_loop_new(NULL, FALSE));
+		return 0;
+	}
 
 	g_autoptr(GError) err = NULL;
 	PolkitSubject *subject = polkit_unix_session_new_for_process_sync(getpid(), NULL, &err);
@@ -728,7 +598,8 @@ int main(int argc, char **argv)
 		g_printerr("g4-polkit-agent: can't be the session's password prompt: %s\n", err->message);
 		return 1;
 	}
-	gtk_main();
+	GMainLoop *loop = g_main_loop_new(NULL, FALSE);
+	g_main_loop_run(loop);
 	polkit_agent_listener_unregister(handle);
 	g_object_unref(listener);
 	return 0;

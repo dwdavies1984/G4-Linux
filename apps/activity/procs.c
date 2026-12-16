@@ -37,7 +37,6 @@ static gint64 last_time;
 
 typedef struct {
 	char *name, *icon;
-	int args;                           /* how many words its Exec has: the fewest wins */
 } App;
 
 /* ---- Reading ---- */
@@ -80,7 +79,8 @@ const char *user_name(uid_t uid)
 
 /* ---- Programs' names and icons, from their .desktop files ---- */
 
-/* The program an Exec line runs: past "g4-run SET", "env" and VAR=value. */
+/* The program an Exec line runs: past "g4-run SET", "env" and VAR=value. ARGS: how many
+ * words follow it that aren't field codes (%F, %U...): 0 when it runs the program alone. */
 static char *program_of(const char *exec, int *args)
 {
 	g_auto(GStrv) argv = NULL;
@@ -95,7 +95,10 @@ static char *program_of(const char *exec, int *args)
 		i++;
 	if (!argv[i])
 		return NULL;
-	*args = g_strv_length(argv) - i;
+	*args = 0;
+	for (int k = i + 1; argv[k]; k++)
+		if (!(argv[k][0] == '%' && argv[k][1] && !argv[k][2]))
+			(*args)++;
 	return g_path_get_basename(argv[i]);
 }
 
@@ -106,21 +109,17 @@ static void app_free(App *a)
 	g_free(a);
 }
 
-static void learn(const char *key, const char *name, const char *icon, int args)
+static void learn(const char *key, const char *name, const char *icon)
 {
 	if (!key || !*key || !name)
 		return;
 	/* Shells and interpreters run too many things to be named after one of them. */
 	static const char *generic[] = {"sh", "bash", "dash", "env", "python", "python3", "perl", "xdg-open", "sudo", "pkexec", NULL};
-	if (g_strv_contains(generic, key))
-		return;
-	App *old = g_hash_table_lookup(apps, key);
-	if (old && old->args <= args)
+	if (g_strv_contains(generic, key) || g_hash_table_contains(apps, key))
 		return;
 	App *a = g_new0(App, 1);
 	a->name = g_strdup(name);
 	a->icon = g_strdup(icon);
-	a->args = args;
 	g_hash_table_replace(apps, g_strdup(key), a);
 }
 
@@ -143,13 +142,15 @@ static void learn_dir(const char *dir)
 		g_autofree char *name = g_key_file_get_locale_string(k, "Desktop Entry", "Name", NULL, NULL);
 		g_autofree char *icon = g_key_file_get_string(k, "Desktop Entry", "Icon", NULL);
 		g_autofree char *wmclass = g_key_file_get_string(k, "Desktop Entry", "StartupWMClass", NULL);
+		/* A launcher names a program only if it is that program's own: it runs the
+		 * program alone, or says the program's windows are its (StartupWMClass). One
+		 * that runs it to do something else ("g4-shell --open update" is Software
+		 * Update; "g4-terminal -x claude-g4" is Claude) never lends its name. */
 		int args = 0;
 		g_autofree char *prog = program_of(exec, &args);
-		learn(prog, name, icon, args);
-		if (wmclass) {
-			g_autofree char *low = g_ascii_strdown(wmclass, -1);
-			learn(low, name, icon, args + 1);
-		}
+		g_autofree char *low = wmclass ? g_ascii_strdown(wmclass, -1) : NULL;
+		if (prog && (args == 0 || (low && !g_ascii_strcasecmp(low, prog))))
+			learn(prog, name, icon);
 	}
 	g_dir_close(d);
 }

@@ -1,4 +1,6 @@
-# g4-polkit-agent: G4 Linux's password prompt for administrators' tasks (polkit).
+# g4-polkit-agent: G4 Linux's password prompt for administrators' tasks (polkit), and
+# g4-polkit-dialog, its window: the agent (GLib and polkit-agent-1, no GTK) runs all
+# session; the dialog (GTK) only while someone is being asked.
 #   make && make DESTDIR=... install
 
 PREFIX ?= /usr
@@ -9,20 +11,25 @@ PKG_CONFIG ?= pkg-config
 CFLAGS ?= -O2 -pipe
 LDFLAGS ?=
 
-PKGS = gtk+-3.0 polkit-agent-1
-override CFLAGS += -std=gnu11 -Wall -Wextra $(shell $(PKG_CONFIG) --cflags $(PKGS))
-LDLIBS += $(shell $(PKG_CONFIG) --libs $(PKGS)) -lm
+override CFLAGS += -std=gnu11 -Wall -Wextra
 
-all: g4-polkit-agent
+all: g4-polkit-agent g4-polkit-dialog
 
-g4-polkit-agent: g4-polkit-agent.c Makefile
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ g4-polkit-agent.c $(LDLIBS)
+# The agent finds its window where it is installed, not through PATH.
+g4-polkit-agent: g4-polkit-agent.c talk.h Makefile
+	$(CC) $(CFLAGS) $(shell $(PKG_CONFIG) --cflags polkit-agent-1) -DDIALOG='"$(LIBEXECDIR)/g4-polkit-dialog"' \
+		$(LDFLAGS) -o $@ g4-polkit-agent.c $(shell $(PKG_CONFIG) --libs polkit-agent-1)
 
-install: g4-polkit-agent
+g4-polkit-dialog: g4-polkit-dialog.c talk.h Makefile
+	$(CC) $(CFLAGS) $(shell $(PKG_CONFIG) --cflags gtk+-3.0) $(LDFLAGS) -o $@ g4-polkit-dialog.c \
+		$(shell $(PKG_CONFIG) --libs gtk+-3.0) -lm
+
+install: all
 	install -d $(DESTDIR)$(LIBEXECDIR)
 	install -m 755 g4-polkit-agent $(DESTDIR)$(LIBEXECDIR)/g4-polkit-agent
+	install -m 755 g4-polkit-dialog $(DESTDIR)$(LIBEXECDIR)/g4-polkit-dialog
 
 clean:
-	rm -f g4-polkit-agent
+	rm -f g4-polkit-agent g4-polkit-dialog
 
 .PHONY: all install clean
