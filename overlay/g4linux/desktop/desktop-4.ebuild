@@ -42,6 +42,7 @@ RDEPEND="
 	g4linux/wm
 	g4linux/dm
 	g4linux/settings
+	g4linux/calculator
 	g4linux/icons
 	!g4linux/mac-look
 	g4linux/shell

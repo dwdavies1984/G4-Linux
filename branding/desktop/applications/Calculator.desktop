@@ -2,6 +2,6 @@
 Type=Application
 Name=Calculator
 Comment=Do sums
-Exec=g4-run apps galculator
+Exec=g4-calculator
 Icon=g4-calculator
 Terminal=false
