@@ -46,6 +46,14 @@ void monitors_init(void)
 	debug("%d screen(s), the first %dx%d+%d+%d", nmons, mons[0].w, mons[0].h, mons[0].x, mons[0].y);
 }
 
+int monitor_list(Rect **out)
+{
+	if (!nmons)
+		monitors_init();
+	*out = mons;
+	return nmons;
+}
+
 /* The screen a point is on (or the nearest one). */
 Rect monitor_at(int x, int y)
 {

@@ -44,7 +44,7 @@ bool debug_on;
 XContext ctx_client;
 unsigned long focus_counter;
 bool dirty_stack, dirty_lists, dirty_workarea, dirty_titles;
-Cursor cur_normal, cur_move, cur_resize[16];
+Cursor cur_normal, cur_move, cur_resize[16], cur_col, cur_row;
 
 static volatile sig_atomic_t want_quit, want_restart;
 static bool replaced;           /* another window manager took over (WM_S0) */
@@ -244,6 +244,8 @@ static void cursors_init(void)
 	cur_resize[E_TOP | E_RIGHT] = load_cursor("top_right_corner", XC_top_right_corner);
 	cur_resize[E_BOTTOM | E_LEFT] = load_cursor("bottom_left_corner", XC_bottom_left_corner);
 	cur_resize[E_BOTTOM | E_RIGHT] = load_cursor("bottom_right_corner", XC_bottom_right_corner);
+	cur_col = load_cursor("col-resize", XC_sb_h_double_arrow);     /* (a seam between tiles) */
+	cur_row = load_cursor("row-resize", XC_sb_v_double_arrow);
 	XDefineCursor(dpy, root, cur_normal);
 }
 
@@ -287,6 +289,8 @@ static bool trace_on;           /* G4_WM_TRACE: every event about windows coming
 static void handle_event(XEvent *e)
 {
 	Client *c;
+	if (assist_shown() && assist_event(e))
+		return;                 /* (Snap Assist's cards, while they show) */
 	if (trace_on && (e->type == MapRequest || e->type == UnmapNotify || e->type == DestroyNotify ||
 			 e->type == ReparentNotify || e->type == CreateNotify))
 		debug("event %d on 0x%lx for 0x%lx, serial %lu (next %lu)", e->type, e->xany.window,

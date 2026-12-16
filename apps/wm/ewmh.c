@@ -12,7 +12,7 @@ Atom atoms[ATOM_COUNT];
 
 static const char *atom_names[ATOM_COUNT] = {
 	"WM_PROTOCOLS", "WM_DELETE_WINDOW", "WM_TAKE_FOCUS", "WM_STATE", "WM_CHANGE_STATE", "WM_CLIENT_LEADER",
-	"UTF8_STRING", "MANAGER", "_MOTIF_WM_HINTS", "_GTK_FRAME_EXTENTS", "_G4_FRAME", "_G4_WM_TIME", "_G4_SNAP", "_G4_WM_SNAP",
+	"UTF8_STRING", "MANAGER", "_MOTIF_WM_HINTS", "_GTK_FRAME_EXTENTS", "_G4_FRAME", "_G4_WM_TIME", "_G4_SNAP", "_G4_WM_SNAP", "_G4_ASSIST",
 	"_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "_NET_WM_VISIBLE_NAME", "_NET_WM_ICON_NAME",
 	"_NET_CLIENT_LIST", "_NET_CLIENT_LIST_STACKING", "_NET_NUMBER_OF_DESKTOPS", "_NET_DESKTOP_GEOMETRY",
 	"_NET_DESKTOP_VIEWPORT", "_NET_CURRENT_DESKTOP", "_NET_DESKTOP_NAMES", "_NET_ACTIVE_WINDOW", "_NET_WORKAREA",
@@ -494,6 +494,7 @@ void handle_client_message(XClientMessageEvent *e)
 			XFree(name);
 	}
 	if (t == A(NET_ACTIVE_WINDOW)) {
+		assist_forget(NULL);             /* (another window chosen: the cards go) */
 		long source = e->data.l[0];
 		Time when = CARD32(e->data.l[1]);
 		bool pager = source != 1;

@@ -218,6 +218,7 @@ void restack(void)
 		free(w);
 	}
 	reveal_update();
+	seams_update();
 }
 
 /* ---- Focus ---- */

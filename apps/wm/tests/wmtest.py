@@ -44,7 +44,7 @@ class Session:
         self.wm = None
         self.d = None
         self.dpy = dpy
-        self.env = dict(os.environ, DISPLAY=dpy)
+        self.env = dict(os.environ, DISPLAY=dpy, G4_FILES_NO_UNIQUE='1', G4_TEXT_NO_UNIQUE='1')
 
     def start_x(self):
         subprocess.run(['pkill', '-f', 'Xvfb :88'], stderr=subprocess.DEVNULL)
@@ -1443,6 +1443,11 @@ def t_log(s):
     cache = os.environ.get('G4WM_CACHE', os.path.join(T, 'home', '.cache'))   # (the G4 build's is in its chroot)
     os.makedirs(cache, exist_ok=True)
     log = os.path.join(cache, 'g4-wm.log')
+    for old in (log, log + '.1'):
+        # (Removed, not overwritten: the G4 build runs as root in its chroot, and its log,
+        # started afresh by this test last time, is root's.)
+        if os.path.exists(old):
+            os.remove(old)
     with open(log, 'w') as f:
         f.write('old line\n' * 40000)          # 360 KB
     s.start_wm()
@@ -1766,27 +1771,48 @@ def t_snap_split(s):
         check(WA[0] <= f[0] and f[0] + f[2] <= WA[0] + WA[2] and WA[1] <= f[1] and f[1] + f[3] <= WA[1] + WA[3],
               '%s within the work area' % n)
     s.shot('snap-split-quarters')
+    # Their seams: a column the work area's height, a row its width.
+    want_seams = sorted([(x - 5, WA[1], 10, WA[3]), (WA[0], y - 5, WA[2], 10)])
+    check(wait_for(lambda: sorted(g for w, g in seams(s)) == want_seams), 'two seams, crossing: %r' % seams(s))
+    seam_drag(s, 800, y, 800, y + 60)
+    y += 60
+    check(wait_for(lambda: fr(s, q['TL'])[3] == y - WA[1] and fr(s, q['TR'])[3] == y - WA[1] and
+                   fr(s, q['BL'])[1] == y and fr(s, q['BR'])[1] == y), 'the row seam dragged: all four: %r' %
+          ({n: fr(s, q[n]) for n in q},))
+    # A half beside two quarters: the column seam the whole height, the row only the right side.
+    for n in ('TL', 'BL'):
+        s.win(q[n]).destroy()
+    s.d.sync()
+    h = s.make('Half Beside', 300, 200, cls='Hb')
+    check(wait_for(lambda: s.active() == h), 'in front')
+    xdo('key', 'super+alt+Left')
+    check(wait_for(lambda: fr(s, h) == (WA[0], WA[1], x - WA[0], WA[3])), 'the half fills what is left: %r' % (fr(s, h),))
+    want_seams = sorted([(x - 5, WA[1], 10, WA[3]), (x, y - 5, WA[0] + WA[2] - x, 10)])
+    check(wait_for(lambda: sorted(g for w, g in seams(s)) == want_seams), 'a column and half a row: %r' % seams(s))
+    seam_drag(s, x, 600, x - 80, 600)
+    x -= 80
+    check(wait_for(lambda: fr(s, h)[2] == x - WA[0] and fr(s, q['TR'])[0] == x and fr(s, q['BR'])[0] == x),
+          'the column seam: the half and both quarters: %r %r %r' % (fr(s, h), fr(s, q['TR']), fr(s, q['BR'])))
+    seam_drag(s, 900, y, 900, y - 100)
+    y -= 100
+    check(wait_for(lambda: fr(s, q['TR'])[3] == y - WA[1] and fr(s, q['BR'])[1] == y and fr(s, h)[3] == WA[3]),
+          'the row seam: the quarters, not the half: %r %r %r' % (fr(s, h), fr(s, q['TR']), fr(s, q['BR'])))
+    s.shot('snap-half-quarters')
 
 
 def t_snap_hints(s):
-    """Snapping keeps to size hints: a terminal in whole characters (the most that fit),
-    against the screen's edge; a fixed-size dialog its size, against the edge, in the
-    middle of the height; a window whose minimum is more than a quarter, its minimum."""
+    """Snapping and size hints: a terminal fills its tile exactly, its steps ignored (as in
+    Split View, it pads what's over a whole character); a fixed-size dialog keeps its size,
+    against the edge, in the middle of the height; a window whose minimum is more than a
+    quarter gets its minimum."""
     bars(s)
     s.spawn(['xterm', '-geometry', '80x24', '-title', 'Snap Term'], 'xsnap')
     t = s.find('Snap Term')
     check(wait_for(lambda: s.active() == t), 'in front')
-    hints = s.win(t).get_wm_normal_hints()
-    for key, region, side in (('Left', HALF_L, 'left'), ('Right', HALF_R, 'right')):
+    for key, region in (('Left', HALF_L), ('Right', HALF_R), ('Up', FILL)):
         xdo('key', 'super+alt+' + key)
-        check(wait_for(lambda: fr(s, t)[2] <= region[2] and fr(s, t)[2] > region[2] - hints.width_inc - 3 and
-                       (fr(s, t)[0] == region[0] if side == 'left' else fr(s, t)[0] + fr(s, t)[2] == region[0] + region[2])),
-              '%s: against the %s edge: %r in %r' % (key, side, fr(s, t), region))
-        w, h = s.geom(t)[2:]
-        check((w - hints.base_width) % hints.width_inc == 0 and (h - hints.base_height) % hints.height_inc == 0,
-              '%s: whole characters: %dx%d' % (key, w, h))
-        check(fr(s, t)[1] == WA[1] and fr(s, t)[3] <= WA[3] and fr(s, t)[3] > WA[3] - hints.height_inc - 3,
-              '%s: the height, in whole lines: %r' % (key, fr(s, t)))
+        check(wait_for(lambda: fr(s, t) == region), '%s: exactly its tile: %r, %r' % (key, fr(s, t), region))
+    xdo('key', 'super+alt+Down')
     fixed = s.make('Fixed Dialog', 250, 120, kind='DIALOG', hints=dict(flags=Xutil.PMinSize | Xutil.PMaxSize,
                    min_width=250, min_height=120, max_width=250, max_height=120))
     check(wait_for(lambda: s.active() == fixed), 'the dialog in front')
@@ -1921,11 +1947,326 @@ def t_reused_ids(s):
     check(w in s.clients() and s.frame(w), 'and still managed a moment later')
 
 
+# ---------------------------------------------------------------- tiles, with real programs
+
+APPS = T + '/apps'
+APP_CMD = {'Files': [APPS + '/files/g4-files', T + '/home'], 'Terminal': [APPS + '/terminal/g4-terminal'],
+           'Text': [APPS + '/text/g4-text']}
+
+
+def open_app(s, cls):
+    """One of G4 Linux's own programs (built for the VM by build-vm.sh), a new window of it."""
+    before = set(s.clients())
+    s.spawn(APP_CMD[cls], 'app-%s-%d' % (cls, len(before)))
+    found = []
+
+    def look():
+        for c in s.clients():
+            if c not in before:
+                k = s.win(c).get_wm_class()
+                if k and k[1] == cls:
+                    found.append(c)
+                    return True
+        return False
+    check(wait_for(look, 15), '%s opened' % cls)
+    time.sleep(0.5)
+    return found[0]
+
+
+def snap(s, c, key):
+    s.message(c, '_NET_ACTIVE_WINDOW', 2, 0)
+    check(wait_for(lambda: s.active() == c), 'in front, to snap')
+    xdo('key', 'super+alt+' + key)
+
+
+def tiled(s, a, b):
+    """Do a (left) and b (right) fill the work area side by side, to the pixel: no overlap,
+    no gap, each exactly its tile (the program's window all of its frame's inside)?"""
+    fa, fb = fr(s, a), fr(s, b)
+    ok = (fa[0] == WA[0] and fa[0] + fa[2] == fb[0] and fb[0] + fb[2] == WA[0] + WA[2] and
+          fa[1] == fb[1] == WA[1] and fa[3] == fb[3] == WA[3])
+    return ok and s.geom(a)[2:] == (fa[2] - 2, fa[3] - 27) and s.geom(b)[2:] == (fb[2] - 2, fb[3] - 27)
+
+
+def min_frame_w(s, c):
+    h = s.win(c).get_wm_normal_hints()
+    return max((h.min_width if h.flags & Xutil.PMinSize else 1) + 2, 100)
+
+
+def seams(s):
+    out = []
+    for k in s.root.query_tree().children:
+        try:
+            if s.prop(k, 'WM_NAME') == 'g4-wm seam' and k.get_attributes().map_state == X.IsViewable:
+                g = k.get_geometry()
+                out.append((k.id, (g.x, g.y, g.width, g.height)))
+        except error.BadWindow:
+            pass
+    return out
+
+
+def t_tile_real(s):
+    """G4 Linux's own programs snapped in pairs (Files and Terminal, both ways round; Files
+    and Files; Terminal and Text): side by side to the pixel, no overlap and no gap, each
+    filling its tile exactly (the terminal's steps ignored)."""
+    bars(s)
+    for left, right, order in (('Files', 'Terminal', 'lr'), ('Files', 'Terminal', 'rl'), ('Files', 'Files', 'lr'),
+                               ('Terminal', 'Text', 'lr')):
+        a = open_app(s, left)
+        b = open_app(s, right)
+        for c, key in ((a, 'Left'), (b, 'Right')) if order == 'lr' else ((b, 'Right'), (a, 'Left')):
+            snap(s, c, key)
+            time.sleep(0.3)
+        check(wait_for(lambda: tiled(s, a, b)), '%s + %s (%s): tiled: %r %r (inside %r %r)' %
+              (left, right, order, fr(s, a), fr(s, b), s.geom(a)[2:], s.geom(b)[2:]))
+        want_left = max(HALF_L[2], min_frame_w(s, a))
+        check(fr(s, a)[2] == min(want_left, WA[2] - min_frame_w(s, b)) or fr(s, a)[2] == HALF_L[2],
+              '%s + %s: the line at half, or where the minimum puts it: %r' % (left, right, fr(s, a)))
+        if left == 'Files' and right == 'Terminal' and order == 'lr':
+            time.sleep(0.5)
+            s.shot('tile-files-terminal')
+        for c in (a, b):
+            s.win(c).destroy()
+        s.d.sync()
+        check(wait_for(lambda: a not in s.clients() and b not in s.clients()), 'closed')
+
+
+def t_tile_minimums(s):
+    """Minimums at the shared line: one bigger than half takes more and its neighbour the
+    rest; two that can't both fit: the newest gets its minimum, the other is squeezed, and
+    still no overlap and no gap."""
+    bars(s)
+    big = s.make('Big', 700, 400, cls='Big', hints=dict(flags=Xutil.PMinSize, min_width=700, min_height=200))
+    snap(s, big, 'Left')
+    t = open_app(s, 'Terminal')
+    snap(s, t, 'Right')
+    check(wait_for(lambda: tiled(s, big, t) and fr(s, big)[2] == 702), 'a minimum of 700: the line at 702: %r %r' %
+          (fr(s, big), fr(s, t)))
+    other = s.make('Other Big', 600, 400, cls='Other', hints=dict(flags=Xutil.PMinSize, min_width=600, min_height=200))
+    snap(s, other, 'Right')         # the newest, over the Terminal's place: its minimum, Big squeezed
+    check(wait_for(lambda: tiled(s, big, other) and fr(s, other)[2] == 602),
+          'two minimums that do not fit: the newest gets its own (602), no overlap: %r %r' % (fr(s, big), fr(s, other)))
+    snap(s, big, 'Left')            # Big the newest now: its minimum back
+    check(wait_for(lambda: tiled(s, big, other) and fr(s, big)[2] == 702),
+          'snapped again, Big the newest: 702: %r %r' % (fr(s, big), fr(s, other)))
+
+
+def seam_drag(s, x, y, to_x, to_y):
+    xdo('mousemove', x, y)
+    xdo('mousedown', 1)
+    for i in range(1, 9):
+        xdo('mousemove', x + (to_x - x) * i // 8, y + (to_y - y) * i // 8)
+        time.sleep(0.01)
+    xdo('mouseup', 1)
+
+
+def t_tile_seam(s):
+    """The seam between two tiles: a strip ten pixels wide straddling it, above both, the
+    column-resize pointer; dragging it to 70/30 and to 30/70 resizes both live (whichever
+    is in front), each no smaller than its minimum; a fixed-size dialog holds the line at
+    its width; a resize by the edge in the ordinary way (_NET_WM_MOVERESIZE) moves the
+    neighbour too."""
+    bars(s)
+    a = open_app(s, 'Terminal')
+    b = open_app(s, 'Text')
+    snap(s, a, 'Left')
+    snap(s, b, 'Right')
+    check(wait_for(lambda: tiled(s, a, b)), 'tiled')
+    x = fr(s, b)[0]
+    check(wait_for(lambda: [g for w, g in seams(s)] == [(x - 5, WA[1], 10, WA[3])]), 'one seam, straddling the line: %r' %
+          seams(s))
+    sid = seams(s)[0][0]
+    kids = [k.id for k in s.root.query_tree().children]
+    check(kids.index(sid) > kids.index(s.frame(a)) and kids.index(sid) > kids.index(s.frame(b)), 'above both tiles')
+    for front, to, want in ((a, 717, 717), (b, 307, 307), (a, 20, min_frame_w(s, a)),
+                            (b, WA[2] - 5, WA[2] - min_frame_w(s, b)), (b, 512, 512)):
+        s.message(front, '_NET_ACTIVE_WINDOW', 2, 0)
+        time.sleep(0.2)
+        x = fr(s, b)[0]
+        seam_drag(s, x, 300, to, 300)
+        check(wait_for(lambda: tiled(s, a, b) and fr(s, a)[2] == want),
+              'the seam to %d (%s in front): the left %d wide: %r %r' % (to, 'left' if front == a else 'right', want,
+                                                                       fr(s, a), fr(s, b)))
+        if to == 717:
+            s.shot('tile-70-30')
+        x = fr(s, b)[0]
+        check(wait_for(lambda: [g for w, g in seams(s)] == [(x - 5, WA[1], 10, WA[3])]), 'the seam followed')
+    # One of them full screen: out of the tiling (no seam over it, its neighbour re-snapped
+    # leaves it alone); back, it's in its tile again.
+    s.message(a, '_NET_WM_STATE', 1, s.atom('_NET_WM_STATE_FULLSCREEN'), 0, 1)
+    check(wait_for(lambda: fr(s, a) == (0, 0, 1024, 768)), 'full screen: %r' % (fr(s, a),))
+    check(wait_for(lambda: seams(s) == []), 'no seam over it: %r' % seams(s))
+    snap(s, b, 'Right')                      # (brings b in front: a stays full screen)
+    check(wait_for(lambda: fr(s, b) == HALF_R), 'the neighbour a half')
+    xdo('key', 'super+alt+Right')            # and again: a third
+    check(wait_for(lambda: fr(s, b) == frac(2 / 3, 0, 1, 1)), 'the neighbour a third: %r' % (fr(s, b),))
+    check(fr(s, a) == (0, 0, 1024, 768), 'its neighbour re-snapped: still full screen: %r' % (fr(s, a),))
+    s.message(a, '_NET_WM_STATE', 0, s.atom('_NET_WM_STATE_FULLSCREEN'), 0, 1)
+    check(wait_for(lambda: tiled(s, a, b)), 'back: filling what is left, two thirds: %r %r' % (fr(s, a), fr(s, b)))
+    check(wait_for(lambda: len(seams(s)) == 1), 'and the seam back')
+    # The same from the Dock: minimised, its neighbour two thirds meanwhile, back in a third.
+    s.message(a, 'WM_CHANGE_STATE', 3)
+    check(wait_for(lambda: s.wm_state(a) == 3), 'minimised')
+    snap(s, b, 'Right')                      # (a third already: now two thirds)
+    check(wait_for(lambda: fr(s, b) == frac(1 / 3, 0, 1, 1)), 'two thirds: %r' % (fr(s, b),))
+    s.message(a, '_NET_ACTIVE_WINDOW', 2, 0)
+    check(wait_for(lambda: s.viewable(a) and tiled(s, a, b)), 'back from the Dock: a third: %r %r' % (fr(s, a), fr(s, b)))
+    # The ordinary way: the left window's right edge (as a program asks, or the keyboard).
+    p, q = s.make('Edge A', 300, 200, cls='Ea'), s.make('Edge B', 300, 200, cls='Eb')
+    for w in (a, b):
+        s.win(w).destroy()
+    s.d.sync()
+    snap(s, p, 'Left')
+    snap(s, q, 'Right')
+    check(wait_for(lambda: tiled(s, p, q)), 'two more, tiled')
+    xdo('mousemove', 200, 400)
+    xdo('mousedown', 1)
+    time.sleep(0.1)
+    s.message(p, '_NET_WM_MOVERESIZE', 200, 400, 3, 1, 1)       # 3: its right edge
+    time.sleep(0.2)
+    for i in range(1, 6):
+        xdo('mousemove', 200 + i * 20, 400)
+    xdo('mouseup', 1)
+    check(wait_for(lambda: tiled(s, p, q) and fr(s, p)[2] == HALF_L[2] + 100),
+          'its right edge dragged: the neighbour too: %r %r' % (fr(s, p), fr(s, q)))
+    # A fixed-size dialog and a terminal: the line at the dialog's width.
+    d = s.make('Fixed', 250, 120, kind='DIALOG', hints=dict(flags=Xutil.PMinSize | Xutil.PMaxSize, min_width=250,
+               min_height=120, max_width=250, max_height=120))
+    t = open_app(s, 'Terminal')
+    for w in (p, q):
+        s.win(w).destroy()
+    s.d.sync()
+    snap(s, d, 'Left')
+    snap(s, t, 'Right')
+    check(wait_for(lambda: fr(s, t)[0] == fr(s, d)[0] + fr(s, d)[2] == 252 and fr(s, t)[0] + fr(s, t)[2] == WA[2]),
+          'the terminal from the dialog to the edge: %r %r' % (fr(s, d), fr(s, t)))
+    check(fr(s, d)[2:] == (252, 147), 'the dialog its own size')
+
+
+def t_terminal_padding(s):
+    """A terminal tile that isn't a whole number of characters: what's over is padded in its
+    background, clean (G4 Linux's Terminal, and xterm)."""
+    bars(s)
+    for name, opener in (('g4-terminal', lambda: open_app(s, 'Terminal')),
+                         ('xterm', lambda: (s.spawn(['xterm', '-title', 'Pad XTerm'], 'xpad'), s.find('Pad XTerm'))[1])):
+        c = opener()
+        snap(s, c, 'Right')
+        check(wait_for(lambda: fr(s, c) == HALF_R), '%s: exactly its tile' % name)
+        hints = s.win(c).get_wm_normal_hints()
+        x, y, w, h = s.geom(c)
+        check((w - hints.base_width) % max(1, hints.width_inc) or (h - hints.base_height) % max(1, hints.height_inc),
+              '%s: not a whole number of characters (%dx%d), or the test proves nothing' % (name, w, h))
+        time.sleep(1)
+        img = s.root.get_image(x, y, w, h, X.ZPixmap, 0xffffffff).data
+        px = lambda i, j: img[(j * w + i) * 4:(j * w + i) * 4 + 3]
+        bg = px(w // 2, h - 3)
+        s.shot('tile-pad-' + name, fr(s, c))
+        # The lower half of the (empty) terminal, the leftover strips at its right and
+        # bottom included, all its background, up to the last 12 columns (a scroll bar's
+        # slider, if it has one): anything left undrawn would show as something else.
+        odd = [(i, j) for j in range(h // 2, h) for i in range(0, w - 12) if px(i, j) != bg]
+        check(not odd, '%s: the padding all its background: %d pixels differ, first %r' % (name, len(odd), odd[:3]))
+        s.win(c).destroy()
+        s.d.sync()
+
+
+def assist(s):
+    """Snap Assist's window and its cards ({window: (x, y, w, h)}), if it's showing."""
+    for k in s.root.query_tree().children:
+        try:
+            if s.prop(k, 'WM_NAME') == 'g4-wm snap assist' and k.get_attributes().map_state == X.IsViewable:
+                g = k.get_geometry()
+                v = s.prop(k, '_G4_ASSIST') or []
+                return (g.x, g.y, g.width, g.height), {v[i]: tuple(v[i + 1:i + 5]) for i in range(0, len(v), 5)}
+        except error.BadWindow:
+            pass
+    return None
+
+
+def t_snap_assist(s):
+    """Snap Assist: a window snapped to a half, the other half shows the workspace's other
+    windows (G4 Linux's own here); a click on one snaps it there, tiled exactly; Escape or
+    a click elsewhere puts them away, as does the screen locking; another Command-Option-
+    Left goes through (a third);
+    no cards when the other half is taken or there's nothing to offer."""
+    bars(s)
+    a = open_app(s, 'Terminal')
+    b = open_app(s, 'Text')
+    c = open_app(s, 'Files')
+    snap(s, a, 'Left')
+    check(wait_for(lambda: assist(s) is not None), 'the cards, in the other half')
+    area, cards = assist(s)
+    check(area == (HALF_R[0], WA[1], WA[2] - HALF_R[0], WA[3]), 'over the empty half: %r' % (area,))
+    check(set(cards) == {b, c}, 'the other two windows offered: %r' % [hex(w) for w in cards])
+    time.sleep(0.3)
+    s.shot('snap-assist')
+    x, y, w, h = cards[b]
+    xdo('mousemove', x + w // 2, y + h // 2)
+    xdo('click', 1)
+    check(wait_for(lambda: assist(s) is None), 'put away')
+    check(wait_for(lambda: tiled(s, a, b)), 'Text snapped into the other half, tiled exactly: %r %r' % (fr(s, a), fr(s, b)))
+    check(wait_for(lambda: s.active() == b), 'and in front')
+    def fresh_left():
+        # (Restored first: Command-Option-Left again on a left half would make it a third.)
+        snap(s, a, 'Down')
+        check(wait_for(lambda: fr(s, a) != HALF_L), 'restored')
+        time.sleep(0.4)
+        snap(s, a, 'Left')
+    # The other half taken: no cards.
+    fresh_left()
+    check(wait_for(lambda: fr(s, a) == HALF_L), 'a half again: %r' % (fr(s, a),))
+    time.sleep(0.4)
+    check(assist(s) is None, 'the other half taken: no cards')
+    # Escape, and a click elsewhere.
+    s.win(b).destroy()
+    s.d.sync()
+    check(wait_for(lambda: b not in s.clients()), 'Text closed')
+    for how in ('Escape', 'click'):
+        fresh_left()
+        check(wait_for(lambda: assist(s) is not None), 'the cards again')
+        if how == 'Escape':
+            xdo('key', 'Escape')
+        else:
+            xdo('mousemove', 100, 300)
+            xdo('click', 1)
+        check(wait_for(lambda: assist(s) is None), '%s: put away' % how)
+        check(fr(s, c) != HALF_R, '%s: nothing snapped' % how)
+    # The screen locking (g4-lock sets _G4_LOCK_STATE, then wants the keyboard): away.
+    fresh_left()
+    check(wait_for(lambda: assist(s) is not None), 'the cards again')
+    s.root.change_property(s.atom('_G4_LOCK_STATE'), Xatom.STRING, 8, b'locking')
+    s.d.sync()
+    check(wait_for(lambda: assist(s) is None), 'locking: put away')
+    g = s.root.grab_keyboard(False, X.GrabModeAsync, X.GrabModeAsync, X.CurrentTime)
+    check(g == X.GrabSuccess, 'and the keyboard free for the locker: %r' % g)
+    s.d.ungrab_keyboard(X.CurrentTime)
+    s.root.change_property(s.atom('_G4_LOCK_STATE'), Xatom.STRING, 8, b'unlocked')
+    s.d.sync()
+    # The keyboard: Return takes the lit one; another key goes through.
+    fresh_left()
+    check(wait_for(lambda: assist(s) is not None), 'the cards again')
+    xdo('key', 'super+alt+Left')
+    check(wait_for(lambda: fr(s, a)[2] == frac(0, 0, 1 / 3, 1)[2]), 'Command-Option-Left again: a third: %r' % (fr(s, a),))
+    check(wait_for(lambda: assist(s) is not None), 'and the cards for what is left')
+    area, cards = assist(s)
+    check(area[0] == fr(s, a)[2], 'over the two thirds left: %r' % (area,))
+    xdo('key', 'Return')
+    check(wait_for(lambda: tiled(s, a, c)), 'Return: Files into the two thirds, tiled: %r %r' % (fr(s, a), fr(s, c)))
+    # Nothing else open: no cards.
+    s.win(c).destroy()
+    s.d.sync()
+    check(wait_for(lambda: c not in s.clients()), 'Files closed')
+    snap(s, a, 'Right')
+    time.sleep(0.4)
+    check(assist(s) is None, 'nothing to offer: no cards')
+
+
 TESTS = [t_startup, t_xterm, t_gtk, t_chooser, t_csd, t_tk, t_transient, t_modal, t_override, t_selfresize,
          t_hints, t_fullscreen, t_minimise, t_desktops, t_struts, t_crash, t_stress, t_close, t_focus_stealing,
          t_restart, t_replace, t_exit, t_move, t_keys, t_shaped, t_frame_extents, t_argb, t_zenity, t_adopt,
          t_moveresize, t_sync, t_click_focus, t_close_focus, t_layers, t_take_focus, t_screen_resize, t_monitors, t_mpv, t_wmaker, t_titles, t_log, t_snap_drag, t_snap_unsnap, t_snap_keys, t_snap_split,
-         t_snap_hints, t_snap_restart, t_fullscreen_reveal, t_reused_ids, t_looks]
+         t_snap_hints, t_snap_restart, t_fullscreen_reveal, t_reused_ids, t_tile_real, t_tile_minimums,
+         t_tile_seam, t_terminal_padding, t_snap_assist, t_looks]
 
 
 def sanitizer_reports():

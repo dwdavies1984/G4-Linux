@@ -447,6 +447,7 @@ void drag_forget(Client *c)
 	if (pending.c == c)
 		pending.c = NULL;
 	split_forget(c);
+	seams_forget(c);
 	snap_preview_forget(c);
 	if (drag.on && drag.c == c) {
 		XUngrabPointer(dpy, CurrentTime);
@@ -782,6 +783,8 @@ void handle_button(XButtonEvent *e)
 		end_drag(false);
 		return;
 	}
+	if (seam_press(e))
+		return;
 	Client *c = find_client(e->window);
 	if (!c) {
 		XAllowEvents(dpy, ReplayPointer, e->time);

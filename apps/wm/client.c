@@ -309,25 +309,21 @@ void read_gtk_extents(Client *c)
 		XFree(v);
 }
 
-/* The program's icon for the title bar: of the sizes it gives, the smallest at least
- * 16 pixels square (or the largest), scaled to 16. */
-void read_icon(Client *c)
+/* The program's icon at a size (square): of the sizes it gives, the smallest at least
+ * that big (or the largest), scaled to it. NULL if it gives none. */
+cairo_surface_t *client_icon(Client *c, int size)
 {
-	if (c->icon) {
-		cairo_surface_destroy(c->icon);
-		c->icon = NULL;
-	}
 	unsigned long n;
 	long *v = get_cardinals(c->win, A(NET_WM_ICON), XA_CARDINAL, &n, 1L << 20);
 	if (!v)
-		return;
+		return NULL;
 	long *best = NULL;
 	long bw = 0, bh = 0;
 	for (unsigned long i = 0; i + 2 <= n;) {
 		long w = v[i], h = v[i + 1];
 		if (w <= 0 || h <= 0 || w > 1024 || h > 1024 || (unsigned long)(w * h) > n - i - 2)
 			break;
-		bool better = !best || (bw < 16 ? w > bw : (w >= 16 && w < bw));
+		bool better = !best || (bw < size ? w > bw : (w >= size && w < bw));
 		if (better) {
 			best = v + i;
 			bw = w;
@@ -335,6 +331,7 @@ void read_icon(Client *c)
 		}
 		i += 2 + (unsigned long)(w * h);
 	}
+	cairo_surface_t *out = NULL;
 	if (best) {
 		cairo_surface_t *src = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, (int)bw, (int)bh);
 		unsigned char *d = cairo_image_surface_get_data(src);
@@ -353,16 +350,25 @@ void read_icon(Client *c)
 			}
 		}
 		cairo_surface_mark_dirty(src);
-		c->icon = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 16, 16);
-		cairo_t *cr = cairo_create(c->icon);
-		cairo_scale(cr, 16.0 / bw, 16.0 / bh);
+		out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, size);
+		cairo_t *cr = cairo_create(out);
+		cairo_scale(cr, (double)size / bw, (double)size / bh);
 		cairo_set_source_surface(cr, src, 0, 0);
-		cairo_pattern_set_filter(cairo_get_source(cr), bw > 16 ? CAIRO_FILTER_GOOD : CAIRO_FILTER_FAST);
+		cairo_pattern_set_filter(cairo_get_source(cr), bw > size ? CAIRO_FILTER_GOOD : CAIRO_FILTER_FAST);
 		cairo_paint(cr);
 		cairo_destroy(cr);
 		cairo_surface_destroy(src);
 	}
 	XFree(v);
+	return out;
+}
+
+/* The program's icon for the title bar, 16 pixels square. */
+void read_icon(Client *c)
+{
+	if (c->icon)
+		cairo_surface_destroy(c->icon);
+	c->icon = client_icon(c, 16);
 	c->title_gen++;
 }
 
@@ -677,7 +683,8 @@ void refit(Client *c)
 		y = wa.y - c->csd.t;
 		h = wa.h + c->csd.t + c->csd.b - c->ext.t - c->ext.b;
 	}
-	constrain_size(c, &w, &h, true);
+	/* (Its steps ignored: zoomed, it fills the work area, a terminal padding the rest.) */
+	constrain_size(c, &w, &h, false);
 	move_resize(c, x, y, w, h);
 }
 
@@ -813,6 +820,7 @@ void minimise(Client *c)
 	for (int i = 0; i < 32 && (o = owner_of(c)) && !o->minimised; i++)
 		c = o;
 	debug("0x%lx minimised", c->win);
+	assist_forget(c);
 	minimise_tree(c, false);
 	if (active && !active->visible)
 		focus_fallback(active, last_time);
@@ -827,6 +835,8 @@ static void restore_tree(Client *c)
 	set_net_state(c);
 	if (is_visible_here(c))
 		show_client(c);
+	if (c->snap)
+		snap_refit(c, false);       /* (its neighbours may have moved while it was away) */
 	for (Client *t = clients; t; t = t->next)
 		if (t != c && t->minimised && t->min_with_owner && owner_of(t) == c)
 			restore_tree(t);
@@ -896,6 +906,7 @@ void manage(Window w, bool adopting)
 	if (!w || w == root || w == wmwin || find_client(w))
 		return;
 	unsigned long serial = NextRequest(dpy);
+	assist_forget(NULL);                /* (a new window: Snap Assist's cards go) */
 	XGrabServer(dpy);
 	if (!XGetWindowAttributes(dpy, w, &wa) || wa.override_redirect || wa.class == InputOnly) {
 		debug("0x%lx: not to be managed (gone, override-redirect or input-only)", w);
@@ -1082,6 +1093,7 @@ void unmanage(Client *c, int how)
 	debug("letting go of 0x%lx (%s)", c->win, how == U_DESTROYED ? "destroyed" : how == U_EXITING ? "leaving" : "withdrawn");
 	drag_forget(c);
 	cycle_forget(c);
+	assist_forget(c);
 	bool was_active = c == active;
 	Client *next = was_active && how != U_EXITING ? next_focus(c) : NULL;
 	if (was_active) {
@@ -1189,8 +1201,8 @@ void property_changed(Client *c, Atom a, int state)
 		set_allowed_actions(c);
 		frame_redraw(c);
 		frame_update_grip(c);
-		if (c->max_v || c->max_h)
-			refit(c);
+		if (c->max_v || c->max_h || c->snap)
+			refit(c);             /* (a tile: its place's lines settled again) */
 	} else if (a == XA_WM_HINTS) {
 		read_wm_hints(c);
 	} else if (a == XA_WM_TRANSIENT_FOR) {

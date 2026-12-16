@@ -69,6 +69,11 @@ def main():
         s.shot('comp-snap-preview')
         xdo('mouseup', 1)
         time.sleep(1)
+        # Snap Assist's cards over the empty half, the desktop through them.
+        check(w.assist(s) is not None, 'Snap Assist after the drag to the left')
+        s.shot('comp-snap-assist')
+        xdo('key', 'Escape')
+        check(w.wait_for(lambda: w.assist(s) is None), 'Escape: put away')
         s.message(b, '_NET_ACTIVE_WINDOW', 2, 0)
         time.sleep(0.3)
         xdo('key', 'super+alt+Right')

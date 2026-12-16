@@ -36,6 +36,7 @@ void switch_desktop(unsigned long d, Time t)
 {
 	if (d >= NDESKTOPS || d == cur_desktop)
 		return;
+	assist_forget(NULL);
 	debug("workspace %lu -> %lu", cur_desktop, d);
 	Client *keep = NULL;
 	/* A window held by the pointer (being dragged) goes along. */
@@ -84,6 +85,8 @@ void send_to_desktop(Client *c, unsigned long d)
 	for (Client *t = clients; t; t = t->next)
 		if (t != c && owner_of(t) == c && t->desktop != d)
 			send_to_desktop(t, d);
+	if (c->snap)
+		snap_refit(c, false);           /* (a tile among the tiles there) */
 	if (c->has_strut)
 		dirty_workarea = true;
 	dirty_stack = true;

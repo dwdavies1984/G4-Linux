@@ -96,6 +96,8 @@ struct Client {
 	int snap;                   /* SNAP_LEFT...SNAP_BR, or SNAP_NONE (zoomed is max_v/max_h) */
 	int snap_step;              /* left or right: 0 a half, 1 a third, 2 two thirds; -1 its own */
 	double sx0, sy0, sx1, sy1;  /* its region, as fractions of its screen's work area */
+	unsigned long snap_serial;  /* larger: snapped more recently (the newest wins a tie) */
+	bool squeeze_w, squeeze_h;  /* given less than its minimum (two that don't both fit) */
 	unsigned long desktop;      /* 0..NDESKTOPS-1, or ALL_DESKTOPS */
 	bool visible;               /* its frame is mapped */
 
@@ -168,7 +170,7 @@ extern bool dirty_stack, dirty_lists, dirty_workarea, dirty_titles;
 /* ---- Atoms ---- */
 enum {
 	WM_PROTOCOLS, WM_DELETE_WINDOW, WM_TAKE_FOCUS, WM_STATE, WM_CHANGE_STATE, WM_CLIENT_LEADER,
-	UTF8_STRING, MANAGER, MOTIF_WM_HINTS, GTK_FRAME_EXTENTS, G4_FRAME, G4_WM_TIME, G4_SNAP, G4_WM_SNAP,
+	UTF8_STRING, MANAGER, MOTIF_WM_HINTS, GTK_FRAME_EXTENTS, G4_FRAME, G4_WM_TIME, G4_SNAP, G4_WM_SNAP, G4_ASSIST,
 	NET_SUPPORTED, NET_SUPPORTING_WM_CHECK, NET_WM_NAME, NET_WM_VISIBLE_NAME, NET_WM_ICON_NAME,
 	NET_CLIENT_LIST, NET_CLIENT_LIST_STACKING, NET_NUMBER_OF_DESKTOPS, NET_DESKTOP_GEOMETRY,
 	NET_DESKTOP_VIEWPORT, NET_CURRENT_DESKTOP, NET_DESKTOP_NAMES, NET_ACTIVE_WINDOW, NET_WORKAREA,
@@ -240,6 +242,7 @@ void read_strut(Client *c);
 void read_user_time(Client *c);
 void read_gtk_extents(Client *c);
 void read_icon(Client *c);
+cairo_surface_t *client_icon(Client *c, int size);
 void property_changed(Client *c, Atom a, int state);
 void configure_request(XConfigureRequestEvent *e);
 void request_geometry(Client *c, unsigned mask, int x, int y, int w, int h, int gravity);
@@ -307,6 +310,7 @@ void desk_note_focus(Client *c);
 /* ---- place.c ---- */
 void monitors_init(void);
 Rect monitor_at(int x, int y);
+int monitor_list(Rect **out);
 Rect monitor_of(Client *c);
 Rect workarea_of(Rect mon);
 Rect frame_rect(Client *c);
@@ -339,6 +343,14 @@ bool reveal_enter(XCrossingEvent *e);
 long reveal_wait_ms(void);
 void reveal_timer(void);
 
+/* ---- assist.c ---- */
+bool assist_shown(void);
+void assist_hide(void);
+void assist_offer(Client *snapped, int target, Rect mon);
+bool assist_event(XEvent *e);
+void assist_forget(Client *c);
+void handle_key(XKeyEvent *e);
+
 /* ---- snap.c ---- */
 bool snappable(Client *c);
 void snap_set(Client *c, int snap);
@@ -363,11 +375,14 @@ void split_motion(int dx, int dy);
 bool split_active(void);
 void split_end(void);
 void split_forget(Client *c);
+void seams_update(void);
+bool seam_press(XButtonEvent *e);
+void seams_forget(Client *c);
 void snap_save(Client *c);
 void snap_load(Client *c);
 
 /* ---- main.c ---- */
-extern Cursor cur_normal, cur_move, cur_resize[16];
+extern Cursor cur_normal, cur_move, cur_resize[16], cur_col, cur_row;
 
 /* A CARDINAL from a client message or property: Xlib gives 32-bit items as longs,
  * sign-extended on 64-bit machines (0xFFFFFFFF comes as -1). */

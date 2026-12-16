@@ -72,6 +72,8 @@ void snap_set(Client *c, int snap)
 {
 	bool was = c->snap != SNAP_NONE;
 	c->snap = snap;
+	if (!snap)
+		c->squeeze_w = c->squeeze_h = false;
 	if (was != (snap != SNAP_NONE) && !c->managing)
 		frame_update_corners(c);
 }
@@ -83,19 +85,30 @@ bool snappable(Client *c)
 	return c->type == T_NORMAL || c->type == T_DIALOG || c->type == T_UTILITY || c->type == T_TOOLBAR;
 }
 
-/* Where a window goes in a region (its frame's top left, and its own size): as large as
- * the region, as far as the program allows (its steps: a terminal in whole characters,
- * the largest number that fits; its minimum and maximum; a fixed size stays). One smaller
- * is put against the edges of the screen the region is against (a terminal on the right
- * half, against the right; a dialog in a corner, in the corner); across a region the
- * whole height or width, one much smaller goes in the middle. One larger (its minimum)
- * stays on the screen if it can. */
+/* Where a window goes in a region (its frame's top left, and its own size): exactly the
+ * region, as Split View's windows fill theirs, its resize steps ignored (a terminal pads
+ * what's over a whole character), within its maximum, and its minimum unless the layout
+ * had to squeeze it (c->squeeze_w, _h: two minimums that don't fit side by side). A fixed
+ * size stays. One smaller is put against the edges of the screen the region is against
+ * (a dialog in a corner, in the corner); across a region the whole height or width, one
+ * much smaller goes in the middle. One larger (its minimum) stays on the screen if it can. */
 static void fit_region(Client *c, Rect wa, Rect r, int *x, int *y, int *w, int *h)
 {
 	int cw = r.w + c->csd.l + c->csd.r - c->ext.l - c->ext.r;
 	int ch = r.h + c->csd.t + c->csd.b - c->ext.t - c->ext.b;
 	if (resizable(c)) {
-		constrain_size(c, &cw, &ch, true);
+		int mw = 1, mh = 1;
+		constrain_size(c, &mw, &mh, false);
+		if (!c->squeeze_w)
+			cw = MAX(cw, mw);
+		if (!c->squeeze_h)
+			ch = MAX(ch, mh);
+		if (c->max_width)
+			cw = MIN(cw, c->max_width);
+		if (c->max_height)
+			ch = MIN(ch, c->max_height);
+		cw = MAX(cw, 1);
+		ch = MAX(ch, 1);
 	} else {
 		cw = c->w;
 		ch = c->h;
@@ -150,15 +163,236 @@ static void put(Client *c, int x, int y, int w, int h, bool glide)
 	frame_update_grip(c);
 }
 
-/* The window in its region again (the work area changed, or an edge it shares moved). */
+/* ---- The tiles at a place (a workspace's screen): lines where both sides fit ----
+ * A line is a fraction two or more tiles' edges are on. Where tiles face each other
+ * across it, it goes where every one of them can be its size: no tile under another and
+ * none short of its neighbour. Its minimum and maximum say where it can go (a fixed size
+ * both); if they can't all be met, the newest snapped window's are, and the others are
+ * squeezed below their minimum. An edge facing no one is the window's own: it goes where
+ * the window can be (a window whose minimum is more than half takes more than half, and
+ * a window snapped beside it later fills what's left). */
+
+#define MAX_TILES 64
+#define EPS 1e-9
+
+static unsigned long snap_counter;
+
+static bool same_rect(Rect a, Rect b)
+{
+	return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+
+/* The snapped windows on a workspace's screen (minimised ones aren't on it). */
+static int tiles_at(unsigned long desk, Rect mon, Client *also, Client **out)
+{
+	int n = 0;
+	for (Client *o = clients; o && n < MAX_TILES; o = o->next) {
+		/* (Full screen, it's out of the tiling until it's back: refit re-tiles it.) */
+		if (!o->snap || o->minimised || o->fullscreen || o->desktop == ALL_DESKTOPS || o->desktop != desk)
+			continue;
+		if (o != also && !same_rect(monitor_of(o), mon))
+			continue;
+		out[n++] = o;
+	}
+	return n;
+}
+
+static double *lo_of(Client *c, bool v) { return v ? &c->sx0 : &c->sy0; }
+static double *hi_of(Client *c, bool v) { return v ? &c->sx1 : &c->sy1; }
+
+/* Does a tile face a region (f: x0, y0, x1, y1) across a line of this axis: do they
+ * overlap along the other one? */
+static bool facing_span(Client *o, const double f[4], bool v)
+{
+	return v ? (o->sy0 < f[3] - EPS && f[1] < o->sy1 - EPS) : (o->sx0 < f[2] - EPS && f[0] < o->sx1 - EPS);
+}
+
+static bool facing(Client *a, Client *b, bool v)
+{
+	double f[4] = {b->sx0, b->sy0, b->sx1, b->sy1};
+	return facing_span(a, f, v);
+}
+
+/* How small and how large a window's frame can be across (the program's minimum and
+ * maximum, no steps; a fixed size both), in pixels. */
+static void frame_range(Client *c, bool v, int *mn, int *mx)
+{
+	int e = v ? c->ext.l + c->ext.r - c->csd.l - c->csd.r : c->ext.t + c->ext.b - c->csd.t - c->csd.b;
+	if (!resizable(c)) {
+		*mn = *mx = (v ? c->w : c->h) + e;
+		return;
+	}
+	int w = 1, h = 1;
+	constrain_size(c, &w, &h, false);
+	*mn = (v ? w : h) + e;
+	/* (Never so small its title bar's lights wouldn't fit, as for resizing by hand.) */
+	if (c->decorated)
+		*mn = MAX(*mn, v ? 100 : TITLE_H + 20);
+	int m = v ? c->max_width : c->max_height;
+	*mx = m ? m + e : 1 << 20;
+	*mx = MAX(*mx, *mn);
+}
+
+static double on_pixel(double f, int len)
+{
+	return len > 0 ? floor(f * len + 0.5) / len : f;
+}
+
+/* Where a line may go for one tile on it (side 0: the line is its right or bottom edge). */
+static void line_range(Client *c, bool v, int side, int len, double *lo, double *hi)
+{
+	int mn, mx;
+	frame_range(c, v, &mn, &mx);
+	if (side == 0) {
+		*lo = *lo_of(c, v) + (double)mn / len;
+		*hi = *lo_of(c, v) + (double)mx / len;
+	} else {
+		*lo = *hi_of(c, v) - (double)mx / len;
+		*hi = *hi_of(c, v) - (double)mn / len;
+	}
+}
+
+static void tidy_axis(Client **t, int n, bool v, int len)
+{
+	if (len <= 0)
+		return;
+	double fs[2 * MAX_TILES];
+	int nf = 0;
+	for (int i = 0; i < n; i++) {
+		double e[2] = {*lo_of(t[i], v), *hi_of(t[i], v)};
+		for (int k = 0; k < 2; k++) {
+			bool seen = e[k] <= EPS || e[k] >= 1 - EPS;
+			for (int j = 0; j < nf && !seen; j++)
+				seen = same(fs[j], e[k]);
+			if (!seen)
+				fs[nf++] = e[k];
+		}
+	}
+	for (int j = 0; j < nf; j++) {
+		double f = fs[j];
+		Client *s0[MAX_TILES], *s1[MAX_TILES];
+		int n0 = 0, n1 = 0;
+		for (int i = 0; i < n; i++) {
+			if (same(*hi_of(t[i], v), f))
+				s0[n0++] = t[i];
+			else if (same(*lo_of(t[i], v), f))
+				s1[n1++] = t[i];
+		}
+		bool shared_line = false;
+		for (int a = 0; a < n0; a++)
+			for (int b = 0; b < n1; b++)
+				shared_line |= facing(s0[a], s1[b], v);
+		double lo, hi;
+		if (shared_line) {
+			double A = 1.0 / len, B = 1 - 1.0 / len;
+			Client *newest = NULL;
+			int newest_side = 0;
+			for (int a = 0; a < n0 + n1; a++) {
+				Client *c = a < n0 ? s0[a] : s1[a - n0];
+				line_range(c, v, a < n0 ? 0 : 1, len, &lo, &hi);
+				A = MAX(A, lo);
+				B = MIN(B, hi);
+				if (!newest || c->snap_serial > newest->snap_serial) {
+					newest = c;
+					newest_side = a < n0 ? 0 : 1;
+				}
+			}
+			double g;
+			if (A <= B + EPS) {
+				g = CLAMP(f, A, B);
+			} else {
+				/* They can't all fit: the newest can, the others are squeezed. */
+				line_range(newest, v, newest_side, len, &lo, &hi);
+				g = CLAMP(f, lo, hi);
+			}
+			/* (Moved only if it must: a half or a third stays one, for cycling.) */
+			if (!same(g, f))
+				g = CLAMP(on_pixel(g, len), 1.0 / len, 1 - 1.0 / len);
+			if (!same(g, f)) {
+				for (int a = 0; a < n0; a++) {
+					*hi_of(s0[a], v) = g;
+					s0[a]->snap_step = -1;
+				}
+				for (int b = 0; b < n1; b++) {
+					*lo_of(s1[b], v) = g;
+					s1[b]->snap_step = -1;
+				}
+			}
+		} else {
+			/* Facing no one: each window's edge goes where the window can be. */
+			for (int a = 0; a < n0; a++) {
+				line_range(s0[a], v, 0, len, &lo, &hi);
+				double g = CLAMP(f, lo, MIN(hi, 1.0));
+				if (!same(g, f))
+					g = on_pixel(g, len);
+				if (!same(g, f) && g > *lo_of(s0[a], v)) {
+					*hi_of(s0[a], v) = MIN(g, 1.0);
+					s0[a]->snap_step = -1;
+				}
+			}
+			for (int b = 0; b < n1; b++) {
+				line_range(s1[b], v, 1, len, &lo, &hi);
+				double g = CLAMP(f, MAX(lo, 0.0), hi);
+				if (!same(g, f))
+					g = on_pixel(g, len);
+				if (!same(g, f) && g < *hi_of(s1[b], v)) {
+					*lo_of(s1[b], v) = MAX(g, 0.0);
+					s1[b]->snap_step = -1;
+				}
+			}
+		}
+	}
+}
+
+/* A tile in its region, exactly (squeezed if its minimum is more than it's been given). */
+static void apply_tile(Client *c, Rect wa, bool glide)
+{
+	Rect r = region_rect(wa, c->sx0, c->sy0, c->sx1, c->sy1);
+	int mn, mx, x, y, w, h;
+	frame_range(c, true, &mn, &mx);
+	c->squeeze_w = resizable(c) && r.w < mn;
+	frame_range(c, false, &mn, &mx);
+	c->squeeze_h = resizable(c) && r.h < mn;
+	fit_region(c, wa, r, &x, &y, &w, &h);
+	put(c, x, y, w, h, glide);
+}
+
+/* Every tile at a place where it should be, its lines settled. */
+static void tidy_place(unsigned long desk, Rect mon, Client *also, Client *glide)
+{
+	Client *t[MAX_TILES];
+	int n = tiles_at(desk, mon, also, t);
+	Rect wa = workarea_of(mon);
+	for (int pass = 0; pass < 3; pass++) {
+		tidy_axis(t, n, true, wa.w);
+		tidy_axis(t, n, false, wa.h);
+	}
+	for (int i = 0; i < n; i++)
+		apply_tile(t[i], wa, t[i] == glide);
+	dirty_stack = true;          /* (the seams follow, after the restack) */
+}
+
+/* The window's place tidied again (the work area or its size hints changed, it came
+ * back from the Dock, it moved to another workspace). */
+static bool plan_beside(Client *c, double f[4], Rect mon, bool move);
+
+/* Fitted to its tile again (its hints changed; or it's back in the tiling, from full
+ * screen, the Dock or another workspace: then it fills what's left beside the others,
+ * as they may have changed while it was away). */
 void snap_refit(Client *c, bool glide)
 {
-	if (!c->snap)
+	if (!c->snap || c->minimised || c->fullscreen)
 		return;
-	Rect wa = workarea_of(monitor_of(c));
-	int x, y, w, h;
-	fit_region(c, wa, region_rect(wa, c->sx0, c->sy0, c->sx1, c->sy1), &x, &y, &w, &h);
-	put(c, x, y, w, h, glide);
+	Rect mon = monitor_of(c);
+	double f[4] = {c->sx0, c->sy0, c->sx1, c->sy1};
+	if (c->snap != SNAP_FILL && plan_beside(c, f, mon, false)) {
+		c->sx0 = f[0];
+		c->sy0 = f[1];
+		c->sx1 = f[2];
+		c->sy1 = f[3];
+		c->snap_step = -1;
+	}
+	tidy_place(c->desktop, mon, c, glide ? c : NULL);
 }
 
 /* The size before: kept once, when it's first snapped or zoomed. */
@@ -169,6 +403,7 @@ static void keep_size(Client *c)
 		c->have_saved = true;
 	}
 }
+
 
 /* Where a target would put the window, on a screen: its frame (for the preview). */
 static Rect target_frame(Client *c, int target, int step, Rect mon)
@@ -185,9 +420,58 @@ static Rect target_frame(Client *c, int target, int step, Rect mon)
 	} else {
 		double f[4];
 		region_of(target, step, f);
+		plan_beside(c, f, mon, false);
 		fit_region(c, wa, region_rect(wa, f[0], f[1], f[2], f[3]), &x, &y, &w, &h);
 	}
 	return (Rect){x, y, w + c->ext.l + c->ext.r, h + c->ext.t + c->ext.b};
+}
+
+/* A region (f) for a window snapped beside tiles already at the place: each of its inner
+ * edges goes to theirs, so it fills what's left (a window snapped to the free side of a
+ * Terminal on two thirds takes the third). If the window was a tile and that edge was one
+ * it shared, its neighbours follow it instead (a half going to a third takes the
+ * neighbour from a half to two thirds), when move is set. True if f changed. */
+static bool plan_beside(Client *c, double f[4], Rect mon, bool move)
+{
+	Client *t[MAX_TILES];
+	int n = tiles_at(c->desktop, mon, NULL, t);
+	bool was = c->snap && !c->minimised && same_rect(monitor_of(c), mon);
+	double old[4] = {c->sx0, c->sy0, c->sx1, c->sy1}, start[4] = {f[0], f[1], f[2], f[3]};
+	for (int k = 0; k < 4; k++) {
+		if (f[k] <= EPS || f[k] >= 1 - EPS)
+			continue;            /* on the work area's own edge */
+		bool v = k == 0 || k == 2, high = k >= 2;
+		bool moved = false;
+		for (int i = 0; was && move && i < n; i++) {
+			Client *o = t[i];
+			if (o == c)
+				continue;
+			double *e = high ? lo_of(o, v) : hi_of(o, v);
+			if (same(*e, old[k]) && facing_span(o, old, v)) {
+				*e = f[k];
+				o->snap_step = -1;
+				moved = true;
+			}
+		}
+		if (moved)
+			continue;
+		double lo_f = v ? f[0] : f[1], hi_f = v ? f[2] : f[3], best = high ? 2 : -1;
+		for (int i = 0; i < n; i++) {
+			Client *o = t[i];
+			if (o == c || !facing_span(o, f, v))
+				continue;
+			double olo = *lo_of(o, v), ohi = *hi_of(o, v);
+			if (high && olo > lo_f + EPS && ohi > hi_f - EPS)
+				best = MIN(best, olo);
+			if (!high && ohi < hi_f - EPS && olo < lo_f + EPS)
+				best = MAX(best, ohi);
+		}
+		if (high && best <= 1 && best > lo_f + 0.05)
+			f[k] = best;
+		if (!high && best >= 0 && best < hi_f - 0.05)
+			f[k] = best;
+	}
+	return memcmp(start, f, sizeof start) != 0;
 }
 
 /* Snap a window to a target on a screen (step: which width, for the halves). */
@@ -220,17 +504,18 @@ void snap_to_on(Client *c, int target, int step, Rect mon)
 		c->max_v = c->max_h = false;
 		set_net_state(c);
 	}
+	bool adopted = plan_beside(c, f, mon, true);
 	snap_set(c, target);
-	c->snap_step = step;
+	c->snap_step = adopted ? -1 : step;
+	c->snap_serial = ++snap_counter;
 	c->sx0 = f[0];
 	c->sy0 = f[1];
 	c->sx1 = f[2];
 	c->sy1 = f[3];
-	Rect wa = workarea_of(mon);
-	int x, y, w, h;
-	fit_region(c, wa, region_rect(wa, f[0], f[1], f[2], f[3]), &x, &y, &w, &h);
-	put(c, x, y, w, h, true);
-	debug("0x%lx snapped: %d (step %d) %dx%d+%d+%d", c->win, target, step, w, h, x, y);
+	tidy_place(c->desktop, mon, c, c);
+	debug("0x%lx snapped: %d (step %d) %dx%d+%d+%d", c->win, target, step, c->w, c->h, c->x, c->y);
+	/* A half, the other empty: the workspace's other windows offered for it. */
+	assist_offer(c, target, mon);
 }
 
 void snap_to(Client *c, int target, int step)
@@ -634,7 +919,7 @@ static int line_members(Client *c, bool vertical, double f, Rect mon, Member *ou
 {
 	int n = 0;
 	for (Client *o = clients; o && n < MAX_LINE; o = o->next) {
-		if (!o->snap || !o->visible || !resizable(o) || o->desktop != c->desktop || o->desktop == ALL_DESKTOPS)
+		if (!o->snap || o->minimised || o->fullscreen || o->desktop != c->desktop || o->desktop == ALL_DESKTOPS)
 			continue;
 		Rect m = monitor_of(o);
 		if (m.x != mon.x || m.y != mon.y || m.w != mon.w || m.h != mon.h)
@@ -666,7 +951,7 @@ static bool shared(Client *c, bool vertical, int side, Member *m, int n)
 bool split_begin(Client *c, int edges)
 {
 	split.on = false;
-	if (!c->snap || !resizable(c) || !(edges & (E_LEFT | E_RIGHT | E_TOP | E_BOTTOM)))
+	if (!c->snap || c->minimised || c->fullscreen || !resizable(c) || !(edges & (E_LEFT | E_RIGHT | E_TOP | E_BOTTOM)))
 		return false;
 	Rect mon = monitor_of(c);
 	split.wa = workarea_of(mon);
@@ -691,33 +976,22 @@ bool split_begin(Client *c, int edges)
 	return true;
 }
 
-/* The smallest a window can be across (its frame), as a fraction of len. */
-static double min_frac(Client *c, bool vertical, int len)
-{
-	int w = 1, h = 1;
-	constrain_size(c, &w, &h, true);
-	int px = vertical ? w + c->ext.l + c->ext.r - c->csd.l - c->csd.r : h + c->ext.t + c->ext.b - c->csd.t - c->csd.b;
-	return len > 0 ? (double)px / len : 0;
-}
-
-static double move_line(Member *m, int n, bool vertical, double f0, int delta)
+/* The line moved by the pointer: as far as every window along it can be its size (no
+ * steps; a fixed size holds it). If they can't all be (squeezed already), it stays. */
+static void move_line(Member *m, int n, bool vertical, double f0, int delta)
 {
 	int len = vertical ? split.wa.w : split.wa.h;
 	if (len <= 0)
-		return f0;
-	double f = f0 + (double)delta / len;
-	/* Every window along it keeps at least its minimum. */
+		return;
+	double f = f0 + (double)delta / len, A = 0.02, B = 0.98, lo, hi;
 	for (int i = 0; i < n; i++) {
-		Client *o = m[i].c;
-		double lo = vertical ? o->sx0 : o->sy0, hi = vertical ? o->sx1 : o->sy1, mf = min_frac(o, vertical, len);
-		if (m[i].side == 0)
-			f = MAX(f, lo + mf);
-		else
-			f = MIN(f, hi - mf);
+		line_range(m[i].c, vertical, m[i].side, len, &lo, &hi);
+		A = MAX(A, lo);
+		B = MIN(B, hi);
 	}
-	f = CLAMP(f, 0.02, 0.98);
-	/* On a whole pixel, so every window works the edge out the same. */
-	f = floor(f * len + 0.5) / len;
+	if (A > B + EPS)
+		return;
+	f = on_pixel(CLAMP(f, A, B), len);
 	for (int i = 0; i < n; i++) {
 		Client *o = m[i].c;
 		if (vertical) {
@@ -727,7 +1001,6 @@ static double move_line(Member *m, int n, bool vertical, double f0, int delta)
 		}
 		o->snap_step = -1;          /* (no longer a half or a third) */
 	}
-	return f;
 }
 
 void split_motion(int dx, int dy)
@@ -739,9 +1012,10 @@ void split_motion(int dx, int dy)
 	if (split.nh)
 		move_line(split.h, split.nh, false, split.hf, dy);
 	for (int i = 0; i < split.nv; i++)
-		snap_refit(split.v[i].c, false);
+		apply_tile(split.v[i].c, split.wa, false);
 	for (int i = 0; i < split.nh; i++)
-		snap_refit(split.h[i].c, false);
+		apply_tile(split.h[i].c, split.wa, false);
+	seams_update();
 }
 
 bool split_active(void)
@@ -765,6 +1039,143 @@ void split_forget(Client *c)
 	for (int i = 0; i < split.nh; i++)
 		if (split.h[i].c == c)
 			split.h[i] = split.h[--split.nh];
+}
+
+/* ---- Seams: where tiles meet, a strip across the line to take hold of ----
+ * Ten pixels wide, straddling it, with the column (or row) resize pointer, just above the
+ * higher of the tiles there: easy to find, whichever is in front. Taking hold of it moves
+ * the line, as dragging either window's edge does. Only on the workspace shown. */
+
+#define MAX_SEAMS 16
+#define SEAM 10
+
+static struct {
+	Window w;
+	bool shown;
+	Client *a;              /* the tile whose edge it drags (resizable) */
+	int edges;
+} seams[MAX_SEAMS];
+
+static void seam_put(int i, Rect r, bool vertical, Client *a, int edges, Client *top)
+{
+	if (!seams[i].w) {
+		XSetWindowAttributes at;
+		memset(&at, 0, sizeof at);
+		at.override_redirect = True;
+		at.event_mask = ButtonPressMask;
+		seams[i].w = XCreateWindow(dpy, root, r.x, r.y, 1, 1, 0, 0, InputOnly, CopyFromParent,
+					   CWOverrideRedirect | CWEventMask, &at);
+		XStoreName(dpy, seams[i].w, "g4-wm seam");
+	}
+	XDefineCursor(dpy, seams[i].w, vertical ? cur_col : cur_row);
+	XMoveResizeWindow(dpy, seams[i].w, r.x, r.y, MAX(1, r.w), MAX(1, r.h));
+	XWindowChanges ch = {.sibling = top->frame, .stack_mode = Above};
+	XConfigureWindow(dpy, seams[i].w, CWSibling | CWStackMode, &ch);
+	if (!seams[i].shown)
+		XMapWindow(dpy, seams[i].w);
+	seams[i].shown = true;
+	seams[i].a = a;
+	seams[i].edges = edges;
+}
+
+/* Where the seams go now (after each restack, and as a line is dragged). */
+void seams_update(void)
+{
+	int used = 0;
+	Rect *mons;
+	int nm = monitor_list(&mons);
+	Client **order;
+	int no = stacking_order(&order);
+	for (int m = 0; m < nm && used < MAX_SEAMS; m++) {
+		Client *t[MAX_TILES];
+		int n = tiles_at(cur_desktop, mons[m], NULL, t), k = 0;
+		for (int i = 0; i < n; i++)
+			if (t[i]->visible)
+				t[k++] = t[i];
+		n = k;
+		Rect wa = workarea_of(mons[m]);
+		for (int axis = 0; axis < 2; axis++) {
+			bool v = axis == 0;
+			double fs[2 * MAX_TILES];
+			int nf = 0;
+			for (int i = 0; i < n; i++) {
+				double e = *hi_of(t[i], v);
+				bool seen = e >= 1 - EPS;
+				for (int j = 0; j < nf && !seen; j++)
+					seen = same(fs[j], e);
+				if (!seen)
+					fs[nf++] = e;
+			}
+			for (int j = 0; j < nf && used < MAX_SEAMS; j++) {
+				double f = fs[j], s_lo = 2, s_hi = -1;
+				Client *a = NULL, *top = NULL;
+				int edges = 0, top_at = -1;
+				for (int x = 0; x < n; x++) {
+					if (!same(*hi_of(t[x], v), f))
+						continue;
+					for (int y = 0; y < n; y++) {
+						if (!same(*lo_of(t[y], v), f) || !facing(t[x], t[y], v))
+							continue;
+						double o_lo = MAX(v ? t[x]->sy0 : t[x]->sx0, v ? t[y]->sy0 : t[y]->sx0);
+						double o_hi = MIN(v ? t[x]->sy1 : t[x]->sx1, v ? t[y]->sy1 : t[y]->sx1);
+						s_lo = MIN(s_lo, o_lo);
+						s_hi = MAX(s_hi, o_hi);
+						if (!a && resizable(t[x])) {
+							a = t[x];
+							edges = v ? E_RIGHT : E_BOTTOM;
+						}
+						if (!a && resizable(t[y])) {
+							a = t[y];
+							edges = v ? E_LEFT : E_TOP;
+						}
+						for (int z = 0; z < no; z++)
+							if ((order[z] == t[x] || order[z] == t[y]) && z > top_at) {
+								top_at = z;
+								top = order[z];
+							}
+					}
+				}
+				if (!a || !top || s_hi <= s_lo)
+					continue;
+				Rect r;
+				if (v) {
+					int x = at(wa.x, wa.w, f), y0 = at(wa.y, wa.h, s_lo), y1 = at(wa.y, wa.h, s_hi);
+					r = (Rect){x - SEAM / 2, y0, SEAM, y1 - y0};
+				} else {
+					int y = at(wa.y, wa.h, f), x0 = at(wa.x, wa.w, s_lo), x1 = at(wa.x, wa.w, s_hi);
+					r = (Rect){x0, y - SEAM / 2, x1 - x0, SEAM};
+				}
+				seam_put(used++, r, v, a, edges, top);
+			}
+		}
+	}
+	for (int i = used; i < MAX_SEAMS; i++)
+		if (seams[i].shown) {
+			XUnmapWindow(dpy, seams[i].w);
+			seams[i].shown = false;
+			seams[i].a = NULL;
+		}
+}
+
+/* A press on a seam: the line taken hold of. */
+bool seam_press(XButtonEvent *e)
+{
+	for (int i = 0; i < MAX_SEAMS; i++)
+		if (seams[i].w && e->window == seams[i].w) {
+			if (e->button == Button1 && seams[i].shown && seams[i].a)
+				start_drag(seams[i].a, seams[i].edges, false, e->x_root, e->y_root, Button1);
+			return true;
+		}
+	return false;
+}
+
+void seams_forget(Client *c)
+{
+	for (int i = 0; i < MAX_SEAMS; i++)
+		if (seams[i].a == c) {
+			seams[i].a = NULL;
+			dirty_stack = true;
+		}
 }
 
 /* ---- Kept across a restart ----
