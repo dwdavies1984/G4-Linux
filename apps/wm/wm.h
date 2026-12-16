@@ -31,7 +31,8 @@
 #define SNAP 12             /* edges this close snap together while moving */
 #define DRAG_START 3        /* pixels the pointer moves before a click on a title bar drags */
 #define DOUBLE_CLICK_MS 400
-#define NDESKTOPS 4
+#define NDESKTOPS 4         /* workspaces at first; Mission Control may add or take away */
+#define MAX_DESKTOPS 16     /* (the compositor's cube by hand has room for 16 sides) */
 #define ALL_DESKTOPS 0xFFFFFFFFUL
 
 /* ---- Layers, bottom to top ---- */
@@ -98,7 +99,7 @@ struct Client {
 	double sx0, sy0, sx1, sy1;  /* its region, as fractions of its screen's work area */
 	unsigned long snap_serial;  /* larger: snapped more recently (the newest wins a tie) */
 	bool squeeze_w, squeeze_h;  /* given less than its minimum (two that don't both fit) */
-	unsigned long desktop;      /* 0..NDESKTOPS-1, or ALL_DESKTOPS */
+	unsigned long desktop;      /* 0..ndesktops-1, or ALL_DESKTOPS */
 	bool visible;               /* its frame is mapped */
 
 	/* _NET_WM_STRUT(_PARTIAL): left right top bottom, then the ranges */
@@ -155,6 +156,7 @@ extern Client **stack;              /* bottom to top, by when raised */
 extern int nstack;
 extern Client *active;              /* the focused window, or NULL */
 extern unsigned long cur_desktop;
+extern unsigned long ndesktops;     /* how many workspaces there are now (1..MAX_DESKTOPS) */
 extern Time last_time;              /* the latest timestamp seen from the server */
 extern Time last_user_time;         /* ...from a key or button */
 extern int shape_event;
@@ -172,7 +174,7 @@ extern bool dirty_stack, dirty_lists, dirty_workarea, dirty_titles;
 /* ---- Atoms ---- */
 enum {
 	WM_PROTOCOLS, WM_DELETE_WINDOW, WM_TAKE_FOCUS, WM_STATE, WM_CHANGE_STATE, WM_CLIENT_LEADER,
-	UTF8_STRING, MANAGER, MOTIF_WM_HINTS, GTK_FRAME_EXTENTS, G4_FRAME, G4_WM_TIME, G4_SNAP, G4_WM_SNAP, G4_ASSIST, G4_SWITCHER, G4_FORCE_QUIT,
+	UTF8_STRING, MANAGER, MOTIF_WM_HINTS, GTK_FRAME_EXTENTS, G4_FRAME, G4_WM_TIME, G4_SNAP, G4_WM_SNAP, G4_ASSIST, G4_SWITCHER, G4_FORCE_QUIT, G4_APPEARANCE,
 	NET_SUPPORTED, NET_SUPPORTING_WM_CHECK, NET_WM_NAME, NET_WM_VISIBLE_NAME, NET_WM_ICON_NAME,
 	NET_CLIENT_LIST, NET_CLIENT_LIST_STACKING, NET_NUMBER_OF_DESKTOPS, NET_DESKTOP_GEOMETRY,
 	NET_DESKTOP_VIEWPORT, NET_CURRENT_DESKTOP, NET_DESKTOP_NAMES, NET_ACTIVE_WINDOW, NET_WORKAREA,
@@ -307,6 +309,10 @@ bool focus_allowed(Client *c);
 /* ---- desk.c ---- */
 void switch_desktop(unsigned long d, Time t);
 void send_to_desktop(Client *c, unsigned long d);
+void set_desktop_count(unsigned long n, Time t);
+void set_cardinals(Window w, Atom prop, Atom type, const long *v, int n);
+void desktops_publish(void);
+bool snap_fits(Client *c);
 void desk_note_focus(Client *c);
 
 /* ---- place.c ---- */
@@ -344,6 +350,38 @@ void reveal_update(void);
 bool reveal_enter(XCrossingEvent *e);
 long reveal_wait_ms(void);
 void reveal_timer(void);
+
+/* ---- look.c: Light or Dark, and the accent ---- */
+typedef struct {
+	bool dark;
+	unsigned accent, accent_light;
+	/* Frames */
+	unsigned edge_on, edge_off, bar_top_on, bar_low_on, bar_off, line_on, line_off, text_on, text_off;
+	unsigned btn_off, btn_off_rim;
+	double bar_shine_on, bar_shine_off;       /* the 1-px highlight along the bar's top */
+	/* Windows of g4-wm's own (Force Quit) */
+	unsigned window, content, text, text_secondary, text_disabled, list_edge, control, control_edge;
+	unsigned sheet, sheet_edge;
+	double sheet_dim;
+	/* The switcher's panel */
+	unsigned panel, panel_opaque, panel_opaque_edge, panel_text;
+	double panel_alpha, panel_edge_alpha, panel_shine;
+	/* Snap Assist's cards */
+	unsigned card, card_edge, card_lit, card_glyph, card_text;
+} Look;
+extern Look look;
+void look_init(void);
+void look_changed(void);
+unsigned mix(unsigned a, unsigned b, double t);
+unsigned long screen_pixel(unsigned c);
+unsigned shade(unsigned c, double k);
+void rgb(cairo_t *cr, unsigned c);
+void rgba(cairo_t *cr, unsigned c, double a);
+void frame_restyle(Client *c);
+void switcher_restyle(void);
+void fq_restyle(void);
+void assist_restyle(void);
+void snap_restyle(void);
 
 /* ---- apps.c ---- */
 void apps_refresh(void);

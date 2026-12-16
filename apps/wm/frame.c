@@ -16,22 +16,23 @@
 #include <pango/pangocairo.h>
 #include <X11/extensions/shape.h>
 
-/* The colours, as G4 Linux's GTK theme has them (branding/desktop/theme/gtk-3.0). */
-#define C_EDGE_ON      0xa3a3a9    /* the frame's edge, in front */
-#define C_EDGE_OFF     0xbdbdc2    /* ...and behind */
-#define C_BAR_TOP_ON   0xf8f8f9    /* the title bar's shading, top to bottom */
-#define C_BAR_LOW_ON   0xe7e7ea
-#define C_BAR_OFF      0xf5f5f7    /* theme_unfocused_bg_color: flat */
-#define C_LINE_ON      0xc9c9ce    /* the line under the title bar */
-#define C_LINE_OFF     0xdcdce0    /* unfocused_borders */
-#define C_TEXT_ON      0x38383b
-#define C_TEXT_OFF     0xa5a5aa    /* insensitive_fg_color */
+/* The colours: G4 Linux's GTK theme's, Light or Dark (look.c). The traffic lights are
+ * the same in both. */
+#define C_EDGE_ON      look.edge_on        /* the frame's edge, in front */
+#define C_EDGE_OFF     look.edge_off       /* ...and behind */
+#define C_BAR_TOP_ON   look.bar_top_on     /* the title bar's shading, top to bottom */
+#define C_BAR_LOW_ON   look.bar_low_on
+#define C_BAR_OFF      look.bar_off        /* theme_unfocused_bg_color: flat */
+#define C_LINE_ON      look.line_on        /* the line under the title bar */
+#define C_LINE_OFF     look.line_off       /* unfocused_borders */
+#define C_TEXT_ON      look.text_on
+#define C_TEXT_OFF     look.text_off       /* insensitive_fg_color */
 
 static const unsigned btn_disc[B_COUNT] = {0xff5f57, 0xfebc2e, 0x28c840};
 static const unsigned btn_rim[B_COUNT] = {0xe0443e, 0xdea123, 0x1aab29};
 static const unsigned btn_mark[B_COUNT] = {0x680804, 0x854e00, 0x00580c};
-#define C_BTN_OFF      0xd6d6d8    /* behind, or not for use */
-#define C_BTN_OFF_RIM  0xc4c4c7
+#define C_BTN_OFF      look.btn_off        /* behind, or not for use */
+#define C_BTN_OFF_RIM  look.btn_off_rim
 
 static PangoFontDescription *title_font;
 static cairo_font_options_t *font_opts;
@@ -185,7 +186,7 @@ static unsigned title_key(Client *c)
 		     ((frame_radius(c) == 0) << 9);
 	for (int b = 0; b < B_COUNT; b++)
 		k |= button_enabled(c, b) << (6 + b);
-	return k ^ (c->title_gen << 10);
+	return k ^ (c->title_gen << 10) ^ ((unsigned)look.dark << 31);
 }
 
 static void paint_title(Client *c, cairo_t *cr, int w)
@@ -221,8 +222,8 @@ static void paint_title(Client *c, cairo_t *cr, int w)
 		set_source(cr, C_BAR_OFF);
 		cairo_fill(cr);
 	}
-	/* A highlight along the top, as light catches it. */
-	cairo_set_source_rgba(cr, 1, 1, 1, on ? 0.7 : 0.5);
+	/* A highlight along the top, as light catches it (faint in Dark, as Catalina's). */
+	cairo_set_source_rgba(cr, 1, 1, 1, on ? look.bar_shine_on : look.bar_shine_off);
 	cairo_rectangle(cr, MAX(r, 1), 1, w - 2 * MAX(r, 1), 1);
 	cairo_fill(cr);
 	/* The line between the title bar and the window. */
@@ -442,6 +443,17 @@ void frame_update_corners(Client *c)
 	frame_redraw(c);
 	frame_shape(c);
 	set_g4_frame(c);
+}
+
+/* Light or Dark changed: its edge and title bar drawn again. */
+void frame_restyle(Client *c)
+{
+	if (!c->frame || !c->title)
+		return;
+	XSetWindowBackground(dpy, c->frame, pixel(c, c->focused ? C_EDGE_ON : C_EDGE_OFF));
+	XClearWindow(dpy, c->frame);
+	c->title_gen++;
+	frame_redraw(c);
 }
 
 void frame_set_focus_look(Client *c)

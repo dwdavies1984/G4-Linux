@@ -963,7 +963,7 @@ void manage(Window w, bool adopting)
 	else if (o)
 		c->desktop = o->desktop;
 	else if (get_long_prop(w, A(NET_WM_DESKTOP), XA_CARDINAL, &d) &&
-		 (CARD32(d) < NDESKTOPS || CARD32(d) == ALL_DESKTOPS))
+		 (CARD32(d) < ndesktops || CARD32(d) == ALL_DESKTOPS))
 		c->desktop = CARD32(d);
 	else
 		c->desktop = c->sticky ? ALL_DESKTOPS : cur_desktop;

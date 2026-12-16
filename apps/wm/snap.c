@@ -474,6 +474,36 @@ static bool plan_beside(Client *c, double f[4], Rect mon, bool move)
 	return memcmp(start, f, sizeof start) != 0;
 }
 
+/* Its tile, on the workspace it's on now (moved there by a pager, or with its workspace
+ * gone): does it fit among the tiles there? It fills what's left beside them (as a
+ * window snapped there would); then it mustn't overlap any of them, and must have room
+ * for its minimum size. A window zoomed by snapping (all the work area) always fits. */
+bool snap_fits(Client *c)
+{
+	if (!c->snap || c->snap == SNAP_FILL)
+		return true;
+	Rect mon = monitor_of(c), wa = workarea_of(mon);
+	double f[4] = {c->sx0, c->sy0, c->sx1, c->sy1};
+	plan_beside(c, f, mon, false);
+	Client *t[MAX_TILES];
+	int n = tiles_at(c->desktop, mon, NULL, t);
+	for (int i = 0; i < n; i++) {
+		Client *o = t[i];
+		if (o == c)
+			continue;
+		if (o->sx0 < f[2] - EPS && f[0] < o->sx1 - EPS && o->sy0 < f[3] - EPS && f[1] < o->sy1 - EPS)
+			return false;
+	}
+	int mn, mx;
+	frame_range(c, true, &mn, &mx);
+	if (at(wa.x, wa.w, f[2]) - at(wa.x, wa.w, f[0]) < mn)
+		return false;
+	frame_range(c, false, &mn, &mx);
+	if (at(wa.y, wa.h, f[3]) - at(wa.y, wa.h, f[1]) < mn)
+		return false;
+	return true;
+}
+
 /* Snap a window to a target on a screen (step: which width, for the halves). */
 void snap_to_on(Client *c, int target, int step, Rect mon)
 {
@@ -718,8 +748,7 @@ static void preview_make(bool argb)
 		pv.argb = false;
 		pv.visual = DefaultVisual(dpy, scr);
 		pv.depth = DefaultDepth(dpy, scr);
-		XColor xc = {.red = 0x0a0a, .green = 0x7878, .blue = 0xf0f0};
-		a.background_pixel = XAllocColor(dpy, DefaultColormap(dpy, scr), &xc) ? xc.pixel : BlackPixel(dpy, scr);
+		a.background_pixel = screen_pixel(look.accent);    /* (the outline: the accent) */
 	}
 	a.border_pixel = 0;
 	pv.win = XCreateWindow(dpy, root, 0, 0, 1, 1, 0, pv.depth, InputOutput, pv.visual, mask, &a);
@@ -744,16 +773,34 @@ static void preview_draw(void)
 		cairo_arc(cr, in + rr, in + h - rr, rr, M_PI / 2, M_PI);
 		cairo_arc(cr, in + rr, in + rr, rr, M_PI, 1.5 * M_PI);
 		cairo_close_path(cr);
-		/* G4 Linux's blue (#0a78f0), about a third solid, and a lighter edge. */
-		cairo_set_source_rgba(cr, 0x0a / 255.0, 0x78 / 255.0, 0xf0 / 255.0, 0.35 * a);
+		/* The accent (Settings' choice), about a third solid, and a lighter edge. */
+		rgba(cr, look.accent, 0.35 * a);
 		cairo_fill_preserve(cr);
-		cairo_set_source_rgba(cr, 0x6c / 255.0, 0xb4 / 255.0, 0xff / 255.0, 0.85 * a);
+		rgba(cr, look.accent_light, 0.85 * a);
 		cairo_set_line_width(cr, 2);
 		cairo_stroke(cr);
 	}
 	cairo_destroy(cr);
 	cairo_surface_flush(s);
 	cairo_surface_destroy(s);
+}
+
+/* Light or Dark, or the accent, changed: the preview in the new colour (made again next
+ * time, if it isn't showing). */
+void snap_restyle(void)
+{
+	if (!pv.win)
+		return;
+	if (!pv.shown) {
+		preview_destroy();
+		return;
+	}
+	if (pv.argb) {
+		preview_draw();
+	} else {
+		XSetWindowBackground(dpy, pv.win, screen_pixel(look.accent));
+		XClearWindow(dpy, pv.win);
+	}
 }
 
 /* The outline (no compositor): the window shaped to a frame three pixels wide. */

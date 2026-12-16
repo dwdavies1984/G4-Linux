@@ -38,6 +38,7 @@ int sw, sh;
 Client *clients;
 Client *active;
 unsigned long cur_desktop;
+unsigned long ndesktops = NDESKTOPS;
 Time last_time, last_user_time;
 int shape_event, sync_event;
 bool has_shape, has_xinerama, has_sync;
@@ -344,6 +345,8 @@ static void handle_event(XEvent *e)
 		break;
 	case PropertyNotify:
 		last_time = e->xproperty.time;
+		if (e->xproperty.window == root && e->xproperty.atom == A(G4_APPEARANCE))
+			look_changed();     /* (Light or Dark, or the accent, chosen in Settings) */
 		if (e->xproperty.window == root || e->xproperty.window == wmwin)
 			break;
 		if ((c = find_client(e->xproperty.window)))
@@ -645,6 +648,7 @@ int main(int argc, char **argv)
 	Window was_active = get_window_prop(root, A(NET_ACTIVE_WINDOW));
 	ewmh_init();
 	keys_grab();
+	look_init();
 	apps_start();
 	adopt_windows();
 	flush_dirty();

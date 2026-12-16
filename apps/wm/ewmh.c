@@ -12,7 +12,7 @@ Atom atoms[ATOM_COUNT];
 
 static const char *atom_names[ATOM_COUNT] = {
 	"WM_PROTOCOLS", "WM_DELETE_WINDOW", "WM_TAKE_FOCUS", "WM_STATE", "WM_CHANGE_STATE", "WM_CLIENT_LEADER",
-	"UTF8_STRING", "MANAGER", "_MOTIF_WM_HINTS", "_GTK_FRAME_EXTENTS", "_G4_FRAME", "_G4_WM_TIME", "_G4_SNAP", "_G4_WM_SNAP", "_G4_ASSIST", "_G4_SWITCHER", "_G4_FORCE_QUIT",
+	"UTF8_STRING", "MANAGER", "_MOTIF_WM_HINTS", "_GTK_FRAME_EXTENTS", "_G4_FRAME", "_G4_WM_TIME", "_G4_SNAP", "_G4_WM_SNAP", "_G4_ASSIST", "_G4_SWITCHER", "_G4_FORCE_QUIT", "_G4_APPEARANCE",
 	"_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "_NET_WM_VISIBLE_NAME", "_NET_WM_ICON_NAME",
 	"_NET_CLIENT_LIST", "_NET_CLIENT_LIST_STACKING", "_NET_NUMBER_OF_DESKTOPS", "_NET_DESKTOP_GEOMETRY",
 	"_NET_DESKTOP_VIEWPORT", "_NET_CURRENT_DESKTOP", "_NET_DESKTOP_NAMES", "_NET_ACTIVE_WINDOW", "_NET_WORKAREA",
@@ -80,7 +80,7 @@ Window get_window_prop(Window w, Atom prop)
 	return get_long_prop(w, prop, XA_WINDOW, &v) ? (Window)v : None;
 }
 
-static void set_cardinals(Window w, Atom prop, Atom type, const long *v, int n)
+void set_cardinals(Window w, Atom prop, Atom type, const long *v, int n)
 {
 	XChangeProperty(dpy, w, prop, type, 32, PropModeReplace, (const unsigned char *)v, n);
 }
@@ -240,14 +240,14 @@ void update_workarea(void)
 {
 	Rect full = {0, 0, sw, sh};
 	Rect wa = workarea_of(full);
-	long v[NDESKTOPS * 4];
-	for (int d = 0; d < NDESKTOPS; d++) {
+	long v[MAX_DESKTOPS * 4];
+	for (unsigned long d = 0; d < ndesktops; d++) {
 		v[d * 4] = wa.x;
 		v[d * 4 + 1] = wa.y;
 		v[d * 4 + 2] = wa.w;
 		v[d * 4 + 3] = wa.h;
 	}
-	set_cardinals(root, A(NET_WORKAREA), XA_CARDINAL, v, NDESKTOPS * 4);
+	set_cardinals(root, A(NET_WORKAREA), XA_CARDINAL, v, (int)ndesktops * 4);
 	long geom[2] = {sw, sh};
 	set_cardinals(root, A(NET_DESKTOP_GEOMETRY), XA_CARDINAL, geom, 2);
 	/* Zoomed and full-screen windows follow it; and no title bar is left under the
@@ -300,19 +300,18 @@ void ewmh_init(void)
 		v[i] = (long)atoms[supported[i]];
 	set_cardinals(root, A(NET_SUPPORTED), XA_ATOM, v, ns);
 
-	long nd = NDESKTOPS;
-	set_cardinals(root, A(NET_NUMBER_OF_DESKTOPS), XA_CARDINAL, &nd, 1);
-	long vp[NDESKTOPS * 2] = {0};
-	set_cardinals(root, A(NET_DESKTOP_VIEWPORT), XA_CARDINAL, vp, NDESKTOPS * 2);
-	static const char names[] = "Desktop 1\0Desktop 2\0Desktop 3\0Desktop 4";
-	XChangeProperty(dpy, root, A(NET_DESKTOP_NAMES), A(UTF8_STRING), 8, PropModeReplace,
-			(const unsigned char *)names, sizeof names);
+	/* How many workspaces: as many as before a restart (or as the last window manager
+	 * left), else four; their names, as they were (desktops_publish keeps them). */
+	long nd;
+	if (get_long_prop(root, A(NET_NUMBER_OF_DESKTOPS), XA_CARDINAL, &nd) && nd >= 1 && nd <= MAX_DESKTOPS)
+		ndesktops = (unsigned long)nd;
+	desktops_publish();
 	long zero = 0;
 	set_cardinals(root, A(NET_SHOWING_DESKTOP), XA_CARDINAL, &zero, 1);
 
 	/* The workspace shown before a restart, kept. */
 	long d;
-	if (get_long_prop(root, A(NET_CURRENT_DESKTOP), XA_CARDINAL, &d) && d >= 0 && d < NDESKTOPS)
+	if (get_long_prop(root, A(NET_CURRENT_DESKTOP), XA_CARDINAL, &d) && d >= 0 && (unsigned long)d < ndesktops)
 		cur_desktop = (unsigned long)d;
 	d = (long)cur_desktop;
 	set_cardinals(root, A(NET_CURRENT_DESKTOP), XA_CARDINAL, &d, 1);
@@ -470,6 +469,11 @@ void handle_client_message(XClientMessageEvent *e)
 
 	if (t == A(NET_CURRENT_DESKTOP)) {
 		switch_desktop(CARD32(e->data.l[0]), CARD32(e->data.l[1]));
+		return;
+	}
+	if (t == A(NET_NUMBER_OF_DESKTOPS)) {
+		/* A pager (Mission Control's Spaces bar) adding or taking away a workspace. */
+		set_desktop_count(CARD32(e->data.l[0]), last_time);
 		return;
 	}
 	if (t == A(WM_PROTOCOLS) && e->window == root && (Atom)e->data.l[0] == A(NET_WM_PING)) {

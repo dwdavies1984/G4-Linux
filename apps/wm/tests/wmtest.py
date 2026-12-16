@@ -2527,13 +2527,256 @@ def t_close_offer(s):
     k.kill()
 
 
+# ---------------------------------------------------------------- Light and Dark
+
+def look_px(s, x, y):
+    d = s.root.get_image(x, y, 1, 1, X.ZPixmap, 0xffffffff).data
+    return (d[2], d[1], d[0])
+
+
+def hexrgb(v):
+    return ((v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff)
+
+
+def look_near(a, b, tol=6):
+    return all(abs(x - y) <= tol for x, y in zip(a, b))
+
+
+def appearance(s, value):
+    s.root.change_property(s.atom('_G4_APPEARANCE'), s.atom('UTF8_STRING'), 8, value.encode())
+    s.d.sync()
+
+
+def bar_pixel(s, c):
+    """A pixel of a window's title bar, clear of its title and lights."""
+    fx, fy, fw, fh = s.geom(s.frame(c))
+    return look_px(s, fx + fw - 24, fy + 13)
+
+
+def t_look(s):
+    """Light and Dark, and the accent (_G4_APPEARANCE on the root, as g4-settingsd sets it
+    when the look changes): every frame drawn again at once, in front and behind;
+    Force Quit, the switcher, Snap Assist's cards and the snap preview in the new
+    colours, the accent where G4 blue was; and back to Light."""
+    bars(s)
+    s.root.delete_property(s.atom('_G4_APPEARANCE'))
+    s.d.sync()
+    back = open_app(s, 'Terminal')
+    front = open_app(s, 'Terminal')
+    check(wait_for(lambda: s.active() == front), 'in front')
+    s.message(back, '_NET_MOVERESIZE_WINDOW', (1 << 8) | (1 << 9) | 10, 11, 66, 0, 0)
+    s.message(front, '_NET_MOVERESIZE_WINDOW', (1 << 8) | (1 << 9) | 10, 191, 216, 0, 0)
+    time.sleep(0.6)
+    check(all(v > 0xd8 for v in bar_pixel(s, front)) and all(v > 0xd8 for v in bar_pixel(s, back)),
+          'no property: Light title bars %r %r' % (bar_pixel(s, front), bar_pixel(s, back)))
+    s.shot('look-light')
+    orange = 0xff9f0a
+    appearance(s, 'dark accent=#ff9f0a mode=dark')
+    check(wait_for(lambda: look_near(bar_pixel(s, back), hexrgb(0x2b2b2d))), 'Dark: the one behind %r' % (bar_pixel(s, back),))
+    check(all(v < 0x50 for v in bar_pixel(s, front)), 'Dark: the one in front %r' % (bar_pixel(s, front),))
+    fx, fy, fw, fh = s.geom(s.frame(front))
+    check(look_near(look_px(s, fx, fy + 100), hexrgb(0x0e0e10), 2), 'its edge dark %r' % (look_px(s, fx, fy + 100),))
+    time.sleep(0.3)
+    s.shot('look-dark')
+    # Force Quit: its window dark, the chosen row the accent.
+    xdo('key', 'super+alt+Escape')
+    check(wait_for(lambda: fq_window(s) is not None and fq_state(s, fq_window(s)) is not None), 'Force Quit')
+    fq = fq_window(s)
+    time.sleep(0.4)
+    gx, gy, gw, gh = s.geom(s.frame(fq))
+    cx, cy = gx + 1, gy + 26
+    check(look_near(look_px(s, cx + 6, cy + 6), hexrgb(0x323234), 2), 'Force Quit dark %r' % (look_px(s, cx + 6, cy + 6),))
+    check(look_near(look_px(s, cx + 20 + 300 - 10, cy + 58 + 1 + 11), hexrgb(orange), 2),
+          'the chosen row the accent %r' % (look_px(s, cx + 310, cy + 70),))
+    s.shot('force-quit-dark', (gx - 20, gy - 20, gw + 40, gh + 40))
+    xdo('key', 'Escape')
+    check(wait_for(lambda: fq_window(s) is None), 'closed')
+    # The switcher: the chosen one behind the accent.
+    xdo('keydown', 'super')
+    xdo('key', 'Tab')
+    check(wait_for(lambda: switcher(s) is not None and switcher(s)['us'] > 0), 'the switcher')
+    time.sleep(0.3)
+    sw = switcher(s)
+    x, y, w, h = sw['apps'][sw['sel']][1:]
+    p = look_px(s, x + 6, y + h // 2)
+    check(p[0] > 110 and p[0] > p[1] > p[2], 'the chosen one: the accent over the dark panel %r' % (p,))
+    px_, py_, pw_, ph_ = sw['rect']
+    check(look_near(look_px(s, px_ + pw_ // 2, py_ + ph_ - 4), hexrgb(0x2c2c2e), 3), 'the panel dark %r' %
+          (look_px(s, px_ + pw_ // 2, py_ + ph_ - 4),))
+    s.shot('switcher-dark', (px_ - 20, py_ - 20, pw_ + 40, ph_ + 40))
+    xdo('keyup', 'super')
+    check(wait_for(lambda: switcher(s) is None), 'gone')
+    # Snap Assist: the chosen card's edge the accent.
+    s.message(front, '_NET_ACTIVE_WINDOW', 2, 0)
+    check(wait_for(lambda: s.active() == front), 'in front')
+    xdo('key', 'super+alt+Left')
+    check(wait_for(lambda: assist(s) is not None), 'the cards')
+    time.sleep(0.3)
+    area, cards = assist(s)
+    x, y, w, h = cards[back]
+    check(look_near(look_px(s, x + 1, y + h // 2), hexrgb(orange), 3), "the chosen card's edge the accent %r" %
+          (look_px(s, x + 1, y + h // 2),))
+    s.shot('snap-assist-dark')
+    xdo('key', 'Escape')
+    check(wait_for(lambda: assist(s) is None), 'away')
+    # The snap preview (an outline, with no compositor): the accent.
+    s.message(back, '_NET_ACTIVE_WINDOW', 2, 0)
+    check(wait_for(lambda: s.active() == back), 'in front')
+    bx, by, bw, bh = s.geom(s.frame(back))
+    xdo('mousemove', bx + bw // 2, by + 12)
+    xdo('mousedown', 1)
+    for i in range(1, 9):
+        xdo('mousemove', bx + bw // 2 + (SW - 2 - bx - bw // 2) * i // 8, by + 12 + (300 - by - 12) * i // 8)
+        time.sleep(0.02)
+    preview = []
+
+    def find_preview():
+        for k in s.root.query_tree().children:
+            try:
+                if s.prop(k, 'WM_NAME') == 'g4-wm snap preview' and k.get_attributes().map_state == X.IsViewable:
+                    g = k.get_geometry()
+                    preview[:] = [(g.x, g.y, g.width, g.height)]
+                    return True
+            except error.BadWindow:
+                pass
+        return False
+    check(wait_for(find_preview), 'the preview shows')
+    time.sleep(0.3)
+    gx, gy, gw, gh = preview[0]
+    check(look_near(look_px(s, gx + 1, gy + gh // 2), hexrgb(orange), 2), 'the preview the accent %r' % (look_px(s, gx + 1, gy + gh // 2),))
+    s.shot('snap-preview-dark')
+    xdo('key', 'Escape')
+    xdo('mouseup', 1)
+    time.sleep(0.4)
+    # Back to Light, the accent blue.
+    appearance(s, 'light accent=#007aff mode=light')
+    check(wait_for(lambda: all(v > 0xd8 for v in bar_pixel(s, front))), 'Light again %r' % (bar_pixel(s, front),))
+    check(all(v > 0xd8 for v in bar_pixel(s, back)), 'both')
+    # Nonsense said: Light, and Blue.
+    appearance(s, 'dark accent=#zzz')
+    check(wait_for(lambda: all(v < 0x50 for v in bar_pixel(s, front))), 'dark with a bad accent: still Dark')
+    s.root.delete_property(s.atom('_G4_APPEARANCE'))
+    s.d.sync()
+    check(wait_for(lambda: all(v > 0xd8 for v in bar_pixel(s, front))), 'the property gone: Light')
+
+
+# ---------------------------------------------------------------- workspaces that come and go
+
+def desk_props(s):
+    names = s.prop(s.root, '_NET_DESKTOP_NAMES')
+    return dict(n=(s.prop(s.root, '_NET_NUMBER_OF_DESKTOPS') or [0])[0],
+                names=[x for x in (names or '').split('\0')] if isinstance(names, str) else names,
+                vp=len(s.prop(s.root, '_NET_DESKTOP_VIEWPORT') or []), wa=len(s.prop(s.root, '_NET_WORKAREA') or []),
+                cur=(s.prop(s.root, '_NET_CURRENT_DESKTOP') or [0])[0])
+
+
+def set_count(s, n):
+    s.message(0, '_NET_NUMBER_OF_DESKTOPS', n)
+
+
+def names_raw(s):
+    r = s.root.get_full_property(s.atom('_NET_DESKTOP_NAMES'), s.atom('UTF8_STRING'))
+    return [x.decode() for x in bytes(r.value).split(b'\0') if x] if r else []
+
+
+def t_desktops_dynamic(s):
+    """Workspaces that come and go (Mission Control's Spaces bar asks with
+    _NET_NUMBER_OF_DESKTOPS): one more at the end, named; the names a pager gave kept;
+    one fewer: the last goes (its name kept for when there are more again, as the EWMH
+    has it), its windows to the one before (shown, if it was), each
+    keeping its tile if there's room for it there; never fewer than 1 nor more than 16;
+    the count and names kept across a restart. A pager moving a window
+    (_NET_WM_DESKTOP) keeps its tile only if it fits."""
+    bars(s)
+    d = desk_props(s)
+    check(d['n'] == 4 and d['vp'] == 8 and d['wa'] == 16 and names_raw(s) == ['Desktop %d' % i for i in (1, 2, 3, 4)],
+          'four at first: %r %r' % (d, names_raw(s)))
+    set_count(s, 5)
+    check(wait_for(lambda: desk_props(s)['n'] == 5), 'one more: five')
+    d = desk_props(s)
+    check(d['vp'] == 10 and d['wa'] == 20 and names_raw(s)[-1] == 'Desktop 5', 'its lists: %r %r' % (d, names_raw(s)))
+    # A pager names them; one more keeps those names.
+    s.root.change_property(s.atom('_NET_DESKTOP_NAMES'), s.atom('UTF8_STRING'), 8, b'Work\0Play\0Mail\0Music\0Five\0')
+    s.d.sync()
+    set_count(s, 6)
+    check(wait_for(lambda: names_raw(s) == ['Work', 'Play', 'Mail', 'Music', 'Five', 'Desktop 6']),
+          'names kept, the new one named: %r' % names_raw(s))
+    # Windows on workspace 6 (index 5): one snapped left, one right, one floating; on
+    # workspace 5 (index 4) one snapped left.
+    s.message(0, '_NET_CURRENT_DESKTOP', 4, 0)
+    check(wait_for(lambda: desk_props(s)['cur'] == 4), 'on workspace 5')
+    c = s.make('Five Left', 300, 200, cls='FiveLeft')
+    snap(s, c, 'Left')
+    check(wait_for(lambda: fr(s, c) == HALF_L), 'snapped left there')
+    s.message(0, '_NET_CURRENT_DESKTOP', 5, 0)
+    check(wait_for(lambda: desk_props(s)['cur'] == 5), 'on workspace 6')
+    a = s.make('Six Left', 300, 200, cls='SixLeft')
+    snap(s, a, 'Left')
+    b = s.make('Six Right', 300, 200, cls='SixRight')
+    snap(s, b, 'Right')
+    check(wait_for(lambda: fr(s, a) == HALF_L and fr(s, b) == HALF_R), 'two halves there')
+    f = s.make('Six Float', 250, 150, cls='SixFloat')
+    check(wait_for(lambda: s.active() == f), 'the floating one in front')
+    s.shot('desktops-before-removal')
+    set_count(s, 5)
+    check(wait_for(lambda: desk_props(s)['n'] == 5 and desk_props(s)['cur'] == 4), 'one fewer: on workspace 5 now')
+    for w in (a, b, f):
+        check(wait_for(lambda: s.prop(s.win(w), '_NET_WM_DESKTOP') == [4] and s.viewable(w)),
+              '%x to workspace 5, shown' % w)
+    check(wait_for(lambda: s.active() == f), 'the one in front still in front')
+    check(wait_for(lambda: tiled(s, c, b)), 'the right half fits beside the left: tiled %r %r' % (fr(s, c), fr(s, b)))
+    check(wait_for(lambda: fr(s, a) != HALF_L), "the left half doesn't fit (it's taken): unsnapped %r" % (fr(s, a),))
+    check(fr(s, a)[2:] == (302, 227), 'its size before: %r' % (fr(s, a),))
+    d = desk_props(s)
+    check(d['vp'] == 10 and d['wa'] == 20 and names_raw(s)[:5] == ['Work', 'Play', 'Mail', 'Music', 'Five'],
+          'the lists follow (the names past the count kept, as the EWMH has it): %r %r' % (d, names_raw(s)))
+    s.shot('desktops-after-removal')
+    # A pager moves a snapped window to a workspace where it fits, and to one where it
+    # doesn't.
+    s.message(0, '_NET_CURRENT_DESKTOP', 0, 0)
+    check(wait_for(lambda: desk_props(s)['cur'] == 0), 'on workspace 1')
+    g = s.make('One Right', 300, 200, cls='OneRight')
+    snap(s, g, 'Right')
+    check(wait_for(lambda: fr(s, g) == HALF_R), 'right half on workspace 1')
+    s.message(c, '_NET_WM_DESKTOP', 0, 2)          # (the left half from workspace 5)
+    check(wait_for(lambda: s.viewable(c) and tiled(s, c, g)), 'moved by a pager: it fits, tiled %r %r' %
+          (fr(s, c), fr(s, g)))
+    h = s.make('One Left Too', 300, 200, cls='OneLeftToo')
+    snap(s, h, 'Left')                             # (over c's place, for the test: two in one tile)
+    s.message(h, '_NET_WM_DESKTOP', 1, 2)
+    check(wait_for(lambda: s.prop(s.win(h), '_NET_WM_DESKTOP') == [1]), 'moved away')
+    s.message(h, '_NET_WM_DESKTOP', 0, 2)
+    check(wait_for(lambda: s.viewable(h)), 'and back')
+    check(wait_for(lambda: fr(s, h) != HALF_L and fr(s, h)[2:] == (302, 227)),
+          "back where both halves are taken: unsnapped, its size %r" % (fr(s, h),))
+    check(tiled(s, c, g), 'the others as they were')
+    # Never fewer than one, nor more than sixteen.
+    set_count(s, 40)
+    check(wait_for(lambda: desk_props(s)['n'] == 16 and len(names_raw(s)) == 16), 'at most 16')
+    set_count(s, 0)
+    check(wait_for(lambda: desk_props(s)['n'] == 1), 'at least 1')
+    check(all(s.prop(s.win(w), '_NET_WM_DESKTOP') == [0] for w in (a, b, c, f, g, h)), 'every window on the one left')
+    xdo('key', 'ctrl+Right')
+    time.sleep(0.3)
+    check(desk_props(s)['cur'] == 0, 'Control-Right: nowhere else to go')
+    # Kept across a restart.
+    set_count(s, 3)
+    check(wait_for(lambda: desk_props(s)['n'] == 3), 'three')
+    os.kill(s.wm.pid, signal.SIGHUP)
+    time.sleep(0.5)
+    check(wait_for(lambda: s.prop(s.root, '_NET_SUPPORTING_WM_CHECK') and all(s.frame(w) for w in (a, b, c)), 5 * SLOW),
+          'started afresh')
+    check(desk_props(s)['n'] == 3 and names_raw(s)[:3] == ['Work', 'Play', 'Mail'], 'still three, their names: %r %r' %
+          (desk_props(s), names_raw(s)))
+
+
 TESTS = [t_startup, t_xterm, t_gtk, t_chooser, t_csd, t_tk, t_transient, t_modal, t_override, t_selfresize,
          t_hints, t_fullscreen, t_minimise, t_desktops, t_struts, t_crash, t_stress, t_close, t_focus_stealing,
          t_restart, t_replace, t_exit, t_move, t_keys, t_shaped, t_frame_extents, t_argb, t_zenity, t_adopt,
          t_moveresize, t_sync, t_click_focus, t_close_focus, t_layers, t_take_focus, t_screen_resize, t_monitors, t_mpv, t_wmaker, t_titles, t_log, t_snap_drag, t_snap_unsnap, t_snap_keys, t_snap_split,
          t_snap_hints, t_snap_restart, t_fullscreen_reveal, t_reused_ids, t_tile_real, t_tile_minimums,
          t_tile_seam, t_terminal_padding, t_snap_assist,
-         t_switcher, t_switcher_windows, t_force_quit, t_close_offer, t_looks]
+         t_switcher, t_switcher_windows, t_force_quit, t_close_offer, t_look, t_desktops_dynamic, t_looks]
 
 
 def sanitizer_reports():

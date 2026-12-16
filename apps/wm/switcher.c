@@ -252,7 +252,7 @@ static void make_window(bool argb)
 		argb = false;
 		swr.visual = DefaultVisual(dpy, scr);
 		swr.depth = DefaultDepth(dpy, scr);
-		a.background_pixel = 0xe4e4e5;
+		a.background_pixel = screen_pixel(look.panel_opaque);
 		mask |= CWBackPixel;
 	}
 	swr.argb = argb;
@@ -340,33 +340,42 @@ static void draw(void)
 	int w = swr.r.w, h = swr.r.h;
 	cairo_surface_t *img = cairo_image_surface_create(swr.argb ? CAIRO_FORMAT_ARGB32 : CAIRO_FORMAT_RGB24, w, h);
 	cairo_t *cr = cairo_create(img);
-	/* The panel: Catalina's light, frosted grey (more opaque than its own, which is
-	 * blurred behind), with a fine edge. */
+	/* The panel: Catalina's frosted grey, light or dark (more opaque than its own,
+	 * which is blurred behind), with a fine edge; in Dark a faint light one inside it. */
 	if (swr.argb) {
 		cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
 		cairo_set_source_rgba(cr, 0, 0, 0, 0);
 		cairo_paint(cr);
 		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 		rounded(cr, 0.5, 0.5, w - 1, h - 1, PANEL_R);
-		cairo_set_source_rgba(cr, 0.925, 0.925, 0.93, 0.88);
+		rgba(cr, look.panel, look.panel_alpha);
 		cairo_fill_preserve(cr);
-		cairo_set_source_rgba(cr, 0, 0, 0, 0.14);
+		cairo_set_source_rgba(cr, 0, 0, 0, look.panel_edge_alpha);
 		cairo_set_line_width(cr, 1);
 		cairo_stroke(cr);
+		if (look.panel_shine > 0) {
+			rounded(cr, 1.5, 1.5, w - 3, h - 3, PANEL_R - 1);
+			cairo_set_source_rgba(cr, 1, 1, 1, look.panel_shine);
+			cairo_stroke(cr);
+		}
 	} else {
-		cairo_set_source_rgb(cr, 0xe4 / 255.0, 0xe4 / 255.0, 0xe5 / 255.0);
+		rgb(cr, look.panel_opaque);
 		cairo_paint(cr);
 		rounded(cr, 0.5, 0.5, w - 1, h - 1, PANEL_R);
-		cairo_set_source_rgb(cr, 0xc4 / 255.0, 0xc4 / 255.0, 0xc6 / 255.0);
+		rgb(cr, look.panel_opaque_edge);
 		cairo_set_line_width(cr, 1);
 		cairo_stroke(cr);
 	}
 	for (int i = 0; i < swr.n; i++) {
 		Rect c = cell_rect(i);
 		if (i == swr.sel) {
+			/* The chosen one: the accent, softly, behind its icon. */
 			rounded(cr, c.x + 2, c.y + 2, c.w - 4, c.h - 4, 12);
-			cairo_set_source_rgba(cr, 0, 0, 0, 0.15);
-			cairo_fill(cr);
+			rgba(cr, look.accent, look.dark ? 0.42 : 0.30);
+			cairo_fill_preserve(cr);
+			rgba(cr, look.accent, look.dark ? 0.75 : 0.55);
+			cairo_set_line_width(cr, 1.5);
+			cairo_stroke(cr);
 		}
 		cairo_surface_t *ic = app_icon(swr.rep[i], swr.icon);
 		cairo_set_source_surface(cr, ic, c.x + (c.w - swr.icon) / 2, c.y + (c.h - swr.icon) / 2);
@@ -385,7 +394,7 @@ static void draw(void)
 		int x = c.x + c.w / 2 - tw / 2;
 		x = MAX(PAD, MIN(x, w - PAD - tw));
 		cairo_move_to(cr, x, c.y + c.h + (LABEL_H - th) / 2);
-		cairo_set_source_rgba(cr, 0, 0, 0, 0.85);
+		rgba(cr, look.panel_text, 0.85);
 		pango_cairo_show_layout(cr, l);
 		g_object_unref(l);
 	}
@@ -606,6 +615,15 @@ void switcher_forget(Client *c)
 		layout();               /* (its size changed) */
 		draw();
 	}
+}
+
+/* Light or Dark changed: its opaque background, and itself if it's up. */
+void switcher_restyle(void)
+{
+	if (swr.win && !swr.argb)
+		XSetWindowBackground(dpy, swr.win, screen_pixel(look.panel_opaque));
+	if (swr.shown)
+		draw();
 }
 
 /* Kept above everything while it's up (restack() puts windows in their places). */

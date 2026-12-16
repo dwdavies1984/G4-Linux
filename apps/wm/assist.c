@@ -106,16 +106,10 @@ static void draw(void)
 		Rect c = as.card[i];
 		bool lit = i == as.sel;
 		rounded(cr, c.x + 0.5, c.y + 0.5, c.w - 1, c.h - 1, 10);
-		if (lit)
-			cairo_set_source_rgb(cr, 0xe4 / 255.0, 0xf0 / 255.0, 0xfe / 255.0);
-		else
-			cairo_set_source_rgb(cr, 0xf5 / 255.0, 0xf5 / 255.0, 0xf7 / 255.0);
+		rgb(cr, lit ? look.card_lit : look.card);
 		cairo_fill_preserve(cr);
 		cairo_set_line_width(cr, lit ? 3 : 1);
-		if (lit)
-			cairo_set_source_rgb(cr, 0x0a / 255.0, 0x78 / 255.0, 0xf0 / 255.0);   /* G4 Linux's blue */
-		else
-			cairo_set_source_rgb(cr, 0xc6 / 255.0, 0xc6 / 255.0, 0xcb / 255.0);
+		rgb(cr, lit ? look.accent : look.card_edge);       /* (the chosen one: the accent) */
 		cairo_stroke(cr);
 		if (as.icon[i]) {
 			cairo_set_source_surface(cr, as.icon[i], c.x + (c.w - ICON) / 2, c.y + 14);
@@ -123,11 +117,11 @@ static void draw(void)
 		} else {
 			/* No icon given: a plain window. */
 			rounded(cr, c.x + (c.w - ICON) / 2 + 4, c.y + 18, ICON - 8, ICON - 12, 4);
-			cairo_set_source_rgb(cr, 0xd2 / 255.0, 0xd2 / 255.0, 0xd7 / 255.0);
+			rgb(cr, look.card_glyph);
 			cairo_fill(cr);
 		}
 		pango_layout_set_text(l, as.title[i] ? as.title[i] : "", -1);
-		cairo_set_source_rgb(cr, 0x1d / 255.0, 0x1d / 255.0, 0x1f / 255.0);
+		rgb(cr, look.card_text);
 		cairo_move_to(cr, c.x + 8, c.y + 14 + ICON + 12);
 		pango_cairo_show_layout(cr, l);
 	}
@@ -384,6 +378,12 @@ bool assist_event(XEvent *e)
 	}
 	}
 	return false;
+}
+
+/* Light or Dark changed: the cards drawn again, if they're up. */
+void assist_restyle(void)
+{
+	draw();
 }
 
 /* A window gone, moved or brought forward by something else: the cards go. */

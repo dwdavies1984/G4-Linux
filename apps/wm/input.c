@@ -275,7 +275,7 @@ void handle_key(XKeyEvent *e)
 		if (keys[i].sym != sym || keys[i].mods != mods)
 			continue;
 		Client *c = active;
-		unsigned long next = (cur_desktop + 1) % NDESKTOPS, prev = (cur_desktop + NDESKTOPS - 1) % NDESKTOPS;
+		unsigned long next = (cur_desktop + 1) % ndesktops, prev = (cur_desktop + ndesktops - 1) % ndesktops;
 		if (keys[i].action >= K_SNAP) {
 			snap_key(c, keys[i].action - K_SNAP);
 			return;
@@ -718,7 +718,7 @@ static void drag_key(XKeyEvent *e)
 		 * window goes along.) */
 		unsigned mods = e->state & MODS;
 		if (mods == ControlMask && (sym == XK_Left || sym == XK_Right))
-			switch_desktop((cur_desktop + (sym == XK_Left ? NDESKTOPS - 1 : 1)) % NDESKTOPS, e->time);
+			switch_desktop((cur_desktop + (sym == XK_Left ? ndesktops - 1 : 1)) % ndesktops, e->time);
 		return;
 	}
 	if (sym == XK_Left) drag.kx -= step;

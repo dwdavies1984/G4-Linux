@@ -192,7 +192,7 @@ static void rounded(cairo_t *cr, double x, double y, double w, double h, double 
 }
 
 static int text(cairo_t *cr, PangoFontDescription *f, const char *s, bool markup, double x, double y, int width,
-		double r, double g, double b)
+		unsigned colour)
 {
 	PangoLayout *l = pango_cairo_create_layout(cr);
 	pango_layout_set_font_description(l, f);
@@ -206,7 +206,7 @@ static int text(cairo_t *cr, PangoFontDescription *f, const char *s, bool markup
 		pango_layout_set_text(l, s, -1);
 	int tw, th;
 	pango_layout_get_pixel_size(l, &tw, &th);
-	cairo_set_source_rgb(cr, r, g, b);
+	rgb(cr, colour);
 	cairo_move_to(cr, x, y);
 	pango_cairo_show_layout(cr, l);
 	g_object_unref(l);
@@ -217,17 +217,21 @@ static void button(cairo_t *cr, Rect r, const char *label, bool blue, bool enabl
 {
 	rounded(cr, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 5);
 	if (blue && enabled) {
+		/* The accent, a little lighter at the top. */
+		unsigned top = shade(look.accent, 1.12), low = look.accent;
 		cairo_pattern_t *p = cairo_pattern_create_linear(0, r.y, 0, r.y + r.h);
-		cairo_pattern_add_color_stop_rgb(p, 0, 0x45 / 255.0, 0x94 / 255.0, 0xf7 / 255.0);
-		cairo_pattern_add_color_stop_rgb(p, 1, 0x1a / 255.0, 0x6d / 255.0, 0xf0 / 255.0);
+		cairo_pattern_add_color_stop_rgb(p, 0, ((top >> 16) & 0xff) / 255.0, ((top >> 8) & 0xff) / 255.0,
+						  (top & 0xff) / 255.0);
+		cairo_pattern_add_color_stop_rgb(p, 1, ((low >> 16) & 0xff) / 255.0, ((low >> 8) & 0xff) / 255.0,
+						  (low & 0xff) / 255.0);
 		cairo_set_source(cr, p);
 		cairo_fill_preserve(cr);
 		cairo_pattern_destroy(p);
-		cairo_set_source_rgba(cr, 0, 0.2, 0.6, 0.45);
+		rgba(cr, shade(look.accent, 0.55), 0.45);
 	} else {
-		cairo_set_source_rgb(cr, 1, 1, 1);
+		rgb(cr, look.control);
 		cairo_fill_preserve(cr);
-		cairo_set_source_rgb(cr, 0xc4 / 255.0, 0xc4 / 255.0, 0xc6 / 255.0);
+		rgb(cr, look.control_edge);
 	}
 	cairo_set_line_width(cr, 1);
 	cairo_stroke(cr);
@@ -238,10 +242,8 @@ static void button(cairo_t *cr, Rect r, const char *label, bool blue, bool enabl
 	pango_layout_get_pixel_size(l, &tw, &th);
 	if (blue && enabled)
 		cairo_set_source_rgb(cr, 1, 1, 1);
-	else if (enabled)
-		cairo_set_source_rgb(cr, 0.11, 0.11, 0.12);
 	else
-		cairo_set_source_rgb(cr, 0.65, 0.65, 0.67);
+		rgb(cr, enabled ? look.text : look.text_disabled);
 	cairo_move_to(cr, r.x + (r.w - tw) / 2, r.y + (r.h - th) / 2);
 	pango_cairo_show_layout(cr, l);
 	g_object_unref(l);
@@ -271,15 +273,15 @@ static void draw(void)
 		return;
 	cairo_surface_t *img = cairo_image_surface_create(CAIRO_FORMAT_RGB24, W, H);
 	cairo_t *cr = cairo_create(img);
-	cairo_set_source_rgb(cr, 0xec / 255.0, 0xec / 255.0, 0xec / 255.0);
+	rgb(cr, look.window);
 	cairo_paint(cr);
 	text(cr, fq.font, "If an app doesn’t respond for a while, select its name and click Force Quit.", false,
-	     LIST_X, 14, LIST_W, 0.11, 0.11, 0.12);
+	     LIST_X, 14, LIST_W, look.text);
 	/* The list. */
 	cairo_rectangle(cr, LIST_X + 0.5, LIST_Y + 0.5, LIST_W - 1, LIST_H - 1);
-	cairo_set_source_rgb(cr, 1, 1, 1);
+	rgb(cr, look.content);
 	cairo_fill_preserve(cr);
-	cairo_set_source_rgb(cr, 0xc3 / 255.0, 0xc3 / 255.0, 0xc3 / 255.0);
+	rgb(cr, look.list_edge);
 	cairo_set_line_width(cr, 1);
 	cairo_stroke(cr);
 	cairo_save(cr);
@@ -291,14 +293,14 @@ static void draw(void)
 		bool sel = i == fq.sel;
 		if (sel) {
 			cairo_rectangle(cr, LIST_X + 1, y, LIST_W - 2, ROW);
-			cairo_set_source_rgb(cr, 0x23 / 255.0, 0x63 / 255.0, 0xd6 / 255.0);
+			rgb(cr, look.accent);
 			cairo_fill(cr);
 		}
 		cairo_set_source_surface(cr, app_icon(fq.rows[i].rep, 16), LIST_X + 8, y + (ROW - 16) / 2);
 		cairo_paint(cr);
 		char *name = g_markup_escape_text(app_name(fq.rows[i].rep), -1);
 		char *m = fq.rows[i].hung ? g_strdup_printf("%s <span foreground=\"%s\">(not responding)</span>", name,
-							    sel ? "#ffd2cc" : "#d0021b")
+							    sel ? "#ffd2cc" : look.dark ? "#ff453a" : "#d0021b")
 					  : g_strdup(name);
 		PangoLayout *l = pango_cairo_create_layout(cr);
 		pango_layout_set_font_description(l, fq.font);
@@ -307,7 +309,7 @@ static void draw(void)
 		pango_layout_set_markup(l, m, -1);
 		int tw, th;
 		pango_layout_get_pixel_size(l, &tw, &th);
-		cairo_set_source_rgb(cr, sel ? 1 : 0.11, sel ? 1 : 0.11, sel ? 1 : 0.12);
+		rgb(cr, sel ? 0xffffff : look.text);
 		cairo_move_to(cr, LIST_X + 32, y + (ROW - th) / 2);
 		pango_cairo_show_layout(cr, l);
 		g_object_unref(l);
@@ -317,12 +319,12 @@ static void draw(void)
 	cairo_restore(cr);
 	/* Below: how to open it, and the button. */
 	text(cr, fq.small, "You can open this window by pressing Command-Option-Escape.", false, LIST_X, LIST_Y + LIST_H + 14,
-	     196, 0.2, 0.2, 0.21);
+	     196, look.text_secondary);
 	fq.btn = (Rect){LIST_X + LIST_W - 96, LIST_Y + LIST_H + 18, 96, 24};
 	button(cr, fq.btn, "Force Quit", true, fq.sel >= 0 && !fq.sheet);
 	/* The sheet, down from the title bar. */
 	if (fq.sheet) {
-		cairo_set_source_rgba(cr, 0, 0, 0, 0.08);
+		cairo_set_source_rgba(cr, 0, 0, 0, look.sheet_dim);
 		cairo_paint(cr);
 		const char *n = sheet_name();
 		char *title = fq.offer ? g_strdup_printf("“%s” isn’t responding.", n)
@@ -351,9 +353,9 @@ static void draw(void)
 			cairo_fill(cr);
 		}
 		cairo_rectangle(cr, s.x + 0.5, s.y - 0.5, s.w - 1, s.h);
-		cairo_set_source_rgb(cr, 0xf0 / 255.0, 0xf0 / 255.0, 0xf0 / 255.0);
+		rgb(cr, look.sheet);
 		cairo_fill_preserve(cr);
-		cairo_set_source_rgb(cr, 0xb4 / 255.0, 0xb4 / 255.0, 0xb6 / 255.0);
+		rgb(cr, look.sheet_edge);
 		cairo_stroke(cr);
 		Client *c = sheet_client();
 		if (c) {
@@ -361,8 +363,8 @@ static void draw(void)
 			cairo_paint(cr);
 		}
 		int ty = s.y + 16;
-		ty += text(cr, fq.bold, title, false, s.x + 82, ty, 196, 0.11, 0.11, 0.12) + 6;
-		text(cr, fq.small, more, false, s.x + 82, ty, 196, 0.2, 0.2, 0.21);
+		ty += text(cr, fq.bold, title, false, s.x + 82, ty, 196, look.text) + 6;
+		text(cr, fq.small, more, false, s.x + 82, ty, 196, look.text_secondary);
 		fq.sheet_ok = (Rect){s.x + s.w - 16 - 96, s.y + s.h - 14 - 24, 96, 24};
 		fq.sheet_cancel = (Rect){fq.sheet_ok.x - 10 - 84, fq.sheet_ok.y, 84, 24};
 		button(cr, fq.sheet_cancel, fq.offer ? "Wait" : "Cancel", false, true);
@@ -431,7 +433,7 @@ void fq_open(Time t)
 	apps_refresh();
 	XSetWindowAttributes a;
 	memset(&a, 0, sizeof a);
-	a.background_pixel = 0xececec;
+	a.background_pixel = screen_pixel(look.window);
 	a.event_mask = ExposureMask | ButtonPressMask | KeyPressMask | StructureNotifyMask;
 	fq.win = XCreateWindow(dpy, root, 0, 0, W, H, 0, CopyFromParent, InputOutput, CopyFromParent,
 			       CWBackPixel | CWEventMask, &a);
@@ -838,6 +840,15 @@ void fq_forget(Client *c)
 	rebuild(c);
 	if (fq.sheet && !sheet_client())
 		close_sheet();           /* (it's gone: nothing to ask) */
+	draw();
+}
+
+/* Light or Dark changed. */
+void fq_restyle(void)
+{
+	if (!fq.win)
+		return;
+	XSetWindowBackground(dpy, fq.win, screen_pixel(look.window));
 	draw();
 }
 
