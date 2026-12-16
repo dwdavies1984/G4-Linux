@@ -97,6 +97,7 @@ static void activate(GtkApplication *a, gpointer u)
 		gtk_window_present(main_window());
 		return;
 	}
+	gdk_set_program_class("Disk Utility");   /* WM_CLASS ("g4-diskutil", "Disk Utility"): the menu bar's name */
 	GtkCssProvider *p = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(p, CSS, -1, NULL);
 	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(p),
