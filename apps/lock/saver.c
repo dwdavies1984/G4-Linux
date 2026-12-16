@@ -15,8 +15,9 @@
  *   if the locker itself is held up for 8 seconds (a saver that grabbed the X
  *   server, say), a watchdog kills the saver.
  *
- * On battery the screen just goes black (saver-on-battery=yes runs it anyway), and a
- * saver whose description says OpenGL=yes isn't run where there's no 3D. */
+ * On battery the screen just goes black (saver-on-battery=yes runs it anyway). A saver
+ * whose description says OpenGL=yes isn't run where there's no 3D, nor one that isn't
+ * installed: drift (the wallpaper, drifting) runs instead. */
 #define _GNU_SOURCE
 #include "lock.h"
 
@@ -151,6 +152,19 @@ static bool valid_name(const char *n)
 	return true;
 }
 
+/* Drift (the wallpaper, drifting) needs no 3D and comes with the lock screen: what
+ * runs when the chosen saver can't. NULL (black) if even drift isn't there. */
+static const char *instead(char *path, size_t room, const char *why)
+{
+	snprintf(path, room, "%s/drift", SAVERS);
+	if (strcmp(settings.saver, "drift") && !access(path, X_OK)) {
+		say("%s: drift instead", why);
+		return "drift";
+	}
+	say("%s: black instead", why);
+	return NULL;
+}
+
 /* The saver to run, or NULL for black. */
 static const char *choose(char *path, size_t room)
 {
@@ -163,16 +177,17 @@ static const char *choose(char *path, size_t room)
 	}
 	if (!settings.saver_on_battery && on_battery())
 		return NULL;
+	char why[400];
 	snprintf(path, room, "%s/%s", SAVERS, n);
 	if (access(path, X_OK)) {
-		say("there's no saver %s: black instead", path);
-		return NULL;
+		snprintf(why, sizeof why, "there's no saver %s", path);
+		return instead(path, room, why);
 	}
 	char about[300], gl[16];
 	snprintf(about, sizeof about, "%s/%s.saver", SAVERS, n);
 	if (file_says(about, "OpenGL", gl, sizeof gl) && !strcasecmp(gl, "yes") && !have_opengl()) {
-		say("the %s saver needs 3D, which this session hasn't: black instead", n);
-		return NULL;
+		snprintf(why, sizeof why, "the %s saver needs 3D, which this session hasn't", n);
+		return instead(path, room, why);
 	}
 	return n;
 }

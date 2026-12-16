@@ -25,7 +25,7 @@ rsync -a --delete --exclude=saver-host apps/savers/ "$B/"
 warnings=$(make -C "$B" -s CFLAGS="-O2 -pipe" 2>&1 | grep -E 'warning|error')
 [ -z "$warnings" ] || { say "FAIL: the build has warnings:"; say "$warnings"; exit 1; }
 gcc -O2 -std=gnu11 -Wall -Wextra -o "$B/saver-host" scripts/tests/saver-host.c -lX11 || exit 1
-say "built: $(cd "$B" && ls aurora tasman southern-cross glass-g4 photos 2>/dev/null | xargs)"
+say "built: $(cd "$B" && ls aurora southern-cross glass-g4 photos 2>/dev/null | xargs)"
 
 # Photos' pictures: a folder of a few (the wallpapers, and two made here).
 PICS=$OUT/pictures
@@ -37,10 +37,10 @@ export G4_SAVER_FOLDER="$ROOT/$PICS"
 
 X="xvfb-run -a -s"
 fails=0
-for s in ${@:-aurora tasman southern-cross glass-g4 photos}; do
+for s in ${@:-aurora southern-cross glass-g4 photos}; do
   [ -x "$B/$s" ] || { say "FAIL: $s wasn't built"; fails=$((fails + 1)); continue; }
   say "== $s"
-  # (Aurora under way; Tasman at dawn; Southern Cross as the Cross arrives; Photos
+  # (Aurora under way; Southern Cross as the Cross arrives; Photos
   # crossfading from its first picture to its second.)
   case $s in
     aurora) n=600 ;; southern-cross) n=2250 ;; glass-g4) n=300 ;; photos) n=330 ;; *) n=240 ;;

@@ -25,6 +25,7 @@
 
 #include <GL/glx.h>
 #include <GL/glxext.h>
+#include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <cairo-xlib.h>
@@ -54,6 +55,11 @@ static long frames;             /* --frames N (0: until stopped) */
 static const char *shot;        /* --shot FILE.png */
 static int test_w = 1024, test_h = 768;
 static bool resized, exposed;
+static PFNGLXCOPYSUBBUFFERMESAPROC copy_sub;
+static PFNGLXWAITFORMSCOMLPROC wait_msc;
+static PFNGLXGETSYNCVALUESOMLPROC sync_values;
+static PFNGLXSWAPINTERVALMESAPROC interval_mesa;
+static int64_t last_msc;
 
 /* ---- Small things ---- */
 
@@ -443,9 +449,17 @@ static Window make_window(Visual *visual, int depth, Colormap cmap)
 		w = XCreateWindow(dpy, RootWindow(dpy, scr), 0, 0, S.w, S.h, 0, depth, InputOutput, visual,
 				  mask | CWEventMask, &a);
 		XStoreName(dpy, w, I->title);
-		XSizeHints hints = {.flags = PMinSize | PMaxSize, .min_width = S.w, .min_height = S.h,
-				    .max_width = S.w, .max_height = S.h};
-		XSetWMNormalHints(dpy, w, &hints);
+		if (S.w >= DisplayWidth(dpy, scr) && S.h >= DisplayHeight(dpy, scr)) {
+			/* As big as the screen (the 12-inch's): full screen, as under the lock
+			 * screen, so the compositor stands aside and the costs are the same. */
+			Atom state = XInternAtom(dpy, "_NET_WM_STATE", False);
+			Atom full = XInternAtom(dpy, "_NET_WM_STATE_FULLSCREEN", False);
+			XChangeProperty(dpy, w, state, XA_ATOM, 32, PropModeReplace, (unsigned char *)&full, 1);
+		} else {
+			XSizeHints hints = {.flags = PMinSize | PMaxSize, .min_width = S.w, .min_height = S.h,
+					    .max_width = S.w, .max_height = S.h};
+			XSetWMNormalHints(dpy, w, &hints);
+		}
 		XClassHint cls = {(char *)I->name, "G4Saver"};
 		XSetClassHint(dpy, w, &cls);
 		wm_delete = XInternAtom(dpy, "WM_DELETE_WINDOW", False);
@@ -693,6 +707,14 @@ static bool gl_setup(void)
 	if (frames)
 		interval = 0;           /* tests: as fast as it goes */
 	PFNGLXSWAPINTERVALMESAPROC mesa = (PFNGLXSWAPINTERVALMESAPROC)glXGetProcAddress((const GLubyte *)"glXSwapIntervalMESA");
+	if (has(glx, "GLX_MESA_swap_control"))
+		interval_mesa = mesa;
+	if (has(glx, "GLX_MESA_copy_sub_buffer"))
+		copy_sub = (PFNGLXCOPYSUBBUFFERMESAPROC)glXGetProcAddress((const GLubyte *)"glXCopySubBufferMESA");
+	if (has(glx, "GLX_OML_sync_control")) {
+		wait_msc = (PFNGLXWAITFORMSCOMLPROC)glXGetProcAddress((const GLubyte *)"glXWaitForMscOML");
+		sync_values = (PFNGLXGETSYNCVALUESOMLPROC)glXGetProcAddress((const GLubyte *)"glXGetSyncValuesOML");
+	}
 	PFNGLXSWAPINTERVALEXTPROC ext_iv = (PFNGLXSWAPINTERVALEXTPROC)glXGetProcAddress((const GLubyte *)"glXSwapIntervalEXT");
 	PFNGLXSWAPINTERVALSGIPROC sgi = (PFNGLXSWAPINTERVALSGIPROC)glXGetProcAddress((const GLubyte *)"glXSwapIntervalSGI");
 	if (has(glx, "GLX_MESA_swap_control") && mesa)
@@ -736,6 +758,44 @@ static void gl_shot(void)
 	free(px);
 }
 
+/* Show the frame: a swap; or (copy_present) a copy of it onto the window, at the
+ * refresh after next, which can never become a page flip. */
+static void present(void)
+{
+	if (!S.copy_present || !copy_sub) {
+		glXSwapBuffers(dpy, win);
+		return;
+	}
+	if (wait_msc && !frames) {
+		int64_t ust, msc, sbc;
+		if (!last_msc && sync_values)
+			sync_values(dpy, win, &ust, &last_msc, &sbc);
+		if (wait_msc(dpy, win, last_msc + S.copy_present, 0, 0, &ust, &msc, &sbc))
+			last_msc = msc;
+	}
+	copy_sub(dpy, win, 0, 0, S.w, S.h);
+	glFlush();
+}
+
+void saver_swap_interval(int n)
+{
+	if (interval_mesa)
+		interval_mesa(n);
+}
+
+void saver_fullscreen(bool on)
+{
+	if (parent || !win)
+		return;
+	XEvent e = {.xclient = {.type = ClientMessage, .window = win, .format = 32,
+				.message_type = XInternAtom(dpy, "_NET_WM_STATE", False)}};
+	e.xclient.data.l[0] = on ? 1 : 0;
+	e.xclient.data.l[1] = (long)XInternAtom(dpy, "_NET_WM_STATE_FULLSCREEN", False);
+	e.xclient.data.l[3] = 1;
+	XSendEvent(dpy, RootWindow(dpy, scr), False, SubstructureRedirectMask | SubstructureNotifyMask, &e);
+	XFlush(dpy);
+}
+
 static int run_gl(void)
 {
 	double started = now();
@@ -767,7 +827,7 @@ static int run_gl(void)
 		double b = now();
 		if (shot && frames && f == frames - 1)
 			gl_shot();
-		glXSwapBuffers(dpy, win);
+		present();
 		double c = now();
 		cost_frame(b - a, c - b);
 		if (frames && f + 1 >= frames)

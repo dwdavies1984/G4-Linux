@@ -1,5 +1,5 @@
 # G4 Linux's own screen savers, for its lock screen (apps/lock/SAVERS.md): Aurora,
-# Tasman, Southern Cross, Glass G4 and Photos, each a program of its own sharing
+# Southern Cross, Glass G4 and Photos, each a program of its own sharing
 # saver.c (OpenGL 1.3, a gentle cairo version where there's none).
 #   make && make DESTDIR=... install
 
@@ -17,7 +17,7 @@ PKGS = x11 gl cairo cairo-xlib
 # Photos reads pictures with gdk-pixbuf, on a thread of its own.
 PHOTO_PKGS = $(PKGS) gdk-pixbuf-2.0 glib-2.0
 
-GL_SAVERS = aurora tasman southern-cross glass-g4
+GL_SAVERS = aurora southern-cross glass-g4
 SAVERS = $(GL_SAVERS) photos
 
 all: $(SAVERS)

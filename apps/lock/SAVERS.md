@@ -3,9 +3,10 @@
 A screen saver is a program of its own that the lock screen (`g4-lock`) runs while
 the Mac is left alone. It draws into a window the lock screen gives it, and that's
 all it does: it never sees the keyboard, the pointer or the password, and nothing it
-does can unlock the screen or keep it from locking. G4 Linux ships one, `drift` (the
-wallpaper, drifting slowly), in `apps/lock/savers/drift.c`; it's a short example of
-everything below.
+does can unlock the screen or keep it from locking. The lock screen brings one, `drift`
+(the wallpaper, drifting slowly), in `apps/lock/savers/drift.c`: a short example of
+everything below. G4 Linux's own 3D ones (Aurora, the default; Southern Cross, Glass G4)
+and Photos are in `apps/savers`, sharing `saver.c`.
 
 ## Where it lives
 
@@ -29,8 +30,9 @@ OpenGL=no
 
 `OpenGL=yes` says the saver needs 3D. Where there's none (no graphics driver, a
 basic session started with Shift held at the login screen, or the
-`g4linux.graphics=safe`, `basic` or `soft` start-up modes) the screen goes black
-instead and the saver isn't run.
+`g4linux.graphics=safe`, `basic` or `soft` start-up modes) the saver isn't run:
+`drift` runs instead, which needs no 3D. So does it when the chosen saver isn't
+installed. (If `drift` isn't there either, the screen goes black.)
 
 ## Choosing one
 
@@ -38,7 +40,7 @@ In `~/.config/g4linux/lock` (a future System Settings will write these):
 
 ```
 screen-saver=5         minutes without use before it begins (0: none)
-saver=drift            which one
+saver=aurora           which one (the default)
 saver-on-battery=no    on battery the screen just goes black, unless this is yes
 drift.speed=2          a saver's own settings: NAME.SETTING=value
 ```

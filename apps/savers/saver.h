@@ -1,7 +1,7 @@
 /* saver.h: what G4 Linux's own screen savers share (saver.c does the work).
  *
- * Each saver is a program of its own (aurora.c, tasman.c, southern-cross.c,
- * glass-g4.c, photos.c) run by the lock screen as apps/lock/SAVERS.md says. It fills
+ * Each saver is a program of its own (aurora.c, southern-cross.c, glass-g4.c,
+ * photos.c) run by the lock screen as apps/lock/SAVERS.md says. It fills
  * in a SaverInfo and hands it to saver_main(), which does the rest: the window it's
  * given (or one of its own, to try it), OpenGL on it, thirty frames a second at
  * most in step with the screen, the costs with --debug, and a gentler version drawn
@@ -68,11 +68,17 @@ struct saver_state {
 	int max_rect;           /* the biggest rectangle texture's side */
 	const char *renderer;   /* GL_RENDERER */
 	int strain;             /* 0, then up to 3 as it fails to keep up: draw less */
+	int copy_present;       /* show frames by copying (never page flips), every n refreshes */
 	uint32_t seed;
 };
 extern struct saver_state S;
 
 int saver_main(const SaverInfo *info, int argc, char **argv);
+
+/* For tests (saverbench): make --test's own window full screen, or not; and the
+ * swap interval (0: as fast as it goes). */
+void saver_fullscreen(bool on);
+void saver_swap_interval(int n);
 
 /* A message on standard error (the session's log), with the saver's name first. */
 void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));

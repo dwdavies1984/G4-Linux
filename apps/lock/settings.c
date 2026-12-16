@@ -5,7 +5,7 @@
  *   require-password=0      seconds after the screen saver begins or the screen turns off
  *                           before the password is needed (never: don't lock by itself)
  *   lock-on-lid=no          lock when the lid closes
- *   saver=drift             the screen saver: a program in /usr/libexec/g4linux/savers
+ *   saver=aurora            the screen saver: a program in /usr/libexec/g4linux/savers
  *                           (blank: none, the screen goes black)
  *   saver-on-battery=no     run it on battery too (otherwise blank, to save power)
  *   drift.speed=1           a saver's own settings: NAME.SETTING=value (SAVERS.md)
@@ -95,7 +95,7 @@ void settings_load(void)
 {
 	find_path();
 	settings = (Settings){.display_sleep = 600, .screen_saver = 0, .require_password = live_cd() ? -1 : 0,
-			      .lock_on_lid = false, .saver = "drift", .saver_on_battery = false};
+			      .lock_on_lid = false, .saver = "aurora", .saver_on_battery = false};
 	struct stat st;
 	existed = stat(path, &st) == 0;
 	seen = existed ? st.st_mtim : (struct timespec){0};
