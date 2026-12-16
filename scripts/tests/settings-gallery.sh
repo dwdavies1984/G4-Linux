@@ -8,6 +8,8 @@ S=$REPO/scripts/tests/settings-app.sh
 T=/tmp/g4s
 OUT=$REPO/out/settings
 export DISPLAY=:78
+# (drift, in Lock Screen's preview, draws the wallpaper: the pretend system's Tasman)
+mkdir -p $T/config/g4linux; printf '%s' $T/root/usr/share/g4linux/wallpapers/tasman.jpg > $T/config/g4linux/wallpaper
 win() { timeout 5 xdotool search --onlyvisible --classname g4-settings 2>/dev/null | head -1; }
 # frame NAME: the window with its title bar.
 frame() { local w x y h; w=$(win); [ -n "$w" ] || return

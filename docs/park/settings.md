@@ -1,4 +1,12 @@
-# System Settings (g4-settings): parked 2026-12-17
+# System Settings (g4-settings): parked 2026-12-17, updated after the coordinator's go-again
+
+Since parking: committed as 32da02e; five integration patches applied by the coordinator
+(cdc95cd). The g4-shell part is now made directly in shell/g4-shell.c (uncommitted, my parts
+only; diff in out/settings/integration/g4-shell.patch): the G4 menu's "System Settings…",
+`--open wifi|dock|clock`, and the 24-hour clock with the zone re-read. g4-shell builds
+warning-free natively and for PowerPC (`overlay/.shchk/settings/shellb.sh`). Not yet run on a
+screen (the shell builder's own new parts are also unrun).
+
 
 Nothing committed. The tree builds warning-free: `make` natively (x86-64, forge VM) and for
 PowerPC in the build root (`overlay/.shchk/settings/build.sh`: 0 warnings; the helper links
@@ -100,3 +108,41 @@ O_EXCL|O_NOFOLLOW in the same root-owned, non-writable directory, fchown/fchmod/
 with `--` before the login), clean env. Policy: brightness and own picture "yes" for the
 active session; own name auth_self_keep; zone, network time, set time, autologin, login
 keyboard auth_admin_keep.
+
+## For the PowerBook (Dylan's list; nothing here has run on G4 hardware yet)
+
+Install g4linux/settings (and the applied session, dock, menu, login patches, and today's
+g4-shell). Then:
+
+1. **Sound (12-inch: snd-powermac, TAS3004).** Sound pane: the built-in card listed and chosen.
+   Output volume: the slider follows the volume keys while open; its top matches the menu bar's
+   (+12 dB); Mute toggles and the menu bar icon follows. Alert volume: the note should say the
+   alert plays through the speakers (a `Beep` control: `amixer scontrols`); moving the slider
+   should beep at that level (`amixer sget Beep` changes). If silent, send `amixer scontrols`.
+   With a USB headset: it appears; choosing it writes `~/.asoundrc` (card id); `aplay
+   /usr/share/g4linux/sounds/welcome.wav` plays through it; unplugging removes `~/.asoundrc`
+   within about 2 s (sound back to the speakers); plugging in again brings it back.
+2. **Trackpad and keyboard.** `xinput list` for the trackpad's name. Keyboard & Trackpad's note
+   should name it ("Trackpad: ...") if libinput can tap it; an ADB trackpad shows the "taps by
+   itself" note instead. Tap to click on/off (`xinput list-props NAME | grep Tapping`) and try
+   tapping; Tracking speed changes the pointer's speed (Accel Speed); Natural scrolling flips
+   two-finger scrolling. New Zealand layout: right Option+a gives ā. Key repeat sliders. Log
+   out and in: all kept (g4-settingsd). "Use at the Login Screen Too…" asks for the password
+   and rewrites /etc/X11/xorg.conf.d/00-keyboard.conf.
+3. **Brightness.** Displays shows Brightness for the built-in screen; dragging changes it
+   with no password (elogind SetBrightness; else the helper, also no password for the person
+   at the Mac). `cat /sys/class/backlight/*/brightness` follows; the brightness keys move the
+   slider within a second.
+4. **VGA (mini-VGA/DVI adapter).** Plug in a monitor: within a second or so it should come on
+   to the right of the built-in (g4-settingsd), named from its EDID in Displays; if the port
+   has no hot-plug detection, Detect Displays finds it. Change its resolution: Keep, and once
+   leave it 15 s to go back. Drag it below or left; Mirror on and off (NV34's size limit and a
+   common size). Unplug: the desktop shrinks back to 1024 x 768, no windows left off-screen.
+   Log out and in with it connected: the arrangement comes back. Night tint on, then change a
+   resolution: the tint stays.
+5. **Also worth a look:** time to open System Settings and each pane on a G4; Energy Saver
+   modes (no password); the drift preview's processor use; your picture at the lock screen and
+   login window; Change Password with a weak one (passwdqc's message) and a good one; time zone
+   change updates the menu bar clock at once; 24-hour clock in the menu bar; network time
+   off/on; G4 menu "System Settings…"; Wi-Fi pane opens the menu bar's Wi-Fi window; Dock size
+   changes live; Dock Style and Glass restart the Dock once.

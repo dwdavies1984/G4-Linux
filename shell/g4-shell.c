@@ -8,8 +8,10 @@
  *   g4-shell                  run the desktop
  *   g4-shell --wallpaper FILE change the wallpaper of the one that is running
  *   g4-shell --about          show "About This PowerBook"
- *   g4-shell --open WINDOW    open update, about, wallpaper, activity, search or screenshot
- *                             in the one that is running
+ *   g4-shell --open WINDOW    open update, about, wallpaper, activity, search, screenshot or
+ *                             wifi in the one that is running; or have it read again what
+ *                             System Settings changed: dock (the Dock's size) or clock (the
+ *                             24-hour clock, the time zone)
  *
  * G4 Linux 27 adds the Mac's screenshots and screen recording (capture.h: Command-Shift-3,
  * 4 and 5), Search (search.h: Command-Space) and folders in the Dock (stacks.h).
@@ -2688,13 +2690,15 @@ static void on_g4_menu(GtkWidget *menu, gpointer u)
 	if (welcome)
 		menu_add(menu, "Welcome to G4 Linux", G_CALLBACK(on_run), "g4-welcome");
 	menu_line(menu);
+	/* System Settings (g4linux/settings), on the disc too. */
+	menu_add(menu, "System Settings…", G_CALLBACK(on_run), "g4-settings");
 	/* Updating a system that runs from the disc would be lost at the next start. */
 	if (!live) {
 		g_autofree char *update = update_ready ? g_strdup_printf("Software Update… (G4 Linux %s)", update_ready) : g_strdup("Software Update…");
 		menu_add(menu, update, G_CALLBACK(software_update), NULL);
 		menu_add(menu, "App Store…", G_CALLBACK(on_run), "g4-store");
-		menu_line(menu);
 	}
+	menu_line(menu);
 	menu_add(menu, "Wallpaper…", G_CALLBACK(wallpapers), NULL);
 	menu_add(menu, "Dock Preferences…", G_CALLBACK(on_dock_prefs), NULL);
 	g_autofree char *compositor = g_find_program_in_path("g4-compositor");
@@ -3427,13 +3431,33 @@ static void on_help_menu(GtkWidget *menu, gpointer u)
 	gtk_widget_show_all(menu);
 }
 
+/* The clock: 24-hour or not (~/.config/g4linux/clock: 24-hour=yes, from System
+ * Settings), in this Mac's time zone (/etc/timezone, read again when System Settings
+ * changes it: GLib keeps the zone it first read for the life of the program). */
+static gboolean clock_24;
+static GTimeZone *clock_zone;
+static void load_clock(void)
+{
+	g_autofree char *f = settings_file("clock"), *text = NULL, *zone = NULL;
+	clock_24 = FALSE;
+	if (g_file_get_contents(f, &text, NULL, NULL)) {
+		g_auto(GStrv) lines = g_strsplit(text, "\n", -1);
+		for (char **l = lines; *l; l++)
+			if (g_str_has_prefix(g_strstrip(*l), "24-hour="))
+				clock_24 = !g_ascii_strcasecmp(*l + 8, "yes") || !strcmp(*l + 8, "1") || !g_ascii_strcasecmp(*l + 8, "true");
+	}
+	g_clear_pointer(&clock_zone, g_time_zone_unref);
+	if (g_file_get_contents("/etc/timezone", &zone, NULL, NULL) && *g_strstrip(zone))
+		clock_zone = g_time_zone_new_identifier(zone);
+}
+
 static gboolean tick(gpointer u)
 {
 	(void)u;
 	update_trash();
 	read_help();
-	g_autoptr(GDateTime) t = g_date_time_new_now_local();
-	g_autofree char *s = g_date_time_format(t, "%a %-d %b  %-I:%M %p");
+	g_autoptr(GDateTime) t = clock_zone ? g_date_time_new_now(clock_zone) : g_date_time_new_now_local();
+	g_autofree char *s = g_date_time_format(t, clock_24 ? "%a %-d %b  %H:%M" : "%a %-d %b  %-I:%M %p");
 	gtk_label_set_text(GTK_LABEL(clock_label), s);
 	static int n;
 	if (n++ % 6 == 0)
@@ -3845,6 +3869,20 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 				search_toggle();
 			else if (!g_strcmp0(what, "screenshot"))
 				tb_open();
+			else if (!g_strcmp0(what, "wifi"))
+				on_wifi_settings(NULL, NULL);
+			else if (!g_strcmp0(what, "dock")) {
+				/* System Settings changed the Dock's size or magnification. */
+				load_dock_size();
+				if (mag_px && mag_px <= icon_px) mag_px = MIN(icon_px + 16, ICON_SRC);
+				layout_dock();
+				reserve(dock, 0, DOCK_H + DOCK_UP + 3);
+				place_icons();
+			} else if (!g_strcmp0(what, "clock")) {
+				/* System Settings changed the 24-hour clock or the time zone. */
+				load_clock();
+				tick(NULL);
+			}
 		}
 	}
 	if (ev->type == PropertyNotify && !waiting
@@ -4097,6 +4135,7 @@ int main(int argc, char **argv)
 	grab_volume_keys();
 	grab_desktop_keys();
 	update_active();
+	load_clock();
 	tick(NULL);
 	g_timeout_add_seconds(5, tick, NULL);
 	take_sample();
