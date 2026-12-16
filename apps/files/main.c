@@ -11,6 +11,7 @@
  *                       desktop's icons (desktop.c), keep windows quick to open, and mount
  *                       and open removable disks when they are put in (volumes.c)
  *   g4-files --quit     stop that background copy (open windows stay)
+ *   g4-files --preferences   Finder Preferences (prefs.c)
  *
  * For testing and screenshots:
  *
@@ -396,6 +397,23 @@ static gboolean draw_glyph(GtkWidget *w, cairo_t *cr, gpointer data)
 		cairo_move_to(cr, .58, .42);
 		cairo_line_to(cr, .57, .78);
 		cairo_stroke(cr);
+	} else if (!strcmp(name, "prefs-general")) {    /* Preferences' General: a switch, as the Mac's */
+		cairo_set_line_width(cr, 1.3 / s);
+		rounded(cr, .3, .1, .4, .8, .06);
+		cairo_stroke(cr);
+		rounded(cr, .38, .18, .24, .3, .04);
+		cairo_fill(cr);
+	} else if (!strcmp(name, "sidebar")) {          /* a window with its sidebar */
+		cairo_set_line_width(cr, 1.3 / s);
+		rounded(cr, .08, .18, .84, .64, .06);
+		cairo_stroke(cr);
+		cairo_rectangle(cr, .08, .18, .28, .64);
+		cairo_fill(cr);
+	} else if (!strcmp(name, "grid-tight") || !strcmp(name, "grid-wide")) {   /* View Options' spacing */
+		double g = name[5] == 't' ? .12 : .3, w = (1 - g) / 2 - .04;
+		for (int i = 0; i < 4; i++)
+			cairo_rectangle(cr, .04 + (i % 2) * (w + g), .04 + (i / 2) * (w + g), w, w);
+		cairo_fill(cr);
 	} else if (!strcmp(name, "more")) {             /* », for what a narrow toolbar folds away */
 		cairo_set_line_width(cr, 1.8 / s);
 		for (int i = 0; i < 2; i++) {
@@ -894,6 +912,16 @@ static const char *CSS =
 	".g4-files-aux.quickview .qv-bar button:hover { background-image: linear-gradient(#67676c, #58585d); }"
 	".g4-files-aux.quickview .qv-bar button:active { background-image: linear-gradient(#45454a, #505055); }"
 	".g4-files-aux.info { background: @g4_window; }"
+	".g4-files-aux.prefs, .g4-files-aux.view-options { background: @g4_window; }"
+	".g4-files-aux .prefbar-bg { background-image: linear-gradient(@g4_toolbar_top, @g4_toolbar_bottom); border-bottom: 1px solid @g4_toolbar_line; }"
+	".g4-files-aux .prefbar { padding: 4px 8px 2px; }"
+	".g4-files-aux .prefbar button { border: none; background: none; box-shadow: none; padding: 4px 6px 3px; border-radius: 6px; min-width: 70px; color: @g4_text_secondary; }"
+	".g4-files-aux .prefbar button:checked { background-color: alpha(@g4_text, .09); color: @g4_text; }"
+	".g4-files-aux .prefbar button label { font-size: 12px; }"
+	".g4-files-aux .pref-heading { font-weight: 600; font-size: 13px; }"
+	".g4-files-aux .pref-note, .g4-files-aux .vo-value { color: @g4_text_secondary; font-size: 11px; }"
+	".g4-files-aux.prefs checkbutton label, .g4-files-aux.view-options label { font-size: 13px; }"
+	".g4-files-aux .vo-caption { font-size: 12px; }"
 	".g4-files-aux.info .name { font-weight: 600; font-size: 14px; }"
 	".g4-files-aux.info expander title label { font-weight: 600; }"
 	".g4-files-aux.info .small, .g4-files-aux .small { font-size: 11px; }"
@@ -983,7 +1011,7 @@ static int on_command_line(GApplication *a, GApplicationCommandLine *cl, gpointe
 	char **argv = g_application_command_line_get_arguments(cl, &argc);
 	Opts o = {VIEW_ICONS, NULL, NULL, 0, 0, 0};
 	GPtrArray *files = g_ptr_array_new_with_free_func(g_object_unref);
-	gboolean only_files = FALSE, daemon = FALSE, quit = FALSE;
+	gboolean only_files = FALSE, daemon = FALSE, quit = FALSE, preferences = FALSE;
 	for (int i = 1; i < argc; i++) {
 		const char *s = argv[i];
 		if (!only_files && !strcmp(s, "--")) {
@@ -992,6 +1020,8 @@ static int on_command_line(GApplication *a, GApplicationCommandLine *cl, gpointe
 			o.mode = parse_view(argv[++i]);
 		} else if (!only_files && g_str_has_prefix(s, "--view=")) {
 			o.mode = parse_view(s + 7);
+		} else if (!only_files && !strcmp(s, "--preferences")) {
+			preferences = TRUE;
 		} else if (!only_files && !strcmp(s, "--quickview") && i + 1 < argc) {
 			o.quickview = argv[++i];
 		} else if (!only_files && !strcmp(s, "--info") && i + 1 < argc) {
@@ -1041,6 +1071,7 @@ static int on_command_line(GApplication *a, GApplicationCommandLine *cl, gpointe
 			g_application_hold(G_APPLICATION(app));
 			volumes_watch();
 			desktop_start();
+			prefs_purge_trash();        /* (Remove items from the Trash after 30 days) */
 		}
 		if (!files->len && !o.quickview && !o.info) {
 			g_ptr_array_unref(files);
@@ -1079,7 +1110,9 @@ static int on_command_line(GApplication *a, GApplicationCommandLine *cl, gpointe
 			win_new(f, o.mode);
 		}
 	}
-	if (!files->len && !o.quickview && !o.info) {
+	if (preferences)
+		prefs_show(windows ? GTK_WINDOW(((Win *)g_list_last(windows)->data)->window) : NULL, 0);
+	if (!files->len && !o.quickview && !o.info && !preferences) {
 		/* Asked for again with no folder (its icon in the Dock or in Applications): if
 		   Files is already in front, another window, as people expect; if not, bring its
 		   window forward (or back from the Dock). */
@@ -1089,9 +1122,9 @@ static int on_command_line(GApplication *a, GApplicationCommandLine *cl, gpointe
 		if (windows && !front)
 			gtk_window_present(GTK_WINDOW(((Win *)g_list_last(windows)->data)->window));
 		else {
-			GFile *home = g_file_new_for_path(g_get_home_dir());
-			win_new(home, o.mode);
-			g_object_unref(home);
+			GFile *where = prefs_new_window_location();   /* (Preferences > General) */
+			win_new(where, o.mode);
+			g_object_unref(where);
 		}
 	}
 	if (o.demo > 0 && windows) {
@@ -1134,6 +1167,7 @@ static void on_startup(GApplication *a, gpointer u)
 	m = g_find_program_in_path("jpegtran");
 	have_jpegtran = m != NULL;
 	g_free(m);
+	prefs_load();
 	apps_init();
 	thumbs_init();
 }

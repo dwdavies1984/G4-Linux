@@ -210,6 +210,7 @@ typedef struct {
 	GtkWidget *area;
 	int state[N_TAGS];
 	int hover;
+	int slot[N_TAGS], n;   /* the colours shown, in order: those Preferences > Tags puts in menus */
 } DotsItem;
 
 #define DOT_PITCH 22
@@ -231,15 +232,16 @@ static int dot_at(DotsItem *d)
 	}
 	if (y < 0 || y > a.height || x < DOT_LEFT - 4)
 		return -1;
-	int i = (x - DOT_LEFT + 4) / DOT_PITCH;
-	return i < N_TAGS ? i : -1;
+	int k = (x - DOT_LEFT + 4) / DOT_PITCH;
+	return k < d->n ? d->slot[k] : -1;
 }
 
 static gboolean dots_draw(GtkWidget *a, cairo_t *cr, DotsItem *d)
 {
 	double cy = gtk_widget_get_allocated_height(a) / 2.0;
-	for (int i = 0; i < N_TAGS; i++) {
-		double cx = DOT_LEFT + i * DOT_PITCH + 7;
+	for (int k = 0; k < d->n; k++) {
+		int i = d->slot[k];
+		double cx = DOT_LEFT + k * DOT_PITCH + 7;
 		gboolean hover = i == d->hover;
 		cairo_arc(cr, cx, cy, hover ? 8 : 7, 0, 2 * G_PI);
 		set_rgb(cr, tag_colours[i], 1);
@@ -315,18 +317,25 @@ GtkWidget *tags_menu_item(Win *w)
 	DotsItem *d = g_new0(DotsItem, 1);
 	d->w = w;
 	d->hover = -1;
+	for (int t = 0; t < N_TAGS; t++)
+		if (prefs.tags_menu & (1 << t))
+			d->slot[d->n++] = t;
 	GList *files = win_selected_files(w);
 	tag_state(files, d->state);
 	g_list_free_full(files, g_object_unref);
 	GtkWidget *mi = gtk_menu_item_new();
 	d->area = gtk_drawing_area_new();
-	gtk_widget_set_size_request(d->area, DOT_LEFT + N_TAGS * DOT_PITCH, 22);
+	gtk_widget_set_size_request(d->area, DOT_LEFT + MAX(d->n, 1) * DOT_PITCH, 22);
 	g_signal_connect(d->area, "draw", G_CALLBACK(dots_draw), d);
 	gtk_container_add(GTK_CONTAINER(mi), d->area);
 	g_signal_connect(mi, "activate", G_CALLBACK(dots_activate), d);
 	g_signal_connect(mi, "parent-set", G_CALLBACK(dots_parent_set), NULL);
 	g_object_set_data_full(G_OBJECT(mi), "dots", d, g_free);
-	gtk_widget_set_tooltip_text(mi, "Red, Orange, Yellow, Green, Blue, Purple, Grey");
+	GString *tip = g_string_new(NULL);
+	for (int k = 0; k < d->n; k++)
+		g_string_append_printf(tip, "%s%s", k ? ", " : "", tag_names[d->slot[k]]);
+	gtk_widget_set_tooltip_text(mi, tip->str);
+	g_string_free(tip, TRUE);
 	return mi;
 }
 

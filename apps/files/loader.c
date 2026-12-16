@@ -386,6 +386,8 @@ static int entry_cmp(const Entry *a, const Entry *b, int sort, GtkSortType order
 {
 	if (a->dummy || b->dummy)
 		return (int)b->dummy - (int)a->dummy;
+	if (sort == SORT_NAME && !group && prefs.folders_top && a->is_dir != b->is_dir)
+		return a->is_dir ? -1 : 1;     /* Keep folders on top (Preferences), whichever way it runs */
 	if (group) {
 		int ga = group_rank(a, group), gb = group_rank(b, group);
 		if (ga != gb)

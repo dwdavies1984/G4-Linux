@@ -273,6 +273,9 @@ struct Win {
 	GArray *grouped_map;
 	gboolean search_open;
 	guint fold_id, layout_id;
+	/* The Icons view's look (View Options): */
+	int spacing, text_px;
+	gboolean label_right, previews;
 };
 
 extern GtkApplication *app;
@@ -399,6 +402,52 @@ void desk_action(Desktop *d, const char *what);  /* the empty desktop's menu: "s
 gboolean desk_is_volume(Entry *e);
 gboolean desk_uses_stacks(Desktop *d);
 const char *desk_sort_by(Desktop *d);           /* "none", "grid", "name"… */
+
+/* ---- Finder Preferences and View Options (prefs.c) ---- */
+
+enum {
+	SIDE_RECENTS = 1 << 0, SIDE_APPS = 1 << 1, SIDE_DESKTOP = 1 << 2, SIDE_DOCUMENTS = 1 << 3, SIDE_DOWNLOADS = 1 << 4,
+	SIDE_HOME = 1 << 5, SIDE_MUSIC = 1 << 6, SIDE_PICTURES = 1 << 7, SIDE_VIDEOS = 1 << 8, SIDE_HD = 1 << 9,
+	SIDE_EXTERNAL = 1 << 10, SIDE_DISCS = 1 << 11, SIDE_SERVERS = 1 << 12, SIDE_TRASH = 1 << 13, SIDE_TAGS = 1 << 14
+};
+
+typedef struct {
+	char *new_window;             /* "home", "recents", "computer", "desktop", "documents", "downloads", or a path */
+	gboolean tabs;                /* Command-double-click opens a folder in a tab (else a window) */
+	guint8 tags_side, tags_menu;  /* the colours in the sidebar, in the menus: a bit each */
+	guint32 side;                 /* SIDE_*: what the sidebar shows */
+	gboolean show_ext, warn_ext, warn_trash, purge_trash, folders_top, folders_top_desk;
+	int icon_size, spacing, text_px;     /* the Icons view's defaults */
+	gboolean label_right, previews;
+} Prefs;
+extern Prefs prefs;
+
+typedef struct {
+	int icon, spacing, text_px;
+	gboolean label_right, previews;
+} ViewLook;
+
+void prefs_load(void);
+void prefs_save(void);
+void prefs_show(GtkWindow *parent, int page);
+void prefs_purge_trash(void);
+GFile *prefs_new_window_location(void);
+char *prefs_rename_name(GtkWindow *parent, GFile *file, const char *typed);  /* NULL: not renamed */
+int entry_label_len(Entry *e);              /* its name shown: without a hidden extension */
+char *entry_label(Entry *e);
+void view_options_show(Win *w);
+void view_options_forget(Win *w);
+void win_prefs_changed(gboolean sidebar, gboolean views);   /* window.c: every window again */
+void win_get_look(Win *w, ViewLook *l, int *sort);
+void win_set_look(Win *w, ViewLook *l);
+void win_set_sort(Win *w, int sort);
+void win_open_cmd(Win *w, GList *entries);  /* Command-double-click: a tab or a window (Preferences) */
+void desk_prefs_changed(void);              /* desktop.c */
+void desk_get_look(Desktop *d, ViewLook *l, int *sort);
+void desk_set_look(Desktop *d, ViewLook *l);
+enum { MOUNT_SKIP, MOUNT_HARD, MOUNT_EXTERNAL, MOUNT_DISC, MOUNT_SERVER };
+int mount_class(GMount *m);                 /* desktop.c: what sort of disk it is */
+void grid_set_look(Grid *g, int spacing, int text_px, gboolean label_right, gboolean previews);
 
 /* ---- Operations: everything that changes files, through GIO only ---- */
 

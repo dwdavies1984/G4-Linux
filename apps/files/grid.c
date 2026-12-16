@@ -49,7 +49,16 @@ struct Grid {
 	Entry *renaming;
 	PangoLayout *layout, *head_layout;
 	gulong sig[5];
+	/* View Options: the grid's spacing, the names' size, under the icons or at their
+	 * right, and pictures' previews (or their kind's icon) */
+	int spacing, text_px;
+	gboolean label_right, previews;
 };
+
+static int line_h(Grid *g)
+{
+	return g->text_px + 4;
+}
 
 static void grid_changed(Grid *g)
 {
@@ -107,8 +116,13 @@ static void relayout(Grid *g)
 	int W = gtk_widget_get_allocated_width(g->area), H = gtk_widget_get_allocated_height(g->area);
 	g->width = W;
 	g->height = H;
-	g->cw = MAX(g->icon + 40, 104);
-	g->ch = g->icon + 52;
+	if (g->label_right) {
+		g->cw = g->icon + 160 + g->spacing;
+		g->ch = MAX(g->icon, 2 * line_h(g)) + 12 + g->spacing / 2;
+	} else {
+		g->cw = MAX(g->icon + 40, 104) + g->spacing;
+		g->ch = g->icon + 2 * line_h(g) + 20 + g->spacing;   /* (12 px names: icon + 52, as before) */
+	}
 	g->cols = MAX(1, (W - 2 * MARGIN) / g->cw);
 	g->cwf = (double)MAX(g->cw, W - 2 * MARGIN) / g->cols;
 	double y = MARGIN;
@@ -151,8 +165,8 @@ static void icon_rect(Grid *g, int i, GdkRectangle *r)
 {
 	double x, y;
 	cell_rect(g, i, &x, &y);
-	r->x = (int)(x + (g->cwf - g->icon) / 2);
-	r->y = (int)(y + 4);
+	r->x = g->label_right ? (int)(x + 6) : (int)(x + (g->cwf - g->icon) / 2);
+	r->y = g->label_right ? (int)(y + (g->ch - g->icon) / 2) : (int)(y + 4);
 	r->width = g->icon;
 	r->height = g->icon;
 }
@@ -161,10 +175,17 @@ static void label_rect(Grid *g, int i, GdkRectangle *r)
 {
 	double x, y;
 	cell_rect(g, i, &x, &y);
+	if (g->label_right) {
+		r->x = (int)(x + 6 + g->icon + 6);
+		r->width = (int)(g->cwf - g->icon - 18);
+		r->height = 2 * line_h(g) + 2;
+		r->y = (int)(y + (g->ch - r->height) / 2);
+		return;
+	}
 	r->x = (int)(x + 3);
 	r->y = (int)(y + 4 + g->icon + 4);
 	r->width = (int)(g->cwf - 6);
-	r->height = 34;
+	r->height = 2 * line_h(g) + 2;
 }
 
 static int hit(Grid *g, double x, double y)
@@ -242,10 +263,12 @@ static void draw_label(Grid *g, cairo_t *cr, Entry *e, int i, gboolean focus)
 	GdkRectangle lr;
 	label_rect(g, i, &lr);
 	PangoLayout *l = g->layout;
-	pango_layout_set_text(l, e->name, -1);
+	pango_layout_set_text(l, e->name, entry_label_len(e));   /* (an extension hidden, as Preferences says) */
 	pango_layout_set_width(l, lr.width * PANGO_SCALE);
 	int lw, lh;
 	pango_layout_get_pixel_size(l, &lw, &lh);
+	if (g->label_right && lh < lr.height - 2)   /* one line at the right: on the icon's middle */
+		lr.y += (lr.height - 2 - lh) / 2;
 	if (e->sel) {
 		PangoLayoutIter *it = pango_layout_get_iter(l);
 		do {
@@ -302,10 +325,11 @@ static gboolean on_draw(GtkWidget *a, cairo_t *cr, Grid *g)
 	cairo_paint(cr);
 	if (!g->layout) {
 		g->layout = gtk_widget_create_pango_layout(a, NULL);
-		PangoFontDescription *fd = pango_font_description_from_string("Inter 12px");
+		PangoFontDescription *fd = pango_font_description_from_string("Inter");
+		pango_font_description_set_absolute_size(fd, g->text_px * PANGO_SCALE);
 		pango_layout_set_font_description(g->layout, fd);
 		pango_font_description_free(fd);
-		pango_layout_set_alignment(g->layout, PANGO_ALIGN_CENTER);
+		pango_layout_set_alignment(g->layout, g->label_right ? PANGO_ALIGN_LEFT : PANGO_ALIGN_CENTER);
 		pango_layout_set_wrap(g->layout, PANGO_WRAP_WORD_CHAR);
 		pango_layout_set_ellipsize(g->layout, PANGO_ELLIPSIZE_MIDDLE);
 		pango_layout_set_height(g->layout, -2);
@@ -361,8 +385,8 @@ static gboolean on_draw(GtkWidget *a, cairo_t *cr, Grid *g)
 						cairo_fill(cr);
 					}
 				}
-				gboolean mine = e->thumb && e->thumb_size == g->icon && !e->thumb_plain;
-				if (e->can_thumb && !mine && (!e->thumb_asked || e->thumb_px != g->icon || e->thumb_plain))
+				gboolean mine = g->previews && e->thumb && e->thumb_size == g->icon && !e->thumb_plain;
+				if (g->previews && e->can_thumb && !mine && (!e->thumb_asked || e->thumb_px != g->icon || e->thumb_plain))
 					thumbs_request(e, FALSE, g->icon);
 				cairo_surface_t *sf = mine ? e->thumb : icon_surface(e->icon, g->icon);
 				cairo_set_source_surface(cr, sf, ir.x, ir.y);
@@ -379,7 +403,7 @@ static gboolean on_draw(GtkWidget *a, cairo_t *cr, Grid *g)
 	/* Ask for the next screenful's pictures as well, so scrolling finds them ready. */
 	for (int i = last + 1; i < MIN(n, last + 1 + 2 * g->cols * MAX(1, H / g->ch)); i++) {
 		Entry *e = g->rows->pdata[i];
-		if (e->can_thumb && (!e->thumb_asked || e->thumb_px != g->icon || e->thumb_plain))
+		if (g->previews && e->can_thumb && (!e->thumb_asked || e->thumb_px != g->icon || e->thumb_plain))
 			thumbs_request(e, FALSE, g->icon);
 	}
 	if (g->banding) {
@@ -466,6 +490,17 @@ void grid_set_model(Grid *g, GtkTreeModel *m)
 	g->cursor = g->anchor = -1;
 	gtk_adjustment_set_value(g->adj, 0);
 	relayout(g);
+	gtk_widget_queue_draw(g->area);
+}
+
+void grid_set_look(Grid *g, int spacing, int text_px, gboolean label_right, gboolean previews)
+{
+	g->spacing = CLAMP(spacing, 0, 60);
+	g->text_px = CLAMP(text_px, 10, 16);
+	g->label_right = label_right;
+	g->previews = previews;
+	g_clear_object(&g->layout);       /* made again with the new size and alignment */
+	g->width = -1;                    /* laid out again at the next draw */
 	gtk_widget_queue_draw(g->area);
 }
 
@@ -629,15 +664,17 @@ void grid_rename(Grid *g)
 	label_rect(g, idx, &lr);
 	GtkWidget *en = gtk_entry_new();
 	add_class(en, "rename");
-	gtk_entry_set_text(GTK_ENTRY(en), e->name);
-	gtk_entry_set_alignment(GTK_ENTRY(en), .5);
+	char *shown = entry_label(e);
+	gtk_entry_set_text(GTK_ENTRY(en), shown);
+	g_free(shown);
+	gtk_entry_set_alignment(GTK_ENTRY(en), g->label_right ? 0 : .5);
 	gtk_entry_set_width_chars(GTK_ENTRY(en), 4);
 	gtk_entry_set_has_frame(GTK_ENTRY(en), TRUE);
 	int w = MAX(lr.width + 16, 120);
 	gtk_widget_set_size_request(en, w, -1);
 	gtk_widget_set_halign(en, GTK_ALIGN_START);
 	gtk_widget_set_valign(en, GTK_ALIGN_START);
-	gtk_widget_set_margin_start(en, MAX(0, lr.x + lr.width / 2 - w / 2));
+	gtk_widget_set_margin_start(en, g->label_right ? MAX(0, lr.x - 4) : MAX(0, lr.x + lr.width / 2 - w / 2));
 	gtk_widget_set_margin_top(en, MAX(0, lr.y - 3));
 	gtk_overlay_add_overlay(GTK_OVERLAY(g->overlay), en);
 	g->entry = en;
@@ -700,7 +737,7 @@ static gboolean on_press(GtkWidget *a, GdkEventButton *ev, Grid *g)
 			row(g, i)->sel = 1;
 			GList *sel = grid_selected(g);
 			if (ev->state & CMD_MASK)
-				win_open_in_tab(g->w, sel);
+				win_open_cmd(g->w, sel);
 			else
 				win_open(g->w, sel, FALSE);
 			g_list_free(sel);
@@ -728,7 +765,7 @@ static gboolean on_press(GtkWidget *a, GdkEventButton *ev, Grid *g)
 		Entry *e = row(g, i);
 		if (e && e->is_dir) {
 			GList *l = g_list_prepend(NULL, e);
-			win_open_in_tab(g->w, l);
+			win_open_cmd(g->w, l);
 			g_list_free(l);
 		}
 		return TRUE;
@@ -1032,6 +1069,8 @@ Grid *grid_new(Win *w)
 	Grid *g = g_new0(Grid, 1);
 	g->w = w;
 	g->icon = w->icon_size;
+	g->text_px = 12;
+	g->previews = TRUE;
 	g->cursor = g->anchor = g->drop_item = g->press_item = -1;
 	g->dirty = TRUE;
 	g->adj = gtk_adjustment_new(0, 0, 1, 10, 100, 100);

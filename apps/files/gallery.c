@@ -544,7 +544,7 @@ static void open_chosen(Gallery *g, gboolean tab)
 {
 	GList *sel = gallery_selected(g);
 	if (tab)
-		win_open_in_tab(g->w, sel);
+		win_open_cmd(g->w, sel);
 	else
 		win_open(g->w, sel, FALSE);
 	g_list_free(sel);
@@ -565,7 +565,7 @@ static gboolean on_strip_press(GtkWidget *a, GdkEventButton *ev, Gallery *g)
 		return TRUE;
 	if (ev->button == 2 && e && e->is_dir) {
 		GList *l = g_list_prepend(NULL, e);
-		win_open_in_tab(g->w, l);
+		win_open_cmd(g->w, l);
 		g_list_free(l);
 		return TRUE;
 	}

@@ -53,7 +53,9 @@ static void name_data(GtkTreeViewColumn *tc, GtkCellRenderer *r, GtkTreeModel *m
 	(void)tc;
 	(void)d;
 	Entry *e = row_entry(m, it);
-	g_object_set(r, "text", e ? e->name : "", "foreground", e && e->hidden ? "#8e8e93" : NULL, NULL);
+	char *label = e ? entry_label(e) : NULL;
+	g_object_set(r, "text", label ? label : "", "foreground", e && e->hidden ? "#8e8e93" : NULL, NULL);
+	g_free(label);
 }
 
 static void arrow_data(GtkTreeViewColumn *tc, GtkCellRenderer *r, GtkTreeModel *m, GtkTreeIter *it, gpointer d)

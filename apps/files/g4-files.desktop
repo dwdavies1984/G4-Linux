@@ -11,3 +11,9 @@ StartupWMClass=Files
 Categories=System;Utility;Core;GTK;FileTools;FileManager;
 MimeType=inode/directory;
 Keywords=folder;files;finder;browser;
+
+Actions=preferences;
+
+[Desktop Action preferences]
+Name=Preferences…
+Exec=g4-files --preferences

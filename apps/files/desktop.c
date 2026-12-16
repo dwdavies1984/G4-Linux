@@ -38,10 +38,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define ICON 64          /* the icons' size */
-#define CELL_W 104       /* the grid: each icon's place */
-#define CELL_H 108
-#define LABEL_W 96       /* a name's width before it wraps */
+/* The look (View Options, [Desktop] in files.conf): the icons' size, the grid's spacing,
+ * the names' size and whether they're under the icons or at their right. */
+static int icon_px = 64, spacing_px = 0, text_px = 12;
+static gboolean label_right, previews = TRUE;
+#define ICON icon_px
+#define CELL_W (label_right ? icon_px + 150 + spacing_px : MAX(icon_px + 40, 104) + spacing_px)   /* each icon's place */
+#define CELL_H (label_right ? MAX(icon_px, 2 * (text_px + 4)) + 16 + spacing_px / 2 : icon_px + 2 * (text_px + 4) + 12 + spacing_px)
+#define LABEL_W (label_right ? 144 : CELL_W - 8 - spacing_px)   /* a name's width before it wraps */
 #define TOP_PAD 6        /* above an icon in its place */
 #define LABEL_GAP 5      /* between an icon and its name */
 #define EDGE_R 8         /* between the screen's right edge and the first column */
@@ -51,8 +55,6 @@
 enum { DS_NONE, DS_GRID, DS_NAME, DS_KIND, DS_DATE, DS_SIZE, DS_TAGS, N_DS };
 static const char *const sort_keys[N_DS] = {"none", "grid", "name", "kind", "date", "size", "tags"};
 
-/* Mounts, by what they are (Finder > Preferences: which to show). */
-enum { M_SKIP, M_HARD, M_EXTERNAL, M_DISC, M_SERVER };
 
 typedef enum { I_FILE, I_VOLUME, I_STACK } ItemKind;
 
@@ -145,6 +147,20 @@ static gboolean read_settings(Desktop *d)
 		d->show_disc = key_bool(k, "Discs", TRUE);
 		d->show_net = key_bool(k, "Servers", TRUE);
 		d->use_stacks = key_bool(k, "Stacks", FALSE);
+		GError *e = NULL;
+		int v = g_key_file_get_integer(k, "Desktop", "IconSize", &e);
+		icon_px = e ? 64 : CLAMP(v, 16, 128);
+		g_clear_error(&e);
+		v = g_key_file_get_integer(k, "Desktop", "GridSpacing", &e);
+		spacing_px = e ? 0 : CLAMP(v, 0, 60);
+		g_clear_error(&e);
+		v = g_key_file_get_integer(k, "Desktop", "TextSize", &e);
+		text_px = e ? 12 : CLAMP(v, 10, 16);
+		g_clear_error(&e);
+		char *lp = g_key_file_get_string(k, "Desktop", "LabelPosition", NULL);
+		label_right = !g_strcmp0(lp, "right");
+		g_free(lp);
+		previews = key_bool(k, "IconPreview", TRUE);
 		char *s = g_key_file_get_string(k, "Desktop", "SortBy", NULL);
 		d->sort = DS_NONE;
 		for (int i = 0; s && i < N_DS; i++)
@@ -165,6 +181,11 @@ static void save_settings(Desktop *d)
 	g_key_file_load_from_file(k, path, G_KEY_FILE_KEEP_COMMENTS, NULL);   /* the other settings stay */
 	g_key_file_set_boolean(k, "Desktop", "Stacks", d->use_stacks);
 	g_key_file_set_string(k, "Desktop", "SortBy", sort_keys[d->sort]);
+	g_key_file_set_integer(k, "Desktop", "IconSize", icon_px);
+	g_key_file_set_integer(k, "Desktop", "GridSpacing", spacing_px);
+	g_key_file_set_integer(k, "Desktop", "TextSize", text_px);
+	g_key_file_set_string(k, "Desktop", "LabelPosition", label_right ? "right" : "bottom");
+	g_key_file_set_boolean(k, "Desktop", "IconPreview", previews);
 	g_key_file_save_to_file(k, path, NULL);
 	g_key_file_free(k);
 	g_free(dir);
@@ -387,10 +408,12 @@ static Item *find_key(Desktop *d, const char *key)
 
 /* ---- The disks ---- */
 
-static int mount_class(GMount *m)
+/* What sort of disk a mount is (Finder > Preferences: which show on the desktop and in
+ * the sidebar). */
+int mount_class(GMount *m)
 {
 	if (g_mount_is_shadowed(m))
-		return M_SKIP;
+		return MOUNT_SKIP;
 	GFile *root = g_mount_get_root(m);
 	char *scheme = g_file_get_uri_scheme(root);
 	gboolean native = g_file_is_native(root);
@@ -398,13 +421,13 @@ static int mount_class(GMount *m)
 	if (!native) {
 		static const char *const cams[] = {"gphoto2", "mtp", "afc", NULL};
 		static const char *const skip[] = {"burn", "cdda", "trash", "recent", "computer", NULL};
-		int c = scheme && g_strv_contains(skip, scheme) ? M_SKIP : scheme && g_strv_contains(cams, scheme) ? M_EXTERNAL : M_SERVER;
+		int c = scheme && g_strv_contains(skip, scheme) ? MOUNT_SKIP : scheme && g_strv_contains(cams, scheme) ? MOUNT_EXTERNAL : MOUNT_SERVER;
 		g_free(scheme);
 		return c;
 	}
 	g_free(scheme);
 	GDrive *dr = g_mount_get_drive(m);
-	int c = M_EXTERNAL;
+	int c = MOUNT_EXTERNAL;
 	if (dr) {
 		GIcon *ic = g_drive_get_icon(dr);
 		gboolean optical = FALSE;
@@ -413,12 +436,12 @@ static int mount_class(GMount *m)
 				optical |= strstr(*n, "optical") != NULL;
 		g_clear_object(&ic);
 		if (optical)
-			c = M_DISC;
+			c = MOUNT_DISC;
 		else if (!g_drive_is_removable(dr) && !g_drive_is_media_removable(dr))
-			c = M_HARD;
+			c = MOUNT_HARD;
 		g_object_unref(dr);
 	} else if (!g_mount_can_eject(m) && !g_mount_can_unmount(m))
-		c = M_HARD;
+		c = MOUNT_HARD;
 	return c;
 }
 
@@ -486,7 +509,7 @@ static void read_vols(Desktop *d)
 	for (GList *l = mounts; l; l = l->next) {
 		GMount *m = l->data;
 		int c = mount_class(m);
-		if (!(c == M_HARD ? d->show_hard : c == M_EXTERNAL ? d->show_ext : c == M_DISC ? d->show_disc : c == M_SERVER && d->show_net))
+		if (!(c == MOUNT_HARD ? d->show_hard : c == MOUNT_EXTERNAL ? d->show_ext : c == MOUNT_DISC ? d->show_disc : c == MOUNT_SERVER && d->show_net))
 			continue;
 		GFile *r = g_mount_get_root(m);
 		const char *p = g_file_peek_path(r);
@@ -523,6 +546,8 @@ static void read_vols_and_arrange(Desktop *d)
 static gint cmp_name(gconstpointer a, gconstpointer b)
 {
 	const Item *x = *(Item *const *)a, *y = *(Item *const *)b;
+	if (prefs.folders_top_desk && x->kind == I_FILE && y->kind == I_FILE && x->e->is_dir != y->e->is_dir)
+		return x->e->is_dir ? -1 : 1;      /* (Keep folders on top: On Desktop) */
 	if (x->kind == I_STACK || y->kind == I_STACK)
 		return g_utf8_collate(item_name((Item *)x), item_name((Item *)y));
 	return g_strcmp0(x->e->key, y->e->key);
@@ -533,6 +558,8 @@ static int sort_mode;   /* for cmp_sort */
 static gint cmp_sort(gconstpointer a, gconstpointer b)
 {
 	const Item *x = *(Item *const *)a, *y = *(Item *const *)b;
+	if (prefs.folders_top_desk && x->kind == I_FILE && y->kind == I_FILE && x->e->is_dir != y->e->is_dir)
+		return x->e->is_dir ? -1 : 1;
 	int r = 0;
 	switch (sort_mode) {
 	case DS_KIND:
@@ -622,7 +649,7 @@ static void make_stacks(Desktop *d, GPtrArray *loose)
 
 static void request_preview(Entry *e)
 {
-	if (e->can_thumb && !(e->thumb && e->thumb_size == ICON && !e->thumb_plain) &&
+	if (previews && e->can_thumb && !(e->thumb && e->thumb_size == ICON && !e->thumb_plain) &&
 	    (!e->thumb_asked || e->thumb_px != ICON || e->thumb_plain))
 		thumbs_request(e, FALSE, ICON);
 }
@@ -746,19 +773,35 @@ static void arrange(Desktop *d)
 
 static double icon_x(Item *it)
 {
-	return it->x + (CELL_W - ICON) / 2.0;
+	return label_right ? it->x + 4 : it->x + (CELL_W - ICON) / 2.0;
 }
 
 static double icon_y(Item *it)
 {
-	return it->y + TOP_PAD;
+	return label_right ? it->y + (CELL_H - ICON) / 2.0 : it->y + TOP_PAD;
+}
+
+/* Where a name goes: under its icon, centred; or at its right, its lines centred on it. */
+static double label_x(Item *it)
+{
+	return label_right ? icon_x(it) + ICON + 6 : it->x + (CELL_W - LABEL_W) / 2.0;
 }
 
 static PangoLayout *label_layout(Desktop *d, Item *it, gboolean full)
 {
-	pango_layout_set_text(d->layout, item_name(it), -1);
+	/* (A file's name without its extension, when Finder Preferences hides them.) */
+	pango_layout_set_text(d->layout, item_name(it), it->kind == I_FILE ? entry_label_len(it->e) : -1);
 	pango_layout_set_height(d->layout, full ? -6 : -2);   /* chosen: all of a long name */
 	return d->layout;
+}
+
+static double label_y(Desktop *d, Item *it, gboolean full)
+{
+	if (!label_right)
+		return icon_y(it) + ICON + LABEL_GAP;
+	int lw, lh;
+	pango_layout_get_pixel_size(label_layout(d, it, full), &lw, &lh);
+	return it->y + (CELL_H - lh) / 2.0;
 }
 
 static void icon_rect(Item *it, GdkRectangle *r)
@@ -771,9 +814,10 @@ static void icon_rect(Item *it, GdkRectangle *r)
 static void label_rect(Desktop *d, Item *it, gboolean full, GdkRectangle *r)
 {
 	PangoRectangle log;
+	double ly = label_y(d, it, full);
 	pango_layout_get_pixel_extents(label_layout(d, it, full), NULL, &log);
-	r->x = (int)(it->x + (CELL_W - LABEL_W) / 2.0) + log.x - 6;
-	r->y = (int)(icon_y(it) + ICON + LABEL_GAP) + log.y - 1;
+	r->x = (int)label_x(it) + log.x - 6;
+	r->y = (int)ly + log.y - 1;
 	r->width = log.width + 12;
 	r->height = log.height + 3;
 }
@@ -840,7 +884,7 @@ static void paint_wall(Desktop *d, cairo_t *cr)
 
 static void draw_picture(cairo_t *cr, Entry *e, double x, double y, double alpha)
 {
-	cairo_surface_t *s = e->thumb && e->thumb_size == ICON && !e->thumb_plain ? e->thumb : icon_surface(e->icon, ICON);
+	cairo_surface_t *s = previews && e->thumb && e->thumb_size == ICON && !e->thumb_plain ? e->thumb : icon_surface(e->icon, ICON);
 	int w = cairo_image_surface_get_width(s), h = cairo_image_surface_get_height(s);
 	cairo_set_source_surface(cr, s, x + (ICON - w) / 2.0, y + ICON - h);
 	cairo_paint_with_alpha(cr, alpha);
@@ -917,8 +961,8 @@ static void draw_item(Desktop *d, cairo_t *cr, Item *it)
 
 	if (d->rename_key && !strcmp(d->rename_key, it->key))
 		return;                      /* (its name is in the box being typed in) */
+	double lx = label_x(it), ly = label_y(d, it, sel);
 	PangoLayout *l = label_layout(d, it, sel);
-	double lx = it->x + (CELL_W - LABEL_W) / 2.0, ly = y + ICON + LABEL_GAP;
 	if (sel) {
 		/* Chosen: the name on a rounded band of the accent colour (grey when the
 		 * desktop isn't the window in front). */
@@ -1146,14 +1190,20 @@ static void end_rename(Desktop *d, gboolean commit)
 	Item *it = find_key(d, key);
 	if (commit && it && it->kind == I_FILE) {
 		const char *text = gtk_entry_get_text(GTK_ENTRY(d->rename));
-		if (*text && strcmp(text, it->e->name) && !strchr(text, '/')) {
+		char *shown = entry_label(it->e);
+		gboolean same = !strcmp(text, shown);
+		g_free(shown);
+		/* (The name it will have: an extension kept or changed, as asked.) */
+		char *final = *text && !same && !strchr(text, '/') ? prefs_rename_name(GTK_WINDOW(d->win), it->e->file, text) : NULL;
+		if (final) {
 			/* The icon stays where it is under its new name. */
 			gpointer p = g_hash_table_lookup(d->places, key);
 			if (p) {
-				g_hash_table_insert(d->pending, g_strdup(text), p);
+				g_hash_table_insert(d->pending, g_strdup(final), p);
 				save_places(d);
 			}
-			ops_rename(GTK_WINDOW(d->win), it->e->file, text);
+			ops_rename(GTK_WINDOW(d->win), it->e->file, final);
+			g_free(final);
 		}
 	}
 	gtk_widget_hide(d->rename);
@@ -1171,17 +1221,22 @@ void desk_rename(Desktop *d)
 		return;
 	end_rename(d, TRUE);
 	d->rename_key = g_strdup(it->key);
-	gtk_entry_set_text(GTK_ENTRY(d->rename), it->e->name);
+	char *shown = entry_label(it->e);
+	gtk_entry_set_text(GTK_ENTRY(d->rename), shown);
 	int w = LABEL_W + 44;
 	gtk_widget_set_size_request(d->rename, w, -1);
-	gtk_fixed_move(GTK_FIXED(d->fixed), d->rename, (int)(it->x + (CELL_W - w) / 2.0), (int)(icon_y(it) + ICON + LABEL_GAP - 3));
+	if (label_right)
+		gtk_fixed_move(GTK_FIXED(d->fixed), d->rename, (int)label_x(it) - 4, (int)(it->y + CELL_H / 2.0 - 13));
+	else
+		gtk_fixed_move(GTK_FIXED(d->fixed), d->rename, (int)(it->x + (CELL_W - w) / 2.0), (int)(icon_y(it) + ICON + LABEL_GAP - 3));
 	gtk_widget_show(d->rename);
 	gtk_widget_grab_focus(d->rename);
 	redraw_item(d, it);
 	/* The name chosen without its extension, as the Mac does. */
-	const char *n = it->e->name, *dot = strrchr(n, '.');
+	const char *n = shown, *dot = strrchr(n, '.');
 	int end = !it->e->is_dir && dot && dot != n ? (int)g_utf8_pointer_to_offset(n, dot) : -1;
 	gtk_editable_select_region(GTK_EDITABLE(d->rename), 0, end);
+	g_free(shown);
 }
 
 static void on_rename_activate(GtkEntry *en, Desktop *d)
@@ -1673,6 +1728,12 @@ gboolean desk_key(Desktop *d, GdkEventKey *e)
 		case GDK_KEY_y:
 			win_action(d->w, "quickview");
 			return TRUE;
+		case GDK_KEY_comma:
+			prefs_show(GTK_WINDOW(d->win), 0);
+			return TRUE;
+		case GDK_KEY_j:
+			view_options_show(d->w);
+			return TRUE;
 		}
 		return FALSE;
 	}
@@ -1834,6 +1895,81 @@ void desk_action(Desktop *d, const char *a)
 			if (!strcmp(a + 8, sort_keys[i]))
 				clean_up(d, i);
 	}
+}
+
+/* ---- The look (View Options) ---- */
+
+static void look_layout(Desktop *d)
+{
+	PangoFontDescription *fd = pango_font_description_new();
+	pango_font_description_set_family(fd, "Inter");
+	pango_font_description_set_weight(fd, PANGO_WEIGHT_SEMIBOLD);
+	pango_font_description_set_absolute_size(fd, text_px * PANGO_SCALE);
+	pango_layout_set_font_description(d->layout, fd);
+	pango_font_description_free(fd);
+	pango_layout_set_width(d->layout, LABEL_W * PANGO_SCALE);
+	pango_layout_set_alignment(d->layout, label_right ? PANGO_ALIGN_LEFT : PANGO_ALIGN_CENTER);
+}
+
+void desk_get_look(Desktop *d, ViewLook *l, int *sort)
+{
+	(void)d;
+	l->icon = icon_px;
+	l->spacing = spacing_px;
+	l->text_px = text_px;
+	l->label_right = label_right;
+	l->previews = previews;
+	if (sort)
+		*sort = d->sort;
+}
+
+void desk_set_look(Desktop *d, ViewLook *l)
+{
+	end_rename(d, TRUE);
+	/* Each icon keeps its place in the grid (its column and row) as the grid's size
+	 * changes: what was where stays there, nothing piles up on anything else. */
+	int n = d->order->len, *cell = g_new(int, 2 * MAX(n, 1));
+	for (int i = 0; i < n; i++) {
+		Item *it = d->order->pdata[i];
+		nearest_cell(d, it->x, it->y, &cell[2 * i], &cell[2 * i + 1]);
+	}
+	icon_px = CLAMP(l->icon, 16, 128);
+	spacing_px = CLAMP(l->spacing, 0, 60);
+	text_px = CLAMP(l->text_px, 10, 16);
+	label_right = l->label_right;
+	previews = l->previews;
+	look_layout(d);
+	save_settings(d);
+	if (!d->use_stacks && d->sort <= DS_GRID) {
+		int cols = grid_cols(d), rows = grid_rows(d);
+		guint8 *occ = g_new0(guint8, cols * rows);
+		for (int i = 0; i < n; i++) {
+			Item *it = d->order->pdata[i];
+			int c = MIN(cell[2 * i], cols - 1), r = MIN(cell[2 * i + 1], rows - 1), fc, fr;
+			if (free_cell_near(d, occ, c, r, &fc, &fr)) {
+				occ[fc * rows + fr] = 1;
+				cell_pos(d, fc, fr, &it->x, &it->y);
+			}
+			remember(d, it);
+		}
+		g_free(occ);
+		save_places(d);
+	}
+	g_free(cell);
+	arrange(d);       /* (previews asked for again at the new size) */
+}
+
+/* Finder Preferences changed: which disks show, folders on top, extensions. */
+void desk_prefs_changed(void)
+{
+	Desktop *d = desk;
+	if (!d)
+		return;
+	read_settings(d);
+	look_layout(d);
+	read_vols(d);
+	arrange(d);
+	gtk_widget_queue_draw(d->area);
 }
 
 /* ---- The screen, the wallpaper and the work area ---- */
@@ -2038,16 +2174,9 @@ void desktop_start(void)
 	gtk_fixed_put(GTK_FIXED(d->fixed), d->anchor, 0, 0);
 
 	d->layout = gtk_widget_create_pango_layout(d->area, NULL);
-	PangoFontDescription *fd = pango_font_description_new();
-	pango_font_description_set_family(fd, "Inter");
-	pango_font_description_set_weight(fd, PANGO_WEIGHT_SEMIBOLD);
-	pango_font_description_set_absolute_size(fd, 12 * PANGO_SCALE);
-	pango_layout_set_font_description(d->layout, fd);
-	pango_font_description_free(fd);
-	pango_layout_set_width(d->layout, LABEL_W * PANGO_SCALE);
 	pango_layout_set_wrap(d->layout, PANGO_WRAP_WORD_CHAR);
 	pango_layout_set_ellipsize(d->layout, PANGO_ELLIPSIZE_MIDDLE);
-	pango_layout_set_alignment(d->layout, PANGO_ALIGN_CENTER);
+	look_layout(d);
 
 	/* Its Win: Files' menus, Quick View and Get Info act on it as on a window's. */
 	d->w = g_new0(Win, 1);

@@ -837,9 +837,23 @@ void ops_rename(GtkWindow *parent, GFile *file, const char *new_name)
 		show_error(parent, "Names can’t contain “/”.", "Please choose a different name.");
 		return;
 	}
-	GFile *dir = g_file_get_parent(file);
-	if (!dir)
+	/* An extension kept when hidden, or a change of extension asked about (Preferences). */
+	char *final = prefs_rename_name(parent, file, new_name);
+	if (!final)
 		return;
+	char *base = g_file_get_basename(file);
+	gboolean same = !g_strcmp0(base, final);
+	g_free(base);
+	if (same) {
+		g_free(final);
+		return;
+	}
+	new_name = final;
+	GFile *dir = g_file_get_parent(file);
+	if (!dir) {
+		g_free(final);
+		return;
+	}
 	GFile *target = g_file_get_child_for_display_name(dir, new_name, NULL);
 	if (target && !g_file_equal(target, file) && g_file_query_exists(target, NULL)) {
 		char *msg = g_strdup_printf("The name “%s” is already taken.", new_name);
@@ -847,6 +861,7 @@ void ops_rename(GtkWindow *parent, GFile *file, const char *new_name)
 		g_free(msg);
 		g_object_unref(target);
 		g_object_unref(dir);
+		g_free(final);
 		return;
 	}
 	g_clear_object(&target);
@@ -857,6 +872,7 @@ void ops_rename(GtkWindow *parent, GFile *file, const char *new_name)
 	c->dir = dir;
 	/* GIO refuses when the name is taken by then; it never replaces. */
 	g_file_set_display_name_async(file, new_name, G_PRIORITY_DEFAULT, NULL, rename_done, c);
+	g_free(final);
 }
 
 void ops_new_folder(Win *w)
@@ -903,6 +919,10 @@ void ops_empty_trash(GtkWindow *parent)
 	g_object_unref(trash);
 	if (!n)
 		return;
+	if (!prefs.warn_trash) {    /* (Preferences > Advanced: no warning) */
+		ops_run(parent, OP_EMPTY_TRASH, NULL, NULL);
+		return;
+	}
 	GtkWidget *d = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
 					      "Are you sure you want to permanently erase the %s in the Trash?", n == 1 ? "item" : "items");
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%u %s will be erased. You can’t undo this.", n, n == 1 ? "item" : "items");

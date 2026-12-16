@@ -80,8 +80,10 @@ static void name_text_data(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeMode
 		g_object_set(r, "text", e->name, "foreground", NULL, "style", PANGO_STYLE_NORMAL, "weight", PANGO_WEIGHT_BOLD, NULL);
 		return;
 	}
-	g_object_set(r, "text", e->name, "foreground", e->dummy || e->hidden ? "#8e8e93" : NULL,
+	char *label = entry_label(e);   /* (without a hidden extension) */
+	g_object_set(r, "text", label, "foreground", e->dummy || e->hidden ? "#8e8e93" : NULL,
 		     "style", e->dummy ? PANGO_STYLE_ITALIC : PANGO_STYLE_NORMAL, "weight", PANGO_WEIGHT_NORMAL, NULL);
+	g_free(label);
 }
 
 static void dots_data(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m, GtkTreeIter *it, gpointer d)
@@ -146,6 +148,65 @@ static void win_sort(Win *w, int sort)
 	if (w->store)
 		store_set_sort(w->store, w->sort, w->order);
 	sync_sort_headers(w);
+}
+
+void win_set_sort(Win *w, int sort)
+{
+	if (w->sort != sort)
+		win_sort(w, sort);
+}
+
+/* View Options: the Icons view's look, this window's. */
+void win_get_look(Win *w, ViewLook *l, int *sort)
+{
+	l->icon = w->icon_size;
+	l->spacing = w->spacing;
+	l->text_px = w->text_px;
+	l->label_right = w->label_right;
+	l->previews = w->previews;
+	if (sort)
+		*sort = w->sort;
+}
+
+void win_set_look(Win *w, ViewLook *l)
+{
+	w->spacing = l->spacing;
+	w->text_px = l->text_px;
+	w->label_right = l->label_right;
+	w->previews = l->previews;
+	grid_set_look(w->grid, w->spacing, w->text_px, w->label_right, w->previews);
+	if (l->icon != w->icon_size) {
+		w->icon_size = l->icon;
+		grid_set_icon_size(w->grid, l->icon);
+		if (w->size_scale)
+			gtk_range_set_value(GTK_RANGE(w->size_scale), l->icon);
+	}
+}
+
+/* Command-double-click (or a middle click) on a folder: a new tab, or a new window when
+ * Finder Preferences says folders open in windows. */
+void win_open_cmd(Win *w, GList *entries)
+{
+	if (prefs.tabs)
+		win_open_in_tab(w, entries);
+	else
+		win_open(w, entries, TRUE);
+}
+
+static void rebuild_sidebars(void);
+
+/* Finder Preferences changed: the sidebars, and every view's names and order. */
+void win_prefs_changed(gboolean sidebar, gboolean views)
+{
+	if (sidebar)
+		rebuild_sidebars();
+	for (GList *l = windows; views && l; l = l->next) {
+		Win *w = l->data;
+		if (w->store)
+			store_set_sort(w->store, w->sort, w->order);   /* (folders on top, or not) */
+		if (w->window)
+			gtk_widget_queue_draw(w->window);
+	}
 }
 
 static void on_header(GtkTreeViewColumn *c, Win *w)
@@ -239,7 +300,7 @@ gboolean list_button_press(GtkWidget *tvw, GdkEventButton *ev, Win *w)
 		Entry *e = p && gtk_tree_model_get_iter(m, &it, p) ? row_entry(m, &it) : NULL;
 		if (e && !e->dummy && e->is_dir) {
 			GList *l = g_list_prepend(NULL, e);
-			win_open_in_tab(w, l);
+			win_open_cmd(w, l);
 			g_list_free(l);
 		}
 		gtk_tree_path_free(p);
@@ -361,7 +422,7 @@ static void on_row_activated(GtkTreeView *tv, GtkTreePath *p, GtkTreeViewColumn 
 	GdkModifierType mods = 0;
 	gtk_get_current_event_state(&mods);
 	if (mods & CMD_MASK)
-		win_open_in_tab(w, sel);
+		win_open_cmd(w, sel);
 	else
 		win_open(w, sel, FALSE);
 	g_list_free(sel);
@@ -775,16 +836,18 @@ void win_rename_dialog(Win *w, Entry *e)
 	gtk_box_pack_start(GTK_BOX(box), label_new(q, NULL, 0), FALSE, FALSE, 0);
 	g_free(q);
 	GtkWidget *en = gtk_entry_new();
-	gtk_entry_set_text(GTK_ENTRY(en), e->name);
+	char *shown = entry_label(e);    /* (without an extension Preferences hides) */
+	gtk_entry_set_text(GTK_ENTRY(en), shown);
 	gtk_entry_set_activates_default(GTK_ENTRY(en), TRUE);
 	gtk_entry_set_width_chars(GTK_ENTRY(en), 32);
 	gtk_box_pack_start(GTK_BOX(box), en, FALSE, FALSE, 0);
 	g_object_set_data(G_OBJECT(d), "entry", en);
-	g_object_set_data_full(G_OBJECT(d), "old", g_strdup(e->name), g_free);
+	g_object_set_data_full(G_OBJECT(d), "old", g_strdup(shown), g_free);
 	g_signal_connect(d, "response", G_CALLBACK(on_rename_response), g_object_ref(e->file));
 	gtk_widget_show_all(d);
-	const char *dot = strrchr(e->name, '.');
-	gtk_editable_select_region(GTK_EDITABLE(en), 0, dot && dot != e->name ? (int)g_utf8_pointer_to_offset(e->name, dot) : -1);
+	const char *dot = strrchr(shown, '.');
+	gtk_editable_select_region(GTK_EDITABLE(en), 0, dot && dot != shown ? (int)g_utf8_pointer_to_offset(shown, dot) : -1);
+	g_free(shown);
 }
 
 void win_selection_changed(Win *w)
@@ -1495,9 +1558,13 @@ static void win_do(Win *w, const char *a)
 	} else if (!strcmp(a, "empty-trash")) {
 		ops_empty_trash(gw);
 	} else if (!strcmp(a, "new-window")) {
-		GFile *home = g_file_new_for_path(g_get_home_dir());
-		win_new(home, w->mode);
-		g_object_unref(home);
+		GFile *where = prefs_new_window_location();
+		win_new(where, w->mode);
+		g_object_unref(where);
+	} else if (!strcmp(a, "view-options")) {
+		view_options_show(w);
+	} else if (!strcmp(a, "preferences")) {
+		prefs_show(GTK_WINDOW(w->window), 0);
 	} else if (!strcmp(a, "eject")) {
 		GList *sel = win_selected(w);
 		GMount *m = sel ? mount_at(((Entry *)sel->data)->file) : NULL;
@@ -1651,6 +1718,7 @@ static void desk_menu(GtkWidget *menu, Win *w)
 	gtk_menu_item_set_submenu(GTK_MENU_ITEM(cb), by);
 	gtk_widget_set_sensitive(cb, free_places);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), cb);
+	menu_add(menu, w, "Show View Options", "view-options", TRUE);
 }
 
 static GtkWidget *build_menu(Win *w, gboolean on_items)
@@ -1747,7 +1815,8 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 		if (taggable) {
 			/* Catalina's row of colours, then Tags… for the popover. */
 			menu_sep(menu);
-			gtk_menu_shell_append(GTK_MENU_SHELL(menu), tags_menu_item(w));
+			if (prefs.tags_menu)     /* (the colours Preferences > Tags puts in menus) */
+				gtk_menu_shell_append(GTK_MENU_SHELL(menu), tags_menu_item(w));
 			menu_add(menu, w, "Tags…", "tags", TRUE);
 		}
 		GMount *m = n == 1 ? mount_at(e->file) : NULL;
@@ -1811,6 +1880,7 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 		g_object_set_data(G_OBJECT(hid), "action", (gpointer) "hidden");
 		g_signal_connect(hid, "activate", G_CALLBACK(on_menu_item), w);
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), hid);
+		menu_add(menu, w, "Show View Options", "view-options", TRUE);
 		if (in_trash) {
 			menu_sep(menu);
 			menu_add(menu, w, "Empty Trash…", "empty-trash", TRUE);
@@ -2057,6 +2127,12 @@ gboolean win_key(Win *w, GdkEventKey *e)
 			break;
 		case GDK_KEY_n:
 			win_do(w, shift ? "new-folder" : "new-window");
+			return TRUE;
+		case GDK_KEY_comma:          /* Files > Preferences… */
+			win_do(w, "preferences");
+			return TRUE;
+		case GDK_KEY_j:              /* View > Show View Options */
+			win_do(w, "view-options");
 			return TRUE;
 		case GDK_KEY_1: case GDK_KEY_2: case GDK_KEY_3: case GDK_KEY_4:
 			win_set_mode(w, (ViewMode)(k - GDK_KEY_1));
@@ -2384,12 +2460,15 @@ static void sidebar_build(Win *w)
 
 	/* Favourites first, as Catalina's Finder: Recents, Programs, then the home folders */
 	const char *fav = "Favourites", *loc = "Locations", *tagsec = "Tags";
-	GFile *rec = virtual_place(-1);
-	GIcon *ri = file_place_icon(rec, TRUE);
-	add_place(w, fav, "Recents", ri, "recents", rec, NULL, NULL);
-	g_object_unref(ri);
-	g_object_unref(rec);
-	if (g_file_test("/Applications", G_FILE_TEST_IS_DIR)) {
+	/* (each one Finder Preferences > Sidebar shows) */
+	if (prefs.side & SIDE_RECENTS) {
+		GFile *rec = virtual_place(-1);
+		GIcon *ri = file_place_icon(rec, TRUE);
+		add_place(w, fav, "Recents", ri, "recents", rec, NULL, NULL);
+		g_object_unref(ri);
+		g_object_unref(rec);
+	}
+	if ((prefs.side & SIDE_APPS) && g_file_test("/Applications", G_FILE_TEST_IS_DIR)) {
 		GIcon *ai = icon_for_names("folder-applications", "applications-other", "folder", NULL);
 		add_place_path(w, fav, "Applications", "/Applications", ai, "applications");
 		g_object_unref(ai);
@@ -2397,26 +2476,30 @@ static void sidebar_build(Win *w)
 	static const GUserDirectory dirs[] = {G_USER_DIRECTORY_DESKTOP, G_USER_DIRECTORY_DOCUMENTS, G_USER_DIRECTORY_DOWNLOAD,
 					      G_USER_DIRECTORY_MUSIC, G_USER_DIRECTORY_PICTURES, G_USER_DIRECTORY_VIDEOS};
 	static const char *glyphs[] = {"desktop", "documents", "downloads", "music", "pictures", "videos"};
+	static const guint32 bits[] = {SIDE_DESKTOP, SIDE_DOCUMENTS, SIDE_DOWNLOADS, SIDE_MUSIC, SIDE_PICTURES, SIDE_VIDEOS};
 	for (guint i = 0; i < G_N_ELEMENTS(dirs); i++) {
 		const char *d = g_get_user_special_dir(dirs[i]);
-		if (d && strcmp(d, g_get_home_dir()))
+		if (d && strcmp(d, g_get_home_dir()) && (prefs.side & bits[i]))
 			add_place_path(w, fav, NULL, d, NULL, glyphs[i]);
-		if (dirs[i] == G_USER_DIRECTORY_DOWNLOAD)   /* home after Downloads, where Finder puts it */
+		if (dirs[i] == G_USER_DIRECTORY_DOWNLOAD && (prefs.side & SIDE_HOME))   /* home after Downloads, as Finder */
 			add_place_path(w, fav, g_get_user_name(), g_get_home_dir(), NULL, "home");
 	}
 
 	/* Locations: this Mac's disk, then whatever is plugged in or in the drive, and the Trash */
-	GFile *root = g_file_new_for_path("/");
-	GIcon *hd = icon_for_names("drive-harddisk", "drive-harddisk-system", NULL);
-	char *rn = disk_root_name();
-	add_place(w, loc, rn, hd, "drive", root, NULL, NULL);
-	g_free(rn);
-	g_object_unref(hd);
-	g_object_unref(root);
+	if (prefs.side & SIDE_HD) {
+		GFile *root = g_file_new_for_path("/");
+		GIcon *hd = icon_for_names("drive-harddisk", "drive-harddisk-system", NULL);
+		char *rn = disk_root_name();
+		add_place(w, loc, rn, hd, "drive", root, NULL, NULL);
+		g_free(rn);
+		g_object_unref(hd);
+		g_object_unref(root);
+	}
 	GList *mounts = g_volume_monitor_get_mounts(vm);
 	for (GList *l = mounts; l; l = l->next) {
 		GMount *m = l->data;
-		if (g_mount_is_shadowed(m))
+		int c = mount_class(m);
+		if (c == MOUNT_SKIP || !(prefs.side & (c == MOUNT_HARD ? SIDE_HD : c == MOUNT_DISC ? SIDE_DISCS : c == MOUNT_SERVER ? SIDE_SERVERS : SIDE_EXTERNAL)))
 			continue;
 		GFile *r = g_mount_get_root(m);
 		const char *p = g_file_peek_path(r);
@@ -2434,7 +2517,10 @@ static void sidebar_build(Win *w)
 	for (GList *l = vols; l; l = l->next) {
 		GVolume *v = l->data;
 		GMount *m = g_volume_get_mount(v);
-		if (!m && g_volume_can_mount(v)) {
+		GIcon *vi = g_volume_get_icon(v);
+		gboolean shown = (prefs.side & (!strcmp(device_glyph(vi), "disc") ? SIDE_DISCS : SIDE_EXTERNAL)) != 0;
+		g_object_unref(vi);
+		if (!m && shown && g_volume_can_mount(v)) {
 			char *name = g_volume_get_name(v);
 			GIcon *icon = g_volume_get_icon(v);
 			add_place(w, loc, name, icon, device_glyph(icon), NULL, NULL, v);
@@ -2444,14 +2530,18 @@ static void sidebar_build(Win *w)
 		g_clear_object(&m);
 	}
 	g_list_free_full(vols, g_object_unref);
-	GFile *trash = g_file_new_for_uri("trash:///");
-	GIcon *ti = icon_for_names(trash_full ? "user-trash-full" : "user-trash", "user-trash", NULL);
-	add_place(w, loc, "Trash", ti, "trash", trash, NULL, NULL);
-	g_object_unref(ti);
-	g_object_unref(trash);
+	if (prefs.side & SIDE_TRASH) {
+		GFile *trash = g_file_new_for_uri("trash:///");
+		GIcon *ti = icon_for_names(trash_full ? "user-trash-full" : "user-trash", "user-trash", NULL);
+		add_place(w, loc, "Trash", ti, "trash", trash, NULL, NULL);
+		g_object_unref(ti);
+		g_object_unref(trash);
+	}
 
-	/* Tags: each colour, its items found under home (search.c) */
-	for (int i = 0; i < N_TAGS; i++) {
+	/* Tags: each colour, its items found under home (search.c): those Preferences shows */
+	for (int i = 0; i < N_TAGS && (prefs.side & SIDE_TAGS); i++) {
+		if (!(prefs.tags_side & (1 << i)))
+			continue;
 		GFile *t = virtual_place(i);
 		GIcon *gi = file_place_icon(t, TRUE);
 		char glyph[8];
@@ -3692,6 +3782,7 @@ static void tab_free(Win *w)
 		return;
 	w->closing = TRUE;
 	quickview_close(w);
+	view_options_forget(w);
 	windows = g_list_remove(windows, w);
 	if (w->status_id)
 		g_source_remove(w->status_id);
@@ -3786,7 +3877,11 @@ static Win *tab_new(Frame *f, GFile *location, ViewMode mode, Win *like)
 	Win *w = g_new0(Win, 1);
 	w->frame = f;
 	w->window = f->window;
-	w->icon_size = like ? like->icon_size : 64;
+	w->icon_size = like ? like->icon_size : prefs.icon_size;
+	w->spacing = like ? like->spacing : prefs.spacing;
+	w->text_px = like ? like->text_px : prefs.text_px;
+	w->label_right = like ? like->label_right : prefs.label_right;
+	w->previews = like ? like->previews : prefs.previews;
 	w->sort = like ? like->sort : SORT_NAME;
 	w->order = like ? like->order : GTK_SORT_ASCENDING;
 	w->group = like ? like->group : GROUP_NONE;
@@ -3902,6 +3997,7 @@ static Win *tab_new(Frame *f, GFile *location, ViewMode mode, Win *like)
 	gtk_box_pack_start(GTK_BOX(views_pane), w->stack, TRUE, TRUE, 0);
 
 	w->grid = grid_new(w);
+	grid_set_look(w->grid, w->spacing, w->text_px, w->label_right, w->previews);
 	gtk_stack_add_named(GTK_STACK(w->stack), grid_widget(w->grid), "icons");
 
 	w->list_sw = gtk_scrolled_window_new(NULL, NULL);
