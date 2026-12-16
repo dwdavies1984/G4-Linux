@@ -207,6 +207,49 @@ ICONS["torrents"] = tile("#2b2f37", "#0d0f12", f'<g opacity=".22">{stripes}</g>'
     + '<path d="M64 104v-12M56 98l8 8 8-8" stroke="#61bb46" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
     '<linearGradient id="mg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff5a52"/><stop offset="1" stop-color="#c3141a"/></linearGradient>', middle="#1a1d23", rim=.5)
 
+# ---- Notes: a page with a checklist, on warm yellow ----
+page = '<path d="M32 30a7 7 0 0 1 7-7h50a7 7 0 0 1 7 7v62a7 7 0 0 1-7 7H39a7 7 0 0 1-7-7z"/>'
+ring = lambda y: f'<circle cx="46" cy="{y}" r="5.2" fill="none" stroke="#c9ccd3" stroke-width="2.4"/>'
+ICONS["notes"] = tile("#ffe680", "#f3b511",
+    '<g transform="rotate(-4 64 62)">' + shadowed(page, 3, .28) + f'<g fill="url(#pg)">{page}</g>'
+    + '<circle cx="46" cy="44" r="6.4" fill="#f3a712"/><path d="M42.8 44.2l2.3 2.4 4.3-4.8" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>'
+    + ring(60) + ring(76)
+    + '<g stroke="#b9c0cb" stroke-width="3.2" stroke-linecap="round"><path d="M58 44h26M58 60h22M58 76h25"/></g>'
+    + '<path d="M44 89h36" stroke="#dde1e7" stroke-width="3" stroke-linecap="round"/></g>',
+    '<linearGradient id="pg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#f4f5f7"/></linearGradient>',
+    middle="#fccf3c")
+
+# ---- Reminders: a card of rows, each with a ring in a colour of the rainbow ----
+rows = ""
+for i, c in enumerate(["#009ddc", "#e03a3e", "#fdb827"]):
+    y = 42 + i * 20
+    fill = c if i == 0 else "none"
+    rows += f'<circle cx="43" cy="{y}" r="6.3" fill="{fill}" stroke="{c}" stroke-width="2.6"/>'
+    rows += f'<path d="M56 {y}h{30 - i * 5}" stroke="#aeb5c0" stroke-width="3.2" stroke-linecap="round"/>'
+rows += '<path d="M39.8 42.2l2.3 2.4 4.3-4.8" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>'
+card = '<rect x="28" y="26" width="72" height="76" rx="9"/>'
+ICONS["reminders"] = tile("#f4f6fa", "#c9d1de",
+    shadowed(card, 2.5, .22) + f'<g fill="#fff">{card}</g>' + rows
+    + '<path d="M28 92h72" stroke="#eef0f4" stroke-width="1.5"/>'
+    + '<g fill="#61bb46"><circle cx="86" cy="92" r="9"/></g><path d="M86 87v10M81 92h10" stroke="#fff" stroke-width="2.8" stroke-linecap="round"/>',
+    rim=.9)
+
+# ---- Stickies: two notes, one over the other, a corner turned up ----
+back_note = '<path d="M30 34l52-9 8 50-52 9z"/>'
+front_note = '<path d="M42 44h50v38l-12 12H42z"/>'
+ICONS["stickies"] = tile("#7fd8d0", "#1c8f96",
+    shadowed(back_note, 2.5, .3) + f'<g fill="#ff9fc1">{back_note}</g>'
+    + shadowed(front_note, 3, .32) + f'<g fill="url(#sy)">{front_note}</g>'
+    + '<path d="M80 94l12-12H82a2 2 0 0 0-2 2z" fill="#e8c23a"/>'
+    + '<g stroke="#c9a21c" stroke-width="2.6" stroke-linecap="round" opacity=".7"><path d="M50 58h32M50 68h26M50 78h18"/></g>',
+    '<linearGradient id="sy" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff59a"/><stop offset="1" stop-color="#ffe35a"/></linearGradient>',
+    middle="#3cb4b2")
+
+# ---- Voice Memos: a waveform on red ----
+heights = [8, 14, 26, 18, 40, 52, 34, 46, 28, 16, 30, 12, 6]
+bars = "".join(f'<rect x="{25 + i * 6.3:.1f}" y="{62 - h / 2:.1f}" width="3.6" height="{h}" rx="1.8"/>' for i, h in enumerate(heights))
+ICONS["voicememos"] = tile("#ff7a68", "#c4161c", shadowed(bars, 2, .25) + f'<g fill="#fff">{bars}</g>', middle="#ec3b33")
+
 for name, svg in ICONS.items():
     with open(os.path.join(HERE, name + ".svg"), "w") as f:
         f.write(svg)

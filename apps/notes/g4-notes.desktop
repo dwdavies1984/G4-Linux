@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Notes
+GenericName=Notes
+Comment=Jot things down: lists, checklists and pictures, kept on this Mac
+Exec=g4-notes
+Icon=g4-notes
+Terminal=false
+StartupNotify=true
+StartupWMClass=Notes
+Categories=GTK;Utility;Office;
+Keywords=notes;jot;checklist;list;memo;write;
+Actions=new-note;
+
+[Desktop Action new-note]
+Name=New Note
+Exec=g4-notes --new
