@@ -115,7 +115,8 @@ static gboolean req_current(Req *r)
 	for (GList *l = windows; l; l = l->next)
 		if (((Win *)l->data)->qv == r->q)
 			return r->q->gen == r->gen;
-	return FALSE;
+	Win *dw = desk_win();     /* the desktop's */
+	return dw && dw->qv == r->q && r->q->gen == r->gen;
 }
 
 static void req_free(Req *r)

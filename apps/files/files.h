@@ -219,8 +219,10 @@ typedef struct Gallery Gallery;
 typedef struct Preview Preview;
 typedef struct QuickView QuickView;
 typedef struct Frame Frame;
+typedef struct Desktop Desktop;
 
 struct Win {
+	Desktop *desk;                /* the desktop's own Win (desktop.c): no views, not in windows */
 	Frame *frame;                 /* the window it is a tab of */
 	GtkWidget *window, *page, *tabbar, *stack, *search, *status, *status_label, *pathbar, *side_list;
 	GtkWidget *back_btn, *fwd_btn, *view_btn[4], *size_scale, *group_btn, *tags_btn;
@@ -293,6 +295,8 @@ void win_select_files(Win *w, GList *files, gboolean scroll);
 void win_open(Win *w, GList *entries, gboolean new_window);
 void win_rename(Win *w);
 void win_popup_menu(Win *w, GdkEvent *ev, gboolean on_items);
+void win_action(Win *w, const char *action);  /* what a menu item does ("open", "trash", "info"…) */
+char *disk_root_name(void);                   /* the startup disk's name ("G4 Linux HD") */
 gboolean win_key(Win *w, GdkEventKey *e);
 void win_after_op(GFile *dir, GList *created, gboolean rename);
 void win_update_status(Win *w);
@@ -378,6 +382,23 @@ void quickview_update(Win *w);
 void quickview_file_changed(Win *w);   /* the file shown may have changed on disk */
 gboolean quickview_open(Win *w);
 void info_show(GtkWindow *parent, GFile *file);
+
+/* ---- The desktop: ~/Desktop and the disks, drawn by the session's Files (desktop.c) ---- */
+
+void desktop_start(void);
+void desktop_stop(void);
+Win *desk_win(void);                          /* its Win, or NULL */
+GList *desk_selected(Desktop *d);             /* Entry*, not owned */
+void desk_select_files(Desktop *d, GList *files);
+void desk_select_all(Desktop *d);
+void desk_rename(Desktop *d);
+gboolean desk_key(Desktop *d, GdkEventKey *e);
+void desk_after_op(GFile *dir, GList *created, gboolean rename);
+void desk_tags(Desktop *d);
+void desk_action(Desktop *d, const char *what);  /* the empty desktop's menu: "stacks", "sort-name"… */
+gboolean desk_is_volume(Entry *e);
+gboolean desk_uses_stacks(Desktop *d);
+const char *desk_sort_by(Desktop *d);           /* "none", "grid", "name"… */
 
 /* ---- Operations: everything that changes files, through GIO only ---- */
 

@@ -11,12 +11,12 @@ CFLAGS ?= -O2
 WARN = -std=gnu11 -Wall -Wextra
 LDFLAGS ?=
 
-PKGS = gtk+-3.0 gio-2.0 gio-unix-2.0
+PKGS = gtk+-3.0 gio-2.0 gio-unix-2.0 x11 cairo-xlib
 PKG_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(PKGS))
 PKG_LIBS := $(shell $(PKG_CONFIG) --libs $(PKGS))
 
 SRCS = main.c window.c loader.c thumbs.c grid.c columns.c covers.c gallery.c preview.c quickview.c info.c ops.c volumes.c \
-	tags.c search.c media.c apps.c
+	tags.c search.c media.c apps.c desktop.c
 OBJS = $(SRCS:.c=.o)
 
 all: g4-files

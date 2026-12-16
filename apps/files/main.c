@@ -7,9 +7,9 @@
  * or at the home folder. One copy runs per session: a second start opens its windows
  * in the first, at once.
  *
- *   g4-files --daemon   stay running for the session with no window (g4-session starts
- *                       it), so windows open fast, and mount and open removable disks
- *                       when they are put in (volumes.c)
+ *   g4-files --daemon   stay running for the session (g4-session starts it): draw the
+ *                       desktop's icons (desktop.c), keep windows quick to open, and mount
+ *                       and open removable disks when they are put in (volumes.c)
  *   g4-files --quit     stop that background copy (open windows stay)
  *
  * For testing and screenshots:
@@ -1026,6 +1026,7 @@ static int on_command_line(GApplication *a, GApplicationCommandLine *cl, gpointe
 	if (quit) {
 		if (daemon_mode) {
 			daemon_mode = FALSE;
+			desktop_stop();
 			volumes_unwatch();
 			g_application_release(G_APPLICATION(app));
 		}
@@ -1039,6 +1040,7 @@ static int on_command_line(GApplication *a, GApplicationCommandLine *cl, gpointe
 			daemon_mode = TRUE;
 			g_application_hold(G_APPLICATION(app));
 			volumes_watch();
+			desktop_start();
 		}
 		if (!files->len && !o.quickview && !o.info) {
 			g_ptr_array_unref(files);

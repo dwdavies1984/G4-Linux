@@ -608,6 +608,8 @@ static GtkTreeView *active_tree(Win *w)
 
 GList *win_selected(Win *w)
 {
+	if (w->desk)
+		return desk_selected(w->desk);
 	switch (w->mode) {
 	case VIEW_ICONS:
 		return grid_selected(w->grid);
@@ -645,6 +647,10 @@ GFile *win_target_dir(Win *w)
 
 void win_select_files(Win *w, GList *files, gboolean scroll)
 {
+	if (w->desk) {
+		desk_select_files(w->desk, files);
+		return;
+	}
 	switch (w->mode) {
 	case VIEW_ICONS:
 		grid_select(w->grid, files, scroll);
@@ -666,6 +672,10 @@ void win_select_files(Win *w, GList *files, gboolean scroll)
 
 static void select_all(Win *w)
 {
+	if (w->desk) {
+		desk_select_all(w->desk);
+		return;
+	}
 	switch (w->mode) {
 	case VIEW_ICONS:
 		grid_select_all(w->grid);
@@ -687,6 +697,10 @@ static void select_all(Win *w)
 
 void win_rename(Win *w)
 {
+	if (w->desk) {
+		desk_rename(w->desk);
+		return;
+	}
 	GList *sel = win_selected(w);
 	if (g_list_length(sel) != 1) {
 		g_list_free(sel);
@@ -776,6 +790,10 @@ void win_rename_dialog(Win *w, Entry *e)
 void win_selection_changed(Win *w)
 {
 	(void)sel_idle;
+	if (w->desk) {
+		quickview_update(w);
+		return;
+	}
 	if (w->closing)
 		return;
 	/* At most every 80 ms: holding an arrow key, or Covers gliding along, changes the
@@ -1152,6 +1170,7 @@ void win_after_op(GFile *dir, GList *created, gboolean rename)
 			loader_refresh_soon(w->loader);
 		try_select_after(w);
 	}
+	desk_after_op(dir, created, rename);
 }
 
 /* ---- Opening ---- */
@@ -1251,7 +1270,7 @@ void win_open(Win *w, GList *entries, gboolean new_window)
 	for (GList *l = copy; l; l = l->next) {
 		Entry *e = l->data;
 		if (e->is_dir) {
-			if (new_window || dirs > 1)
+			if (new_window || dirs > 1 || w->desk)   /* (from the desktop: always a window) */
 				win_new(e->file, w->mode);
 			else {
 				GFile *f = g_object_ref(e->file);
@@ -1470,6 +1489,8 @@ static void win_do(Win *w, const char *a)
 	} else if (!strcmp(a, "paste")) {
 		ops_paste(w);
 	} else if (!strcmp(a, "new-folder")) {
+		if (w->desk)
+			desk_action(w->desk, "new-folder");
 		ops_new_folder(w);
 	} else if (!strcmp(a, "empty-trash")) {
 		ops_empty_trash(gw);
@@ -1525,10 +1546,21 @@ static void win_do(Win *w, const char *a)
 		compress_items(w, sel);
 		g_list_free(sel);
 	} else if (!strcmp(a, "tags")) {
-		on_tags_btn(GTK_BUTTON(w->tags_btn), w);
+		if (w->desk)
+			desk_tags(w->desk);
+		else
+			on_tags_btn(GTK_BUTTON(w->tags_btn), w);
+	} else if (g_str_has_prefix(a, "desk-")) {
+		if (w->desk)
+			desk_action(w->desk, a + 5);
 	} else if (g_str_has_prefix(a, "view")) {
 		win_set_mode(w, (ViewMode)(a[4] - '0'));
 	}
+}
+
+void win_action(Win *w, const char *action)
+{
+	win_do(w, action);
 }
 
 /* A popup menu goes once it has closed. Not at once: GTK closes a menu ("deactivate")
@@ -1566,6 +1598,61 @@ static void menu_sep(GtkWidget *menu)
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 }
 
+/* The empty desktop's menu, as Finder's: New Folder, Get Info, Change Desktop
+ * Background…, and the View menu's Use Stacks, Sort By and Clean Up. */
+static void desk_menu(GtkWidget *menu, Win *w)
+{
+	Desktop *d = w->desk;
+	menu_add(menu, w, "New Folder", "new-folder", TRUE);
+	menu_sep(menu);
+	menu_add(menu, w, "Get Info", "info", TRUE);
+	if (ops_can_paste()) {
+		menu_sep(menu);
+		menu_add(menu, w, "Paste Items", "paste", TRUE);
+	}
+	menu_sep(menu);
+	menu_add(menu, w, "Change Desktop Background…", "desk-wallpaper", TRUE);
+	menu_sep(menu);
+	gboolean stacks = desk_uses_stacks(d);
+	GtkWidget *st = gtk_check_menu_item_new_with_label("Use Stacks");
+	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(st), stacks);
+	g_object_set_data(G_OBJECT(st), "action", (gpointer) "desk-stacks");
+	g_signal_connect(st, "activate", G_CALLBACK(on_menu_item), w);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), st);
+	const char *names[] = {"None", "Snap to Grid", NULL, "Name", "Kind", "Date Modified", "Size", "Tags"};
+	const char *keys[] = {"none", "grid", NULL, "name", "kind", "date", "size", "tags"};
+	const char *acts[] = {"desk-sort-none", "desk-sort-grid", NULL, "desk-sort-name", "desk-sort-kind", "desk-sort-date",
+			      "desk-sort-size", "desk-sort-tags"};
+	const char *cacts[] = {NULL, NULL, NULL, "desk-cleanup-name", "desk-cleanup-kind", "desk-cleanup-date", "desk-cleanup-size",
+			       "desk-cleanup-tags"};
+	GtkWidget *sort = gtk_menu_new(), *by = gtk_menu_new();
+	GSList *group = NULL;
+	for (guint i = 0; i < G_N_ELEMENTS(names); i++) {
+		if (!names[i]) {
+			menu_sep(sort);
+			continue;
+		}
+		GtkWidget *mi = gtk_radio_menu_item_new_with_label(group, names[i]);
+		group = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(mi));
+		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(mi), !strcmp(desk_sort_by(d), keys[i]));
+		g_object_set_data(G_OBJECT(mi), "action", (gpointer)acts[i]);
+		g_signal_connect(mi, "activate", G_CALLBACK(on_menu_item), w);
+		gtk_menu_shell_append(GTK_MENU_SHELL(sort), mi);
+		if (cacts[i])
+			menu_add(by, w, names[i], cacts[i], TRUE);
+	}
+	GtkWidget *sm = gtk_menu_item_new_with_label("Sort By");
+	gtk_menu_item_set_submenu(GTK_MENU_ITEM(sm), sort);
+	gtk_widget_set_sensitive(sm, !stacks);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), sm);
+	gboolean free_places = !stacks && (!strcmp(desk_sort_by(d), "none") || !strcmp(desk_sort_by(d), "grid"));
+	menu_add(menu, w, "Clean Up", "desk-cleanup", free_places);
+	GtkWidget *cb = gtk_menu_item_new_with_label("Clean Up By");
+	gtk_menu_item_set_submenu(GTK_MENU_ITEM(cb), by);
+	gtk_widget_set_sensitive(cb, free_places);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), cb);
+}
+
 static GtkWidget *build_menu(Win *w, gboolean on_items)
 {
 	apps_refresh();
@@ -1574,7 +1661,19 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 	int n = g_list_length(sel);
 	GFile *dir = win_target_dir(w);
 	gboolean in_trash = file_is_trash(dir);
-	if (n) {
+	if (n && w->desk && desk_is_volume(sel->data)) {
+		/* A disk on the desktop: Open, Eject, Get Info (as Finder's). */
+		Entry *e = sel->data;
+		menu_add(menu, w, "Open", "open", TRUE);
+		menu_sep(menu);
+		char *ej = g_strdup_printf("Eject “%s”", e->name);
+		GMount *m = mount_at(e->file);
+		menu_add(menu, w, ej, "eject", m != NULL);
+		g_clear_object(&m);
+		g_free(ej);
+		menu_sep(menu);
+		menu_add(menu, w, "Get Info", "info", TRUE);
+	} else if (n) {
 		Entry *e = sel->data;
 		menu_add(menu, w, "Open", "open", TRUE);
 		if (!e->is_dir && !e->is_app && !in_trash) {
@@ -1604,7 +1703,7 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 			gtk_menu_item_set_submenu(GTK_MENU_ITEM(ow), sub);
 			gtk_menu_shell_append(GTK_MENU_SHELL(menu), ow);
 		}
-		if (n == 1 && e->is_dir) {
+		if (n == 1 && e->is_dir && !w->desk) {
 			menu_add(menu, w, "Open in New Tab", "open-tab", TRUE);
 			menu_add(menu, w, "Open in New Window", "open-window", TRUE);
 		}
@@ -1657,6 +1756,8 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 			menu_add(menu, w, "Eject", "eject", TRUE);
 			g_object_unref(m);
 		}
+	} else if (w->desk) {
+		desk_menu(menu, w);
 	} else {
 		gboolean virt = file_is_virtual(dir);
 		menu_add(menu, w, "New Folder", "new-folder", !in_trash && !virt);
@@ -1921,6 +2022,8 @@ static gboolean in_views(Win *w)
 
 gboolean win_key(Win *w, GdkEventKey *e)
 {
+	if (w->desk)
+		return desk_key(w->desk, e);
 	gboolean cmd = (e->state & CMD_MASK) != 0, shift = (e->state & GDK_SHIFT_MASK) != 0;
 	guint k = gdk_keyval_to_lower(e->keyval);
 	gboolean free_keys = not_typing(w);
@@ -2135,7 +2238,7 @@ static void place_free(Place *p)
 	g_free(p);
 }
 
-static char *root_name(void)
+char *disk_root_name(void)
 {
 	/* The startup disk is called by its label, if it has one. */
 	static char *name;
@@ -2305,7 +2408,7 @@ static void sidebar_build(Win *w)
 	/* Locations: this Mac's disk, then whatever is plugged in or in the drive, and the Trash */
 	GFile *root = g_file_new_for_path("/");
 	GIcon *hd = icon_for_names("drive-harddisk", "drive-harddisk-system", NULL);
-	char *rn = root_name();
+	char *rn = disk_root_name();
 	add_place(w, loc, rn, hd, "drive", root, NULL, NULL);
 	g_free(rn);
 	g_object_unref(hd);
@@ -2654,7 +2757,7 @@ static void pathbar_update(Win *w)
 		GIcon *icon;
 		const char *p = g_file_peek_path(f);
 		if (p && !strcmp(p, "/")) {
-			name = root_name();
+			name = disk_root_name();
 			icon = icon_for_names("drive-harddisk", NULL);
 		} else if (last && one) {
 			name = g_strdup(one->name);
