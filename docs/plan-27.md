@@ -141,6 +141,22 @@ Before Tasman is released, once everything is built and working, every app and e
 | Always running (g4-wm, g4-shell, compositor, g4-settingsd, the files and calendar daemons, the lock, notifications, polkit agent) | – | ≤ 15 MB each; shell ≤ 50 MB | together under 1% |
 | The whole desktop after login, nothing open | login to usable ≤ 10 s | ≤ 200 MB used in all (2026.12.5's measured 168 MB) | under 1% |
 
+**Frame rates (the user's call: "the Dock is not butter yet")**
+
+Every moving thing holds a steady rate on the 12" PowerBook's GeForce FX Go5200 and on the Mac mini's Radeon 9200: steady, with no dropped frames during the motion, not just a good average. Measured with the compositor's own frame timing (its --debug output) and a frame-time graph per effect.
+
+| Effect | Target |
+|---|---|
+| Dock magnification as the pointer moves along it, and its bounce | 30 fps, every frame |
+| Genie minimise and restore, windows opening and closing | 30 fps |
+| All Windows (Exposé) in and out, the workspace slide | 30 fps |
+| Snap preview and 70/30 drags, window moves | follows the pointer, 30 fps |
+| Menus, Stacks fan and grid, notifications sliding, Search appearing | 30 fps |
+| Scrolling in Files, Music and Text | 30 fps |
+| Screensavers | 30 fps from the first second |
+
+The screensaver work's findings set the rules: no needless clears, an opaque first layer, one texture unit where possible, nothing redrawn that didn't change, and work cut by measuring, not by guessing.
+
 **How**
 - One script, scripts/perf/measure.sh, runs everything on the PowerBook and writes a table to docs/perf-27.md, so later releases are compared with this one.
 - Each program over its target gets fixed, or the reason why not is written down.
