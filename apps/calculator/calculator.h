@@ -40,6 +40,8 @@ gboolean dec_parse(const char *s, Dec *out);
 /* As the display shows it: at most 16 significant digits (whole numbers up to 20),
  * "e" for the very big and very small, thousands separators if SEPS. */
 char *dec_format(Dec x, gboolean seps);
+/* With exactly PLACES digits after the point (-1: as dec_format). */
+char *dec_format_places(Dec x, gboolean seps, int places);
 /* Plainly, for copying: no separators. */
 char *dec_plain(Dec x);
 Dec dec_powi(Dec x, long n);
@@ -84,6 +86,7 @@ typedef struct {
 	gboolean degrees;           /* Scientific: angles in degrees (else radians) */
 	gboolean second;            /* Scientific: 2nd is down */
 	gboolean seps;              /* thousands separators */
+	int places;                 /* digits after the point shown; -1: as many as there are */
 
 	char entry[96];             /* what is being typed */
 	gboolean entering;

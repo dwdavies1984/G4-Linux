@@ -144,12 +144,14 @@ static const KeyDef PROGRAMMER[] = {
 typedef struct {
 	int mode, base, bits;
 	gboolean degrees, tape, seps, is_signed;
+	int places;                     /* -1: as many as there are */
 } Settings;
 
 typedef struct {
 	GtkWindow *win;
 	GtkWidget *box, *menubar, *display, *bits, *strip, *grid;
 	GtkWidget *m_mode[MODE_COUNT], *m_seps, *m_deg, *m_rad, *m_tape;
+	GtkWidget *m_places_menu, *m_places[17];   /* Auto, then 0-15 */
 	GtkWidget *b_base[3], *b_bits[4], *b_signed;
 	GPtrArray *keys;
 	gboolean syncing;
@@ -161,7 +163,7 @@ typedef struct {
 GtkApplication *calc_app;
 static Win *W;
 static Calc calc;
-static Settings settings = {MODE_BASIC, 10, 64, TRUE, FALSE, TRUE, FALSE};
+static Settings settings = {MODE_BASIC, 10, 64, TRUE, FALSE, TRUE, FALSE, -1};
 static GtkCssProvider *css;
 
 static const int BASES[3] = {16, 10, 8};
@@ -210,6 +212,10 @@ static void settings_load(void)
 	if (!e)
 		settings.is_signed = b;
 	g_clear_error(&e);
+	n = g_key_file_get_integer(kf, "Calculator", "decimal-places", &e);
+	if (!e && n >= -1 && n <= 15)
+		settings.places = n;
+	g_clear_error(&e);
 }
 
 static void settings_save(void)
@@ -220,6 +226,7 @@ static void settings_save(void)
 	settings.base = calc.base;
 	settings.bits = calc.bits;
 	settings.is_signed = calc.is_signed;
+	settings.places = calc.places;
 	g_autofree char *file = settings_file();
 	g_autofree char *dir = g_path_get_dirname(file);
 	g_mkdir_with_parents(dir, 0700);
@@ -233,6 +240,7 @@ static void settings_save(void)
 	g_key_file_set_integer(kf, "Calculator", "base", settings.base);
 	g_key_file_set_integer(kf, "Calculator", "word-size", settings.bits);
 	g_key_file_set_boolean(kf, "Calculator", "signed", settings.is_signed);
+	g_key_file_set_integer(kf, "Calculator", "decimal-places", settings.places);
 	g_key_file_save_to_file(kf, file, NULL);
 }
 
@@ -654,6 +662,9 @@ static void refresh(void)
 	for (int i = 0; i < MODE_COUNT; i++)
 		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(W->m_mode[i]), calc.mode == i);
 	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(W->m_seps), calc.seps);
+	for (int i = 0; i < 17; i++)
+		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(W->m_places[i]), calc.places == i - 1);
+	gtk_widget_set_sensitive(W->m_places_menu, calc.mode != MODE_PROGRAMMER);
 	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(W->m_deg), calc.degrees);
 	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(W->m_rad), !calc.degrees);
 	gtk_widget_set_sensitive(W->m_deg, calc.mode == MODE_SCIENTIFIC);
@@ -778,6 +789,15 @@ static void on_seps(GtkCheckMenuItem *mi, gpointer data)
 	refresh();
 }
 
+static void on_places(GtkCheckMenuItem *mi, gpointer data)
+{
+	if (W->syncing || !gtk_check_menu_item_get_active(mi))
+		return;
+	calc.places = GPOINTER_TO_INT(data);
+	settings_save();
+	refresh();
+}
+
 static void on_angles(GtkCheckMenuItem *mi, gpointer data)
 {
 	if (W->syncing || !gtk_check_menu_item_get_active(mi))
@@ -845,6 +865,23 @@ static GtkWidget *menus(void)
 	W->m_seps = gtk_check_menu_item_new_with_label("Show Thousands Separators");
 	g_signal_connect(W->m_seps, "toggled", G_CALLBACK(on_seps), NULL);
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), W->m_seps);
+	/* As the Mac's: answers rounded to so many places (what's kept isn't rounded). */
+	W->m_places_menu = gtk_menu_item_new_with_label("Decimal Places");
+	GtkWidget *pm = gtk_menu_new();
+	gtk_menu_item_set_submenu(GTK_MENU_ITEM(W->m_places_menu), pm);
+	gtk_menu_shell_append(GTK_MENU_SHELL(m), W->m_places_menu);
+	g = NULL;
+	for (int i = 0; i < 17; i++) {
+		char label[16];
+		if (i)
+			g_snprintf(label, sizeof label, "%d", i - 1);
+		W->m_places[i] = gtk_radio_menu_item_new_with_label(g, i ? label : "As Many as Needed");
+		g = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(W->m_places[i]));
+		g_signal_connect(W->m_places[i], "toggled", G_CALLBACK(on_places), GINT_TO_POINTER(i - 1));
+		gtk_menu_shell_append(GTK_MENU_SHELL(pm), W->m_places[i]);
+		if (!i)
+			line(pm);
+	}
 	line(m);
 	g = NULL;
 	W->m_deg = gtk_radio_menu_item_new_with_label(g, "Degrees");
@@ -1178,6 +1215,7 @@ void calc_startup(void)
 	calc.base = settings.base;
 	calc.bits = settings.bits;
 	calc.is_signed = settings.is_signed;
+	calc.places = settings.places;
 	calc.tape = tape_add;
 	tape_set_on_hide(tape_hidden);
 	css = gtk_css_provider_new();

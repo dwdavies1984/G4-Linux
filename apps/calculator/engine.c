@@ -109,6 +109,12 @@ static char *entry_display(Calc *c)
 	return g_string_free(s, FALSE);
 }
 
+/* A decimal number as shown: with the Decimal Places chosen, if any. */
+static char *show(Calc *c, Dec v, gboolean seps)
+{
+	return dec_format_places(v, seps, c->places);
+}
+
 /* A number for the tape: 0x for hexadecimal, 0o for octal. */
 static char *int_text(Calc *c, guint64 v)
 {
@@ -118,7 +124,7 @@ static char *int_text(Calc *c, guint64 v)
 
 static char *value_text(Calc *c)
 {
-	return prog(c) ? int_text(c, c->ix) : dec_format(c->x, c->seps);
+	return prog(c) ? int_text(c, c->ix) : show(c, c->x, c->seps);
 }
 
 char *calc_display(Calc *c)
@@ -127,7 +133,7 @@ char *calc_display(Calc *c)
 		return g_strdup(c->error == ERR_NAN ? "Not a number" : "Error");
 	if (c->entering)
 		return entry_display(c);
-	return prog(c) ? calc_int_format(c, c->ix, c->base, c->seps) : dec_format(c->x, c->seps);
+	return prog(c) ? calc_int_format(c, c->ix, c->base, c->seps) : show(c, c->x, c->seps);
 }
 
 char *calc_copy_text(Calc *c)
@@ -143,7 +149,7 @@ char *calc_copy_text(Calc *c)
 		dec_parse(c->entry, &v);
 		return dec_plain(v);
 	}
-	return dec_plain(c->x);
+	return c->places >= 0 ? show(c, c->x, FALSE) : dec_plain(c->x);   /* what's shown */
 }
 
 guint64 calc_int_value(Calc *c)
@@ -490,7 +496,7 @@ void calc_equals(Calc *c)
 			c->fresh = TRUE;
 			return;
 		}
-		g_autofree char *y = prog(c) ? int_text(c, c->last_iy) : dec_format(c->last_y, c->seps);
+		g_autofree char *y = prog(c) ? int_text(c, c->last_iy) : show(c, c->last_y, c->seps);
 		g_string_truncate(c->expr, 0);
 		g_string_append_printf(c->expr, "%s %s %s", c->cur[0] ? c->cur : "", calc_op_sign(c->last_op), y);
 		if (!c->cur[0]) {
@@ -849,7 +855,7 @@ void calc_memory(Calc *c, int what)
 		new_sum_if_done(c);
 		c->entering = FALSE;
 		c->x = c->memory;
-		set_cur(c, dec_format(c->memory, c->seps));
+		set_cur(c, show(c, c->memory, c->seps));
 		c->pending_op = OP_NONE;
 		return;
 	}
@@ -877,7 +883,7 @@ void calc_constant(Calc *c, int which)
 		set_cur(c, g_strdup("e"));
 	} else {
 		c->x = dec_round_sig(dec_from_ld((long double)g_random_double()), 16);
-		set_cur(c, dec_format(c->x, c->seps));
+		set_cur(c, show(c, c->x, c->seps));
 	}
 }
 
@@ -1000,7 +1006,7 @@ gboolean calc_paste(Calc *c, const char *text)
 			new_sum_if_done(c);
 			c->entering = FALSE;
 			c->x = v;
-			set_cur(c, dec_format(v, c->seps));
+			set_cur(c, show(c, v, c->seps));
 			check_error(c);
 			ok = TRUE;
 		}
@@ -1019,6 +1025,7 @@ void calc_init(Calc *c)
 	c->bits = 64;
 	c->seps = TRUE;
 	c->degrees = TRUE;
+	c->places = -1;
 	c->expr = g_string_new("");
 	c->cur = g_strdup("");
 	c->group = -1;
@@ -1052,6 +1059,7 @@ void calc_feed(Calc *c, const char *keys)
 			if (g_str_has_prefix(w, "base:")) { calc_set_base(c, atoi(w + 5)); continue; }
 			if (g_str_has_prefix(w, "bits:")) { calc_set_bits(c, atoi(w + 5)); continue; }
 			if (g_str_has_prefix(w, "bit:")) { calc_flip_bit(c, atoi(w + 4)); continue; }
+			if (g_str_has_prefix(w, "places:")) { c->places = atoi(w + 7); continue; }
 			if (g_str_has_prefix(w, "paste:")) { calc_paste(c, w + 6); continue; }
 			if (g_str_has_prefix(w, "hex:")) { calc_digits(c, w + 4); continue; }
 			for (guint i = 0; i < G_N_ELEMENTS(words); i++) {
@@ -1159,6 +1167,19 @@ int calc_self_test(void)
 		{"{mode:2}{base:16}{paste:0x1F}", "1F"},
 		{"{mode:2}{bits:64}{base:16}{hex:FFFFFFFFFFFFFFFF}{base:10}", "18,446,744,073,709,551,615"},
 		{"2.5{mode:2}", "2"},
+		{"{places:2}1/3=", "0.33"},
+		{"{places:2}2", "2"},
+		{"{places:2}2+0=", "2.00"},
+		{"{places:0}2.5+0=", "3"},
+		{"{places:3}1/1000000000=", "0.000"},
+		{"{places:2}0.001n+0=", "0.00"},
+		{"{places:2}0.006+0=", "0.01"},
+		{"{places:1}0.05+0=", "0.1"},
+		{"{places:2}0.995+0=", "1.00"},
+		{"{places:2}1234.5+0=", "1,234.50"},
+		{"{places:4}2{pow}70=", "1.180591620717411e21"},
+		{"{places:2}2{pow}64=", "18,446,744,073,709,551,616.00"},
+		{"{places:15}1/3=", "0.333333333333333"},
 	};
 	int bad = 0;
 	self_tape = g_string_new("");

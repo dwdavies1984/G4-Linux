@@ -1,4 +1,4 @@
-# Calculator (apps/calculator, g4-calculator): parked 2026-12-17
+# Calculator (apps/calculator, g4-calculator): finished 2026-12-17 (after commit 2aee717)
 
 ## Done and verified
 - Source: apps/calculator/{calculator.h, number.c, engine.c, window.c, tape.c, main.c, Makefile, g4-calculator.desktop}.
@@ -26,20 +26,16 @@
 - Screenshots in out/utils/: calculator-basic, -scientific, -scientific-2nd, -programmer, -tape, -tape-printed (the PDF), -menu, -pending,
   -paste, -sin30, -sum, -bracket-result, -prog-ff-dec.
 
-## In progress
-- Last change: the window moves back on screen after growing for Scientific/Programmer (keep_on_screen in window.c).
-  It builds warning-free in the VM and on PPC. Checked afterwards: in out/utils/calculator-tape.png (retaken after the fix) Scientific sits wholly on a 1024-wide screen with the tape beside it.
-- The menu-colour fix (labels in the dropdowns were near-white) is verified in calculator-menu.png.
-
-## Next steps
-1. Done: out/utils/calculator-tape.png shows Scientific wholly on screen with the tape beside it.
-   To re-take it: `bin/forge run sh -c 'G4_CALCULATOR_TEST="mode:1 keys:2{pow}64= tape" overlay/.shchk/utils/vm/run.sh calculator start; sleep 4; overlay/.shchk/utils/calculator/vm.sh shot tape Calculator "Paper Tape"'`
-2. Optional: View › Decimal Places (not done; the brief had a "?").
-3. Optional: g4-wm could draw a dark frame for dark windows. GTK overwrites _GTK_THEME_VARIANT, so a hint from the app doesn't stick.
-4. After any source change: overlay/.shchk/utils/calculator/sync.sh, then `bin/forge br .../utils/calculator/build.sh`, then `bin/forge run overlay/.shchk/utils/calculator/packtest.sh` (it rewrites the Manifest).
+## Finished since the park
+- View › Decimal Places: "As Many as Needed", or 0 to 15. Answers are shown rounded, half away from zero, and padded with noughts (2 shows as 2.00); the number kept isn't rounded.
+  Numbers of 20 digits and more still show in e-notation. Copy and the tape follow what's shown. The choice is saved as decimal-places= in calculator.conf.
+  The menu is greyed out in Programmer.
+  There are 13 new self-test cases, 73 in all: they pass in the VM and on PPC, the PPC build is warning-free, and the ebuild test passes.
+  Checked through the real menu with xdotool: 2 places, then 1÷3 shows 0.33 (out/utils/calculator-places.png, calculator-places-menu.png).
+- Keeping the window on screen after it grows: verified (out/utils/calculator-tape.png shows it whole, with the tape beside it).
+- forge/overlay.sh: `pack g4linux/calculator "g4-calculator-@PV@.tar.gz" "$ROOT/apps" calculator`, after pictures. The Manifest was repacked from the final sources.
 
 ## Integration still needed (not applied)
-- forge/overlay.sh, after the pictures line: `pack g4linux/calculator "g4-calculator-@PV@.tar.gz" "$ROOT/apps" calculator`
 - shell/menu.conf [Writing and Pictures]: `Calculator=g4-run apps galculator` → `Calculator=g4-calculator`
 - shell/store.conf [Calculator]: `package=g4linux/calculator`, `blurb=G4 Linux's own: basic, scientific or for programmers, with a paper tape, and sums done in decimal so 0.1 + 0.2 is 0.3.`, `icon=g4-calculator`, `open=g4-calculator` (category stays Writing and Pictures)
 - branding/desktop/applications/Calculator.desktop: `Exec=g4-run apps galculator` → `Exec=g4-calculator` (Icon=g4-calculator already)

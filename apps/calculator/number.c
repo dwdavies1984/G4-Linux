@@ -303,6 +303,52 @@ char *dec_format(Dec x, gboolean seps)
 	return format(x, seps, 16);
 }
 
+/* With exactly PLACES digits after the point (View > Decimal Places), rounded half away
+ * from zero: 2 as 2.00, 1/3 as 0.33. Numbers too big for that (20 digits and more) are
+ * shown as usual. */
+char *dec_format_places(Dec x, gboolean seps, int places)
+{
+	if (places < 0 || dec_is_nan(x) || dec_is_inf(x))
+		return format(x, seps, 16);
+	Dec a = x < 0 ? -x : x;
+	if (a >= 1e20DL)
+		return format(x, seps, 16);
+	char d[35];
+	int e = -1000;
+	gboolean zero = TRUE;
+	if (a != 0) {
+		e = exponent_of(a);
+		digits_of(a, e, d);
+		int n = e + 1 + places;         /* the digits down to the last place */
+		if (n >= 1) {
+			round_digits(d, &e, n);
+			zero = FALSE;
+		} else if (n == 0 && d[0] >= '5') {
+			memset(d, '0', 34);         /* 0.006 to two places is 0.01 */
+			d[0] = '1';
+			e++;
+			zero = FALSE;
+		}
+	}
+	GString *s = g_string_new(x < 0 && !zero ? "-" : "");
+	if (zero || e < 0) {
+		g_string_append_c(s, '0');
+	} else {
+		char whole[24];
+		for (int i = 0; i <= e; i++)
+			whole[i] = i < 34 ? d[i] : '0';
+		put_whole(s, whole, e + 1, seps);
+	}
+	if (places > 0) {
+		g_string_append_c(s, '.');
+		for (int p = 1; p <= places; p++) {
+			int i = e + p;              /* the digit for 10^-p */
+			g_string_append_c(s, zero || i < 0 || i >= 34 ? '0' : d[i]);
+		}
+	}
+	return g_string_free(s, FALSE);
+}
+
 char *dec_plain(Dec x)
 {
 	return format(x, FALSE, 16);
