@@ -46,14 +46,14 @@
 #define GAP 1                 /* between icons */
 #define PAD 6                 /* around them */
 #define DOCK_H (ICON + 2 * PAD)
-#define DOCK_UP 5             /* the Dock floats this far above the screen's edge */
+#define DOCK_UP (dock_classic ? 5 : 0)   /* Classic floats this far above the screen's edge; Catalina's sits on it */
 /* The Dock's look (~/.config/g4linux/dock-style, Style=classic or modern): classic, the
  * default, is the flatter bar of Mac OS X's early years, with nearly square corners,
  * darker glass and a small triangle under each open program; modern is today's
  * rounded, lighter one. */
 static gboolean dock_classic = FALSE;   /* Catalina's Dock (Modern) by default; Classic in System Settings */
 static int dock_shade = 20;   /* the glass, 0 (light, frosted white) to 100 (dark, smoky): Shade= in dock-style */
-#define RADIUS (dock_classic ? 6 : 17)
+#define RADIUS (dock_classic ? 6 : 7)   /* Catalina: the top corners only */
 
 static int SW, SH;            /* the screen */
 /* The Dock's size and magnification (Dock Preferences: ~/.config/g4linux/dock-size).
@@ -579,11 +579,15 @@ static int dock_win_h(void) { return DOCK_H + dock_head; }
 static cairo_surface_t *dock_back;   /* the wallpaper behind the whole Dock window */
 static double dock_light;
 
-/* The frosted glass, as wide as the bar can grow; the bar's outline is cut from it as drawn. */
+/* The frosted glass, the screen's width (so the Dock growing or shrinking by an icon
+ * needn't blur it again: that cost the 12-inch a stall each time a program opened or
+ * closed); the bar's outline is cut from it as drawn. Made again only when its height
+ * or the wallpaper changes. */
 static void paint_dock_glass(void)
 {
-	int x = dock_win_x(), y = SH - DOCK_H - DOCK_UP, w = dock_win_w();
-	cairo_surface_t *f = frost(x, y, w, DOCK_H, 13, &dock_light);
+	int x = 0, y = SH - DOCK_H - DOCK_UP, w = SW;
+	/* Catalina blurs much harder: no detail left, just the colour behind (made once). */
+	cairo_surface_t *f = frost(x, y, w, DOCK_H, dock_classic ? 13 : 28, &dock_light);
 	if (dock_glass)
 		cairo_surface_destroy(dock_glass);
 	dock_glass = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, DOCK_H);
@@ -596,8 +600,25 @@ static void paint_dock_glass(void)
 		cairo_set_source_rgba(cr, 0.05, 0.06, 0.09, (dark - .5) * 2 * (dock_light < .35 ? .62 : .78));
 		cairo_paint(cr);
 	} else {
-		cairo_set_source_rgba(cr, 1, 1, 1, (.5 - dark) * 2 * (dock_light < .35 ? .34 : .50));
+		cairo_set_source_rgba(cr, 1, 1, 1, (.5 - dark) * 2 * (dock_classic ? (dock_light < .35 ? .34 : .50) : (dock_light < .35 ? .26 : .34)));
 		cairo_paint(cr);
+	}
+	if (!dock_classic) {
+		/* Catalina's vibrancy: the wallpaper's colour comes up through the frost, so
+		 * the glass is tinted by what's behind it, not a white panel. Made once. */
+		cairo_surface_flush(dock_glass);
+		unsigned char *px = cairo_image_surface_get_data(dock_glass);
+		int stride = cairo_image_surface_get_stride(dock_glass);
+		for (int yy = 0; yy < DOCK_H; yy++) {
+			guint32 *row = (guint32 *)(px + yy * stride);
+			for (int xx = 0; xx < w; xx++) {
+				guint32 c = row[xx];
+				double rr = (c >> 16) & 255, gg = (c >> 8) & 255, bb = c & 255, l = .299 * rr + .587 * gg + .114 * bb;
+				rr = CLAMP(l + (rr - l) * 1.45, 0, 255); gg = CLAMP(l + (gg - l) * 1.45, 0, 255); bb = CLAMP(l + (bb - l) * 1.45, 0, 255);
+				row[xx] = (guint32)rr << 16 | (guint32)gg << 8 | (guint32)bb;
+			}
+		}
+		cairo_surface_mark_dirty(dock_glass);
 	}
 	if (dock_classic) {
 		/* A little lighter along its top, as the early Dock's. */
@@ -616,7 +637,7 @@ static void paint_dock_glass(void)
 	dock_back = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, dock_win_h());
 	cr = cairo_create(dock_back);
 	if (wall) {
-		cairo_set_source_surface(cr, wall, -x, -dock_win_y());
+		cairo_set_source_surface(cr, wall, 0, -dock_win_y());
 		cairo_paint(cr);
 	}
 	cairo_destroy(cr);
@@ -704,7 +725,7 @@ static void shape_dock(void)
 	cairo_region_t *reg = cairo_region_create();
 	int bw = (int)(r - l), h = DOCK_H, rad = RADIUS;
 	for (int y = 0; y < h; y++) {
-		double dy = y < rad ? rad - y - .5 : y >= h - rad ? y - (h - rad) + .5 : 0;
+		double dy = y < rad ? rad - y - .5 : y >= h - rad && dock_classic ? y - (h - rad) + .5 : 0;
 		int in = dy > 0 ? (int)floor(rad - sqrt(rad * rad - dy * dy)) : 0;
 		cairo_rectangle_int_t q = {dock_bx + (int)l + in, dock_head + y, bw - 2 * in, 1};
 		cairo_region_union_rectangle(reg, &q);
@@ -757,8 +778,10 @@ static void layout_dock(void)
 	int bx = mag_px > ICON ? (int)((mag_px - ICON) * 3.4) : 0, head = mag_px > ICON ? mag_px - ICON + 4 : 0;
 	gboolean resized = w != dock_w || bx != dock_bx || head != dock_head;
 	dock_w = w; dock_bx = bx; dock_head = head;
-	if (resized || !dock_glass) {
+	if (!dock_glass || !dock_back || cairo_image_surface_get_width(dock_glass) != SW ||
+	    cairo_image_surface_get_height(dock_glass) != DOCK_H || cairo_image_surface_get_height(dock_back) != dock_win_h())
 		paint_dock_glass();
+	if (resized) {
 		gtk_widget_set_size_request(dock, dock_win_w(), dock_win_h());
 		gtk_window_resize(GTK_WINDOW(dock), dock_win_w(), dock_win_h());
 		gtk_window_move(GTK_WINDOW(dock), dock_win_x(), dock_win_y());
@@ -816,9 +839,10 @@ static cairo_surface_t *icon_kept(cairo_surface_t *icon, cairo_surface_t *like, 
 	return k[px];
 }
 
-/* The kept sizes made ahead, two at a time when nothing else is happening, so the
- * first sweep along the Dock finds them ready (making them as it went cost it frames:
- * up to 113 ms on the 12-inch). */
+/* The kept sizes made ahead, so the first sweep along the Dock finds them ready
+ * (making them as it went cost it frames: up to 113 ms on the 12-inch). Gently: a
+ * second and a half after the Dock last changed (not while a window is opening), one
+ * size every 40 ms, and none while it's magnifying. */
 static guint prewarm_id;
 
 static gboolean prewarm_step(gpointer u)
@@ -829,13 +853,15 @@ static gboolean prewarm_step(gpointer u)
 		prewarm_id = 0;
 		return FALSE;
 	}
+	if (mag_amount > 0)
+		return TRUE;
 	cairo_surface_t *like = gdk_window_create_similar_surface(gw, CAIRO_CONTENT_COLOR_ALPHA, 1, 1);
 	int made = 0, top = mag_px > ICON ? ICON + 2 * (int)lround((mag_px - ICON) / 2.0) : ICON;
-	for (guint i = 0; i < items->len && made < 2; i++) {
+	for (guint i = 0; i < items->len && made < 1; i++) {
 		Item *it = items->pdata[i];
 		if (!it->icon)
 			continue;
-		for (int px = ICON; px <= top && px < KEPT_SIZES && made < 2; px += 2) {
+		for (int px = ICON; px <= top && px < KEPT_SIZES && made < 1; px += 2) {
 			cairo_surface_t **k = cairo_surface_get_user_data(it->icon, &kept_key);
 			if (!k || !k[px]) {
 				icon_kept(it->icon, like, px);
@@ -849,10 +875,18 @@ static gboolean prewarm_step(gpointer u)
 	return made > 0;
 }
 
+static gboolean prewarm_begin(gpointer u)
+{
+	(void)u;
+	prewarm_id = g_timeout_add(40, prewarm_step, NULL);
+	return FALSE;
+}
+
 static void prewarm_icons(void)
 {
-	if (!prewarm_id)
-		prewarm_id = g_idle_add_full(G_PRIORITY_LOW, prewarm_step, NULL, NULL);
+	if (prewarm_id)
+		g_source_remove(prewarm_id);
+	prewarm_id = g_timeout_add(1500, prewarm_begin, NULL);
 }
 
 static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
@@ -866,24 +900,39 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 		cairo_paint(cr);
 		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 	} else if (dock_back) {
-		cairo_set_source_surface(cr, dock_back, 0, 0);
+		cairo_set_source_surface(cr, dock_back, -dock_win_x(), 0);
 		cairo_paint(cr);
 	}
 	cairo_translate(cr, dock_bx, dock_head);
 	/* The bar: frosted glass, a dark rim, and a lit edge inside it. */
 	cairo_save(cr);
-	rounded(cr, l, 0, r - l, DOCK_H, RADIUS);
+	if (dock_classic)
+		rounded(cr, l, 0, r - l, DOCK_H, RADIUS);
+	else {
+		/* Catalina's: on the screen's edge, the top corners rounded, no rim. */
+		double rr = RADIUS;
+		cairo_new_path(cr);
+		cairo_move_to(cr, l, DOCK_H);
+		cairo_line_to(cr, l, rr);
+		cairo_arc(cr, l + rr, rr, rr, G_PI, 1.5 * G_PI);
+		cairo_line_to(cr, r - rr, 0);
+		cairo_arc(cr, r - rr, rr, rr, 1.5 * G_PI, 2 * G_PI);
+		cairo_line_to(cr, r, DOCK_H);
+		cairo_close_path(cr);
+	}
 	cairo_clip(cr);
-	cairo_set_source_surface(cr, dock_glass, -dock_bx, 0);
+	cairo_set_source_surface(cr, dock_glass, -dock_win_x() - dock_bx, 0);
 	cairo_paint(cr);
 	cairo_restore(cr);
-	cairo_set_line_width(cr, 1);
-	rounded(cr, l + .5, .5, r - l - 1, DOCK_H - 1, RADIUS - .5);
-	cairo_set_source_rgba(cr, 0, 0, 0, dock_classic ? .45 : .22);
-	cairo_stroke(cr);
-	rounded(cr, l + 1.5, 1.5, r - l - 3, DOCK_H - 3, RADIUS - 1.5);
-	cairo_set_source_rgba(cr, 1, 1, 1, dock_classic ? .22 : .38);
-	cairo_stroke(cr);
+	if (dock_classic) {
+		cairo_set_line_width(cr, 1);
+		rounded(cr, l + .5, .5, r - l - 1, DOCK_H - 1, RADIUS - .5);
+		cairo_set_source_rgba(cr, 0, 0, 0, .45);
+		cairo_stroke(cr);
+		rounded(cr, l + 1.5, 1.5, r - l - 3, DOCK_H - 3, RADIUS - 1.5);
+		cairo_set_source_rgba(cr, 1, 1, 1, .22);
+		cairo_stroke(cr);
+	}
 	for (guint i = 0; i < n; i++) {
 		Item *it = items->pdata[i];
 		double y = PAD - 1 + ICON - size[i];
@@ -891,12 +940,18 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 			y -= 7 * fabs(sin(it->hop * G_PI / 13.5)) * size[i] / ICON;
 		if (i > 0 && it->x - ((Item *)items->pdata[i - 1])->x > ICON + GAP) {
 			double rx = x[i] - (it->x - ((Item *)items->pdata[i - 1])->x - ICON) / 2;
-			cairo_set_source_rgba(cr, 0, 0, 0, .18);
-			cairo_rectangle(cr, rx - 1, 12, 1, DOCK_H - 24);
-			cairo_fill(cr);
-			cairo_set_source_rgba(cr, 1, 1, 1, .25);
-			cairo_rectangle(cr, rx, 12, 1, DOCK_H - 24);
-			cairo_fill(cr);
+			if (dock_classic) {
+				cairo_set_source_rgba(cr, 0, 0, 0, .18);
+				cairo_rectangle(cr, rx - 1, 12, 1, DOCK_H - 24);
+				cairo_fill(cr);
+				cairo_set_source_rgba(cr, 1, 1, 1, .25);
+				cairo_rectangle(cr, rx, 12, 1, DOCK_H - 24);
+				cairo_fill(cr);
+			} else {   /* Catalina's: one thin dark line, most of the Dock's height */
+				cairo_set_source_rgba(cr, 0, 0, 0, .42);
+				cairo_rectangle(cr, rx - .5, 6, 1, DOCK_H - 12);
+				cairo_fill(cr);
+			}
 		}
 		/* Whole pixels (in twos when magnified), its foot where it was: a plain copy of
 		 * a kept icon. (Pressed, darkened: drawn scaled, as before.) */
@@ -929,8 +984,8 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 			cairo_set_source_rgba(cr, 1, 1, 1, .85);
 			cairo_fill(cr);
 		} else if (it->wins->len) {
-			cairo_arc(cr, x[i] + size[i] / 2., DOCK_H - 4.5, 2, 0, 2 * G_PI);
-			cairo_set_source_rgba(cr, 0, 0, 0, .65);
+			cairo_arc(cr, x[i] + size[i] / 2., DOCK_H - 2.75, 1.6, 0, 2 * G_PI);   /* Catalina's: small, black, low */
+			cairo_set_source_rgba(cr, 0, 0, 0, .85);
 			cairo_fill(cr);
 		}
 	}
@@ -3993,6 +4048,8 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 	/* Command-Shift-3, 4 and 5, Command-Space, Command-Control-Escape (capture.h). */
 	if (ev->type == KeyPress && desktop_key(&ev->xkey))
 		return GDK_FILTER_REMOVE;
+	if (ev->type == KeyRelease)
+		desktop_key_up(&ev->xkey);       /* (so a held key's repeats aren't taken as presses) */
 
 	if (ev->type == PropertyNotify && ev->xproperty.state == PropertyNewValue) {
 		if (ev->xproperty.atom == atom("_G4_WALLPAPER")) {
