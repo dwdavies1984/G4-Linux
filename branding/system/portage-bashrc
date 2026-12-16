@@ -1,0 +1,4 @@
+# G4 Linux: keep /Applications in step with the programs installed, after each
+# install and removal (g4-applications-sync), as a Mac's Applications folder is.
+post_pkg_postinst() { [ "${ROOT:-/}" = / ] && /usr/libexec/g4linux/g4-applications-sync >/dev/null 2>&1; true; }
+post_pkg_postrm() { [ "${ROOT:-/}" = / ] && /usr/libexec/g4linux/g4-applications-sync >/dev/null 2>&1; true; }

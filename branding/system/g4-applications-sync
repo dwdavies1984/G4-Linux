@@ -1,0 +1,63 @@
+#!/bin/sh
+# g4-applications-sync: keep /Applications in step with the programs installed, as a
+# Mac's Applications folder is. Every program with a launcher in /usr/share/applications
+# that a person would open (it has a usual category, isn't hidden, isn't only for
+# another desktop) gets a launcher in /Applications, or /Applications/Utilities for
+# system tools, unless G4 Linux's own launchers there already open it. Launchers this
+# tool made are listed in /var/lib/g4linux/applications.list, and only those are taken
+# away again when their program is removed: G4 Linux's own are never touched.
+# Run by Portage after each install and removal (/etc/portage/bashrc), and at boot.
+#   g4-applications-sync [-n]     -n: only say what it would do
+set -u
+APPS=/Applications
+SRC=/usr/share/applications
+LIST=/var/lib/g4linux/applications.list
+dry=0; [ "${1:-}" = -n ] && dry=1
+[ -d "$APPS" ] && [ -d "$SRC" ] || exit 0
+mkdir -p "$(dirname "$LIST")" "$APPS/Utilities"
+touch "$LIST"
+
+key() { sed -n "s/^$1=//p" "$2" | head -n 1; }
+prog() { set -- $1; for w in "$@"; do case $w in env|g4-run|apps|web|media|*=*) ;; *) basename "$w"; return;; esac; done; }
+
+# The programs G4 Linux's own launchers already open (not counting ours from the list).
+have=$(for f in "$APPS"/*.desktop "$APPS"/Utilities/*.desktop; do
+	[ -f "$f" ] || continue
+	grep -qxF "$f" "$LIST" && continue
+	prog "$(key Exec "$f")"
+done | sort -u)
+
+want=""
+for d in "$SRC"/*.desktop; do
+	[ -f "$d" ] || continue
+	[ "$(key Type "$d")" = Application ] || continue
+	case "$(key NoDisplay "$d")$(key Hidden "$d")" in *true*) continue;; esac
+	only=$(key OnlyShowIn "$d"); [ -n "$only" ] && continue          # another desktop's
+	[ "$(key Terminal "$d")" = true ] && continue                     # runs in a terminal (vim, htop)
+	cats=$(key Categories "$d")
+	case ";$cats;" in *\;TerminalEmulator\;*) continue ;; esac     # G4 Linux has Terminal
+	case ";$cats;" in
+	*\;Settings\;*|*\;System\;*|*\;Monitor\;*|*\;DiskBurning\;*|*\;Archiving\;*|*\;Filesystem\;*) sub=Utilities ;;
+	*\;AudioVideo\;*|*\;Audio\;*|*\;Video\;*|*\;Development\;*|*\;Education\;*|*\;Game\;*|*\;Graphics\;*|*\;Network\;*|*\;Office\;*|*\;Science\;*|*\;Utility\;*) sub="" ;;
+	*) continue ;;
+	esac
+	p=$(prog "$(key Exec "$d")"); [ -n "$p" ] || continue
+	echo "$have" | grep -qxF "$p" && continue                        # G4 Linux's own opens it
+	name=$(key Name "$d" | tr '/' '-'); [ -n "$name" ] || continue
+	dest="$APPS/${sub:+$sub/}$name.desktop"
+	want="$want$dest
+"
+	if [ ! -e "$dest" ]; then
+		echo "add $dest ($p)"
+		[ $dry = 1 ] || { install -m 755 "$d" "$dest" && echo "$dest" >> "$LIST"; }
+	fi
+done
+
+# Take away the ones this tool made whose programs have gone.
+sort -u "$LIST" | while read -r f; do
+	[ -n "$f" ] || continue
+	printf '%s' "$want" | grep -qxF "$f" && continue
+	echo "remove $f"
+	[ $dry = 1 ] || { rm -f "$f"; grep -vxF "$f" "$LIST" > "$LIST.new"; mv "$LIST.new" "$LIST"; }
+done
+exit 0

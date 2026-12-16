@@ -82,7 +82,10 @@ src_install() {
 	newinitd system/g4-graphics.initd g4-graphics
 	newinitd system/g4-power.initd g4-power
 	exeinto /usr/libexec/g4linux
-	doexe fetch/fetch-info system/g4-setup system/g4-graphics
+	doexe fetch/fetch-info system/g4-setup system/g4-graphics system/g4-applications-sync
+	# Portage runs g4-applications-sync after each install and removal.
+	insinto /etc/portage
+	newins system/portage-bashrc bashrc
 	dobin desktop/g4-session
 
 	insinto /etc/xdg/fastfetch
