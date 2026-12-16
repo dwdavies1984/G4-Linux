@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a3f4b"/>
+      <stop offset="1" stop-color="#14161c"/>
+    </linearGradient>
+    <linearGradient id="disc" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5ac8fa"/>
+      <stop offset="1" stop-color="#2463d1"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#bg)"/>
+  <!-- film perforations along the top and bottom -->
+  <g fill="#ffffff" fill-opacity="0.18">
+    <rect x="18" y="15" width="9" height="6" rx="1.5"/><rect x="34" y="15" width="9" height="6" rx="1.5"/>
+    <rect x="50" y="15" width="9" height="6" rx="1.5"/><rect x="66" y="15" width="9" height="6" rx="1.5"/>
+    <rect x="82" y="15" width="9" height="6" rx="1.5"/><rect x="98" y="15" width="9" height="6" rx="1.5"/>
+    <rect x="18" y="107" width="9" height="6" rx="1.5"/><rect x="34" y="107" width="9" height="6" rx="1.5"/>
+    <rect x="50" y="107" width="9" height="6" rx="1.5"/><rect x="66" y="107" width="9" height="6" rx="1.5"/>
+    <rect x="82" y="107" width="9" height="6" rx="1.5"/><rect x="98" y="107" width="9" height="6" rx="1.5"/>
+  </g>
+  <circle cx="64" cy="64" r="34" fill="url(#disc)"/>
+  <circle cx="64" cy="64" r="34" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="2"/>
+  <path d="M55 47 L82 64 L55 81 Z" fill="#ffffff"/>
+</svg>

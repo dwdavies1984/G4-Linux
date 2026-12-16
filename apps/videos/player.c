@@ -1,0 +1,792 @@
+/* A player window, as QuickTime Player's: just the video, no frame. Move the pointer over
+ * it and the title shows in a strip at the top (with the close, minimise and full screen
+ * buttons; drag the strip to move the window), and the controls float at the bottom:
+ * volume, back 15 seconds, play or pause, ahead 15, full screen, and the time with a
+ * scrubber. They fade after a few seconds' stillness while it plays (and in full screen
+ * the pointer goes too). Sound alone (a voice memo) shows its name, the controls always.
+ *
+ * Keys: Space plays or pauses; Left and Right go 5 seconds back or ahead (15 with Shift);
+ * Up and Down, the volume; M mutes; F, full screen (Escape leaves it); Home, the start;
+ * Ctrl+W closes, Ctrl+O opens another, Ctrl+L shows the library.
+ *
+ * Where you stopped is kept (store.c) when you pause, close or leave, and once a minute
+ * while it plays; opened again, it starts there. Nothing else runs while it's paused.
+ */
+#include "videos.h"
+
+#include <glib/gstdio.h>
+#include <math.h>
+#include <string.h>
+
+typedef struct {
+	GtkWidget *win, *overlay, *video, *top, *title, *bar, *play, *scrub, *t_now, *t_left, *vol, *full, *audio, *audio_name;
+	GtkWidget *lights[3];
+	Engine *e;
+	char *path, *name;
+	guint hide_id, tick_id, save_id;
+	gboolean shown, fullscreen, dragging, audio_only, sized, setting, closing;
+	GdkCursor *blank;
+} Player;
+
+static int open_count;
+
+int players_open(void)
+{
+	return open_count;
+}
+
+/* ---- The controls ---- */
+
+static void set_icon(GtkWidget *b, const char *name, int px)
+{
+	GtkWidget *img = gtk_image_new_from_icon_name(name, GTK_ICON_SIZE_BUTTON);
+	gtk_image_set_pixel_size(GTK_IMAGE(img), px);
+	gtk_button_set_image(GTK_BUTTON(b), img);
+}
+
+static void refresh(Player *p)
+{
+	if (!p->e)
+		return;
+	double pos = engine_position(p->e), dur = engine_duration(p->e);
+	p->setting = TRUE;
+	if (!p->dragging) {
+		gtk_range_set_range(GTK_RANGE(p->scrub), 0, MAX(dur, 0.1));
+		gtk_range_set_value(GTK_RANGE(p->scrub), pos);
+	}
+	gtk_range_set_value(GTK_RANGE(p->vol), engine_muted(p->e) ? 0 : engine_volume(p->e));
+	p->setting = FALSE;
+	gboolean longf = dur >= 3600;
+	g_autofree char *a = time_words(pos, longf), *b = time_words(MAX(0, dur - pos), longf);
+	g_autofree char *left = g_strdup_printf("-%s", b);
+	gtk_label_set_text(GTK_LABEL(p->t_now), a);
+	gtk_label_set_text(GTK_LABEL(p->t_left), dur > 0 ? left : "");
+	gboolean playing = !engine_paused(p->e) && !engine_ended(p->e);
+	set_icon(p->play, playing ? "media-playback-pause-symbolic" : "media-playback-start-symbolic", 26);
+	gtk_widget_set_tooltip_text(p->play, playing ? "Pause (Space)" : "Play (Space)");
+	set_icon(p->full, p->fullscreen ? "view-restore-symbolic" : "view-fullscreen-symbolic", 15);
+}
+
+static gboolean tick(gpointer u)
+{
+	Player *p = u;
+	refresh(p);
+	return G_SOURCE_CONTINUE;
+}
+
+/* The clock that moves the scrubber: only while the controls show and it plays. */
+static void update_tick(Player *p)
+{
+	gboolean want = p->shown && p->e && !engine_paused(p->e) && !engine_ended(p->e);
+	if (want && !p->tick_id)
+		p->tick_id = g_timeout_add(250, tick, p);
+	else if (!want && p->tick_id) {
+		g_source_remove(p->tick_id);
+		p->tick_id = 0;
+	}
+}
+
+static void save_place(Player *p)
+{
+	if (p->e && engine_duration(p->e) > 0)
+		store_set_position(p->path, engine_position(p->e), engine_duration(p->e));
+}
+
+static gboolean save_now(gpointer u)
+{
+	save_place(u);
+	return G_SOURCE_CONTINUE;
+}
+
+static void show_controls(Player *p, gboolean on)
+{
+	if (p->shown == on)
+		return;
+	p->shown = on;
+	gtk_widget_set_visible(p->top, on);
+	gtk_widget_set_visible(p->bar, on);
+	GdkWindow *w = gtk_widget_get_window(p->win);
+	if (w)
+		gdk_window_set_cursor(w, on || !p->fullscreen ? NULL : p->blank);
+	if (on)
+		refresh(p);
+	update_tick(p);
+}
+
+static gboolean hide_later(gpointer u)
+{
+	Player *p = u;
+	p->hide_id = 0;
+	if (p->e && !engine_paused(p->e) && !engine_ended(p->e) && !p->audio_only && !p->dragging)
+		show_controls(p, FALSE);
+	return G_SOURCE_REMOVE;
+}
+
+/* Stirred: the controls, and in a few seconds (if it's playing) away again. */
+static void stir(Player *p)
+{
+	show_controls(p, TRUE);
+	if (p->hide_id)
+		g_source_remove(p->hide_id);
+	p->hide_id = g_timeout_add(2500, hide_later, p);
+}
+
+static void on_state(gpointer u)
+{
+	Player *p = u;
+	if (p->closing)
+		return;
+	if (g_getenv("G4_VIDEOS_TEST") && p->e)
+		g_printerr("g4-videos: %s: %s at %.1f of %.1f, volume %.0f%s\n", p->name,
+			   engine_ended(p->e) ? "ended" : engine_paused(p->e) ? "paused" : "playing", engine_position(p->e),
+			   engine_duration(p->e), engine_volume(p->e), engine_muted(p->e) ? " (muted)" : "");
+	gboolean playing = p->e && !engine_paused(p->e) && !engine_ended(p->e);
+	if (!playing) {
+		show_controls(p, TRUE);
+		save_place(p);
+		if (p->save_id) {
+			g_source_remove(p->save_id);
+			p->save_id = 0;
+		}
+	} else if (!p->save_id)
+		p->save_id = g_timeout_add_seconds(60, save_now, p);
+	if (p->shown)
+		refresh(p);
+	update_tick(p);
+}
+
+/* ---- Size ---- */
+
+static void on_ready(gpointer u, int w, int h, gboolean audio_only)
+{
+	Player *p = u;
+	p->audio_only = audio_only;
+	if (g_getenv("G4_VIDEOS_TEST"))
+		g_printerr("g4-videos: %s: open, %dx%d%s, from %.1f, drawn by %s\n", p->name, w, h, audio_only ? " (sound only)" : "",
+			   engine_position(p->e), engine_renderer(p->e));
+	gtk_widget_set_visible(p->audio, audio_only);
+	if (audio_only)
+		show_controls(p, TRUE);
+	if (p->sized || p->fullscreen)
+		return;
+	p->sized = TRUE;
+	/* Its own size, or smaller to fit four-fifths of the screen. */
+	GdkRectangle wa;
+	GdkDisplay *d = gdk_display_get_default();
+	GdkMonitor *m = gdk_display_get_monitor_at_window(d, gtk_widget_get_window(p->win));
+	gdk_monitor_get_workarea(m ? m : gdk_display_get_monitor(d, 0), &wa);
+	int W = 480, H = 270;
+	if (!audio_only && w > 0 && h > 0) {
+		double k = MIN(1.0, MIN(wa.width * 0.8 / w, wa.height * 0.8 / h));
+		W = MAX(320, (int)(w * k));
+		H = MAX(180, (int)(h * k));
+	}
+	gtk_window_resize(GTK_WINDOW(p->win), W, H);
+	gtk_window_move(GTK_WINDOW(p->win), wa.x + (wa.width - W) / 2, wa.y + (wa.height - H) / 2);
+	if (timing_from) {
+		g_printerr("g4-videos: playing, %d ms after starting (%s)\n", (int)((g_get_monotonic_time() - timing_from) / 1000),
+			   engine_renderer(p->e));
+		timing_from = 0;
+	}
+}
+
+static void rebuild_engine(Player *p, double at);
+
+static void on_failed(gpointer u, const char *why)
+{
+	Player *p = u;
+	if (!g_strcmp0(why, "gl")) {
+		/* OpenGL wouldn't do (too old, say): mpv's software renderer instead. */
+		g_setenv("G4_VIDEOS_RENDER", "sw", TRUE);
+		rebuild_engine(p, store_resume_at(p->path));
+		return;
+	}
+	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(p->win), GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_CLOSE,
+					      "“%s” can’t be played.", p->name);
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", why ? why : "");
+	gtk_dialog_run(GTK_DIALOG(d));
+	gtk_widget_destroy(d);
+	gtk_widget_destroy(p->win);
+}
+
+static const EngineCalls calls = {on_ready, on_state, on_failed};
+
+static void rebuild_engine(Player *p, double at)
+{
+	if (p->e) {
+		gtk_container_remove(GTK_CONTAINER(p->overlay), engine_widget(p->e));
+		engine_free(p->e);
+	}
+	p->e = engine_new(p->path, at, &calls, p);
+	if (!p->e)
+		return;
+	gtk_container_add(GTK_CONTAINER(p->overlay), engine_widget(p->e));
+	gtk_widget_show(engine_widget(p->e));
+}
+
+/* ---- Doing things ---- */
+
+static void full_screen(Player *p, gboolean on)
+{
+	if (on)
+		gtk_window_fullscreen(GTK_WINDOW(p->win));
+	else
+		gtk_window_unfullscreen(GTK_WINDOW(p->win));
+}
+
+static void on_play(GtkButton *b, Player *p)
+{
+	(void)b;
+	engine_toggle(p->e);
+}
+
+static void on_back(GtkButton *b, Player *p)
+{
+	(void)b;
+	engine_seek(p->e, -15, TRUE);
+	stir(p);
+}
+
+static void on_ahead(GtkButton *b, Player *p)
+{
+	(void)b;
+	engine_seek(p->e, 15, TRUE);
+	stir(p);
+}
+
+static void on_full(GtkButton *b, Player *p)
+{
+	(void)b;
+	full_screen(p, !p->fullscreen);
+}
+
+static gboolean on_scrub(GtkRange *r, GtkScrollType s, double v, Player *p)
+{
+	(void)r; (void)s;
+	if (p->setting)
+		return FALSE;
+	engine_seek(p->e, CLAMP(v, 0, engine_duration(p->e)), FALSE);
+	g_autofree char *a = time_words(v, engine_duration(p->e) >= 3600);
+	gtk_label_set_text(GTK_LABEL(p->t_now), a);
+	return FALSE;
+}
+
+static gboolean on_scrub_press(GtkWidget *w, GdkEvent *e, Player *p)
+{
+	(void)w; (void)e;
+	p->dragging = TRUE;
+	return FALSE;
+}
+
+static gboolean on_scrub_release(GtkWidget *w, GdkEvent *e, Player *p)
+{
+	(void)w; (void)e;
+	p->dragging = FALSE;
+	stir(p);
+	return FALSE;
+}
+
+static void on_volume(GtkRange *r, Player *p)
+{
+	if (p->setting)
+		return;
+	double v = gtk_range_get_value(r);
+	engine_set_mute(p->e, FALSE);
+	engine_set_volume(p->e, v);
+	vset.volume = v;
+}
+
+/* ---- The window ---- */
+
+static gboolean on_motion(GtkWidget *w, GdkEventMotion *e, Player *p)
+{
+	(void)w;
+	stir(p);
+	/* (the edges: the size can be dragged, as with a frame) */
+	if (!p->fullscreen) {
+		int W = gtk_widget_get_allocated_width(p->win), H = gtk_widget_get_allocated_height(p->win);
+		gboolean edge = e->x < 6 || e->y < 3 || e->x > W - 7 || e->y > H - 7;
+		static GdkCursor *resize;
+		if (!resize)
+			resize = gdk_cursor_new_from_name(gdk_display_get_default(), "nwse-resize");
+		gdk_window_set_cursor(gtk_widget_get_window(p->win), edge && e->x > W - 16 && e->y > H - 16 ? resize : NULL);
+	}
+	return FALSE;
+}
+
+static gboolean on_leave(GtkWidget *w, GdkEventCrossing *e, Player *p)
+{
+	(void)w;
+	if (e->detail != GDK_NOTIFY_INFERIOR && p->e && !engine_paused(p->e) && !p->audio_only) {
+		if (p->hide_id)
+			g_source_remove(p->hide_id);
+		p->hide_id = g_timeout_add(600, hide_later, p);
+	}
+	return FALSE;
+}
+
+static GtkWidget *player_menu(Player *p);
+
+static gboolean on_press(GtkWidget *w, GdkEventButton *e, Player *p)
+{
+	(void)w;
+	if (e->button == 3) {
+		GtkWidget *m = player_menu(p);
+		gtk_menu_popup_at_pointer(GTK_MENU(m), (GdkEvent *)e);
+		return TRUE;
+	}
+	if (e->button != 1)
+		return FALSE;
+	if (e->type == GDK_2BUTTON_PRESS) {
+		full_screen(p, !p->fullscreen);
+		return TRUE;
+	}
+	int W = gtk_widget_get_allocated_width(p->win), H = gtk_widget_get_allocated_height(p->win);
+	if (!p->fullscreen && e->x > W - 16 && e->y > H - 16) {
+		gtk_window_begin_resize_drag(GTK_WINDOW(p->win), GDK_WINDOW_EDGE_SOUTH_EAST, 1, (int)e->x_root, (int)e->y_root, e->time);
+		return TRUE;
+	}
+	/* Anywhere else on the picture: moves the window, as the title strip does. */
+	if (!p->fullscreen)
+		gtk_window_begin_move_drag(GTK_WINDOW(p->win), 1, (int)e->x_root, (int)e->y_root, e->time);
+	return TRUE;
+}
+
+static gboolean on_key(GtkWidget *w, GdkEventKey *e, Player *p)
+{
+	(void)w;
+	guint k = e->keyval;
+	gboolean ctrl = (e->state & GDK_CONTROL_MASK) != 0, shift = (e->state & GDK_SHIFT_MASK) != 0;
+	if (!p->e)
+		return FALSE;
+	if (ctrl && (k == GDK_KEY_w || k == GDK_KEY_q)) {
+		gtk_window_close(GTK_WINDOW(p->win));
+		return TRUE;
+	}
+	if (ctrl && k == GDK_KEY_o) {
+		open_file_dialog(GTK_WINDOW(p->win));
+		return TRUE;
+	}
+	if (ctrl && k == GDK_KEY_l) {
+		library_show();
+		return TRUE;
+	}
+	if (ctrl)
+		return FALSE;
+	switch (k) {
+	case GDK_KEY_space:
+	case GDK_KEY_k:
+		engine_toggle(p->e);
+		break;
+	case GDK_KEY_Left:
+	case GDK_KEY_Right:
+		engine_seek(p->e, (k == GDK_KEY_Left ? -1 : 1) * (shift ? 15 : 5), TRUE);
+		break;
+	case GDK_KEY_Up:
+	case GDK_KEY_Down: {
+		double v = CLAMP(engine_volume(p->e) + (k == GDK_KEY_Up ? 5 : -5), 0, 100);
+		engine_set_mute(p->e, FALSE);
+		engine_set_volume(p->e, v);
+		vset.volume = v;
+		break;
+	}
+	case GDK_KEY_m:
+		engine_set_mute(p->e, !engine_muted(p->e));
+		break;
+	case GDK_KEY_f:
+		full_screen(p, !p->fullscreen);
+		break;
+	case GDK_KEY_Escape:
+		if (!p->fullscreen)
+			return FALSE;
+		full_screen(p, FALSE);
+		break;
+	case GDK_KEY_Home:
+		engine_seek(p->e, 0, FALSE);
+		break;
+	default:
+		return FALSE;
+	}
+	stir(p);
+	return TRUE;
+}
+
+static gboolean on_window_state(GtkWidget *w, GdkEventWindowState *e, Player *p)
+{
+	(void)w;
+	p->fullscreen = (e->new_window_state & GDK_WINDOW_STATE_FULLSCREEN) != 0;
+	gtk_widget_set_margin_bottom(p->bar, p->fullscreen ? 48 : 20);
+	if (p->shown)
+		refresh(p);
+	return FALSE;
+}
+
+static gboolean on_delete(GtkWidget *w, GdkEvent *e, Player *p)
+{
+	(void)w; (void)e;
+	p->closing = TRUE;
+	save_place(p);
+	vset_save();
+	return FALSE;
+}
+
+static void on_destroy(GtkWidget *w, Player *p)
+{
+	(void)w;
+	p->closing = TRUE;
+	if (p->hide_id)
+		g_source_remove(p->hide_id);
+	if (p->tick_id)
+		g_source_remove(p->tick_id);
+	if (p->save_id)
+		g_source_remove(p->save_id);
+	if (p->e) {
+		char *s = g_getenv("G4_VIDEOS_TIMING") ? engine_stats(p->e) : NULL;
+		if (s)
+			g_printerr("g4-videos: %s: %s\n", p->name, s);
+		g_free(s);
+		engine_free(p->e);
+		p->e = NULL;
+	}
+	g_clear_object(&p->blank);
+	g_free(p->path);
+	g_free(p->name);
+	g_free(p);
+	open_count--;
+	library_refresh();
+}
+
+/* The traffic lights: close, minimise, full screen. */
+static gboolean draw_light(GtkWidget *w, cairo_t *cr, gpointer u)
+{
+	static const double col[3][3] = {{1, .37, .34}, {1, .74, .18}, {.16, .78, .25}};
+	int i = GPOINTER_TO_INT(u);
+	cairo_arc(cr, 6.5, 6.5, 6, 0, 2 * G_PI);
+	cairo_set_source_rgb(cr, col[i][0], col[i][1], col[i][2]);
+	cairo_fill_preserve(cr);
+	cairo_set_source_rgba(cr, 0, 0, 0, .25);
+	cairo_set_line_width(cr, .8);
+	cairo_stroke(cr);
+	if (gtk_widget_get_state_flags(gtk_widget_get_parent(w)) & GTK_STATE_FLAG_PRELIGHT) {
+		cairo_set_source_rgba(cr, 0, 0, 0, .55);
+		cairo_set_line_width(cr, 1.3);
+		if (i == 0) {
+			cairo_move_to(cr, 4, 4);
+			cairo_line_to(cr, 9, 9);
+			cairo_move_to(cr, 9, 4);
+			cairo_line_to(cr, 4, 9);
+		} else if (i == 1) {
+			cairo_move_to(cr, 3.5, 6.5);
+			cairo_line_to(cr, 9.5, 6.5);
+		} else {
+			cairo_move_to(cr, 4, 9);
+			cairo_line_to(cr, 4, 5.5);
+			cairo_line_to(cr, 7.5, 9);
+			cairo_close_path(cr);
+			cairo_move_to(cr, 9, 4);
+			cairo_line_to(cr, 9, 7.5);
+			cairo_line_to(cr, 5.5, 4);
+			cairo_close_path(cr);
+			cairo_fill(cr);
+		}
+		cairo_stroke(cr);
+	}
+	return TRUE;
+}
+
+static void on_light(GtkButton *b, Player *p)
+{
+	int i = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "light"));
+	if (i == 0)
+		gtk_window_close(GTK_WINDOW(p->win));
+	else if (i == 1)
+		gtk_window_iconify(GTK_WINDOW(p->win));
+	else
+		full_screen(p, !p->fullscreen);
+}
+
+static gboolean on_light_cross(GtkWidget *w, GdkEvent *e, gpointer u)
+{
+	(void)e; (void)u;
+	GtkWidget *row = gtk_widget_get_parent(w);
+	GList *kids = gtk_container_get_children(GTK_CONTAINER(row));
+	for (GList *k = kids; k; k = k->next)
+		gtk_widget_queue_draw(k->data);
+	g_list_free(kids);
+	return FALSE;
+}
+
+static gboolean on_strip_press(GtkWidget *w, GdkEventButton *e, Player *p)
+{
+	(void)w;
+	if (e->button == 1 && e->type == GDK_2BUTTON_PRESS) {
+		full_screen(p, !p->fullscreen);
+		return TRUE;
+	}
+	if (e->button == 1 && !p->fullscreen) {
+		gtk_window_begin_move_drag(GTK_WINDOW(p->win), 1, (int)e->x_root, (int)e->y_root, e->time);
+		return TRUE;
+	}
+	return FALSE;
+}
+
+static GtkWidget *tool(const char *icon, int px, const char *tip)
+{
+	GtkWidget *b = gtk_button_new();
+	set_icon(b, icon, px);
+	gtk_widget_set_tooltip_text(b, tip);
+	gtk_widget_set_can_focus(b, FALSE);
+	gtk_button_set_relief(GTK_BUTTON(b), GTK_RELIEF_NONE);
+	gtk_widget_set_valign(b, GTK_ALIGN_CENTER);
+	return b;
+}
+
+static void on_drop(GtkWidget *w, GdkDragContext *c, int x, int y, GtkSelectionData *d, guint info, guint t, Player *p)
+{
+	(void)w; (void)x; (void)y; (void)info; (void)p;
+	g_auto(GStrv) uris = gtk_selection_data_get_uris(d);
+	for (int i = 0; uris && uris[i]; i++) {
+		g_autofree char *f = g_filename_from_uri(uris[i], NULL, NULL);
+		if (f)
+			player_open(f);
+	}
+	gtk_drag_finish(c, uris != NULL, FALSE, t);
+}
+
+/* ---- The menu (right-click) ---- */
+
+static void m_open(GtkMenuItem *m, Player *p)
+{
+	(void)m;
+	open_file_dialog(GTK_WINDOW(p->win));
+}
+
+static void m_library(GtkMenuItem *m, Player *p)
+{
+	(void)m; (void)p;
+	library_show();
+}
+
+static void m_record(GtkMenuItem *m, Player *p)
+{
+	(void)m; (void)p;
+	new_screen_recording();
+}
+
+static void m_info(GtkMenuItem *m, Player *p)
+{
+	(void)m;
+	g_autofree char *s = engine_stats(p->e);
+	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(p->win), GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_INFO, GTK_BUTTONS_CLOSE,
+					      "%s", p->name);
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", s);
+	g_signal_connect(d, "response", G_CALLBACK(gtk_widget_destroy), NULL);
+	gtk_widget_show(d);
+}
+
+static GtkWidget *player_menu(Player *p)
+{
+	GtkWidget *m = gtk_menu_new();
+	struct {
+		const char *label;
+		GCallback cb;
+	} items[] = {{"Open File…", G_CALLBACK(m_open)}, {"Show Library", G_CALLBACK(m_library)},
+		     {"New Screen Recording", G_CALLBACK(m_record)}, {NULL, NULL}, {"Movie Inspector", G_CALLBACK(m_info)}};
+	for (guint i = 0; i < G_N_ELEMENTS(items); i++) {
+		GtkWidget *it = items[i].label ? gtk_menu_item_new_with_label(items[i].label) : gtk_separator_menu_item_new();
+		if (items[i].cb)
+			g_signal_connect(it, "activate", items[i].cb, p);
+		gtk_menu_shell_append(GTK_MENU_SHELL(m), it);
+	}
+	gtk_widget_show_all(m);
+	g_signal_connect(m, "deactivate", G_CALLBACK(gtk_widget_destroy), NULL);
+	return m;
+}
+
+static const char CSS[] =
+	".videos-player { background: #000000; }"
+	".videos-player .strip { background: alpha(#1e1e1e, 0.62); padding: 0 8px; min-height: 26px; }"
+	".videos-player .strip label { color: #e6e6e6; font-size: 13px; }"
+	".videos-player .strip button { padding: 0; margin: 0 3px; min-width: 13px; min-height: 13px; border: none; background: none; box-shadow: none; }"
+	".videos-player .controls { background: alpha(#3a3632, 0.72); border-radius: 10px; padding: 6px 14px 8px;"
+	"  border: 1px solid alpha(#ffffff, 0.08); }"
+	".videos-player .controls button { color: #f2f2f2; padding: 2px 6px; min-height: 22px; background: none; border: none; box-shadow: none; }"
+	".videos-player .controls button:hover { color: #ffffff; background: alpha(#ffffff, 0.10); }"
+	".videos-player .controls image { color: #f2f2f2; }"
+	".videos-player .controls label { color: #e8e8e8; font-size: 12px; font-feature-settings: 'tnum'; }"
+	".videos-player .controls scale trough { min-height: 3px; background: alpha(#ffffff, 0.30); border: none; border-radius: 2px; }"
+	".videos-player .controls scale highlight { background: alpha(#ffffff, 0.85); border: none; border-radius: 2px; }"
+	".videos-player .controls scale.volume highlight { background: #3b8af5; }"
+	".videos-player .controls scale slider { min-width: 11px; min-height: 11px; margin: -5px; background: #f2f2f2; border: none;"
+	"  border-radius: 6px; box-shadow: 0 1px 2px alpha(#000000, 0.4); }"
+	".videos-player .controls scale.scrub slider { min-width: 3px; min-height: 13px; border-radius: 1px; margin: -6px -1px; }"
+	".videos-player .audio label { color: #e8e8e8; }"
+	".videos-player .audio .name { font-size: 16px; font-weight: 600; }";
+
+void player_open(const char *path)
+{
+	static gboolean css_done;
+	if (!css_done) {
+		GtkCssProvider *css = gtk_css_provider_new();
+		gtk_css_provider_load_from_data(css, CSS, -1, NULL);
+		gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
+							  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+		g_object_unref(css);
+		css_done = TRUE;
+	}
+	Player *p = g_new0(Player, 1);
+	p->path = g_canonicalize_filename(path, NULL);
+	g_autofree char *base = g_path_get_basename(p->path);
+	const char *dot = strrchr(base, '.');
+	p->name = dot && dot != base ? g_strndup(base, (gsize)(dot - base)) : g_strdup(base);
+	GStatBuf st;
+	if (g_stat(p->path, &st) == 0)
+		store_seen(p->path, (gint64)st.st_mtime, (gint64)st.st_size);
+
+	p->win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	gtk_application_add_window(app, GTK_WINDOW(p->win));
+	gtk_window_set_title(GTK_WINDOW(p->win), p->name);
+	gtk_window_set_icon_name(GTK_WINDOW(p->win), "g4-videos");
+	gtk_window_set_decorated(GTK_WINDOW(p->win), FALSE);
+	gtk_window_set_default_size(GTK_WINDOW(p->win), 640, 360);
+	gtk_style_context_add_class(gtk_widget_get_style_context(p->win), "videos-player");
+	gtk_widget_add_events(p->win, GDK_POINTER_MOTION_MASK | GDK_BUTTON_PRESS_MASK | GDK_LEAVE_NOTIFY_MASK);
+	g_signal_connect(p->win, "motion-notify-event", G_CALLBACK(on_motion), p);
+	g_signal_connect(p->win, "leave-notify-event", G_CALLBACK(on_leave), p);
+	g_signal_connect(p->win, "button-press-event", G_CALLBACK(on_press), p);
+	g_signal_connect(p->win, "key-press-event", G_CALLBACK(on_key), p);
+	g_signal_connect(p->win, "window-state-event", G_CALLBACK(on_window_state), p);
+	g_signal_connect(p->win, "delete-event", G_CALLBACK(on_delete), p);
+	g_signal_connect(p->win, "destroy", G_CALLBACK(on_destroy), p);
+	gtk_drag_dest_set(p->win, GTK_DEST_DEFAULT_ALL, NULL, 0, GDK_ACTION_COPY);
+	gtk_drag_dest_add_uri_targets(p->win);
+	g_signal_connect(p->win, "drag-data-received", G_CALLBACK(on_drop), p);
+	p->blank = gdk_cursor_new_for_display(gdk_display_get_default(), GDK_BLANK_CURSOR);
+
+	p->overlay = gtk_overlay_new();
+	gtk_container_add(GTK_CONTAINER(p->win), p->overlay);
+
+	/* The title strip. */
+	p->top = gtk_event_box_new();
+	gtk_widget_set_valign(p->top, GTK_ALIGN_START);
+	GtkWidget *strip = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	gtk_style_context_add_class(gtk_widget_get_style_context(strip), "strip");
+	gtk_container_add(GTK_CONTAINER(p->top), strip);
+	g_signal_connect(p->top, "button-press-event", G_CALLBACK(on_strip_press), p);
+	GtkWidget *lights = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	static const char *const tips[3] = {"Close", "Minimise", "Full Screen"};
+	for (int i = 0; i < 3; i++) {
+		GtkWidget *b = gtk_button_new();
+		GtkWidget *d = gtk_drawing_area_new();
+		gtk_widget_set_size_request(d, 13, 13);
+		g_signal_connect(d, "draw", G_CALLBACK(draw_light), GINT_TO_POINTER(i));
+		gtk_container_add(GTK_CONTAINER(b), d);
+		gtk_widget_set_tooltip_text(b, tips[i]);
+		gtk_widget_set_can_focus(b, FALSE);
+		gtk_widget_set_valign(b, GTK_ALIGN_CENTER);
+		g_object_set_data(G_OBJECT(b), "light", GINT_TO_POINTER(i));
+		g_signal_connect(b, "clicked", G_CALLBACK(on_light), p);
+		g_signal_connect(b, "enter-notify-event", G_CALLBACK(on_light_cross), NULL);
+		g_signal_connect(b, "leave-notify-event", G_CALLBACK(on_light_cross), NULL);
+		gtk_box_pack_start(GTK_BOX(lights), b, FALSE, FALSE, 0);
+		p->lights[i] = b;
+	}
+	gtk_box_pack_start(GTK_BOX(strip), lights, FALSE, FALSE, 0);
+	p->title = gtk_label_new(p->name);
+	gtk_label_set_ellipsize(GTK_LABEL(p->title), PANGO_ELLIPSIZE_MIDDLE);
+	gtk_box_set_center_widget(GTK_BOX(strip), p->title);
+	gtk_widget_set_no_show_all(p->top, TRUE);
+	gtk_widget_show_all(strip);
+	gtk_overlay_add_overlay(GTK_OVERLAY(p->overlay), p->top);
+
+	/* Sound alone: its name. */
+	p->audio = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+	gtk_style_context_add_class(gtk_widget_get_style_context(p->audio), "audio");
+	gtk_widget_set_halign(p->audio, GTK_ALIGN_CENTER);
+	gtk_widget_set_valign(p->audio, GTK_ALIGN_CENTER);
+	gtk_widget_set_margin_bottom(p->audio, 60);
+	GtkWidget *note = gtk_image_new_from_icon_name("audio-x-generic-symbolic", GTK_ICON_SIZE_DIALOG);
+	gtk_image_set_pixel_size(GTK_IMAGE(note), 48);
+	gtk_style_context_add_class(gtk_widget_get_style_context(note), "dim-label");
+	p->audio_name = gtk_label_new(p->name);
+	gtk_style_context_add_class(gtk_widget_get_style_context(p->audio_name), "name");
+	gtk_label_set_ellipsize(GTK_LABEL(p->audio_name), PANGO_ELLIPSIZE_MIDDLE);
+	gtk_label_set_max_width_chars(GTK_LABEL(p->audio_name), 40);
+	gtk_box_pack_start(GTK_BOX(p->audio), note, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(p->audio), p->audio_name, FALSE, FALSE, 0);
+	gtk_widget_set_no_show_all(p->audio, TRUE);
+	gtk_widget_show_all(p->audio);
+	gtk_widget_hide(p->audio);
+	gtk_overlay_add_overlay(GTK_OVERLAY(p->overlay), p->audio);
+	gtk_overlay_set_overlay_pass_through(GTK_OVERLAY(p->overlay), p->audio, TRUE);
+
+	/* The controls. */
+	p->bar = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+	gtk_style_context_add_class(gtk_widget_get_style_context(p->bar), "controls");
+	gtk_widget_set_halign(p->bar, GTK_ALIGN_CENTER);
+	gtk_widget_set_valign(p->bar, GTK_ALIGN_END);
+	gtk_widget_set_margin_bottom(p->bar, 20);
+	gtk_widget_set_size_request(p->bar, 420, -1);
+	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+	GtkWidget *quiet = gtk_image_new_from_icon_name("audio-volume-low-symbolic", GTK_ICON_SIZE_MENU);
+	p->vol = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 100, 1);
+	gtk_scale_set_draw_value(GTK_SCALE(p->vol), FALSE);
+	gtk_widget_set_size_request(p->vol, 64, -1);
+	gtk_widget_set_can_focus(p->vol, FALSE);
+	gtk_style_context_add_class(gtk_widget_get_style_context(p->vol), "volume");
+	gtk_range_set_value(GTK_RANGE(p->vol), vset.volume);
+	g_signal_connect(p->vol, "value-changed", G_CALLBACK(on_volume), p);
+	GtkWidget *loud = gtk_image_new_from_icon_name("audio-volume-high-symbolic", GTK_ICON_SIZE_MENU);
+	GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+	gtk_box_pack_start(GTK_BOX(vbox), quiet, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(vbox), p->vol, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(vbox), loud, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(row), vbox, FALSE, FALSE, 0);
+	GtkWidget *mid = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+	GtkWidget *back = tool("media-seek-backward-symbolic", 20, "Back 15 seconds");
+	g_signal_connect(back, "clicked", G_CALLBACK(on_back), p);
+	p->play = tool("media-playback-start-symbolic", 26, "Play (Space)");
+	g_signal_connect(p->play, "clicked", G_CALLBACK(on_play), p);
+	GtkWidget *ahead = tool("media-seek-forward-symbolic", 20, "Ahead 15 seconds");
+	g_signal_connect(ahead, "clicked", G_CALLBACK(on_ahead), p);
+	gtk_box_pack_start(GTK_BOX(mid), back, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(mid), p->play, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(mid), ahead, FALSE, FALSE, 0);
+	gtk_box_set_center_widget(GTK_BOX(row), mid);
+	p->full = tool("view-fullscreen-symbolic", 15, "Full Screen (F)");
+	g_signal_connect(p->full, "clicked", G_CALLBACK(on_full), p);
+	gtk_box_pack_end(GTK_BOX(row), p->full, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(p->bar), row, FALSE, FALSE, 0);
+	GtkWidget *row2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	p->t_now = gtk_label_new("0:00");
+	p->t_left = gtk_label_new("");
+	gtk_label_set_width_chars(GTK_LABEL(p->t_now), 7);
+	gtk_label_set_width_chars(GTK_LABEL(p->t_left), 8);
+	gtk_label_set_xalign(GTK_LABEL(p->t_now), 0);
+	gtk_label_set_xalign(GTK_LABEL(p->t_left), 1);
+	p->scrub = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 1, 0.1);
+	gtk_scale_set_draw_value(GTK_SCALE(p->scrub), FALSE);
+	gtk_widget_set_can_focus(p->scrub, FALSE);
+	gtk_style_context_add_class(gtk_widget_get_style_context(p->scrub), "scrub");
+	g_signal_connect(p->scrub, "change-value", G_CALLBACK(on_scrub), p);
+	g_signal_connect(p->scrub, "button-press-event", G_CALLBACK(on_scrub_press), p);
+	g_signal_connect(p->scrub, "button-release-event", G_CALLBACK(on_scrub_release), p);
+	gtk_box_pack_start(GTK_BOX(row2), p->t_now, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(row2), p->scrub, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(row2), p->t_left, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(p->bar), row2, FALSE, FALSE, 0);
+	gtk_widget_set_no_show_all(p->bar, TRUE);
+	gtk_widget_show_all(row);
+	gtk_widget_show_all(row2);
+	gtk_overlay_add_overlay(GTK_OVERLAY(p->overlay), p->bar);
+
+	open_count++;
+	rebuild_engine(p, store_resume_at(p->path));
+	if (!p->e) {
+		gtk_widget_destroy(p->win);
+		return;
+	}
+	gtk_widget_show_all(p->overlay);
+	gtk_widget_show(p->win);
+	stir(p);
+}

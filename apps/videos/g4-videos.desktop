@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=Videos
+GenericName=Video Player
+Comment=Play videos and screen recordings, and pick up where you stopped
+Exec=g4-videos %F
+Icon=g4-videos
+Terminal=false
+StartupNotify=true
+StartupWMClass=Videos
+Categories=GTK;AudioVideo;Video;Player;
+MimeType=video/mp4;video/x-matroska;video/webm;video/mpeg;video/x-msvideo;video/quicktime;video/ogg;video/x-ms-wmv;video/x-flv;video/3gpp;video/mp2t;video/dv;video/x-m4v;
+Keywords=video;movie;player;quicktime;dvd;mp4;screen recording;
+Actions=record;
+
+[Desktop Action record]
+Name=New Screen Recording
+Exec=g4-shell --open record
