@@ -9,8 +9,8 @@
  * And, because every window is a picture on the GPU, the effects come cheap:
  * soft shadows, windows that fade and grow in and out, the Genie into the Dock,
  * the desktop cube between workspaces, and (for fun) wobbly windows. Each can be
- * switched off in ~/.config/g4linux/effects (shadows=1 fade=1 genie=1 cube=1
- * wobbly=0); SIGUSR1 reads it again. SIGUSR2 plays the cube by hand by itself (for films).
+ * switched on or off in ~/.config/g4linux/effects (shadows=0 fade=1 genie=1 cube=1
+ * wobbly=0, the defaults); SIGUSR1 reads it again. SIGUSR2 plays the cube by hand by itself (for films).
  *
  * (Not texture-from-pixmap: sharing X's own buffers with a second GPU channel
  * deadlocked nouveau on the 12-inch's 32 MB GeForce FX Go5200. Textures the
@@ -179,7 +179,7 @@ static double ease_out(double t) { t = clamp01(t); return 1 - (1 - t) * (1 - t) 
 
 static void read_effects(void)
 {
-	fx.shadows = fx.fade = fx.genie = fx.cube = 1; fx.wobbly = 0;
+	fx.fade = fx.genie = fx.cube = 1; fx.shadows = fx.wobbly = 0;   /* shadows off by default: cleaner, and less drawing */
 	const char *home = getenv("HOME");
 	char path[512], line[128];
 	snprintf(path, sizeof path, "%s/.config/g4linux/effects", home ? home : "");

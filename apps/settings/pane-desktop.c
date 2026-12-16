@@ -388,7 +388,7 @@ static gboolean on_shade_release(GtkWidget *w, GdkEvent *e, gpointer u)
 static const char *fx_keys[5] = {"shadows", "fade", "genie", "cube", "wobbly"};
 static const char *fx_names[5] = {"Window shadows", "Fade windows in and out", "Genie into the Dock",
 				  "Cube between workspaces", "Wobbly windows"};
-static const int fx_default[5] = {1, 1, 1, 1, 0};
+static const int fx_default[5] = {0, 1, 1, 1, 0};   /* as g4-compositor: shadows off unless chosen */
 
 static int effect_on(const char *key, int fallback)
 {
