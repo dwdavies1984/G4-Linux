@@ -27,6 +27,7 @@ void (*procs_gone)(Proc *p);
 
 static int procfd = -1;
 static long page_size = 4096;
+static int ncpus = 1;
 static char buf[4096];
 static GHashTable *procs;               /* pid -> Proc */
 static GHashTable *users;               /* uid -> name */
@@ -238,10 +239,21 @@ static Proc *proc_new(int pid, const char *comm, const Stat *st, uid_t uid)
 	snprintf(path, sizeof path, "%d/cmdline", pid);
 	const char *name = comm;
 	g_autofree char *arg0 = NULL;
-	if (read_proc(path, NULL) > 0) {
+	ssize_t n = read_proc(path, NULL);
+	if (n > 0) {
+		/* argv[0], or for a script (sh /path/script.sh) argv[1], whichever the name begins. */
 		arg0 = g_path_get_basename(buf);
-		if (strlen(comm) >= 15 && g_str_has_prefix(arg0, comm))
+		size_t len0 = strlen(buf);
+		if (strlen(comm) >= 15 && g_str_has_prefix(arg0, comm)) {
 			name = arg0;
+		} else if (strlen(comm) >= 15 && (ssize_t)len0 + 1 < n) {
+			g_autofree char *arg1 = g_path_get_basename(buf + len0 + 1);
+			if (g_str_has_prefix(arg1, comm)) {
+				g_free(arg0);
+				arg0 = g_steal_pointer(&arg1);
+				name = arg0;
+			}
+		}
 	}
 	const char *app_name, *icon;
 	if (app_for(name, &app_name, &icon) || (arg0 && app_for(arg0, &app_name, &icon))) {
@@ -301,6 +313,7 @@ static void update(Proc *p, const Stat *st, double dt, gboolean fresh)
 	p->rss = (guint64)MAX(0, st->f[24]) * page_size;
 	unsigned long long ticks = (unsigned long long)(st->f[14] + st->f[15]);
 	p->cpu = !fresh && dt > 0 && ticks >= p->ticks ? 100.0 * (double)(ticks - p->ticks) / (dt * proc_hz) : 0;
+	p->cpu = MIN(p->cpu, 100.0 * ncpus);    /* the clock ticks' rounding can overshoot a little */
 	p->ticks = ticks;
 
 	/* The memory it shares: only for the Memory view (its total is in stat). */
@@ -329,6 +342,7 @@ void procs_init(void)
 	proc_hz = sysconf(_SC_CLK_TCK);
 	if (proc_hz <= 0)
 		proc_hz = 100;
+	ncpus = MAX(1, (int)sysconf(_SC_NPROCESSORS_ONLN));
 	page_size = sysconf(_SC_PAGESIZE);
 	if (page_size <= 0)
 		page_size = 4096;

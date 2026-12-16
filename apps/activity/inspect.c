@@ -59,11 +59,20 @@ static void set_label(GtkWidget *l, const char *s)
 		gtk_label_set_text(GTK_LABEL(l), s);
 }
 
+/* A list's text, or a note in its place (wrapped, as lists aren't). */
+static void set_text(GtkTextBuffer *b, const char *text, gboolean note)
+{
+	GtkTextView *tv = g_object_get_data(G_OBJECT(b), "view");
+	if (tv)
+		gtk_text_view_set_wrap_mode(tv, note ? GTK_WRAP_WORD : GTK_WRAP_NONE);
+	gtk_text_buffer_set_text(b, text, -1);
+}
+
 static void not_permitted(GtkTextBuffer *b, int err)
 {
-	gtk_text_buffer_set_text(b, err == EACCES
+	set_text(b, err == EACCES
 		? "Not permitted: this process belongs to someone else, and Linux shows this only to them and to administrators."
-		: "The process has quit.", -1);
+		: "The process has quit.", TRUE);
 }
 
 /* /proc/net's sockets, by inode: "TCP 127.0.0.1:631 (listening)". */
@@ -149,9 +158,7 @@ static void read_files(Insp *in)
 		}
 		g_string_append_printf(out, "%4d  %s\n", fd, shown);
 	}
-	if (!out->len)
-		g_string_append(out, "No open files.");
-	gtk_text_buffer_set_text(in->files, out->str, -1);
+	set_text(in->files, out->len ? out->str : "No open files.", !out->len);
 	g_string_free(out, TRUE);
 	g_array_unref(fds);
 	g_hash_table_unref(socks);
@@ -167,14 +174,14 @@ static void read_env(Insp *in)
 		return;
 	}
 	if (!len) {
-		gtk_text_buffer_set_text(in->env, "No environment (or not permitted).", -1);
+		set_text(in->env, "No environment (or not permitted).", TRUE);
 		return;
 	}
 	for (gsize i = 0; i + 1 < len; i++)
 		if (!s[i])
 			s[i] = '\n';
 	g_autofree char *text = g_utf8_make_valid(s, len);
-	gtk_text_buffer_set_text(in->env, text, -1);
+	set_text(in->env, text, FALSE);
 }
 
 static void read_maps(Insp *in)
@@ -187,7 +194,7 @@ static void read_maps(Insp *in)
 		return;
 	}
 	g_autofree char *text = g_utf8_make_valid(s, len);
-	gtk_text_buffer_set_text(in->maps, len ? text : "Not permitted.", -1);
+	set_text(in->maps, len ? text : "Not permitted.", !len);
 }
 
 /* ---- Filling in ---- */
@@ -275,7 +282,7 @@ static void fill(Insp *in)
 				btime = g_ascii_strtoll(strstr(stat, "\nbtime ") + 7, NULL, 10);
 		}
 		g_autoptr(GDateTime) when = g_date_time_new_from_unix_local(btime + (gint64)(p->start / proc_hz));
-		g_autofree char *ws = when ? g_date_time_format(when, "%e %B %Y, %l:%M %p") : g_strdup("—");
+		g_autofree char *ws = when ? g_date_time_format(when, "%-e %B %Y, %-l:%M %p") : g_strdup("—");
 		snprintf(s[8], sizeof s[8], "%s", g_strstrip(ws));
 		g_autofree char *cmd = NULL;
 		{
@@ -337,6 +344,7 @@ static GtkWidget *text_page(GtkTextBuffer **buffer, GtkWidget *above)
 	gtk_text_view_set_left_margin(GTK_TEXT_VIEW(tv), 6);
 	gtk_text_view_set_top_margin(GTK_TEXT_VIEW(tv), 4);
 	*buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(tv));
+	g_object_set_data(G_OBJECT(*buffer), "view", tv);
 	gtk_container_add(GTK_CONTAINER(sw), tv);
 	gtk_box_pack_start(GTK_BOX(box), sw, TRUE, TRUE, 0);
 	return box;
@@ -454,6 +462,7 @@ void inspect_open(GtkWindow *parent, int pid, unsigned long long start)
 	gtk_label_set_xalign(GTK_LABEL(pk), 1);
 	in->parent_btn = gtk_button_new_with_label("");
 	act_add_class(in->parent_btn, "link");
+	gtk_widget_set_can_focus(in->parent_btn, FALSE);
 	gtk_widget_set_halign(in->parent_btn, GTK_ALIGN_START);
 	gtk_widget_set_tooltip_text(in->parent_btn, "Inspect the process that started this one");
 	g_signal_connect(in->parent_btn, "clicked", G_CALLBACK(on_parent), in);

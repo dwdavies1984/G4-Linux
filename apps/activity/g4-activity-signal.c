@@ -59,9 +59,12 @@ int main(int argc, char **argv)
 	PidInfo pi;
 	if (pid_info((int)pid, &pi))
 		return refuse(4, "there's no such process (it has quit already)");
-	char exe[48];
+	/* The kernel's own threads: marked so, or children of kthreadd, or with no program
+	 * (exe can't be read for another reason when this isn't root: that's no sign). */
+	char exe[48], target[8];
 	snprintf(exe, sizeof exe, "/proc/%llu/exe", pid);
-	if ((pi.flags & PIDSIG_KTHREAD) || pid == 2 || pi.ppid == 2 || access(exe, F_OK) != 0)
+	int no_program = readlink(exe, target, sizeof target) < 0 && errno == ENOENT;
+	if ((pi.flags & PIDSIG_KTHREAD) || pid == 2 || pi.ppid == 2 || no_program)
 		return refuse(3, "that is part of the kernel, which can't be quit");
 	if (pi.start != start)
 		return refuse(4, "that process has quit, and its PID now belongs to another: nothing was sent");

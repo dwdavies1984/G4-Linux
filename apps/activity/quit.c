@@ -78,6 +78,14 @@ static gboolean on_ask_key(GtkWidget *w, GdkEventKey *e, Ask *a)
 		ask_answer(a, ANS_CANCEL);
 		return TRUE;
 	}
+	/* Return is the default button's, as on the Mac, unless a button has the focus
+	 * (the signal menu, whose own button has it, would otherwise only open again). */
+	GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(a->win));
+	gboolean on_button = GTK_IS_BUTTON(focus) && !gtk_widget_get_ancestor(focus, GTK_TYPE_COMBO_BOX);
+	if ((e->keyval == GDK_KEY_Return || e->keyval == GDK_KEY_KP_Enter) && !on_button) {
+		ask_answer(a, ANS_OK);
+		return TRUE;
+	}
 	return FALSE;
 }
 
@@ -159,15 +167,16 @@ static GtkWidget *ask(GtkWindow *parent, const char *title, const char *text, Gt
 	return w;
 }
 
+static void told(int r, gpointer data)
+{
+	(void)r;
+	(void)data;
+}
+
+/* Something went wrong: the same alert, with OK alone. */
 static void tell(GtkWindow *parent, const char *title, const char *text)
 {
-	GtkWidget *d = gtk_message_dialog_new(parent, GTK_DIALOG_DESTROY_WITH_PARENT | GTK_DIALOG_MODAL,
-					      GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "%s", title);
-	if (text)
-		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", text);
-	gtk_window_set_title(GTK_WINDOW(d), "Activity Monitor");
-	g_signal_connect(d, "response", G_CALLBACK(gtk_widget_destroy), NULL);
-	gtk_widget_show(d);
+	ask(parent, title, text ? text : "", NULL, NULL, NULL, "OK", told, NULL);
 }
 
 /* ---- Sending ---- */

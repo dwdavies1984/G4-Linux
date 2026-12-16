@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Activity Monitor
+Comment=See what this Mac is doing
+Exec=g4-activity
+Icon=g4-activity
+Terminal=false

@@ -32,13 +32,14 @@
 /* The programs G4 Linux runs through pkexec, by the name people know them by. */
 static const struct { const char *exe, *name; } PROGRAMS[] = {
 	{"g4-update", "Software Update"}, {"g4-power", "Energy Saver"}, {"g4-help-stop", "Help"},
-	{"g4-install", "Install G4 Linux"}, {"g4-wifi-firmware", "Wi-Fi"},
+	{"g4-install", "Install G4 Linux"}, {"g4-wifi-firmware", "Wi-Fi"}, {"g4-activity-signal", "Activity Monitor"},
 };
 /* And the programs that ask, where their windows don't say. */
 static const struct { const char *exe, *name; } CALLERS[] = {
 	{"g4-store", "App Store"}, {"g4-shell", "G4 Linux"}, {"g4-files", "Files"}, {"g4-terminal", "Terminal"},
 	{"g4-music", "Music"}, {"g4-text", "Text"}, {"g4-pictures", "Pictures"}, {"g4-sysinfo", "System Information"},
 	{"g4-welcome", "G4 Linux"}, {"xterm", "Terminal"}, {"gvfsd", "Files"}, {"udisksctl", "Files"},
+	{"g4-activity", "Activity Monitor"}, {"g4-diskutil", "Disk Utility"},
 };
 /* Go past these to whatever started them. */
 static const char *PASS_THROUGH[] = {"sh", "bash", "dash", "zsh", "env", "pkexec", "sudo", "python3", "perl", "busybox", "timeout", NULL};

@@ -357,6 +357,13 @@ static void on_stats_more(GtkButton *b, gpointer u)
 	run("g4-sysinfo || g4-shell --about");
 }
 
+static void on_stats_open(GtkButton *b, gpointer u)
+{
+	(void)b; (void)u;
+	gtk_widget_hide(stats_pop);
+	run("g4-activity");
+}
+
 static gboolean on_stats(GtkWidget *w, GdkEventButton *e, gpointer u)
 {
 	(void)e; (void)u;
@@ -368,10 +375,14 @@ static gboolean on_stats(GtkWidget *w, GdkEventButton *e, gpointer u)
 		stats_section(box, "Graphics", 2, -1);
 		stats_section(box, "Power", 3, G_POWER);
 		stats_section(box, "Memory", 4, G_MEMORY);
+		GtkWidget *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+		GtkWidget *open = gtk_button_new_with_label("Open Activity Monitor");
+		g_signal_connect(open, "clicked", G_CALLBACK(on_stats_open), NULL);
 		GtkWidget *more = gtk_button_new_with_label("System Information…");
-		gtk_widget_set_halign(more, GTK_ALIGN_END);
 		g_signal_connect(more, "clicked", G_CALLBACK(on_stats_more), NULL);
-		gtk_box_pack_start(GTK_BOX(box), more, FALSE, FALSE, 6);
+		gtk_box_pack_end(GTK_BOX(buttons), more, FALSE, FALSE, 0);
+		gtk_box_pack_end(GTK_BOX(buttons), open, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(box), buttons, FALSE, FALSE, 6);
 		stats_pop = pop_new(box);
 	}
 	stats_fill();

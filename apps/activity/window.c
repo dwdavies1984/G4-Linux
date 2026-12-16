@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 /* The list store's columns. */
@@ -73,7 +74,6 @@ static struct {
 	gboolean hidden, syncing;
 	char *filter;               /* folded to lower case; NULL: none */
 	uid_t me;
-	GdkRGBA stripe;
 } W;
 
 /* act_app: main.c */
@@ -231,52 +231,64 @@ static gboolean wanted(Proc *p)
 	       || g_str_has_prefix(pid, W.filter);
 }
 
-/* Sets what has changed in a row (all of it if ALL). */
-static void set_row(Proc *p, Row *r, gboolean all)
+/* The store's columns the view on show needs: its own, and what it sorts by. Only these
+ * are kept up to date, so a row changes (and is drawn again) only when something on show
+ * has; choosing another view brings the rest up to date. */
+static guint32 view_mask(void)
+{
+	guint32 m = 1u << C_KEY;
+	for (int i = 0; TAB_COLS[W.tab][i] >= 0; i++)
+		m |= 1u << VCOLS[TAB_COLS[W.tab][i]].store_col;
+	return m | 1u << W.sort_col[W.tab];
+}
+
+/* Sets what has changed in a row, of what is on show (everything if ALL). */
+static void set_row(Proc *p, Row *r, gboolean all, guint32 mask)
 {
 	int cols[N_C];
 	GValue vals[N_C];
 	int n = 0;
 	memset(vals, 0, sizeof vals);
-#define SET(col, type, setter, v)                    \
-	do {                                         \
-		cols[n] = col;                       \
-		g_value_init(&vals[n], type);        \
-		setter(&vals[n], v);                 \
-		n++;                                 \
+	/* If COL is wanted and its value differs from what the row has, set it and note it. */
+#define SET(col, type, setter, field, v)                             \
+	do {                                                         \
+		if ((all || (mask & (1u << (col)))) && (all || r->field != (v))) { \
+			cols[n] = col;                               \
+			g_value_init(&vals[n], type);                \
+			setter(&vals[n], v);                         \
+			n++;                                         \
+			r->field = (v);                              \
+		}                                                    \
 	} while (0)
 	double cpu = round(p->cpu * 10) / 10, time = round(p->ticks * 100.0 / proc_hz) / 100;
 	double energy = round(p->energy * 10) / 10, avg = round(p->avg_energy * 10) / 10;
 	guint64 priv = p->rss - p->shared;
 	if (all) {
-		SET(C_PID, G_TYPE_INT, g_value_set_int, p->pid);
-		SET(C_START, G_TYPE_UINT64, g_value_set_uint64, p->start);
-		SET(C_ICON, GDK_TYPE_PIXBUF, g_value_set_object, act_icon(p->icon, 16));
-		SET(C_NAME, G_TYPE_STRING, g_value_set_string, p->name);
-		SET(C_KEY, G_TYPE_STRING, g_value_set_string, p->key);
+		const int fixed[] = {C_PID, C_START, C_ICON, C_NAME, C_KEY};
+		for (int i = 0; i < 5; i++)
+			cols[n + i] = fixed[i];
+		g_value_init(&vals[n], G_TYPE_INT);
+		g_value_set_int(&vals[n++], p->pid);
+		g_value_init(&vals[n], G_TYPE_UINT64);
+		g_value_set_uint64(&vals[n++], p->start);
+		g_value_init(&vals[n], GDK_TYPE_PIXBUF);
+		g_value_set_object(&vals[n++], act_icon(p->icon, 16));
+		g_value_init(&vals[n], G_TYPE_STRING);
+		g_value_set_string(&vals[n++], p->name);
+		g_value_init(&vals[n], G_TYPE_STRING);
+		g_value_set_string(&vals[n++], p->key);
 	}
-	if (all || r->user != p->user)
-		SET(C_USER, G_TYPE_STRING, g_value_set_string, p->user);
-	if (all || r->cpu != cpu)
-		SET(C_CPU, G_TYPE_DOUBLE, g_value_set_double, cpu);
-	if (all || r->time != time)
-		SET(C_TIME, G_TYPE_DOUBLE, g_value_set_double, time);
-	if (all || r->threads != p->threads)
-		SET(C_THREADS, G_TYPE_INT, g_value_set_int, p->threads);
-	if (all || r->mem != p->rss)
-		SET(C_MEM, G_TYPE_UINT64, g_value_set_uint64, p->rss);
-	if (all || r->priv != priv)
-		SET(C_PRIV, G_TYPE_UINT64, g_value_set_uint64, priv);
-	if (all || r->shared != p->shared)
-		SET(C_SHARED, G_TYPE_UINT64, g_value_set_uint64, p->shared);
-	if (all || r->energy != energy)
-		SET(C_ENERGY, G_TYPE_DOUBLE, g_value_set_double, energy);
-	if (all || r->avg != avg)
-		SET(C_AVG, G_TYPE_DOUBLE, g_value_set_double, avg);
-	if (all || r->rd != p->rd)
-		SET(C_READ, G_TYPE_INT64, g_value_set_int64, p->rd);
-	if (all || r->wr != p->wr)
-		SET(C_WRITTEN, G_TYPE_INT64, g_value_set_int64, p->wr);
+	SET(C_USER, G_TYPE_STRING, g_value_set_string, user, p->user);
+	SET(C_CPU, G_TYPE_DOUBLE, g_value_set_double, cpu, cpu);
+	SET(C_TIME, G_TYPE_DOUBLE, g_value_set_double, time, time);
+	SET(C_THREADS, G_TYPE_INT, g_value_set_int, threads, p->threads);
+	SET(C_MEM, G_TYPE_UINT64, g_value_set_uint64, mem, p->rss);
+	SET(C_PRIV, G_TYPE_UINT64, g_value_set_uint64, priv, priv);
+	SET(C_SHARED, G_TYPE_UINT64, g_value_set_uint64, shared, p->shared);
+	SET(C_ENERGY, G_TYPE_DOUBLE, g_value_set_double, energy, energy);
+	SET(C_AVG, G_TYPE_DOUBLE, g_value_set_double, avg, avg);
+	SET(C_READ, G_TYPE_INT64, g_value_set_int64, rd, p->rd);
+	SET(C_WRITTEN, G_TYPE_INT64, g_value_set_int64, wr, p->wr);
 #undef SET
 	if (!n)
 		return;
@@ -286,17 +298,6 @@ static void set_row(Proc *p, Row *r, gboolean all)
 		gtk_list_store_set_valuesv(W.store, &r->iter, cols, vals, n);
 	for (int i = 0; i < n; i++)
 		g_value_unset(&vals[i]);
-	r->user = p->user;
-	r->cpu = cpu;
-	r->time = time;
-	r->threads = p->threads;
-	r->mem = p->rss;
-	r->priv = priv;
-	r->shared = p->shared;
-	r->energy = energy;
-	r->avg = avg;
-	r->rd = p->rd;
-	r->wr = p->wr;
 }
 
 static void drop_row(Proc *p)
@@ -319,6 +320,7 @@ static void sync_rows(void)
 {
 	if (!W.store || W.hidden)
 		return;
+	guint32 mask = view_mask();
 	GHashTableIter it;
 	gpointer k, v;
 	g_hash_table_iter_init(&it, procs_table());
@@ -329,9 +331,9 @@ static void sync_rows(void)
 			drop_row(p);
 		} else if (!p->row) {
 			p->row = g_new0(Row, 1);
-			set_row(p, p->row, TRUE);
+			set_row(p, p->row, TRUE, mask);
 		} else {
-			set_row(p, p->row, FALSE);
+			set_row(p, p->row, FALSE, mask);
 		}
 	}
 	gboolean any = gtk_tree_selection_get_selected(W.sel, NULL, NULL);
@@ -371,11 +373,50 @@ static void sample(void)
 	inspect_update();
 }
 
+/* Processor time this thread has used, in microseconds (for G4_ACTIVITY_DEBUG). */
+static gint64 thread_us(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+	return (gint64)t.tv_sec * 1000000 + t.tv_nsec / 1000;
+}
+
+static gint64 draw_us, draw_start;
+static int draws;
+
 static gboolean on_tick(gpointer u)
 {
 	(void)u;
+	gint64 t = thread_us();
 	sample();
+	if (g_getenv("G4_ACTIVITY_DEBUG")) {
+		/* What this sample took, and what drawing took since the last. */
+		printf("cost: sample %" G_GINT64_FORMAT " µs; drawing %" G_GINT64_FORMAT " µs in %d frames\n",
+		       thread_us() - t, draw_us, draws);
+		fflush(stdout);
+		draw_us = 0;
+		draws = 0;
+	}
 	return G_SOURCE_CONTINUE;
+}
+
+static gboolean on_draw_start(GtkWidget *w, cairo_t *cr, gpointer u)
+{
+	(void)w;
+	(void)cr;
+	(void)u;
+	draw_start = thread_us();
+	return FALSE;
+}
+
+static gboolean on_draw_end(GtkWidget *w, cairo_t *cr, gpointer u)
+{
+	(void)w;
+	(void)cr;
+	(void)u;
+	draw_us += thread_us() - draw_start;
+	draws++;
+	return FALSE;
 }
 
 /* The first numbers need two samples: the second comes soon after the first. */
@@ -396,46 +437,36 @@ static void restart_timer(void)
 
 /* ---- The table's cells: text made only for the rows drawn ---- */
 
-static void stripe(GtkCellRenderer *cell, GtkTreeModel *m, GtkTreeIter *it)
+static gboolean odd_row(GtkTreeModel *m, GtkTreeIter *it)
 {
 	GtkTreePath *path = gtk_tree_model_get_path(m, it);
 	gboolean odd = gtk_tree_path_get_indices(path)[0] & 1;
 	gtk_tree_path_free(path);
-	if (odd && !gtk_tree_selection_iter_is_selected(W.sel, it))
-		g_object_set(cell, "cell-background-rgba", &W.stripe, NULL);
-	else
-		g_object_set(cell, "cell-background-set", FALSE, NULL);
-}
-
-static void cell_icon(GtkTreeViewColumn *c, GtkCellRenderer *cell, GtkTreeModel *m, GtkTreeIter *it, gpointer data)
-{
-	(void)c;
-	(void)data;
-	GdkPixbuf *pb = NULL;
-	gtk_tree_model_get(m, it, C_ICON, &pb, -1);
-	g_object_set(cell, "pixbuf", pb, NULL);
-	if (pb)
-		g_object_unref(pb);
-	stripe(cell, m, it);
+	return odd;
 }
 
 static void cell_text(GtkTreeViewColumn *c, GtkCellRenderer *cell, GtkTreeModel *m, GtkTreeIter *it, gpointer data)
 {
 	(void)c;
 	int v = GPOINTER_TO_INT(data);
-	char s[48];
+	char s[256];
 	g_autofree char *str = NULL;
+	GdkPixbuf *icon = NULL;
 	double d;
 	int i;
 	guint64 u;
 	gint64 l;
 	switch (v) {
 	case V_NAME:
+		gtk_tree_model_get(m, it, C_NAME, &str, C_ICON, &icon, -1);
+		g_strlcpy(s, str ? str : "", sizeof s);
+		if (icon)
+			g_object_unref(icon);           /* the store keeps it */
+		break;
 	case V_USER:
-		gtk_tree_model_get(m, it, v == V_NAME ? C_NAME : C_USER, &str, -1);
-		g_object_set(cell, "text", str, NULL);
-		stripe(cell, m, it);
-		return;
+		gtk_tree_model_get(m, it, C_USER, &str, -1);
+		g_strlcpy(s, str ? str : "", sizeof s);
+		break;
 	case V_CPU:
 	case V_ENERGY:
 	case V_AVG:
@@ -469,8 +500,7 @@ static void cell_text(GtkTreeViewColumn *c, GtkCellRenderer *cell, GtkTreeModel 
 		}
 		break;
 	}
-	g_object_set(cell, "text", s, NULL);
-	stripe(cell, m, it);
+	act_cell_set(cell, s, icon, odd_row(m, it));
 }
 
 /* Equal numbers keep a steady order: by name, then PID, the same way up whichever way
@@ -585,10 +615,9 @@ static void set_tab(int tab)
 	if (W.store) {
 		int had = act_needs;
 		set_needs();
-		if (act_needs & ~had) {
+		if (act_needs & ~had)
 			procs_read_extras();
-			sync_rows();
-		}
+		sync_rows();                /* its columns, up to date */
 	}
 	settings_save();
 }
@@ -977,21 +1006,9 @@ static GtkTreeViewColumn *table_column(int v)
 	gtk_tree_view_column_set_resizable(c, TRUE);
 	gtk_tree_view_column_set_sort_column_id(c, VCOLS[v].store_col);
 	gtk_tree_view_column_set_alignment(c, 0.5);
-	if (v == V_NAME) {
+	if (v == V_NAME)
 		gtk_tree_view_column_set_expand(c, TRUE);
-		GtkCellRenderer *pr = gtk_cell_renderer_pixbuf_new();
-		gtk_cell_renderer_set_fixed_size(pr, 26, 18);
-		gtk_tree_view_column_pack_start(c, pr, FALSE);
-		gtk_tree_view_column_set_cell_data_func(c, pr, cell_icon, NULL, NULL);
-	}
-	GtkCellRenderer *tr = gtk_cell_renderer_text_new();
-	g_object_set(tr, "ypad", 1, "xpad", 6, NULL);
-	if (v == V_NAME || v == V_USER)
-		g_object_set(tr, "ellipsize", PANGO_ELLIPSIZE_END, NULL);
-	else
-		g_object_set(tr, "xalign", 1.0, NULL);
-	if (v == V_USER)
-		g_object_set(tr, "xpad", 8, NULL);
+	GtkCellRenderer *tr = act_cell_new(W.tree, v == V_NAME || v == V_USER ? 0 : 1, v == V_NAME, v == V_NAME || v == V_USER);
 	gtk_tree_view_column_pack_start(c, tr, TRUE);
 	gtk_tree_view_column_set_cell_data_func(c, tr, cell_text, GINT_TO_POINTER(v), NULL);
 	return c;
@@ -1040,7 +1057,6 @@ static GtkWidget *toolbar(void)
 static void build(void)
 {
 	W.me = getuid();
-	W.stripe = (GdkRGBA){.957, .961, .961, 1};
 	GtkWidget *win = gtk_application_window_new(act_app);
 	W.win = GTK_WINDOW(win);
 	gtk_application_window_set_show_menubar(GTK_APPLICATION_WINDOW(win), FALSE);
@@ -1142,8 +1158,11 @@ void act_present(void)
 		panels_update();
 		restart_timer();
 		W.first_timer = g_timeout_add(700, on_first, NULL);
-		if (g_getenv("G4_ACTIVITY_DEBUG"))
+		if (g_getenv("G4_ACTIVITY_DEBUG")) {
 			g_unix_signal_add(SIGUSR1, on_dump, NULL);
+			g_signal_connect(W.win, "draw", G_CALLBACK(on_draw_start), NULL);
+			g_signal_connect_after(W.win, "draw", G_CALLBACK(on_draw_end), NULL);
+		}
 	}
 	gtk_window_present(W.win);
 }

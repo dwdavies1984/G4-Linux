@@ -13,7 +13,7 @@ PKGS = gtk+-3.0
 override CFLAGS += -std=gnu11 -Wall -Wextra
 HELPER = $(PREFIX)/libexec/g4linux/g4-activity-signal
 
-SRC = main.c procs.c system.c window.c panels.c inspect.c quit.c
+SRC = main.c procs.c system.c window.c cell.c panels.c inspect.c quit.c
 OBJ = $(SRC:.c=.o)
 
 all: g4-activity g4-activity-signal

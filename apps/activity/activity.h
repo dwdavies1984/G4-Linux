@@ -10,6 +10,7 @@
  *   procs.c    the processes, from /proc, sampled cheaply
  *   system.c   the Mac as a whole: processor, memory, power, disks, network
  *   window.c   the window: toolbar, table, settings
+ *   cell.c     the table's cells, drawn cheaply
  *   panels.c   the panels and graphs under the table
  *   inspect.c  the Inspect window
  *   quit.c     quitting and signalling processes
@@ -153,6 +154,15 @@ char *format_bytes(double b);
 char *format_time(double s);
 void act_add_class(GtkWidget *w, const char *c);
 GdkPixbuf *act_icon(const char *name, int size);
+
+/* ---- The table's cells: cell.c ---- */
+
+#define ACT_TYPE_CELL (act_cell_get_type())
+G_DECLARE_FINAL_TYPE(ActCell, act_cell, ACT, CELL, GtkCellRenderer)
+/* XALIGN 0 or 1; WITH_ICON: room for a 16-pixel icon first (the name column). */
+GtkCellRenderer *act_cell_new(GtkWidget *tree, double xalign, gboolean with_icon, gboolean ellipsize);
+/* What the next row's cell shows (from the column's data function). */
+void act_cell_set(GtkCellRenderer *r, const char *text, GdkPixbuf *icon, gboolean odd);
 
 /* ---- Panels: panels.c ---- */
 

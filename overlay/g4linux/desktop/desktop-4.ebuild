@@ -49,6 +49,7 @@ RDEPEND="
 	g4linux/files
 	g4linux/terminal
 	g4linux/diskutil
+	g4linux/activity
 	x11-misc/picom
 	g4linux/polkit-agent
 	x11-themes/apple-cursor

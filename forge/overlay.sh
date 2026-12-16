@@ -9,10 +9,13 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/forge/lib.sh"
 mkdir -p "$WORK/distfiles"
 
-# pack CATEGORY/PACKAGE TARBALL-PATTERN SOURCE-PARENT SOURCE-DIR
-# The tarball pattern may use @PV@, the version from the newest ebuild.
+# pack CATEGORY/PACKAGE TARBALL-PATTERN SOURCE-PARENT SOURCE-DIR [MORE-DIRS...]
+# The tarball pattern may use @PV@, the version from the newest ebuild. More folders
+# under the same parent go in the tarball too (code shared by two packages: Calendar
+# and Contacts each carry apps/dav).
 pack() {
   local pkg="$1" pattern="$2" parent="$3" dir="$4" ebuild pv name out
+  shift 4
   ebuild="$(ls "$ROOT/overlay/$pkg"/*.ebuild | sort -V | tail -n 1)"
   pv="$(basename "$ebuild" .ebuild)"; pv="${pv#"${pkg#*/}"-}"
   name="${pattern//@PV@/$pv}"
@@ -22,7 +25,7 @@ pack() {
       --exclude='*.o' --exclude='*.ppm' --exclude='__pycache__' \
       --exclude="$dir/claude-g4" --exclude="$dir/g4-splash" --exclude="$dir/test-render" \
       --exclude="$dir/g4-browser" --exclude="$dir/tools" \
-      -cf - "$dir" | gzip -9n > "$out.part"
+      -cf - "$dir" "$@" | gzip -9n > "$out.part"
   mv "$out.part" "$out"
   python3 - "$out" "$ROOT/overlay/$pkg/Manifest" <<'PY'
 import hashlib, os, sys
@@ -70,8 +73,13 @@ pack g4linux/mac-look "g4-mac-look-@PV@.tar.gz" "$ROOT" mac-look
 pack g4linux/radio "g4-radio-@PV@.tar.gz" "$ROOT" radio
 pack g4linux/files "g4-files-@PV@.tar.gz" "$ROOT/apps" files
 pack g4linux/terminal "g4-terminal-@PV@.tar.gz" "$ROOT/apps" terminal
+pack g4linux/diskutil "g4-diskutil-@PV@.tar.gz" "$ROOT/apps" diskutil
 pack g4linux/music "g4-music-@PV@.tar.gz" "$ROOT/apps" music
 pack g4linux/text "g4-text-@PV@.tar.gz" "$ROOT/apps" text
+pack g4linux/notes "g4-notes-@PV@.tar.gz" "$ROOT/apps" notes
+pack g4linux/reminders "g4-reminders-@PV@.tar.gz" "$ROOT/apps" reminders
+pack g4linux/stickies "g4-stickies-@PV@.tar.gz" "$ROOT/apps" stickies
+pack g4linux/voicememos "g4-voicememos-@PV@.tar.gz" "$ROOT/apps" voicememos
 pack g4linux/pictures "g4-pictures-@PV@.tar.gz" "$ROOT/apps" pictures
 pack g4linux/calculator "g4-calculator-@PV@.tar.gz" "$ROOT/apps" calculator
 pack g4linux/lock "g4-lock-@PV@.tar.gz" "$ROOT/apps" lock
@@ -79,7 +87,9 @@ pack g4linux/savers "g4-savers-@PV@.tar.gz" "$ROOT/apps" savers
 pack g4linux/polkit-agent "g4-polkit-agent-@PV@.tar.gz" "$ROOT/apps" polkit
 pack g4linux/wm "g4-wm-@PV@.tar.gz" "$ROOT/apps" wm
 pack g4linux/dm "g4-dm-@PV@.tar.gz" "$ROOT/apps" dm
+pack g4linux/mail "g4-mail-@PV@.tar.gz" "$ROOT/apps" mail
 pack g4linux/settings "g4-settings-@PV@.tar.gz" "$ROOT/apps" settings
+pack g4linux/activity "g4-activity-@PV@.tar.gz" "$ROOT/apps" activity
 pack g4linux/archive "g4-archive-@PV@.tar.gz" "$ROOT/apps" archive
 # The AirPort Extreme's firmware: cut from Broadcom's driver, as Gentoo does.
 remote g4linux/wifi-firmware https://sources.openwrt.org/broadcom-wl-5.100.138.tar.bz2

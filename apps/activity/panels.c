@@ -143,6 +143,16 @@ static void set_bytes(Panel *p, int i, double b, const char *suffix)
 	set(p, i, "%s%s", s, suffix);
 }
 
+/* A rate, short enough for a line beside an interface's name: "196 KB/s". */
+static char *format_rate(double b)
+{
+	if (b < 1024)
+		return g_strdup_printf("%.0f B/s", b);
+	if (b < 1024 * 1024)
+		return g_strdup_printf("%.0f KB/s", b / 1024);
+	return g_strdup_printf("%.1f MB/s", b / (1024 * 1024));
+}
+
 /* 1234567 as "1,234,567". */
 static char *grouped(guint64 n)
 {
@@ -275,8 +285,8 @@ static void fill(int tab)
 			gtk_widget_set_visible(row, TRUE);
 			if (strcmp(gtk_label_get_text(GTK_LABEL(p->keys[4 + i])), it->name))
 				gtk_label_set_text(GTK_LABEL(p->keys[4 + i]), it->name);
-			g_autofree char *in = format_bytes(it->rx_s), *out = format_bytes(it->tx_s);
-			set(p, 4 + i, "↓ %s/s  ↑ %s/s", in, out);
+			g_autofree char *in = format_rate(it->rx_s), *out = format_rate(it->tx_s);
+			set(p, 4 + i, "↓ %s  ↑ %s", in, out);
 		}
 		break;
 	}
