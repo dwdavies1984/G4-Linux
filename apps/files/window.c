@@ -1,5 +1,5 @@
 /* The window: toolbar (back and forward, the four views, Quick View, the action menu,
- * search), the sidebar (DEVICES and PLACES), the views, the path bar and the status
+ * search), the sidebar (Favourites and Locations), the views, the path bar and the status
  * line; and going places, choosing, opening and the keyboard.
  */
 #include "files.h"
@@ -1764,11 +1764,32 @@ static void on_eject_clicked(GtkButton *b, Win *w)
 		ops_eject_mount(GTK_WINDOW(w->window), m);
 }
 
-static void add_place(Win *w, const char *section, const char *name, GIcon *icon, GFile *file, GMount *mount, GVolume *vol)
+/* Which of the sidebar's line drawings suits a mount or volume, from its icon's names */
+static const char *device_glyph(GIcon *icon)
+{
+	if (G_IS_THEMED_ICON(icon))
+		for (const char *const *n = g_themed_icon_get_names(G_THEMED_ICON(icon)); n && *n; n++) {
+			if (strstr(*n, "optical") || strstr(*n, "cdrom") || strstr(*n, "dvd"))
+				return "disc";
+			if (strstr(*n, "network") || strstr(*n, "remote") || strstr(*n, "smb"))
+				return "network";
+		}
+	return "drive";
+}
+
+/* A place in the sidebar. Catalina draws them as simple grey line pictures (white when
+   chosen): glyph names one of Files' own (main.c); without one, the theme's icon is used. */
+static void add_place(Win *w, const char *section, const char *name, GIcon *icon, const char *glyph, GFile *file, GMount *mount,
+		      GVolume *vol)
 {
 	GtkWidget *row = gtk_list_box_row_new();
 	GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-	GtkWidget *img = gtk_image_new_from_pixbuf(icon_pixbuf(icon, 16));
+	GtkWidget *img;
+	if (glyph) {
+		img = glyph_new(glyph, 16);
+		add_class(img, "side-glyph");
+	} else
+		img = gtk_image_new_from_pixbuf(icon_pixbuf(icon, 16));
 	GtkWidget *l = label_new(name, NULL, 0);
 	gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
 	gtk_box_pack_start(GTK_BOX(h), img, FALSE, FALSE, 0);
@@ -1793,14 +1814,14 @@ static void add_place(Win *w, const char *section, const char *name, GIcon *icon
 	gtk_list_box_insert(GTK_LIST_BOX(w->side_list), row, -1);
 }
 
-static void add_place_path(Win *w, const char *section, const char *name, const char *path, GIcon *icon)
+static void add_place_path(Win *w, const char *section, const char *name, const char *path, GIcon *icon, const char *glyph)
 {
 	if (!path || !g_file_test(path, G_FILE_TEST_IS_DIR))
 		return;
 	GFile *f = g_file_new_for_path(path);
 	GIcon *i = icon ? g_object_ref(icon) : file_place_icon(f, TRUE);
 	char *n = name ? g_strdup(name) : g_path_get_basename(path);
-	add_place(w, section, n, i, f, NULL, NULL);
+	add_place(w, section, n, i, glyph, f, NULL, NULL);
 	g_free(n);
 	g_object_unref(i);
 	g_object_unref(f);
@@ -1826,10 +1847,30 @@ static void sidebar_build(Win *w)
 	for (GList *k = kids; k; k = k->next)
 		gtk_widget_destroy(k->data);
 	g_list_free(kids);
+
+	/* Favourites first, as Catalina's Finder: Programs, then the home folders */
+	const char *fav = "Favourites", *loc = "Locations";
+	if (g_file_test("/Applications", G_FILE_TEST_IS_DIR)) {
+		GIcon *ai = icon_for_names("folder-applications", "applications-other", "folder", NULL);
+		add_place_path(w, fav, "Applications", "/Applications", ai, "applications");
+		g_object_unref(ai);
+	}
+	static const GUserDirectory dirs[] = {G_USER_DIRECTORY_DESKTOP, G_USER_DIRECTORY_DOCUMENTS, G_USER_DIRECTORY_DOWNLOAD,
+					      G_USER_DIRECTORY_MUSIC, G_USER_DIRECTORY_PICTURES, G_USER_DIRECTORY_VIDEOS};
+	static const char *glyphs[] = {"desktop", "documents", "downloads", "music", "pictures", "videos"};
+	for (guint i = 0; i < G_N_ELEMENTS(dirs); i++) {
+		const char *d = g_get_user_special_dir(dirs[i]);
+		if (d && strcmp(d, g_get_home_dir()))
+			add_place_path(w, fav, NULL, d, NULL, glyphs[i]);
+		if (dirs[i] == G_USER_DIRECTORY_DOWNLOAD)   /* home after Downloads, where Finder puts it */
+			add_place_path(w, fav, g_get_user_name(), g_get_home_dir(), NULL, "home");
+	}
+
+	/* Locations: this Mac's disk, then whatever is plugged in or in the drive, and the Trash */
 	GFile *root = g_file_new_for_path("/");
 	GIcon *hd = icon_for_names("drive-harddisk", "drive-harddisk-system", NULL);
 	char *rn = root_name();
-	add_place(w, "DEVICES", rn, hd, root, NULL, NULL);
+	add_place(w, loc, rn, hd, "drive", root, NULL, NULL);
 	g_free(rn);
 	g_object_unref(hd);
 	g_object_unref(root);
@@ -1843,7 +1884,7 @@ static void sidebar_build(Win *w)
 		if (!p || strcmp(p, "/")) {
 			char *name = g_mount_get_name(m);
 			GIcon *icon = g_mount_get_icon(m);
-			add_place(w, "DEVICES", name, icon, r, m, NULL);
+			add_place(w, loc, name, icon, device_glyph(icon), r, m, NULL);
 			g_object_unref(icon);
 			g_free(name);
 		}
@@ -1857,30 +1898,16 @@ static void sidebar_build(Win *w)
 		if (!m && g_volume_can_mount(v)) {
 			char *name = g_volume_get_name(v);
 			GIcon *icon = g_volume_get_icon(v);
-			add_place(w, "DEVICES", name, icon, NULL, NULL, v);
+			add_place(w, loc, name, icon, device_glyph(icon), NULL, NULL, v);
 			g_object_unref(icon);
 			g_free(name);
 		}
 		g_clear_object(&m);
 	}
 	g_list_free_full(vols, g_object_unref);
-
-	add_place_path(w, "PLACES", g_get_user_name(), g_get_home_dir(), NULL);
-	static const GUserDirectory dirs[] = {G_USER_DIRECTORY_DESKTOP, G_USER_DIRECTORY_DOCUMENTS, G_USER_DIRECTORY_DOWNLOAD,
-					      G_USER_DIRECTORY_MUSIC, G_USER_DIRECTORY_PICTURES, G_USER_DIRECTORY_VIDEOS};
-	for (guint i = 0; i < G_N_ELEMENTS(dirs); i++) {
-		const char *d = g_get_user_special_dir(dirs[i]);
-		if (d && strcmp(d, g_get_home_dir()))
-			add_place_path(w, "PLACES", NULL, d, NULL);
-	}
-	if (g_file_test("/Applications", G_FILE_TEST_IS_DIR)) {
-		GIcon *ai = icon_for_names("folder-applications", "applications-other", "folder", NULL);
-		add_place_path(w, "PLACES", "Applications", "/Applications", ai);
-		g_object_unref(ai);
-	}
 	GFile *trash = g_file_new_for_uri("trash:///");
 	GIcon *ti = icon_for_names(trash_full ? "user-trash-full" : "user-trash", "user-trash", NULL);
-	add_place(w, "PLACES", "Trash", ti, trash, NULL, NULL);
+	add_place(w, loc, "Trash", ti, "trash", trash, NULL, NULL);
 	g_object_unref(ti);
 	g_object_unref(trash);
 	sidebar_sync(w);

@@ -154,6 +154,164 @@ static gboolean draw_glyph(GtkWidget *w, cairo_t *cr, gpointer data)
 		cairo_line_to(cr, .5, .7);
 		cairo_close_path(cr);
 		cairo_fill(cr);
+	} else if (!strcmp(name, "home")) {            /* the sidebar's own: line drawings, as Catalina's */
+		cairo_set_line_width(cr, 1.5 / s);
+		cairo_move_to(cr, .1, .5);
+		cairo_line_to(cr, .5, .14);
+		cairo_line_to(cr, .9, .5);
+		cairo_stroke(cr);
+		cairo_move_to(cr, .22, .4);
+		cairo_line_to(cr, .22, .86);
+		cairo_line_to(cr, .78, .86);
+		cairo_line_to(cr, .78, .4);
+		cairo_stroke(cr);
+		cairo_rectangle(cr, .41, .58, .18, .28);
+		cairo_fill(cr);
+	} else if (!strcmp(name, "applications")) {
+		for (int i = 0; i < 9; i++) {
+			rounded(cr, .1 + (i % 3) * .29, .1 + (i / 3) * .29, .22, .22, .05);
+			cairo_fill(cr);
+		}
+	} else if (!strcmp(name, "desktop")) {
+		cairo_set_line_width(cr, 1.5 / s);
+		rounded(cr, .08, .14, .84, .58, .07);
+		cairo_stroke(cr);
+		cairo_rectangle(cr, .3, .56, .4, .08);
+		cairo_fill(cr);
+		cairo_move_to(cr, .5, .74);
+		cairo_line_to(cr, .5, .86);
+		cairo_move_to(cr, .3, .87);
+		cairo_line_to(cr, .7, .87);
+		cairo_stroke(cr);
+	} else if (!strcmp(name, "documents")) {
+		cairo_set_line_width(cr, 1.5 / s);
+		cairo_move_to(cr, .2, .08);
+		cairo_line_to(cr, .58, .08);
+		cairo_line_to(cr, .8, .3);
+		cairo_line_to(cr, .8, .92);
+		cairo_line_to(cr, .2, .92);
+		cairo_close_path(cr);
+		cairo_stroke(cr);
+		cairo_move_to(cr, .58, .08);
+		cairo_line_to(cr, .58, .3);
+		cairo_line_to(cr, .8, .3);
+		cairo_stroke(cr);
+		cairo_move_to(cr, .33, .55);
+		cairo_line_to(cr, .67, .55);
+		cairo_move_to(cr, .33, .74);
+		cairo_line_to(cr, .67, .74);
+		cairo_stroke(cr);
+	} else if (!strcmp(name, "downloads")) {         /* a disc with the arrow cut out of it */
+		cairo_arc(cr, .5, .5, .44, 0, 2 * G_PI);
+		cairo_new_sub_path(cr);
+		cairo_move_to(cr, .42, .2);
+		cairo_line_to(cr, .58, .2);
+		cairo_line_to(cr, .58, .5);
+		cairo_line_to(cr, .73, .5);
+		cairo_line_to(cr, .5, .77);
+		cairo_line_to(cr, .27, .5);
+		cairo_line_to(cr, .42, .5);
+		cairo_close_path(cr);
+		cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
+		cairo_fill(cr);
+	} else if (!strcmp(name, "music")) {
+		cairo_move_to(cr, .34, .26);
+		cairo_line_to(cr, .82, .12);
+		cairo_line_to(cr, .82, .26);
+		cairo_line_to(cr, .34, .4);
+		cairo_close_path(cr);
+		cairo_fill(cr);
+		cairo_set_line_width(cr, 1.4 / s);
+		cairo_move_to(cr, .37, .3);
+		cairo_line_to(cr, .37, .74);
+		cairo_move_to(cr, .79, .18);
+		cairo_line_to(cr, .79, .64);
+		cairo_stroke(cr);
+		for (int i = 0; i < 2; i++) {
+			cairo_save(cr);
+			cairo_translate(cr, i ? .69 : .27, i ? .66 : .76);
+			cairo_scale(cr, 1.3, 1);
+			cairo_arc(cr, 0, 0, .1, 0, 2 * G_PI);
+			cairo_restore(cr);
+			cairo_fill(cr);
+		}
+	} else if (!strcmp(name, "pictures")) {
+		cairo_set_line_width(cr, 1.5 / s);
+		rounded(cr, .06, .16, .88, .68, .08);
+		cairo_stroke(cr);
+		cairo_move_to(cr, .14, .76);
+		cairo_line_to(cr, .4, .46);
+		cairo_line_to(cr, .58, .64);
+		cairo_line_to(cr, .68, .54);
+		cairo_line_to(cr, .86, .76);
+		cairo_close_path(cr);
+		cairo_fill(cr);
+		cairo_arc(cr, .7, .35, .08, 0, 2 * G_PI);
+		cairo_fill(cr);
+	} else if (!strcmp(name, "videos")) {
+		cairo_set_line_width(cr, 1.5 / s);
+		rounded(cr, .14, .08, .72, .84, .06);
+		cairo_stroke(cr);
+		cairo_move_to(cr, .32, .08);
+		cairo_line_to(cr, .32, .92);
+		cairo_move_to(cr, .68, .08);
+		cairo_line_to(cr, .68, .92);
+		for (int i = 0; i < 3; i++) {
+			cairo_move_to(cr, .14, .3 + i * .2);
+			cairo_line_to(cr, .32, .3 + i * .2);
+			cairo_move_to(cr, .68, .3 + i * .2);
+			cairo_line_to(cr, .86, .3 + i * .2);
+		}
+		cairo_stroke(cr);
+	} else if (!strcmp(name, "drive")) {
+		cairo_set_line_width(cr, 1.5 / s);
+		rounded(cr, .06, .28, .88, .44, .1);
+		cairo_stroke(cr);
+		cairo_move_to(cr, .2, .5);
+		cairo_line_to(cr, .52, .5);
+		cairo_stroke(cr);
+		cairo_arc(cr, .76, .5, .06, 0, 2 * G_PI);
+		cairo_fill(cr);
+	} else if (!strcmp(name, "disc")) {
+		cairo_set_line_width(cr, 1.5 / s);
+		cairo_arc(cr, .5, .5, .42, 0, 2 * G_PI);
+		cairo_stroke(cr);
+		cairo_arc(cr, .5, .5, .11, 0, 2 * G_PI);
+		cairo_stroke(cr);
+	} else if (!strcmp(name, "network")) {
+		cairo_set_line_width(cr, 1.3 / s);
+		cairo_arc(cr, .5, .5, .42, 0, 2 * G_PI);
+		cairo_stroke(cr);
+		cairo_save(cr);
+		cairo_translate(cr, .5, .5);
+		cairo_scale(cr, .45, 1);
+		cairo_arc(cr, 0, 0, .42, 0, 2 * G_PI);
+		cairo_restore(cr);
+		cairo_stroke(cr);
+		cairo_move_to(cr, .08, .5);
+		cairo_line_to(cr, .92, .5);
+		cairo_move_to(cr, .17, .3);
+		cairo_line_to(cr, .83, .3);
+		cairo_move_to(cr, .17, .7);
+		cairo_line_to(cr, .83, .7);
+		cairo_stroke(cr);
+	} else if (!strcmp(name, "trash")) {
+		cairo_set_line_width(cr, 1.5 / s);
+		cairo_move_to(cr, .14, .24);
+		cairo_line_to(cr, .86, .24);
+		cairo_move_to(cr, .38, .24);
+		cairo_line_to(cr, .41, .12);
+		cairo_line_to(cr, .59, .12);
+		cairo_line_to(cr, .62, .24);
+		cairo_move_to(cr, .23, .32);
+		cairo_line_to(cr, .29, .9);
+		cairo_line_to(cr, .71, .9);
+		cairo_line_to(cr, .77, .32);
+		cairo_move_to(cr, .42, .42);
+		cairo_line_to(cr, .43, .78);
+		cairo_move_to(cr, .58, .42);
+		cairo_line_to(cr, .57, .78);
+		cairo_stroke(cr);
 	} else if (!strcmp(name, "eject")) {
 		cairo_move_to(cr, .5, .16);
 		cairo_line_to(cr, .86, .56);
@@ -505,6 +663,8 @@ static const char *CSS =
 	".g4-files .sidebar row.drop-row, .g4-files .sidebar row:drop(active) { background: rgba(10,120,240,.18); box-shadow: inset 0 0 0 2px #0a78f0; }"
 	".g4-files .sidebar button { padding: 0 3px; min-height: 16px; min-width: 16px; border: none; background: none; box-shadow: none; color: #6b6f77; }"
 	".g4-files .sidebar row:selected button { color: #ffffff; }"
+	".g4-files .sidebar .side-glyph { color: #76777c; }"
+	".g4-files .sidebar row:selected .side-glyph { color: #ffffff; }"
 	".g4-files .content, .g4-files .content viewport { background: #ffffff; }"
 	".g4-files .pathbar { background: #f6f6f8; border-top: 1px solid #d6d6db; padding: 0 6px; min-height: 22px; }"
 	".g4-files .pathbar button { border: none; background: none; box-shadow: none; padding: 1px 3px; min-height: 18px; border-radius: 4px; }"
