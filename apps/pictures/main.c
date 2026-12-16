@@ -1,6 +1,9 @@
 /* g4-pictures: G4 Linux's picture viewer.
  *
- *   g4-pictures [--fullscreen | --slideshow] [FILE | FOLDER]...
+ *   g4-pictures [--fullscreen | --slideshow | --markup] [FILE | FOLDER]...
+ *
+ * A PDF opens in a window of its own, as Preview's (the PDF part, pdf.so, is loaded
+ * then, and only then).
  *
  * The first g4-pictures stays running and shows every Pictures window; each later one
  * passes its command line to it (over D-Bus) and exits, which takes a moment where
@@ -15,10 +18,11 @@ gint64 pics_started;
 
 static void usage(void)
 {
-	printf("Usage: g4-pictures [--fullscreen | --slideshow] [FILE | FOLDER]...\n"
-	       "Show pictures. One picture opens with the others in its folder beside it.\n\n"
+	printf("Usage: g4-pictures [--fullscreen | --slideshow | --markup] [FILE | FOLDER]...\n"
+	       "Show pictures and PDFs. One picture opens with the others in its folder beside it.\n\n"
 	       "  -f, --fullscreen   start in full screen\n"
 	       "  -s, --slideshow    start a slideshow\n"
+	       "  -m, --markup       open straight into Markup (draw, write, sign, crop, turn)\n"
 	       "      --version      say which version this is\n");
 }
 
@@ -29,7 +33,7 @@ static int on_command_line(GApplication *app, GApplicationCommandLine *cl, gpoin
 	int argc;
 	char **argv = g_application_command_line_get_arguments(cl, &argc);
 	GPtrArray *files = g_ptr_array_new_with_free_func(g_object_unref);
-	gboolean full = FALSE, slides = FALSE, opts = TRUE;
+	gboolean full = FALSE, slides = FALSE, markup = FALSE, opts = TRUE;
 	for (int i = 1; i < argc; i++) {
 		const char *a = argv[i];
 		if (opts && !strcmp(a, "--")) {
@@ -38,13 +42,15 @@ static int on_command_line(GApplication *app, GApplicationCommandLine *cl, gpoin
 			full = TRUE;
 		} else if (opts && (!strcmp(a, "-s") || !strcmp(a, "--slideshow"))) {
 			slides = TRUE;
+		} else if (opts && (!strcmp(a, "-m") || !strcmp(a, "--markup"))) {
+			markup = TRUE;
 		} else if (opts && a[0] == '-' && a[1]) {
 			g_application_command_line_printerr(cl, "g4-pictures: unknown option %s\n", a);
 		} else {
 			g_ptr_array_add(files, g_application_command_line_create_file_for_arg(cl, a));
 		}
 	}
-	pics_open(files, full, slides);
+	pics_open(files, full, slides, markup);
 	g_ptr_array_unref(files);
 	g_strfreev(argv);
 	return 0;

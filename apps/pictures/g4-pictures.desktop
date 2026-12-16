@@ -1,18 +1,22 @@
 [Desktop Entry]
 Type=Application
 Name=Pictures
-GenericName=Picture Viewer
-Comment=Look at pictures and photos
+GenericName=Picture and PDF Viewer
+Comment=Look at pictures, photos and PDFs, and mark them up
 Exec=g4-pictures %F
 Icon=g4-pictures
 Terminal=false
 StartupNotify=true
 StartupWMClass=Pictures
 Categories=GTK;Graphics;Viewer;Photography;
-Keywords=image;photo;picture;viewer;slideshow;jpeg;png;gif;
-MimeType=image/jpeg;image/png;image/gif;image/webp;image/tiff;image/bmp;image/x-bmp;image/x-ms-bmp;image/svg+xml;image/svg+xml-compressed;image/x-icon;image/vnd.microsoft.icon;image/x-portable-anymap;image/x-portable-bitmap;image/x-portable-graymap;image/x-portable-pixmap;image/x-tga;image/x-xbitmap;image/x-xpixmap;image/avif;image/heif;image/heic;image/x-icns;image/x-quicktime;image/qtif;application/x-navi-animation;
-Actions=slideshow;
+Keywords=image;photo;picture;viewer;slideshow;jpeg;png;gif;pdf;document;preview;markup;sign;annotate;
+MimeType=application/pdf;image/jpeg;image/png;image/gif;image/webp;image/tiff;image/bmp;image/x-bmp;image/x-ms-bmp;image/svg+xml;image/svg+xml-compressed;image/x-icon;image/vnd.microsoft.icon;image/x-portable-anymap;image/x-portable-bitmap;image/x-portable-graymap;image/x-portable-pixmap;image/x-tga;image/x-xbitmap;image/x-xpixmap;image/avif;image/heif;image/heic;image/x-icns;image/x-quicktime;image/qtif;application/x-navi-animation;
+Actions=slideshow;markup;
 
 [Desktop Action slideshow]
 Name=Slideshow
 Exec=g4-pictures --slideshow %F
+
+[Desktop Action markup]
+Name=Markup
+Exec=g4-pictures --markup %F

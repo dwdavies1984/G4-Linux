@@ -3,7 +3,10 @@
  * what can be done with a picture (copy it, open it in another program, make it the
  * wallpaper, show it in Files, move it to the Trash, save a rotated copy). */
 #include "pictures.h"
+#include "imgmarkup.h"
+#include "pdf.h"
 
+#include <gmodule.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,6 +34,9 @@ typedef struct {
 	int fit_w, fit_h;           /* the space the pictures either side were last scaled for */
 	char **test;
 	int test_i;
+	/* Markup: its bar, and its canvas in place of the picture while it's on. */
+	ImgMarkup *im;
+	GtkWidget *b_markup, *mk_revealer, *center;
 } Win;
 
 static GHashTable *wins;        /* id -> Win */
@@ -1198,9 +1204,121 @@ static void on_view(int what, GdkEvent *e, gpointer data)
 
 /* ---- Keys ---- */
 
+/* ---- Markup ---- */
+
+static void set_markup(Win *w, gboolean on);
+static GPtrArray *pictures_for(GPtrArray *files, int *index);
+static void set_list(Win *w, GPtrArray *paths, int index);
+
+static void markup_done(gpointer data, const char *saved)
+{
+	Win *w = data;
+	g_autofree char *dest = g_strdup(saved);
+	set_markup(w, FALSE);
+	if (!dest)
+		return;
+	pic_forget(dest);
+	gboolean itself = !g_strcmp0(dest, cur_path(w));
+	/* Shown afresh among the folder's pictures, with new thumbnails (a copy is new). */
+	GPtrArray *files = g_ptr_array_new_with_free_func(g_object_unref);
+	g_ptr_array_add(files, g_file_new_for_path(dest));
+	int index = 0;
+	GPtrArray *paths = pictures_for(files, &index);
+	g_ptr_array_unref(files);
+	if (paths)
+		set_list(w, paths, index);
+	g_autofree char *base = g_path_get_basename(dest);
+	g_autofree char *msg = itself ? g_strdup("Saved.") : g_strdup_printf("Saved a copy, “%s”.", base);
+	status_message(w, msg);
+}
+
+static void set_markup(Win *w, gboolean on)
+{
+	if (on == (w->im != NULL)) {
+		w->syncing = TRUE;
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w->b_markup), on);
+		w->syncing = FALSE;
+		return;
+	}
+	if (on) {
+		const char *path = cur_path(w);
+		GError *e = NULL;
+		if (w->slideshow)
+			set_slideshow(w, FALSE);
+		w->im = path ? imgmarkup_new(w->win, path, markup_done, w, &e) : NULL;
+		if (!w->im) {
+			error_dialog(w, "This picture can’t be marked up.", e ? e->message : NULL);
+			g_clear_error(&e);
+			on = FALSE;
+		} else {
+			gtk_container_add(GTK_CONTAINER(w->mk_revealer), imgmarkup_bar(w->im));
+			gtk_stack_add_named(GTK_STACK(w->center), imgmarkup_canvas(w->im), "markup");
+			gtk_widget_show(imgmarkup_canvas(w->im));
+			gtk_stack_set_visible_child_name(GTK_STACK(w->center), "markup");
+			gtk_revealer_set_reveal_child(GTK_REVEALER(w->mk_revealer), TRUE);
+			gtk_widget_grab_focus(imgmarkup_canvas(w->im));
+		}
+	} else {
+		if (imgmarkup_busy(w->im))
+			return;
+		gtk_revealer_set_reveal_child(GTK_REVEALER(w->mk_revealer), FALSE);
+		gtk_stack_set_visible_child_name(GTK_STACK(w->center), "picture");
+		gtk_container_remove(GTK_CONTAINER(w->mk_revealer), imgmarkup_bar(w->im));
+		gtk_container_remove(GTK_CONTAINER(w->center), imgmarkup_canvas(w->im));
+		imgmarkup_free(w->im);
+		w->im = NULL;
+		gtk_widget_grab_focus(view_widget(w->view));
+	}
+	w->syncing = TRUE;
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w->b_markup), on);
+	w->syncing = FALSE;
+	gtk_widget_set_sensitive(w->b_prev, !on && w->paths->len > 1);
+	gtk_widget_set_sensitive(w->b_next, !on && w->paths->len > 1);
+}
+
+static void on_markup_btn(GtkToggleButton *b, Win *w)
+{
+	if (!w->syncing)
+		set_markup(w, gtk_toggle_button_get_active(b));
+}
+
+static gboolean draw_markup_glyph(GtkWidget *wd, cairo_t *cr, gpointer data)
+{
+	(void)data;
+	GdkRGBA c;
+	GtkWidget *b = gtk_widget_get_parent(wd);
+	gtk_style_context_get_color(gtk_widget_get_style_context(b), gtk_widget_get_state_flags(b), &c);
+	if (!gtk_widget_is_sensitive(b))
+		c.alpha *= .4;
+	gdk_cairo_set_source_rgba(cr, &c);
+	double sz = MIN(gtk_widget_get_allocated_width(wd), gtk_widget_get_allocated_height(wd));
+	cairo_translate(cr, (gtk_widget_get_allocated_width(wd) - sz) / 2, (gtk_widget_get_allocated_height(wd) - sz) / 2);
+	cairo_scale(cr, sz / 16, sz / 16);
+	cairo_set_line_width(cr, 1.2);
+	cairo_arc(cr, 8, 8, 6.6, 0, 2 * G_PI);
+	cairo_stroke(cr);
+	cairo_move_to(cr, 5.2, 11.6); cairo_line_to(cr, 8, 4.2); cairo_line_to(cr, 10.8, 11.6);
+	cairo_move_to(cr, 6.3, 8.8); cairo_line_to(cr, 9.7, 8.8);
+	cairo_stroke(cr);
+	return TRUE;
+}
+
 static gboolean on_key(GtkWidget *wd, GdkEventKey *e, Win *w)
 {
 	(void)wd;
+	if (w->im) {
+		/* Markup has the keys, but for these. */
+		guint kk = gdk_keyval_to_lower(e->keyval);
+		if ((e->state & CMD_MASK) && (e->state & GDK_SHIFT_MASK) && kk == GDK_KEY_a) {
+			set_markup(w, FALSE);
+			return TRUE;
+		}
+		if ((e->state & CMD_MASK) && kk == GDK_KEY_w) {
+			gtk_widget_destroy(GTK_WIDGET(w->win));
+			return TRUE;
+		}
+		return FALSE;
+	}
 	guint k = gdk_keyval_to_lower(e->keyval);
 	GdkModifierType m = e->state & gtk_accelerator_get_default_mod_mask();
 	gboolean cmd = (e->state & CMD_MASK) != 0, shift = (m & GDK_SHIFT_MASK) != 0, alt = (m & GDK_MOD1_MASK) != 0;
@@ -1233,6 +1351,11 @@ static gboolean on_key(GtkWidget *wd, GdkEventKey *e, Win *w)
 			return TRUE;
 		case GDK_KEY_c:
 			copy_picture(w);
+			return TRUE;
+		case GDK_KEY_a:
+			if (!shift)
+				return FALSE;
+			set_markup(w, TRUE);
 			return TRUE;
 		case GDK_KEY_o:
 			pics_open_dialog(w->win);
@@ -1357,6 +1480,24 @@ static gboolean test_step(gpointer data)
 		on_menu_button(GTK_BUTTON(w->b_menu), w);
 	else if (!strcmp(c, "quit"))
 		gtk_widget_destroy(GTK_WIDGET(w->win));
+	else if (!strcmp(c, "markup"))
+		set_markup(w, !w->im);
+	else if (w->im && g_str_has_prefix(c, "mk-")) {
+		/* mk-pen=X0:Y0:X1:Y1 (in the picture's pixels), mk-rotate, mk-crop=FRACTIONS... */
+		static const char *tools[] = {"select", "pen", "highlight", "rect", "oval", "line", "arrow", "text", "sign"};
+		double a, b, cc, d;
+		gboolean drawn = FALSE;
+		for (guint t = 0; t < G_N_ELEMENTS(tools) && !drawn; t++) {
+			size_t n = strlen(tools[t]);
+			if (!strncmp(c + 3, tools[t], n) && c[3 + n] == '=' &&
+			    sscanf(c + 4 + n, "%lf:%lf:%lf:%lf", &a, &b, &cc, &d) == 4) {
+				imgmarkup_test_drag(w->im, t, a, b, cc, d);
+				drawn = TRUE;
+			}
+		}
+		if (!drawn)
+			imgmarkup_test(w->im, c + 3);
+	}
 	return G_SOURCE_CONTINUE;
 }
 
@@ -1523,6 +1664,11 @@ static void on_destroy(GtkWidget *wd, Win *w)
 	if (w->full_cancel)
 		g_cancellable_cancel(w->full_cancel);
 	g_clear_object(&w->full_cancel);
+	if (w->im) {
+		gtk_container_remove(GTK_CONTAINER(w->mk_revealer), imgmarkup_bar(w->im));
+		gtk_container_remove(GTK_CONTAINER(w->center), imgmarkup_canvas(w->im));
+		imgmarkup_free(w->im);
+	}
 	g_ptr_array_unref(w->paths);
 	g_hash_table_unref(w->rows);
 	g_hash_table_unref(w->turns);
@@ -1610,6 +1756,16 @@ static Win *win_new(GPtrArray *paths, int index)
 	w->b_menu = tool_button("open-menu-symbolic", "Share, Open With, Trash…", FALSE);
 	g_signal_connect(w->b_menu, "clicked", G_CALLBACK(on_menu_button), w);
 	gtk_box_pack_end(GTK_BOX(tb), w->b_menu, FALSE, FALSE, 0);
+	w->b_markup = gtk_toggle_button_new();
+	GtkWidget *mg = gtk_drawing_area_new();
+	gtk_widget_set_size_request(mg, 16, 16);
+	g_signal_connect(mg, "draw", G_CALLBACK(draw_markup_glyph), NULL);
+	gtk_container_add(GTK_CONTAINER(w->b_markup), mg);
+	gtk_widget_set_tooltip_text(w->b_markup, "Markup: draw, write and sign on it, crop, turn and size it (Cmd-Shift-A)");
+	gtk_widget_set_focus_on_click(w->b_markup, FALSE);
+	gtk_widget_set_valign(w->b_markup, GTK_ALIGN_CENTER);
+	g_signal_connect(w->b_markup, "toggled", G_CALLBACK(on_markup_btn), w);
+	gtk_box_pack_end(GTK_BOX(tb), w->b_markup, FALSE, FALSE, 0);
 	w->b_info = tool_button("info", "Info (Cmd-I)", TRUE);
 	g_signal_connect(w->b_info, "toggled", G_CALLBACK(on_info_btn), w);
 	gtk_box_pack_end(GTK_BOX(tb), w->b_info, FALSE, FALSE, 0);
@@ -1618,6 +1774,12 @@ static Win *win_new(GPtrArray *paths, int index)
 	g_signal_connect(bfull, "clicked", G_CALLBACK(on_full_btn), w);
 	g_signal_connect(bslides, "clicked", G_CALLBACK(on_slides_btn), w);
 	gtk_box_pack_end(GTK_BOX(tb), linked(bslides, bfull), FALSE, FALSE, 0);
+
+	/* Markup's bar, under the toolbar while Markup is on. */
+	w->mk_revealer = gtk_revealer_new();
+	gtk_revealer_set_transition_type(GTK_REVEALER(w->mk_revealer), GTK_REVEALER_TRANSITION_TYPE_NONE);
+	add_class(w->mk_revealer, "g4-markup");
+	gtk_box_pack_start(GTK_BOX(v), w->mk_revealer, FALSE, FALSE, 0);
 
 	/* The note while a picture is shown rotated */
 	w->bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
@@ -1666,7 +1828,9 @@ static Win *win_new(GPtrArray *paths, int index)
 	gtk_box_pack_start(GTK_BOX(h), w->side, FALSE, FALSE, 0);
 
 	w->view = view_new(on_view, w);
-	gtk_box_pack_start(GTK_BOX(h), view_widget(w->view), TRUE, TRUE, 0);
+	w->center = gtk_stack_new();
+	gtk_stack_add_named(GTK_STACK(w->center), view_widget(w->view), "picture");
+	gtk_box_pack_start(GTK_BOX(h), w->center, TRUE, TRUE, 0);
 
 	w->info = gtk_scrolled_window_new(NULL, NULL);
 	add_class(w->info, "info");
@@ -1767,12 +1931,74 @@ static GPtrArray *pictures_for(GPtrArray *files, int *index)
 	return paths;
 }
 
-void pics_open(GPtrArray *files, gboolean fullscreen, gboolean slides)
+/* ---- PDFs: the module, loaded the first time one is opened ---- */
+
+gboolean is_pdf(const char *path)
+{
+	if (!path)
+		return FALSE;
+	g_autofree char *low = g_ascii_strdown(path, -1);
+	return g_str_has_suffix(low, ".pdf");
+}
+
+static const PdfModule *loaded;
+
+const PdfModule *pdf_module(GError **error)
+{
+	if (loaded)
+		return loaded;
+	const char *file = g_getenv("G4_PICTURES_PDF_MODULE");
+	GModule *m = g_module_open(file && *file ? file : PDF_MODULE_PATH, G_MODULE_BIND_LAZY | G_MODULE_BIND_LOCAL);
+	gpointer entry = NULL;
+	if (!m || !g_module_symbol(m, PDF_MODULE_ENTRY, &entry) || !entry) {
+		g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_NOENT, "Pictures’ PDF part couldn’t be loaded: %s", g_module_error());
+		if (m)
+			g_module_close(m);
+		return NULL;
+	}
+	const PdfModule *mod = ((PdfModuleEntry)entry)();
+	if (!mod || mod->api != PDF_MODULE_API) {
+		g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_INVAL, "Pictures’ PDF part is from another version.");
+		g_module_close(m);
+		return NULL;
+	}
+	g_module_make_resident(m);
+	loaded = mod;
+	if (g_getenv("G4_PICTURES_TIMING"))
+		g_printerr("g4-pictures: PDF part loaded %.0f ms after starting\n", (g_get_monotonic_time() - pics_started) / 1000.0);
+	return loaded;
+}
+
+static void open_pdf(const char *path, gboolean markup)
+{
+	GError *e = NULL;
+	const PdfModule *mod = pdf_module(&e);
+	if (!mod || !mod->open(pics_app, path, markup, &e)) {
+		error_dialog(NULL, "The PDF can’t be opened.", e ? e->message : NULL);
+		g_clear_error(&e);
+	}
+}
+
+void pics_open(GPtrArray *files, gboolean fullscreen, gboolean slides, gboolean markup)
 {
 	if (!files->len) {
 		pics_open_dialog(NULL);
 		return;
 	}
+	/* PDFs open in windows of their own, as Preview's. */
+	GPtrArray *rest = g_ptr_array_new_with_free_func(g_object_unref);
+	for (guint i = 0; i < files->len; i++) {
+		const char *p = g_file_peek_path(files->pdata[i]);
+		if (p && is_pdf(p) && g_file_test(p, G_FILE_TEST_IS_REGULAR))
+			open_pdf(p, markup);
+		else
+			g_ptr_array_add(rest, g_object_ref(files->pdata[i]));
+	}
+	if (!rest->len) {
+		g_ptr_array_unref(rest);
+		return;
+	}
+	files = rest;
 	/* Already open, on its own: bring that window forward. */
 	if (files->len == 1 && wins) {
 		const char *want = g_file_peek_path(files->pdata[0]);
@@ -1791,9 +2017,12 @@ void pics_open(GPtrArray *files, gboolean fullscreen, gboolean slides)
 	GPtrArray *paths = pictures_for(files, &index);
 	if (!paths)
 		paths = g_ptr_array_new_with_free_func(g_free);
+	g_ptr_array_unref(rest);
 	Win *w = win_new(paths, index);
 	gtk_window_present(w->win);
-	if (slides)
+	if (markup)
+		set_markup(w, TRUE);
+	else if (slides)
 		set_slideshow(w, TRUE);
 	else if (fullscreen)
 		set_fullscreen(w, TRUE);
@@ -1810,7 +2039,7 @@ static void on_open_response(GtkDialog *d, int response, gpointer data)
 		g_slist_free(list);
 		gtk_widget_destroy(GTK_WIDGET(d));
 		if (files->len)
-			pics_open(files, FALSE, FALSE);
+			pics_open(files, FALSE, FALSE, FALSE);
 		g_ptr_array_unref(files);
 	} else {
 		gtk_widget_destroy(GTK_WIDGET(d));
@@ -1824,8 +2053,9 @@ void pics_open_dialog(GtkWindow *parent)
 						   "_Cancel", GTK_RESPONSE_CANCEL, "_Open", GTK_RESPONSE_ACCEPT, NULL);
 	gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(d), TRUE);
 	GtkFileFilter *f = gtk_file_filter_new();
-	gtk_file_filter_set_name(f, "Pictures");
+	gtk_file_filter_set_name(f, "Pictures and PDFs");
 	gtk_file_filter_add_pixbuf_formats(f);
+	gtk_file_filter_add_mime_type(f, "application/pdf");
 	gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(d), f);
 	GtkFileFilter *all = gtk_file_filter_new();
 	gtk_file_filter_set_name(all, "All Files");
@@ -1842,7 +2072,7 @@ void pics_open_dialog(GtkWindow *parent)
 
 gboolean pics_has_windows(void)
 {
-	return wins && g_hash_table_size(wins) > 0;
+	return (wins && g_hash_table_size(wins) > 0) || (loaded && loaded->has_windows());
 }
 
 /* ---- Look ---- */
@@ -1877,7 +2107,12 @@ static const char CSS[] =
 	".g4-pictures .info label { font-size: 12px; }"
 	".g4-pictures .info .key { color: #77777d; }"
 	".g4-pictures .status { background-image: linear-gradient(#ececef, #dcdce0); border-top: 1px solid #c3c3c8; min-height: 22px; padding: 0 10px; }"
-	".g4-pictures .status label { font-size: 12px; color: #4a4a4f; }";
+	".g4-pictures .status label { font-size: 12px; color: #4a4a4f; }"
+	".g4-pictures .markup-bar { background-image: linear-gradient(#f3f3f5, #e6e6ea); border-bottom: 1px solid #c3c3c8; padding: 4px 10px; }"
+	".g4-pictures .markup-bar button { min-height: 22px; min-width: 24px; padding: 0 6px; }"
+	".g4-pictures .markup-bar button.more { min-width: 12px; padding: 0 2px; }"
+	".g4-pictures .markup-bar button.suggested-action { padding: 0 12px; color: #ffffff; }"
+	".g4-pictures .markup-bar button.suggested-action label { color: #ffffff; }";
 
 void pics_startup(void)
 {

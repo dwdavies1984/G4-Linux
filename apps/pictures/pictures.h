@@ -110,6 +110,6 @@ void settings_save(void);
 
 void pics_startup(void);
 /* A window for FILES (GFile *): one picture shows its folder; several, just those. */
-void pics_open(GPtrArray *files, gboolean fullscreen, gboolean slideshow);
+void pics_open(GPtrArray *files, gboolean fullscreen, gboolean slideshow, gboolean markup);
 void pics_open_dialog(GtkWindow *parent);
 gboolean pics_has_windows(void);
