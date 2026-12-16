@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="project">
+		<name>G4 Linux</name>
+	</maintainer>
+	<longdescription>Today: Notification Center's Today view (Night Shift, Do Not Disturb, Calendar, Reminders, weather and World Clock widgets, and the day's notifications), for G4 Linux</longdescription>
+</pkgmetadata>

@@ -18,7 +18,7 @@
 
 static char *opt_show, *opt_calendar, *opt_view, *opt_date;
 static gint64 opt_at;
-static gboolean opt_daemon, opt_sync, opt_version, opt_all, opt_self_test;
+static gboolean opt_daemon, opt_sync, opt_version, opt_all, opt_self_test, opt_tsv;
 static char *opt_list, *opt_account;
 static char **opt_import;
 static char **rest;                     /* the words after the options */
@@ -45,6 +45,15 @@ static int list_events(void)
 	g_autoptr(GArray) occ = store_range(from, to, opt_all);
 	for (guint i = 0; i < occ->len; i++) {
 		Occ *o = &g_array_index(occ, Occ, i);
+		if (opt_tsv) {
+			/* (tabs and line ends in titles made spaces) */
+			g_autofree char *t = g_strdup(o->summary ? o->summary : ""), *l = g_strdup(o->location ? o->location : "");
+			g_strdelimit(t, "\t\r\n", ' ');
+			g_strdelimit(l, "\t\r\n", ' ');
+			printf("%" G_GINT64_FORMAT "\t%" G_GINT64_FORMAT "\t%d\t%s\t%s\t%s\t%06x\n", o->start, o->end, o->allday, t, l,
+			       o->ev->cal->name, o->ev->cal->color & 0xffffff);
+			continue;
+		}
 		g_autoptr(GDateTime) s = local_dt(o->start);
 		g_autoptr(GDateTime) e = local_dt(o->end);
 		g_autofree char *a = g_date_time_format(s, o->allday ? "%Y-%m-%d" : "%Y-%m-%d %H:%M %Z");
@@ -218,6 +227,7 @@ int main(int argc, char **argv)
 		{"sync", 0, 0, G_OPTION_ARG_NONE, &opt_sync, "Sync every account now", NULL},
 		{"list", 0, 0, G_OPTION_ARG_STRING, &opt_list, "List the events from a day (to another: --list FROM TO)", "YYYY-MM-DD"},
 		{"all", 0, 0, G_OPTION_ARG_NONE, &opt_all, "With --list: hidden calendars too", NULL},
+		{"tsv", 0, 0, G_OPTION_ARG_NONE, &opt_tsv, "With --list: for programs (start, end, all-day, title, place, calendar, colour; tab-separated)", NULL},
 		{"import", 0, 0, G_OPTION_ARG_FILENAME_ARRAY, &opt_import, "Import an .ics file", "FILE"},
 		{"calendar", 0, 0, G_OPTION_ARG_STRING, &opt_calendar, "With --import: the calendar to add to", "NAME"},
 		{"add-account", 0, 0, G_OPTION_ARG_STRING, &opt_account, "Add a CalDAV/CardDAV account: --add-account URL USER [NAME], the password on standard input", "URL"},

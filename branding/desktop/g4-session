@@ -34,6 +34,8 @@ if command -v g4-calendar >/dev/null; then
 elif command -v g4-reminders >/dev/null; then
 	g4-reminders --daemon > /dev/null 2>&1 &
 fi
+# Notification Center's Today panel, kept built but hidden so the menu bar's ☰ opens it at once.
+command -v g4-today >/dev/null && g4-today --daemon > /dev/null 2>&1 &
 command -v g4-stickies >/dev/null && g4-stickies --login > /dev/null 2>&1 &
 
 # The lock screen and screen saver (g4-lock). If it ever stops while the screen is

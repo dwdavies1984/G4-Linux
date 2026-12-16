@@ -80,6 +80,7 @@ RDEPEND="
 	g4linux/mail
 	g4linux/calendar
 	g4linux/contacts
+	g4linux/today
 	g4linux/pictures
 	g4linux/archive
 "

@@ -280,6 +280,58 @@ static void on_signal(GDBusConnection *c, const char *sender, const char *path, 
 			       NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
 }
 
+/* ---- What's on: for Notification Center's Today (g4-today) ----
+ *
+ * org.g4linux.Calendar.Events(x from, x to) on /org/g4linux/Calendar: the shown
+ * calendars' occurrences overlapping [from, to) (seconds since 1970), sorted, as
+ * (start, end, all-day, title, place, calendar, colour 0xRRGGBB). The helper has every
+ * event in memory already, so asking costs Today nothing to read. */
+
+static const char CAL_XML[] =
+	"<node><interface name='org.g4linux.Calendar'>"
+	"<method name='Events'><arg type='x' direction='in'/><arg type='x' direction='in'/>"
+	"<arg type='a(xxbsssu)' direction='out'/></method>"
+	"</interface></node>";
+
+static void cal_call(GDBusConnection *c, const char *sender, const char *path, const char *iface, const char *method,
+		     GVariant *args, GDBusMethodInvocation *inv, gpointer u)
+{
+	(void)c; (void)sender; (void)path; (void)iface; (void)u;
+	if (strcmp(method, "Events")) {
+		g_dbus_method_invocation_return_error(inv, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD, "No such method");
+		return;
+	}
+	gint64 from, to;
+	g_variant_get(args, "(xx)", &from, &to);
+	if (to <= from || to - from > 400 * DAY) {
+		g_dbus_method_invocation_return_error(inv, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS, "A stretch of up to 400 days");
+		return;
+	}
+	settings_load();
+	for (guint i = 0; i < calendars->len; i++) {
+		Calendar *cal = calendars->pdata[i];
+		cal->visible = !g_hash_table_contains(settings.hidden, cal->id) && (!cal->birthdays || settings.birthdays);
+	}
+	g_autoptr(GArray) occ = store_range(from, to, FALSE);
+	GVariantBuilder b;
+	g_variant_builder_init(&b, G_VARIANT_TYPE("a(xxbsssu)"));
+	for (guint i = 0; i < occ->len; i++) {
+		Occ *o = &g_array_index(occ, Occ, i);
+		g_variant_builder_add(&b, "(xxbsssu)", o->start, o->end, o->allday, o->summary ? o->summary : "",
+				      o->location ? o->location : "", o->ev->cal->name, o->ev->cal->color);
+	}
+	g_dbus_method_invocation_return_value(inv, g_variant_new("(a(xxbsssu))", &b));
+}
+
+static void cal_register(GDBusConnection *c)
+{
+	static const GDBusInterfaceVTable vt = {cal_call, NULL, NULL, {0}};
+	g_autoptr(GDBusNodeInfo) info = g_dbus_node_info_new_for_xml(CAL_XML, NULL);
+	g_autoptr(GError) err = NULL;
+	if (!g_dbus_connection_register_object(c, "/org/g4linux/Calendar", info->interfaces[0], &vt, NULL, NULL, &err))
+		g_printerr("g4-calendar: %s\n", err->message);
+}
+
 /* ---- Sync, and changes ---- */
 
 static void synced(SyncResult *r, gpointer u)
@@ -351,6 +403,7 @@ static void on_name_acquired(GDBusConnection *c, const char *name, gpointer u)
 					   on_signal, NULL, NULL);
 	store_load_now();
 	store_watch(store_changed);
+	cal_register(c);
 	look(NULL);
 #ifdef WITH_REMINDERS
 	reminder_alerts_start(bus);

@@ -80,6 +80,7 @@ pack g4linux/notes "g4-notes-@PV@.tar.gz" "$ROOT/apps" notes
 pack g4linux/reminders "g4-reminders-@PV@.tar.gz" "$ROOT/apps" reminders
 pack g4linux/calendar "g4-calendar-@PV@.tar.gz" "$ROOT/apps" calendar dav
 pack g4linux/contacts "g4-contacts-@PV@.tar.gz" "$ROOT/apps" contacts dav
+pack g4linux/today "g4-today-@PV@.tar.gz" "$ROOT/apps" today
 pack g4linux/stickies "g4-stickies-@PV@.tar.gz" "$ROOT/apps" stickies
 pack g4linux/voicememos "g4-voicememos-@PV@.tar.gz" "$ROOT/apps" voicememos
 pack g4linux/pictures "g4-pictures-@PV@.tar.gz" "$ROOT/apps" pictures
