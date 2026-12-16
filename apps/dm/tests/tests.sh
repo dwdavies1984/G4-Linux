@@ -24,7 +24,8 @@
 #     bad-greeter  a login window that sends nonsense, or tries to escape
 #     xhost        X's access control turned off by the login window, or by a session:
 #                  neither reaches the next one
-#     power        Restart and Shut Down
+#     power        Restart, Shut Down and Sleep (the login window stays)
+#     users        two accounts: the row of pictures, a wrong and the right password for each
 #     daemon       in the background as OpenRC runs it: the PID file, only one at a time
 #     logcap       a session log past 4 MB is cut back (takes a minute)
 set -u
@@ -34,6 +35,7 @@ B=$T/bin
 O=$T/out
 C=$T/conf
 SHOTS=$REPO/out/dm
+LSHOTS=$REPO/out/login             # (the login window as Catalina's: its pictures)
 U=g4locktest
 UID_T=4242
 PASS='Tasman-27-ok'
@@ -72,6 +74,7 @@ write_conf() {
 		echo "session=$B/session.sh"
 		echo "restart=$B/power.sh"
 		echo "shut-down=$B/power.sh"
+		echo "sleep=$B/power.sh"     # (never the VM's own suspend)
 		echo "log=$O/dm.log"
 		printf '%s\n' "$@"
 	} > $C/login.conf
@@ -147,6 +150,18 @@ shot() {
 		x sh -c "xwd -root -silent | convert xwd:- '$SHOTS/$1.png'" 2>/dev/null
 	note "screenshot out/dm/$1.png"
 }
+lshot() {
+	mkdir -p "$LSHOTS"
+	x import -window root "$LSHOTS/$1.png" 2>/dev/null
+	note "screenshot out/login/$1.png"
+}
+
+# Where things are on the login window (1024 x 768), as g4-login lays them out: the
+# round buttons along the bottom (one account: Sleep, Restart, Shut Down, Other…), the
+# pictures in a row (two accounts: each, then Other…), the name box under Other….
+BTN_Y=682; SLEEP_X=368; RESTART_X=464; SHUTDOWN_X=560; OTHER_X=656
+ROW_Y=307
+NAME_BOX_Y=407
 
 # type_login PASSWORD [shift]: into the login window's password box, then Return.
 type_login() {
@@ -161,7 +176,7 @@ type_login() {
 # other_login NAME PASSWORD: "Other…", then a name and a password.
 other_login() {
 	sleep 0.8
-	x xdotool mousemove 604 694 click 1
+	x xdotool mousemove $OTHER_X $BTN_Y click 1
 	sleep 0.5
 	x xdotool type --delay 35 "$1"
 	x xdotool key Return
@@ -448,7 +463,7 @@ t_refused() {
 	# window is still at "Other…": its name box, then the password box.)
 	n=$(log_count 'not logged in')
 	sleep 0.8
-	x xdotool mousemove 512 544 click 1
+	x xdotool mousemove 512 $NAME_BOX_Y click 1
 	x xdotool key ctrl+a BackSpace
 	x xdotool type --delay 35 "Tasman-not-a-name"
 	x xdotool key Return
@@ -764,7 +779,7 @@ t_power() {
 	start_dm
 	if ! wait_until 40 greeter_up; then bad "the login window didn't appear"; tidy; return; fi
 	sleep 1
-	x xdotool mousemove 420 694 click 1
+	x xdotool mousemove $RESTART_X $BTN_Y click 1
 	if wait_until 10 grep -q "as root" $O/power.log; then ok "Restart runs the restart command, as root"; else bad "Restart did nothing"; fi
 	check "the log says it came from the login window" in_log "Restart, from the login window"
 	check "the login window was stopped first" wait_until 5 test -z "$(greeter_procs)"
@@ -774,10 +789,77 @@ t_power() {
 	start_dm
 	if ! wait_until 40 greeter_up; then bad "the login window didn't appear"; tidy; return; fi
 	sleep 1
-	x xdotool mousemove 512 694 click 1
+	x xdotool mousemove $SHUTDOWN_X $BTN_Y click 1
 	if wait_until 10 grep -q "as root" $O/power.log; then ok "Shut Down runs the shut-down command"; else bad "Shut Down did nothing"; fi
 	check "the log says so" in_log "Shut Down, from the login window"
 	finish
+
+	# Sleep: the sleep command (elogind's suspend; here the stand-in), and the login
+	# window stays, there on waking.
+	write_conf
+	start_dm
+	if ! wait_until 40 greeter_up; then bad "the login window didn't appear"; tidy; return; fi
+	sleep 1
+	local g
+	g=$(greeter_pid)
+	x xdotool mousemove $SLEEP_X $BTN_Y click 1
+	if wait_until 10 grep -q "as root" $O/power.log; then ok "Sleep runs the sleep command, as root"; else bad "Sleep did nothing"; fi
+	check "the log says so" in_log "Sleep, from the login window"
+	sleep 1
+	check "the login window stays, the same one" sh -c "[ \"\$(pgrep -u g4-greeter -o)\" = '$g' ]"
+	check "...and still takes a login" login_ok
+	logout_ok
+	finish
+}
+
+# Two accounts: their pictures in a row, each chosen by a click; a wrong password
+# shakes the field and starts nothing; Cancel goes back to the row; each logs in with
+# their own password. (A second throwaway account, made for this and taken away.)
+t_users() {
+	local U2=g4dmsecond PASS2='Second-27-ok'
+	id $U2 > /dev/null 2>&1 || useradd -m -u 4244 -c "Second Person" -s /bin/bash $U2
+	printf '%s:%s\n' $U2 "$PASS2" | chpasswd
+	write_conf
+	start_dm
+	if ! wait_until 40 greeter_up; then bad "the login window didn't appear"; tidy; userdel -r $U2 2>/dev/null; return; fi
+	sleep 1.2
+	lshot login-dm-users
+	ok "two accounts: the row of pictures (out/login/login-dm-users.png)"
+	# The second, by a click on its picture (the middle of three: Test Person,
+	# Second Person, Other…).
+	x xdotool mousemove 512 $ROW_Y click 1
+	sleep 0.6
+	lshot login-dm-second
+	local n
+	n=$(log_count 'not logged in')
+	type_login 'not-their-password'
+	sleep 2.3
+	lshot login-dm-wrong
+	if wait_until 15 log_at_least 'not logged in' $((n + 1)); then ok "a wrong password: refused"; else bad "no refusal logged"; fi
+	check "...and nothing started" test ! -e $O/started-$U2
+	# Cancel: back to the row; then Test Person (the first), and the right password.
+	x xdotool mousemove 512 $BTN_Y click 1
+	sleep 0.6
+	x xdotool mousemove 380 $ROW_Y click 1
+	sleep 0.5
+	if login_ok; then ok "Test Person chosen from the row: logged in"; else bad "Test Person's login didn't start"; fi
+	check "...as Test Person" session_has "uid=$UID_T"
+	logout_ok
+	# The second person, with theirs.
+	sleep 1
+	x xdotool mousemove 512 $ROW_Y click 1
+	sleep 0.5
+	x xdotool type --delay 35 "$PASS2"
+	x xdotool key Return
+	if wait_until 30 test -e $O/started-$U2; then ok "Second Person logged in with their own password"; else bad "Second Person's login didn't start"; fi
+	check "...as Second Person" grep -q "uid=4244" $O/session-$U2.txt
+	touch $O/logout
+	if wait_until 20 in_log "$U2 logged out"; then ok "logged out"; else bad "logout wasn't seen"; fi
+	rm -f $O/logout
+	finish
+	pkill -9 -u 4244 2>/dev/null
+	userdel -r $U2 2>/dev/null
+	rm -f $O/session-$U2.txt $O/started-$U2 $O/cookie-$U2 $O/signals-$U2
 }
 
 t_daemon() {
@@ -821,7 +903,7 @@ t_logcap() {
 
 # ---- Running them ----
 
-all="cycle wrong faillock refused basic autologin live greeter-kill give-up x-kill dm-kill sigterm bad-greeter xhost power daemon logcap"
+all="cycle wrong faillock refused basic autologin live greeter-kill give-up x-kill dm-kill sigterm bad-greeter xhost power users daemon logcap"
 [ "$(id -u)" = 0 ] || { echo "tests.sh: run as root (vm.sh test)"; exit 2; }
 [ -x $B/g4-dm ] || { echo "tests.sh: build first (vm.sh build)"; exit 2; }
 for name in ${@:-$all}; do

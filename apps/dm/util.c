@@ -40,6 +40,8 @@ void conf_defaults(void)
 	SET(conf.session, "/usr/bin/g4-session");
 	SET(conf.restart, "/sbin/reboot");
 	SET(conf.shut_down, "/sbin/poweroff");
+	SET(conf.sleep, "/usr/bin/loginctl");      /* (as the menu bar's Sleep: elogind) */
+	SET(conf.sleep_arg, "suspend");
 	SET(conf.log, "/var/log/g4-dm.log");
 }
 
@@ -116,6 +118,23 @@ void conf_load(const char *path)
 		} else if (!strcmp(s, "cursor-theme")) {
 			ok = !strchr(v, '/') && strlen(v) < sizeof conf.cursor_theme;
 			if (ok) SET(conf.cursor_theme, v);
+		} else if (!strcmp(s, "sleep")) {
+			/* A program and at most one plain word for it: "/usr/bin/loginctl suspend". */
+			char *sp = strchr(v, ' ');
+			const char *arg = "";
+			if (sp) {
+				*sp = 0;
+				arg = sp + 1;
+				while (*arg == ' ')
+					arg++;
+			}
+			ok = plain_path(v) && strlen(v) < sizeof conf.sleep && strlen(arg) < sizeof conf.sleep_arg;
+			for (const char *a = arg; ok && *a; a++)
+				ok = isalnum((unsigned char)*a) || *a == '-';
+			if (ok) {
+				SET(conf.sleep, v);
+				SET(conf.sleep_arg, arg);
+			}
 		} else if (!strcmp(s, "x-options")) {
 			ok = strlen(v) < sizeof conf.x_options;
 			if (ok) SET(conf.x_options, v);

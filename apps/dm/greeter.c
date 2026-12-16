@@ -9,6 +9,7 @@
  *              this way; under WDM it always sends "WindowMaker")
  *   2 STRING   Restart (with an empty name and password)
  *   3 STRING   Shut Down (likewise)
+ *   5 STRING   Sleep (likewise; the login window stays)
  *
  * Code 4 (WDM's "quit the display manager") and anything else are refused: the login
  * window can't stop g4-dm. g4-dm answers with SIGUSR1 when the name or password is
@@ -58,7 +59,7 @@ int greeter_parse(const unsigned char *buf, size_t len, Request *r)
 		int code = buf[at++];
 		if (code == 0)
 			break;
-		if (extensions >= 8 || (code != 1 && code != ACT_RESTART && code != ACT_SHUT_DOWN))
+		if (extensions >= 8 || (code != 1 && code != ACT_RESTART && code != ACT_SHUT_DOWN && code != ACT_SLEEP))
 			return -1;
 		char text[256];
 		if (!take_string(buf, len, &at, text, sizeof text))

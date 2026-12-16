@@ -608,7 +608,32 @@ static void run_session(Login *who)
 	}
 }
 
-/* ---- Restart and Shut Down ---- */
+/* ---- Restart, Shut Down and Sleep ---- */
+
+/* Sleep, from the login window: the program asked for (elogind's suspend), its window
+ * left as it is, to be there on waking. */
+static void sleep_now(void)
+{
+	say("Sleep, from the login window");
+	pid_t pid = fork();
+	if (pid == 0) {
+		child_defaults();
+		stdio_to_log();
+		closefrom(3);
+		char *argv[] = {conf.sleep, conf.sleep_arg[0] ? conf.sleep_arg : NULL, NULL};
+		char *env[] = {"PATH=/usr/sbin:/usr/bin:/sbin:/bin", NULL};
+		execve(conf.sleep, argv, env);
+		_exit(127);
+	}
+	int st = 0;
+	bool done = pid > 0 && wait_pid(pid, 60000, &st);
+	if (pid > 0 && !done) {
+		kill(pid, SIGKILL);
+		wait_pid(pid, 1000, NULL);
+	}
+	if (!done || !WIFEXITED(st) || WEXITSTATUS(st) != 0)
+		say("%s %s didn't work", conf.sleep, conf.sleep_arg);
+}
 
 static void power(int action)
 {
@@ -681,6 +706,11 @@ static int greet(Login *who)
 					say("the login window sent something it shouldn't: starting it again");
 					greeter_stop();
 					return GREET_FAILED;
+				}
+				if (p > 0 && req.action == ACT_SLEEP) {
+					explicit_bzero(&req, sizeof req);
+					sleep_now();      /* (the login window stays: there on waking) */
+					continue;
 				}
 				if (p > 0 && req.action != ACT_LOGIN) {
 					int action = req.action;

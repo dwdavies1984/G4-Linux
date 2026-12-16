@@ -38,6 +38,8 @@ typedef struct {
 	char session[256];             /* the desktop: g4-session */
 	char restart[256];             /* the login window's Restart */
 	char shut_down[256];           /* ...and Shut Down */
+	char sleep[256];               /* ...and Sleep: a program, */
+	char sleep_arg[32];            /* ...and one word for it ("suspend") */
 	char log[256];                 /* g4-dm's log */
 } Conf;
 
@@ -87,7 +89,7 @@ typedef struct {
 	bool basic;                     /* Shift was held: a basic session */
 } Request;
 
-enum { ACT_LOGIN = 0, ACT_RESTART = 2, ACT_SHUT_DOWN = 3 };
+enum { ACT_LOGIN = 0, ACT_RESTART = 2, ACT_SHUT_DOWN = 3, ACT_SLEEP = 5 };
 
 int greeter_parse(const unsigned char *buf, size_t len, Request *r);
 
