@@ -74,6 +74,7 @@ pack g4linux/music "g4-music-@PV@.tar.gz" "$ROOT/apps" music
 pack g4linux/text "g4-text-@PV@.tar.gz" "$ROOT/apps" text
 pack g4linux/pictures "g4-pictures-@PV@.tar.gz" "$ROOT/apps" pictures
 pack g4linux/lock "g4-lock-@PV@.tar.gz" "$ROOT/apps" lock
+pack g4linux/savers "g4-savers-@PV@.tar.gz" "$ROOT/apps" savers
 pack g4linux/polkit-agent "g4-polkit-agent-@PV@.tar.gz" "$ROOT/apps" polkit
 pack g4linux/wm "g4-wm-@PV@.tar.gz" "$ROOT/apps" wm
 pack g4linux/dm "g4-dm-@PV@.tar.gz" "$ROOT/apps" dm

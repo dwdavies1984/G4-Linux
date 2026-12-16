@@ -25,3 +25,8 @@ __pycache__/
 # The website's link to its Vercel project (site/update.sh makes it)
 site/.vercel/
 /apps/wm/g4-wm
+/apps/savers/aurora
+/apps/savers/tasman
+/apps/savers/southern-cross
+/apps/savers/glass-g4
+/apps/savers/photos
