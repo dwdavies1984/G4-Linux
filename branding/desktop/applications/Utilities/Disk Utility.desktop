@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Disk Utility
+Comment=Erase, partition and check disks; burn discs; make start-up sticks
+Exec=g4-diskutil
+Icon=g4-diskutil
+Terminal=false

@@ -140,11 +140,15 @@ void job_cancel(Job *j);
 /* Unmount every mounted volume of an item (a disk: all of them), then call done. */
 void unmount_all(const Item *it, JobDone done, gpointer data);
 void mount_volume(const char *device, JobDone done, gpointer data);
+void mount_volume_path(const char *object_path, JobDone done, gpointer data);
 void eject_item(const Item *it, JobDone done, gpointer data);
 char *udisks_error(GError *e);      /* an error, for people */
 GVariant *no_options(void);
 
 /* ---- The tasks ---- */
+
+char *volume_name_for(const char *format, const char *name);  /* as fat32, exfat, hfsplus or ext4 allow (erase.c) */
+gboolean helper_can_write(const Item *disk);                    /* removable: the helper will write it (erase.c) */
 
 void erase_start(const Item *it);
 void partition_start(const Item *it);
@@ -153,6 +157,7 @@ void burn_start(const Item *drive);
 void restore_start(const Item *disk);
 void new_image_start(const Item *it, gboolean folder);
 void open_image_start(void);
+char *choose_file(const char *title, GtkFileChooserAction action, const char *suggest);  /* image.c */
 void info_start(const Item *it);
 gboolean first_aid_possible(const Item *it, const char **why);
 gboolean partition_possible(const Item *it, const char **why);

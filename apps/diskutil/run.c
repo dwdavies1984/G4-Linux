@@ -26,7 +26,6 @@ char *udisks_error(GError *e)
 		return g_strdup("You aren't allowed to do this. An administrator of this Mac can.");
 	if (g_error_matches(e, UDISKS_ERROR, UDISKS_ERROR_DEVICE_BUSY))
 		return g_strdup("It's in use: a program has a file open on it. Quit the program, then try again.");
-	g_autofree char *m = g_strdup(e->message);
 	g_dbus_error_strip_remote_error(e);
 	return g_strdup(e->message);
 }
@@ -125,7 +124,7 @@ static void read_next(Job *j)
 	g_data_input_stream_read_line_async(j->out, G_PRIORITY_DEFAULT, j->cancel, on_line, j);
 }
 
-static void on_exit(GObject *src, GAsyncResult *res, gpointer u)
+static void on_proc_exit(GObject *src, GAsyncResult *res, gpointer u)
 {
 	Job *j = u;
 	g_subprocess_wait_finish(G_SUBPROCESS(src), res, NULL);
@@ -171,7 +170,7 @@ Job *helper_run(const char *const *args, const char *input, JobLine line, JobDon
 	j->errs = g_memory_output_stream_new_resizable();
 	g_output_stream_splice_async(j->errs, g_subprocess_get_stderr_pipe(p), G_OUTPUT_STREAM_SPLICE_CLOSE_SOURCE,
 				     G_PRIORITY_DEFAULT, NULL, on_errs, j);
-	g_subprocess_wait_async(p, NULL, on_exit, j);
+	g_subprocess_wait_async(p, NULL, on_proc_exit, j);
 	read_next(j);
 	return j;
 }
@@ -259,12 +258,27 @@ static void on_mounted(GObject *src, GAsyncResult *res, gpointer p)
 	Cb *c = p;
 	g_autoptr(GError) e = NULL;
 	g_autofree char *where = NULL;
-	if (!udisks_filesystem_call_mount_finish(UDISKS_FILESYSTEM(src), &where, res, &e)) {
-		g_autofree char *why = udisks_error(e);
-		c->done(FALSE, why, c->data);
-	} else
-		c->done(TRUE, NULL, c->data);
+	gboolean ok = udisks_filesystem_call_mount_finish(UDISKS_FILESYSTEM(src), &where, res, &e);
+	g_autofree char *why = ok ? NULL : udisks_error(e);
+	if (c->done)
+		c->done(ok, why, c->data);
 	g_free(c);
+}
+
+void mount_volume_path(const char *path, JobDone done, gpointer data)
+{
+	UDisksObject *o = path ? udisks_client_peek_object(model_client(), path) : NULL;
+	UDisksFilesystem *fs = o ? udisks_object_peek_filesystem(o) : NULL;
+	if (!fs) {
+		if (done)
+			done(FALSE, "That volume can't be mounted.", data);
+		return;
+	}
+	Cb *c = g_new0(Cb, 1);
+	c->done = done;
+	c->data = data;
+	set_proxy_timeout(fs);
+	udisks_filesystem_call_mount(fs, no_options(), NULL, on_mounted, c);
 }
 
 void mount_volume(const char *device, JobDone done, gpointer data)

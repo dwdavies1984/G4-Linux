@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Disk Utility
+GenericName=Disk Utility
+Comment=Erase, partition and check disks; burn discs; make start-up sticks
+Exec=g4-diskutil
+Icon=g4-diskutil
+Terminal=false
+StartupNotify=true
+StartupWMClass=Disk Utility
+Categories=GTK;System;Utility;Filesystem;
+Keywords=disk;usb;stick;format;erase;partition;burn;cd;dvd;iso;image;fsck;

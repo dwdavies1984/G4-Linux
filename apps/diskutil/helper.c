@@ -41,6 +41,7 @@
 #define _GNU_SOURCE
 #include <ctype.h>
 #include <dirent.h>
+#include <grp.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -324,6 +325,11 @@ static const char *need_tool(const char *name, const char *package)
 
 /* The programs running now, to stop if Disk Utility goes. */
 static pid_t kids[4];
+#ifdef TEST_DIR
+/* A test build runs cdrskin as the person asking when its "drive" is a test file: as
+ * root, cdrskin won't write to a file (only to /dev/null) without /root/cdrskin_permissions. */
+static bool next_as_caller;
+#endif
 
 static void stop_children(void)
 {
@@ -375,6 +381,10 @@ static pid_t start(const char *const argv[], int in_fd, int *out)
 		/* Nothing else of ours: not the image, not the device. */
 		for (int fd = 3; fd < 1024; fd++)
 			close(fd);
+#ifdef TEST_DIR
+		if (next_as_caller && (setgroups(0, NULL) || setgid(caller_gid) || setuid(caller_uid)))
+			_exit(127);
+#endif
 		execve(argv[0], (char *const *)argv, envp);
 		dprintf(2, "can't run %s: %s\n", argv[0], strerror(errno));
 		_exit(127);
@@ -383,6 +393,9 @@ static pid_t start(const char *const argv[], int in_fd, int *out)
 	remember(pid);
 	close(p[1]);
 	*out = p[0];
+#ifdef TEST_DIR
+	next_as_caller = false;
+#endif
 	return pid;
 }
 
@@ -934,7 +947,7 @@ static bool good_volume_name(const char *s)
 	if (!n || n > 255 || s[0] == '-' || s[0] == ' ')
 		return false;
 	for (const unsigned char *c = (const unsigned char *)s; *c;) {
-		if (*c < 32 || *c == 127 || *c == '/')
+		if (*c < 32 || *c == 127 || *c == '/' || *c == 0xc0 || *c == 0xc1 || *c > 0xf4)
 			return false;
 		size_t len = *c < 0x80 ? 1 : (*c >> 5) == 6 ? 2 : (*c >> 4) == 14 ? 3 : (*c >> 3) == 30 ? 4 : 0;
 		if (!len)
@@ -999,11 +1012,17 @@ static void erase(const char *dev, const char *scheme, const char *fmt, const ch
 		/* parted's names for the formats, so it marks the partition's type to match. */
 		const char *hint = !strcmp(fmt, "fat32") ? "fat32" : !strcmp(fmt, "exfat") ? "ntfs" : !strcmp(fmt, "ext4") ? "ext4" : "hfs+";
 		/* MBR's partitions have no names; GUID's and Apple's do. */
-		char pname[64];
+		char pname[72];
 		sfmt(pname, sizeof pname, "%s", !strcmp(label, "msdos") ? "primary" : name);
 		for (char *c = pname; *c; c++)
-			if ((unsigned char)*c < 32 || (unsigned char)*c > 126 || *c == '\'' || *c == '"')
+			if ((unsigned char)*c < 32 || (unsigned char)*c > 126 || *c == '\'' || *c == '"' || *c == '\\')
 				*c = '_';
+		/* parted splits a word at its spaces, unless it's quoted */
+		if (strcmp(label, "msdos")) {
+			char q[76];
+			sfmt(q, sizeof q, "'%s'", pname);
+			sfmt(pname, sizeof pname, "%s", q);
+		}
 		say("L Making one partition across the disk");
 		const char *mkpart[] = {parted, "-s", "-a", "optimal", t.path, "unit", "MiB", "mkpart", pname, hint, "1", "100%", NULL};
 		if (run(mkpart, NULL, NULL))
@@ -1371,6 +1390,9 @@ static void blank_disc(const Target *t, bool rw, int lo, int hi)
 	Step s = {lo, hi, "Erasing the disc"};
 	const char *a[] = {cdrskin, "-v", drv, "gracetime=0", "blank=as_needed", NULL};
 	const char *at[] = {cdrskin, "-v", "--allow_emulated_drives", drv, "gracetime=0", "blank=as_needed", NULL};
+#ifdef TEST_DIR
+	next_as_caller = t->file;
+#endif
 	if (run(t->file ? at : a, burn_line, &s))
 		fail("the disc couldn't be erased");
 }
@@ -1628,6 +1650,9 @@ static void burn(int argc, char **argv)
 	pid_t feeder = feed(p[1], p[0], size);
 	close(p[1]);
 	int out;
+#ifdef TEST_DIR
+	next_as_caller = t.file;
+#endif
 	pid_t pid = start(a, p[0], &out);
 	close(p[0]);
 	Step s = {at, verify ? 650 : 970, simulate ? "Burning (simulated)" : "Burning"};
@@ -1661,6 +1686,59 @@ static void take_type(char *line, void *data)
 		sfmt(fs_type, sizeof fs_type, "%s", line);
 }
 
+/* The program that checks (or repairs) a file system of this type, in a[]; its name for
+ * people in *what. Returns false if Disk Utility can't check this kind. */
+static bool fsck_argv(const char *ty, bool repair, const char *dev, const char **a, const char **what)
+{
+	int n = 0;
+	if (!strcmp(ty, "vfat")) {
+		*what = "MS-DOS (FAT)";
+		a[n++] = need_tool("fsck.fat", "dosfstools");
+		a[n++] = repair ? "-a" : "-n";
+		if (repair)
+			a[n++] = "-w";
+		a[n++] = "-v";
+	} else if (!strcmp(ty, "exfat")) {
+		*what = "ExFAT";
+		a[n++] = need_tool("fsck.exfat", "exfatprogs");
+		a[n++] = repair ? "-y" : "-n";
+		a[n++] = "-v";
+	} else if (!strcmp(ty, "ext2") || !strcmp(ty, "ext3") || !strcmp(ty, "ext4")) {
+		*what = "Linux (ext)";
+		a[n++] = need_tool("e2fsck", "e2fsprogs");
+		a[n++] = "-f";
+		a[n++] = repair ? "-y" : "-n";
+		a[n++] = "-v";
+	} else if (!strcmp(ty, "hfsplus")) {
+		*what = "Mac OS Extended";
+		a[n++] = need_tool("fsck.hfsplus", "diskdev_cmds");
+		a[n++] = "-f";
+		a[n++] = repair ? "-y" : "-n";
+	} else if (!strcmp(ty, "hfs")) {
+		*what = "Mac OS Standard";
+		a[n++] = need_tool("hfsck", "hfsutils");
+		a[n++] = "-v";
+		a[n++] = repair ? "-a" : "-n";
+	} else
+		return false;
+	a[n++] = dev;
+	a[n] = NULL;
+	return true;
+}
+
+/* What an exit status means, by each program's convention: 0 clean, 1 repaired (or, only
+ * checking, problems found), 2 problems left, -1 the check itself failed. */
+static int fsck_meaning(const char *ty, bool repair, int r)
+{
+	if (r == 0)
+		return 0;
+	if (!strcmp(ty, "vfat"))
+		return r == 1 ? (repair ? 1 : 2) : -1;
+	if (!strncmp(ty, "ext", 3) || !strcmp(ty, "exfat"))
+		return r == 1 || r == 2 ? (repair ? 1 : 2) : r == 4 ? 2 : -1;
+	return 2;
+}
+
 static void first_aid(const char *dev, const char *mode)
 {
 	bool repair = !strcmp(mode, "repair");
@@ -1675,63 +1753,54 @@ static void first_aid(const char *dev, const char *mode)
 	int out;
 	pid_t pid = start(b, -1, &out);
 	follow(pid, out, take_type, NULL, false, NULL, NULL);
-	const char *ty = fs_type;
-	const char *a[12];
-	int n = 0;
-	const char *what;
-	if (!strcmp(ty, "vfat")) {
-		what = "MS-DOS (FAT)";
-		a[n++] = need_tool("fsck.fat", "dosfstools");
-		a[n++] = repair ? "-a" : "-n";
-		if (repair)
-			a[n++] = "-w";
-		a[n++] = "-v";
-	} else if (!strcmp(ty, "exfat")) {
-		what = "ExFAT";
-		a[n++] = need_tool("fsck.exfat", "exfatprogs");
-		a[n++] = repair ? "-y" : "-n";
-		a[n++] = "-v";
-	} else if (!strcmp(ty, "ext2") || !strcmp(ty, "ext3") || !strcmp(ty, "ext4")) {
-		what = "Linux (ext)";
-		a[n++] = need_tool("e2fsck", "e2fsprogs");
-		a[n++] = "-f";
-		a[n++] = repair ? "-y" : "-n";
-		a[n++] = "-v";
-	} else if (!strcmp(ty, "hfsplus")) {
-		what = "Mac OS Extended";
-		a[n++] = need_tool("fsck.hfsplus", "diskdev_cmds");
-		a[n++] = "-f";
-		a[n++] = repair ? "-y" : "-n";
-	} else if (!strcmp(ty, "hfs")) {
-		what = "Mac OS Standard";
-		a[n++] = need_tool("hfsck", "hfsutils");
-		a[n++] = "-v";
-		if (!repair)
-			a[n++] = "-n";
-		else
-			a[n++] = "-a";
-	} else
+	const char *ty = fs_type, *what = "";
+	const char *chk[12], *fix[12];
+	if (!fsck_argv(ty, false, t.path, chk, &what) || !fsck_argv(ty, true, t.path, fix, &what))
 		fail("First Aid can't check this kind of volume (%s)", ty[0] ? ty : "no file system it knows");
-	a[n++] = t.path;
-	a[n] = NULL;
 	sfmt(what_now, sizeof what_now, "first aid (%s) on %s, %s", repair ? "repair" : "check", t.what, ty);
 	note("%s: started", what_now);
-	say("L %s the %s file system on %s", repair ? "Checking and repairing" : "Checking", what, t.path);
-	progress(-1, repair ? "Repairing" : "Checking");
-	int r = run(a, NULL, NULL);
-	/* What the result means, by each program's convention. */
 	const char *result;
-	if (!strcmp(ty, "vfat"))
-		result = r == 0 ? "ok" : r == 1 ? (repair ? "repaired" : "problems") : "failed";
-	else if (!strncmp(ty, "ext", 3) || !strcmp(ty, "exfat"))
-		result = r == 0 ? "ok" : (r == 1 || r == 2) ? "repaired" : r == 4 ? (repair ? "unrepaired" : "problems") : "failed";
-	else
-		result = r == 0 ? "ok" : repair ? "unrepaired" : "problems";
+	int r = 0;
+	if (!repair) {
+		say("L Checking the %s file system on %s", what, t.path);
+		progress(-1, "Checking");
+		r = run(chk, NULL, NULL);
+		int m = fsck_meaning(ty, false, r);
+		result = m == 0 ? "ok" : m > 0 ? "problems" : "failed";
+	} else {
+		/* Repair, then check again; a badly damaged volume can take more than one pass. */
+		bool changed = false;
+		result = "unrepaired";
+		for (int pass = 1; pass <= 3; pass++) {
+			say("L %s the %s file system on %s", pass == 1 ? "Checking and repairing" : "Repairing again", what, t.path);
+			progress(-1, "Repairing");
+			r = run(fix, NULL, NULL);
+			int m = fsck_meaning(ty, true, r);
+			if (m < 0) {
+				result = "failed";
+				break;
+			}
+			changed |= m > 0;
+			say("L Checking the repaired file system");
+			progress(-1, "Checking");
+			r = run(chk, NULL, NULL);
+			m = fsck_meaning(ty, false, r);
+			if (m < 0) {
+				result = "failed";
+				break;
+			}
+			if (m == 0) {
+				result = changed ? "repaired" : "ok";
+				break;
+			}
+			changed = true;
+		}
+	}
 	say("I result %s", result);
 	progress(1000, "Done");
 	note("%s: %s (exit %d)", what_now, result, r);
 	if (!strcmp(result, "failed"))
-		fail("the check couldn't be finished (%s stopped with %d)", a[0], r);
+		fail("the check couldn't be finished (%s stopped with %d)", chk[0], r);
 }
 
 /* ---- Starting ---- */

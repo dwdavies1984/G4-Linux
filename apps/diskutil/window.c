@@ -54,6 +54,9 @@ static const char *kind_word(const Item *d)
 	switch (d->media) {
 	case MEDIA_INTERNAL:
 		return "Internal";
+	case MEDIA_OPTICAL:
+		/* A disc drive inside the Mac (ATA), or one plugged in */
+		return !g_strcmp0(d->connection, "USB") || !g_strcmp0(d->connection, "FireWire") ? "External" : "Internal";
 	case MEDIA_IMAGE:
 		return "Disk Image";
 	default:
@@ -61,18 +64,26 @@ static const char *kind_word(const Item *d)
 	}
 }
 
+/* A disk's map, or (with none) the file system across the whole of it */
+static const char *disk_layout(const Item *d)
+{
+	if (!d->table && d->kids->len && ((Item *)d->kids->pdata[0])->whole_fs)
+		return fs_name(((Item *)d->kids->pdata[0])->fstype, ((Item *)d->kids->pdata[0])->fsversion);
+	return table_name(d->table);
+}
+
 static char *subtitle(const Item *it)
 {
 	const Item *d = item_disk(it);
 	const char *conn = d->connection ? d->connection : "";
 	if (d->media == MEDIA_IMAGE)
-		return it->is_disk ? g_strdup_printf("Disk Image • %s", table_name(d->table))
+		return it->is_disk ? g_strdup_printf("Disk Image • %s", disk_layout(d))
 				   : g_strdup_printf("Disk Image Volume • %s", fs_name(it->fstype, it->fsversion));
 	if (d->optical)
 		return it->is_disk ? g_strdup_printf("%s %s Disc Drive%s%s", conn, kind_word(d), d->disc ? " • " : "", d->disc ? d->disc : "")
 				   : g_strdup_printf("%s Disc • %s", conn, fs_name(it->fstype, it->fsversion));
 	if (it->is_disk)
-		return g_strdup_printf("%s %s Physical Disk • %s", conn, kind_word(d), table_name(d->table));
+		return g_strdup_printf("%s %s Physical Disk • %s", conn, kind_word(d), disk_layout(d));
 	return g_strdup_printf("%s %s Physical Volume • %s", conn, kind_word(d), fs_name(it->fstype, it->fsversion));
 }
 
@@ -599,7 +610,10 @@ void window_select(const char *key)
 {
 	g_free(selected_key);
 	selected_key = g_strdup(key);
-	select_key(key);
+	/* Not in the sidebar yet (udisks hasn't said)? It's chosen when it comes. */
+	GtkTreeIter i;
+	if (find_key(GTK_TREE_MODEL(store), NULL, key, &i))
+		select_key(key);
 	details_update();
 	update_tools();
 }
@@ -926,7 +940,7 @@ static GtkWidget *build_sidebar(void)
 	GtkTreeViewColumn *c = gtk_tree_view_column_new();
 	gtk_tree_view_column_set_expand(c, TRUE);
 	GtkCellRenderer *ri = gtk_cell_renderer_pixbuf_new();
-	g_object_set(ri, "xpad", 3, "ypad", 4, NULL);
+	g_object_set(ri, "xpad", 3, "ypad", 3, NULL);
 	gtk_tree_view_column_pack_start(c, ri, FALSE);
 	gtk_tree_view_column_set_cell_data_func(c, ri, cell_icon, NULL, NULL);
 	GtkCellRenderer *rt = gtk_cell_renderer_text_new();
@@ -1015,6 +1029,7 @@ static GtkWidget *build_details(void)
 	notice_label = label("", NULL, 0);
 	gtk_label_set_line_wrap(GTK_LABEL(notice_label), TRUE);
 	gtk_box_pack_start(GTK_BOX(notice), notice_label, TRUE, TRUE, 0);
+	gtk_widget_show_all(notice);
 	gtk_widget_set_no_show_all(notice, TRUE);
 	gtk_box_pack_start(GTK_BOX(details), notice, FALSE, FALSE, 0);
 

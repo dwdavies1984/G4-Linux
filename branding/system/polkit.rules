@@ -1,10 +1,25 @@
-// G4 Linux: people in the wheel group (the installer puts the owner there)
-// may mount disks and manage power without a password prompt. Window Maker
-// has no polkit agent to ask for one, so otherwise these would just fail.
+// G4 Linux: people in the wheel group (the installer puts the owner there) may mount,
+// unmount and eject disks and manage power without a password prompt. Window Maker
+// had no polkit agent to ask for one, so otherwise these would just fail.
+//
+// Changing what is on a disk is different: erasing, formatting, partitioning, repairing
+// or resizing it, or reading or writing it whole (Disk Utility, through udisks), asks for
+// the password, as on the Mac, for a USB stick as much as for the Mac's own disk. Once
+// given it is kept for a few minutes, so one task asks once.
 polkit.addRule(function(action, subject) {
+	var id = action.id;
+	if (id.indexOf("org.freedesktop.udisks2.modify-device") == 0 ||
+	    id.indexOf("org.freedesktop.udisks2.open-device") == 0 ||
+	    id == "org.freedesktop.udisks2.modify-system-configuration" ||
+	    id == "org.freedesktop.udisks2.manage-md-raid" ||
+	    id == "org.freedesktop.udisks2.ata-secure-erase" ||
+	    id == "org.freedesktop.udisks2.nvme-sanitize" ||
+	    id == "org.freedesktop.udisks2.nvme-format-namespace") {
+		return subject.local && subject.active ? polkit.Result.AUTH_ADMIN_KEEP : polkit.Result.AUTH_ADMIN;
+	}
 	if (subject.isInGroup("wheel") && subject.local && subject.active &&
-	    (action.id.indexOf("org.freedesktop.udisks2.") == 0 ||
-	     action.id.indexOf("org.freedesktop.login1.") == 0)) {
+	    (id.indexOf("org.freedesktop.udisks2.") == 0 ||
+	     id.indexOf("org.freedesktop.login1.") == 0)) {
 		return polkit.Result.YES;
 	}
 });

@@ -73,9 +73,9 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 static Sheet *make(const char *title, const char *text)
 {
 	Sheet *s = g_new0(Sheet, 1);
-	s->revealer = gtk_revealer_new();
-	gtk_revealer_set_transition_type(GTK_REVEALER(s->revealer), GTK_REVEALER_TRANSITION_TYPE_SLIDE_DOWN);
-	gtk_revealer_set_transition_duration(GTK_REVEALER(s->revealer), 180);
+	/* (A plain box, not a GtkRevealer: a revealer has an X window of its own, which the
+	 * X server fills with the window's colour, hiding the sheet's shadow.) */
+	s->revealer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_widget_set_halign(s->revealer, GTK_ALIGN_CENTER);
 	gtk_widget_set_valign(s->revealer, GTK_ALIGN_START);
 	s->panel = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 18);
@@ -204,7 +204,6 @@ void sheet_show(Sheet *s)
 	gtk_widget_show(scrim);
 	gtk_overlay_add_overlay(GTK_OVERLAY(overlay), s->revealer);
 	gtk_widget_show_all(s->revealer);
-	gtk_revealer_set_reveal_child(GTK_REVEALER(s->revealer), TRUE);
 	gtk_grab_add(s->revealer);
 	/* The first thing to type in, or the last button. */
 	GList *kids = gtk_container_get_children(GTK_CONTAINER(s->buttons));
@@ -241,10 +240,8 @@ void sheet_close(Sheet *s)
 			gtk_widget_hide(scrim);
 		window_busy(FALSE);
 	}
-	gtk_revealer_set_reveal_child(GTK_REVEALER(s->revealer), FALSE);
-	gboolean anim = TRUE;
-	g_object_get(gtk_settings_get_default(), "gtk-enable-animations", &anim, NULL);
-	g_timeout_add(anim ? 220 : 0, finish_close, s);
+	gtk_widget_hide(s->revealer);
+	g_idle_add(finish_close, s);
 }
 
 /* ---- The progress view ---- */
@@ -304,6 +301,8 @@ void sheet_progress(Sheet *s, const char *title)
 	g_signal_connect(s->stop_btn, "clicked", G_CALLBACK(on_stop), s);
 	gtk_box_pack_start(GTK_BOX(s->buttons), s->stop_btn, FALSE, FALSE, 0);
 	gtk_widget_show_all(s->panel);
+	gtk_widget_hide(s->text);
+	gtk_widget_set_no_show_all(s->text, TRUE);
 	gtk_widget_set_visible(s->stop_btn, FALSE);
 	gtk_widget_set_no_show_all(s->stop_btn, TRUE);
 }

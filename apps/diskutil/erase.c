@@ -74,7 +74,7 @@ char *volume_name_for(const char *fmt, const char *in)
 }
 
 /* Whether the helper may write to this disk: a removable one, as it insists. */
-static gboolean helper_can(const Item *d)
+gboolean helper_can_write(const Item *d)
 {
 	return (d->removable || d->media == MEDIA_STICK || d->media == MEDIA_CARD || d->media == MEDIA_EXTERNAL || d->test) &&
 	       (!d->loop || d->test);
@@ -193,8 +193,6 @@ static gboolean wait_volume(gpointer u)
 	if (e->new_path)
 		o = udisks_client_peek_object(c, e->new_path);
 	else if (e->new_device) {
-		g_autoptr(UDisksBlock) b = udisks_client_get_block_for_dev(c, 0);
-		(void)b;
 		GList *objs = g_dbus_object_manager_get_objects(udisks_client_get_object_manager(c));
 		for (GList *l = objs; l; l = l->next) {
 			UDisksBlock *bl = udisks_object_peek_block(UDISKS_OBJECT(l->data));
@@ -559,7 +557,7 @@ void erase_start(const Item *it)
 	gtk_entry_set_activates_default(GTK_ENTRY(e->name), FALSE);
 	sheet_form_row(s, "Name:", e->name);
 	e->format = gtk_combo_box_text_new();
-	gboolean helper_ok = helper_can(d);
+	gboolean helper_ok = helper_can_write(d);
 	for (guint i = 0; i < G_N_ELEMENTS(formats); i++) {
 		/* Mac OS Extended needs mkfs.hfsplus, and the helper (removable disks only). */
 		if (!formats[i].udisks && (!helper_ok || !have_tool("mkfs.hfsplus")))

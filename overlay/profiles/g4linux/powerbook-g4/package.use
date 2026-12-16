@@ -100,3 +100,6 @@ dev-libs/glib introspection
 media-libs/harfbuzz introspection
 # for games-arcade/tecnoballz
 media-libs/sdl-mixer mikmod
+# Disk Utility reads SMART health through udisks
+sys-fs/udisks smart
+sys-libs/libblockdev smart

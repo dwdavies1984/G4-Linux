@@ -387,6 +387,19 @@ static void fill_disk(Item *d, UDisksObject *o)
 		if (d->optical) {
 			d->media = MEDIA_OPTICAL;
 			d->section = SEC_DISC;
+			/* A blank disc has no size yet, but it's there. */
+			d->has_media = udisks_drive_get_media_available(dr);
+			static const char *const discs[][2] = {
+				{"optical_cd", "CD-ROM"}, {"optical_cd_r", "CD-R"}, {"optical_cd_rw", "CD-RW"}, {"optical_dvd", "DVD-ROM"},
+				{"optical_dvd_r", "DVD-R"}, {"optical_dvd_rw", "DVD-RW"}, {"optical_dvd_ram", "DVD-RAM"},
+				{"optical_dvd_plus_r", "DVD+R"}, {"optical_dvd_plus_rw", "DVD+RW"}, {"optical_dvd_plus_r_dl", "DVD+R DL"},
+				{"optical_dvd_plus_rw_dl", "DVD+RW DL"}, {"optical_bd", "BD-ROM"}, {"optical_bd_r", "BD-R"}, {"optical_bd_re", "BD-RE"},
+			};
+			for (guint i = 0; d->has_media && media && i < G_N_ELEMENTS(discs); i++)
+				if (!strcmp(media, discs[i][0]))
+					d->disc = g_strdup_printf("%s%s", discs[i][1], udisks_drive_get_optical_blank(dr) ? ", blank" : "");
+			if (d->has_media && !d->disc)
+				d->disc = g_strdup(udisks_drive_get_optical_blank(dr) ? "Blank disc" : "Disc");
 		} else if (!g_strcmp0(bus, "sdio") || g_str_has_prefix(base, "mmcblk") || g_str_has_prefix(media ? media : "", "flash_sd") ||
 			   g_str_has_prefix(media ? media : "", "flash_cf") || g_str_has_prefix(media ? media : "", "flash_ms")) {
 			d->media = MEDIA_CARD;

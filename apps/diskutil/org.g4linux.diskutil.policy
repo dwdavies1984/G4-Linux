@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- Disk Utility's work that needs root and that udisks can't do, each through its own
+     action, by the helper's first argument (pkexec's exec.argv1). Everything that writes
+     to a disk asks for an administrator's password (G4 Linux's rules ask the
+     administrator who is asking for their own), and keeps it a few minutes so a task's
+     steps ask once; looking at the disc in a drive needs none at the Mac itself. The
+     helper (/usr/libexec/g4-diskutil-helper) checks every argument again, and writes only
+     to removable disks and disc drives, never to the disk G4 Linux is running from. -->
+<policyconfig>
+  <vendor>G4 Linux</vendor>
+  <vendor_url>https://g4linux.com</vendor_url>
+
+  <action id="org.g4linux.diskutil.erase">
+    <description>Erase a disk or volume</description>
+    <message>Disk Utility needs an administrator's password to erase a disk.</message>
+    <icon_name>drive-harddisk</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-diskutil-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">erase</annotate>
+  </action>
+
+  <action id="org.g4linux.diskutil.restore">
+    <description>Write a disk image over a disk</description>
+    <message>Disk Utility needs an administrator's password to write an image over a disk.</message>
+    <icon_name>drive-removable-media</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-diskutil-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">restore</annotate>
+  </action>
+
+  <action id="org.g4linux.diskutil.burn">
+    <description>Burn a disc</description>
+    <message>Disk Utility needs an administrator's password to burn a disc.</message>
+    <icon_name>media-optical</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-diskutil-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">burn</annotate>
+  </action>
+
+  <action id="org.g4linux.diskutil.blank">
+    <description>Erase a rewritable disc</description>
+    <message>Disk Utility needs an administrator's password to erase a disc.</message>
+    <icon_name>media-optical</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-diskutil-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">blank</annotate>
+  </action>
+
+  <action id="org.g4linux.diskutil.first-aid">
+    <description>Check and repair a volume</description>
+    <message>Disk Utility needs an administrator's password to check and repair a volume.</message>
+    <icon_name>drive-harddisk</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-diskutil-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">first-aid</annotate>
+  </action>
+
+  <action id="org.g4linux.diskutil.disc-info">
+    <description>See what disc is in a drive</description>
+    <message>Disk Utility needs a password to look at the disc in the drive.</message>
+    <icon_name>media-optical</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-diskutil-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">disc-info</annotate>
+  </action>
+</policyconfig>
