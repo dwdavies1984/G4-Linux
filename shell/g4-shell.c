@@ -3644,7 +3644,7 @@ static void make_bar(void)
 	wifi_area = drawing(19, G_CALLBACK(draw_wifi));
 	wifi_item = bar_item(right, wifi_area, net);
 
-	stats_area = drawing(44, G_CALLBACK(draw_stats));
+	stats_area = drawing(52, G_CALLBACK(draw_stats));   /* the bars (24) and "35°" must fit */
 	GtkWidget *stats_item = bar_item(right, stats_area, NULL);
 	g_signal_connect(stats_item, "button-press-event", G_CALLBACK(on_stats), NULL);
 
