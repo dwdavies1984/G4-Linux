@@ -109,7 +109,7 @@ static int own_layer(Client *c)
 	if (c->below)
 		return L_BELOW;
 	if (c->type == T_DOCK)
-		return L_DOCK;
+		return reveal_over_fullscreen(c) ? L_REVEAL : L_DOCK;     /* (brought over full screen) */
 	if (c->fullscreen && front_tree(c))
 		return L_FULLSCREEN;
 	/* A game that covers the screen without asking for full screen, in front. */
@@ -195,13 +195,17 @@ void restack(void)
 	static int nlast;
 	Client **o;
 	int n = stacking_order(&o);
-	Window *w = malloc(sizeof *w * (2 * n + 1));
+	Window *w = malloc(sizeof *w * (2 * n + 2));
 	if (!w)
 		return;
 	int k = 0;
+	Client *below;
+	Window preview = snap_preview_below(&below);
 	for (int i = n - 1; i >= 0; i--) {
 		w[k++] = o[i]->frame;
 		w[k++] = o[i]->grip;
+		if (preview && o[i] == below)
+			w[k++] = preview;      /* (where a window being dragged will snap to: just below it) */
 	}
 	if (k != nlast || !last || memcmp(w, last, sizeof *w * k)) {
 		if (k > 1)
@@ -213,6 +217,7 @@ void restack(void)
 	} else {
 		free(w);
 	}
+	reveal_update();
 }
 
 /* ---- Focus ---- */
@@ -252,6 +257,7 @@ void set_active(Client *c)
 	}
 	Client *old = active;
 	active = c;
+	debug("in front: 0x%lx (was 0x%lx)", c ? c->win : 0, old ? old->win : 0);
 	if (old) {
 		old->focused = false;
 		frame_set_focus_look(old);

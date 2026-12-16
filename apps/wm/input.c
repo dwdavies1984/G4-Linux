@@ -5,7 +5,13 @@
  *   Command-Control-F  zoom      Command-Tab, Command-Shift-Tab  the next window
  *   Command-`  the program's next window (with Shift: the one before)
  *   Control-Left, Control-Right  the workspace before or after (round from 4 to 1)
- *   Control-Option-Left, Control-Option-Right  the window to that workspace, and along
+ *   Control-Option-Shift-Left, -Right  the window to that workspace, and along
+ *
+ * Snapping, as Rectangle does it on the Mac (snap.c):
+ *   Command-Option-Left, -Right  the left or right half; again: a third, two thirds, a half
+ *   Command-Option-Up  all the work area (zoom)    Command-Option-Down  the size before
+ *   Command-Option-U, I, J, K  the top left, top right, bottom left, bottom right quarter
+ *   Command-Option-C  in the middle, its size kept
  *
  * (Command is Mod4 and Option is Mod1, as G4 Linux's keyboards have them. F9, F10 and
  * F11 are the compositor's.) */
@@ -17,7 +23,8 @@
 #include <X11/keysym.h>
 #include <X11/extensions/sync.h>
 
-enum { K_MIN, K_CLOSE, K_HIDE, K_ZOOM, K_NEXT, K_PREV, K_DESK_L, K_DESK_R, K_MOVE_L, K_MOVE_R, K_APP_NEXT, K_APP_PREV };
+enum { K_MIN, K_CLOSE, K_HIDE, K_ZOOM, K_NEXT, K_PREV, K_DESK_L, K_DESK_R, K_MOVE_L, K_MOVE_R, K_APP_NEXT, K_APP_PREV,
+       K_SNAP };       /* (K_SNAP + a SNAP_ target or action: the snapping keys) */
 
 static const struct { unsigned mods; KeySym sym; int action; } keys[] = {
 	{Mod4Mask, XK_m, K_MIN},
@@ -28,10 +35,19 @@ static const struct { unsigned mods; KeySym sym; int action; } keys[] = {
 	{Mod4Mask | ShiftMask, XK_Tab, K_PREV},
 	{ControlMask, XK_Left, K_DESK_L},
 	{ControlMask, XK_Right, K_DESK_R},
-	{ControlMask | Mod1Mask, XK_Left, K_MOVE_L},
-	{ControlMask | Mod1Mask, XK_Right, K_MOVE_R},
+	{ControlMask | Mod1Mask | ShiftMask, XK_Left, K_MOVE_L},
+	{ControlMask | Mod1Mask | ShiftMask, XK_Right, K_MOVE_R},
 	{Mod4Mask, XK_grave, K_APP_NEXT},
 	{Mod4Mask | ShiftMask, XK_grave, K_APP_PREV},
+	{Mod4Mask | Mod1Mask, XK_Left, K_SNAP + SNAP_LEFT},
+	{Mod4Mask | Mod1Mask, XK_Right, K_SNAP + SNAP_RIGHT},
+	{Mod4Mask | Mod1Mask, XK_Up, K_SNAP + SNAP_FILL},
+	{Mod4Mask | Mod1Mask, XK_Down, K_SNAP + SNAP_RESTORE},
+	{Mod4Mask | Mod1Mask, XK_u, K_SNAP + SNAP_TL},
+	{Mod4Mask | Mod1Mask, XK_i, K_SNAP + SNAP_TR},
+	{Mod4Mask | Mod1Mask, XK_j, K_SNAP + SNAP_BL},
+	{Mod4Mask | Mod1Mask, XK_k, K_SNAP + SNAP_BR},
+	{Mod4Mask | Mod1Mask, XK_c, K_SNAP + SNAP_CENTRE},
 };
 #define NKEYS (sizeof keys / sizeof keys[0])
 #define MODS (ShiftMask | ControlMask | Mod1Mask | Mod4Mask)
@@ -247,6 +263,10 @@ void handle_key(XKeyEvent *e)
 			continue;
 		Client *c = active;
 		unsigned long next = (cur_desktop + 1) % NDESKTOPS, prev = (cur_desktop + NDESKTOPS - 1) % NDESKTOPS;
+		if (keys[i].action >= K_SNAP) {
+			snap_key(c, keys[i].action - K_SNAP);
+			return;
+		}
 		switch (keys[i].action) {
 		case K_MIN: if (c) minimise(c); break;
 		case K_CLOSE: if (c) close_client(c, e->time); break;
@@ -299,6 +319,10 @@ static struct {
 	Rect f;                  /* the frame's position and the window's size then */
 	unsigned button;
 	int kx, ky;              /* a drag by the keyboard: how far the arrows have gone */
+	bool split;              /* resizing the edge snapped windows share (snap.c) */
+	Client before;           /* moving: the window as it was (snapped, zoomed), for Escape */
+	int target;              /* moving: the snap the pointer is at (SNAP_NONE: none) */
+	Rect target_mon;         /* ...on that screen */
 } drag;
 
 bool dragging(void) { return drag.on; }
@@ -422,12 +446,16 @@ void drag_forget(Client *c)
 {
 	if (pending.c == c)
 		pending.c = NULL;
+	split_forget(c);
+	snap_preview_forget(c);
 	if (drag.on && drag.c == c) {
 		XUngrabPointer(dpy, CurrentTime);
 		XUngrabKeyboard(dpy, CurrentTime);
 		sync_reset();
+		split_end();
 		drag.on = false;
 		drag.c = NULL;
+		drag.target = SNAP_NONE;
 	}
 }
 
@@ -474,11 +502,20 @@ void start_drag(Client *c, int edges, bool move, int x_root, int y_root, unsigne
 		}
 	}
 	XGrabKeyboard(dpy, root, False, GrabModeAsync, GrabModeAsync, CurrentTime);
-	/* A zoomed window taken hold of is no longer zoomed (the way it's moved or resized). */
-	if (move && (c->max_v || c->max_h)) {
-		c->max_v = c->max_h = false;
-		set_net_state(c);
-	} else if (!move) {
+	drag.split = false;
+	drag.target = SNAP_NONE;
+	if (move) {
+		/* A snapped or zoomed window taken hold of: its size from before, under the
+		 * pointer where it was taken hold of; out of the snapped record. */
+		drag.before = *c;
+		snap_unsnap_at(c, x_root, y_root);
+	} else {
+		/* Resizing: an edge snapped windows share moves for them all; any other edge
+		 * takes this one out of the record (it keeps its size). A zoomed window is no
+		 * longer zoomed the way it's resized. */
+		drag.split = split_begin(c, edges);
+		if (!drag.split)
+			snap_forget(c);
 		if (c->max_h && (edges & (E_LEFT | E_RIGHT))) c->max_h = false;
 		if (c->max_v && (edges & (E_TOP | E_BOTTOM))) c->max_v = false;
 		set_net_state(c);
@@ -527,12 +564,35 @@ void end_drag(bool cancel)
 		sync_done();
 	}
 	sync_reset();
+	split_end();
+	snap_preview_hide();
+	int target = drag.target;
+	drag.target = SNAP_NONE;
 	drag.on = false;
 	drag.c = NULL;
 	if (!c)
 		return;
-	if (cancel)
+	if (cancel && drag.move) {
+		/* Put back as it was before it was taken hold of: snapped, zoomed, or not. */
+		Client *b = &drag.before;
+		snap_set(c, b->snap);
+		c->snap_step = b->snap_step;
+		c->sx0 = b->sx0;
+		c->sy0 = b->sy0;
+		c->sx1 = b->sx1;
+		c->sy1 = b->sy1;
+		c->saved = b->saved;
+		c->have_saved = b->have_saved;
+		if (c->max_v != b->max_v || c->max_h != b->max_h) {
+			c->max_v = b->max_v;
+			c->max_h = b->max_h;
+			set_net_state(c);
+		}
+		move_resize(c, b->x, b->y, b->w, b->h);
+	} else if (cancel) {
 		move_resize(c, drag.f.x, drag.f.y, drag.f.w, drag.f.h);
+	} else if (target != SNAP_NONE)
+		snap_to_on(c, target, 0, drag.target_mon);     /* let go at an edge: snapped there */
 	clamp_to_workarea(c);
 	frame_update_grip(c);
 	send_configure(c);
@@ -571,6 +631,23 @@ static void drag_to(int dx, int dy)
 		for (Client *t = clients; t; t = t->next)
 			if (t->visible && t->modal && owner_of(t) == c && (mx || my))
 				move_resize(t, t->x + mx, t->y + my, t->w, t->h);
+		/* Near an edge of the screen: where it will snap to, shown. */
+		if (!drag.keyboard && snappable(c)) {
+			Rect mon;
+			int t = snap_target_at(drag.x0 + dx, drag.y0 + dy, &mon);
+			if (t != drag.target || (t && memcmp(&mon, &drag.target_mon, sizeof mon))) {
+				drag.target = t;
+				drag.target_mon = mon;
+				if (t)
+					snap_preview_show(c, snap_target_frame(c, t, mon));
+				else
+					snap_preview_hide();
+			}
+		}
+		return;
+	}
+	if (drag.split) {
+		split_motion(dx, dy);
 		return;
 	}
 	int x = drag.f.x, y = drag.f.y, w = fw, h = fh;

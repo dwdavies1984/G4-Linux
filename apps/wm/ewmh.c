@@ -12,7 +12,7 @@ Atom atoms[ATOM_COUNT];
 
 static const char *atom_names[ATOM_COUNT] = {
 	"WM_PROTOCOLS", "WM_DELETE_WINDOW", "WM_TAKE_FOCUS", "WM_STATE", "WM_CHANGE_STATE", "WM_CLIENT_LEADER",
-	"UTF8_STRING", "MANAGER", "_MOTIF_WM_HINTS", "_GTK_FRAME_EXTENTS", "_G4_FRAME", "_G4_WM_TIME",
+	"UTF8_STRING", "MANAGER", "_MOTIF_WM_HINTS", "_GTK_FRAME_EXTENTS", "_G4_FRAME", "_G4_WM_TIME", "_G4_SNAP", "_G4_WM_SNAP",
 	"_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "_NET_WM_VISIBLE_NAME", "_NET_WM_ICON_NAME",
 	"_NET_CLIENT_LIST", "_NET_CLIENT_LIST_STACKING", "_NET_NUMBER_OF_DESKTOPS", "_NET_DESKTOP_GEOMETRY",
 	"_NET_DESKTOP_VIEWPORT", "_NET_CURRENT_DESKTOP", "_NET_DESKTOP_NAMES", "_NET_ACTIVE_WINDOW", "_NET_WORKAREA",
@@ -138,7 +138,7 @@ void set_g4_frame(Client *c)
 {
 	long v[4] = {0, 0, 0, 0};
 	if (c->decorated && !c->fullscreen) {
-		v[0] = RADIUS;
+		v[0] = frame_radius(c);
 		v[1] = c->ext.l;
 		v[2] = c->ext.t;
 		v[3] = 1;
@@ -253,7 +253,7 @@ void update_workarea(void)
 	/* Zoomed and full-screen windows follow it; and no title bar is left under the
 	 * menu bar (it may have come after the windows did, at login). */
 	for (Client *c = clients; c; c = c->next) {
-		if (c->max_v || c->max_h || c->fullscreen)
+		if (c->max_v || c->max_h || c->fullscreen || c->snap)
 			refit(c);
 		else if (c->decorated && !c->managing)
 			clamp_to_workarea(c);

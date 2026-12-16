@@ -6,6 +6,7 @@ of the frames go to out/g4-wm/. Run by run.sh (it sets up the environment):
 
     bin/forge run apps/wm/tests/run.sh test [NAME...]
 """
+import math
 import os
 import re
 import signal
@@ -647,7 +648,7 @@ def t_minimise(s):
 
 def t_desktops(s):
     """Workspaces: by message (the compositor's and the menu bar's), Control-arrows (round
-    from 4 to 1), windows sent to one, and Control-Option-arrows taking one along."""
+    from 4 to 1), windows sent to one, and Control-Option-Shift-arrows taking one along."""
     a = s.make('On One', 300, 200)
     b = s.make('To Two', 300, 200)
     sticky = s.make('Sticky', 200, 100)
@@ -675,8 +676,8 @@ def t_desktops(s):
     check(wait_for(lambda: s.prop(s.root, '_NET_CURRENT_DESKTOP') == [0]), 'back to 1')
     s.message(a, '_NET_ACTIVE_WINDOW', 2, 0)
     check(wait_for(lambda: s.active() == a), 'focused')
-    xdo('key', 'ctrl+alt+Right')
-    check(wait_for(lambda: s.prop(s.root, '_NET_CURRENT_DESKTOP') == [1]), 'Control-Option-Right: to 2')
+    xdo('key', 'ctrl+alt+shift+Right')
+    check(wait_for(lambda: s.prop(s.root, '_NET_CURRENT_DESKTOP') == [1]), 'Control-Option-Shift-Right: to 2')
     check(wait_for(lambda: s.prop(s.win(a), '_NET_WM_DESKTOP') == [1] and s.viewable(a)), 'the window came along')
     check(wait_for(lambda: s.active() == a), 'still in front')
     # A dialog opened for a window on a workspace not shown: there, asking for attention.
@@ -891,6 +892,7 @@ def t_restart(s):
         check(b0 == a0, 'window %x as it was: %r -> %r' % (w, b0, a0))
     check(s.prop(s.root, '_NET_CURRENT_DESKTOP') == [2], 'the workspace kept')
     check(s.prop(s.win(s.frame(a)), '_G4_FRAME') == FRAME, 'framed again')
+    check(s.prop(s.win(d), '_G4_WM_SNAP') is None, 'what it kept for the restart read, and taken away')
     check([w for w in s.stacking() if w in (a, b, d)] == order, 'the same order, front to back')
     check(s.wm.pid == pid, 'the same process (started afresh in place: the session goes on)')
 
@@ -978,9 +980,10 @@ def t_move(s):
     xdo('mousemove', fx + 150, fy + 12)
     xdo('mousedown', 1)
     for i in range(1, 9):
-        xdo('mousemove', fx + 150, fy + 12 - i * 40)
+        xdo('mousemove', fx + 150, max(10, fy + 12 - i * 40))     # (not the very top: that zooms)
     xdo('mouseup', 1)
     check(wait_for(lambda: s.geom(s.frame(c))[1] == 24), 'never under the menu bar: %r' % (s.geom(s.frame(c)),))
+    check('_NET_WM_STATE_MAXIMIZED_VERT' not in s.states(c), 'over the menu bar, short of the top: not zoomed')
     fx, fy = s.geom(s.frame(c))[:2]
     xdo('mousemove', fx + 100, fy + 100)
     xdo('keydown', 'alt')
@@ -1313,7 +1316,7 @@ def t_wmaker(s):
     b = s.make('Py Under WMaker', 300, 200)
     time.sleep(1)
     s.start_wm('--replace')
-    check(wait_for(lambda: all(s.frame(w) and s.prop(s.win(s.frame(w)), '_G4_FRAME') == FRAME for w in (a, b)), 8),
+    check(wait_for(lambda: all((f := s.frame(w)) and s.prop(s.win(f), '_G4_FRAME') == FRAME for w in (a, b)), 8),
           'g4-wm took over and framed its windows')
     check(s.viewable(a) and s.viewable(b), 'both showing')
     subprocess.run(['pkill', '-f', 'WindowMaker'])
@@ -1500,10 +1503,429 @@ def t_monitors(s):
         n.stop_wm_only()
 
 
+# ---------------------------------------------------------------- snapping (snap.c)
+
+WA = (0, 24, SW, SH - 24 - 70)          # the work area between bars(s)'s menu bar and Dock
+
+
+def bars(s):
+    """A menu bar (24 high) and a Dock (70) as g4-shell has them: the work area WA."""
+    dock(s, 'Menu Bar', 0, 24, top=24)
+    dock(s, 'Dock', SH - 70, 70, bottom=70)
+    check(wait_for(lambda: s.prop(s.root, '_NET_WORKAREA')[:4] == list(WA)), 'the work area')
+
+
+def frac(x0, y0, x1, y1, wa=WA):
+    """A region of the work area, as g4-wm works it out (each edge rounded the same way)."""
+    at = lambda b, l, f: b + int(math.floor(f * l + 0.5))
+    l, r, t, b = at(wa[0], wa[2], x0), at(wa[0], wa[2], x1), at(wa[1], wa[3], y0), at(wa[1], wa[3], y1)
+    return (l, t, r - l, b - t)
+
+
+HALF_L, HALF_R, FILL = frac(0, 0, .5, 1), frac(.5, 0, 1, 1), frac(0, 0, 1, 1)
+TL, TR, BL, BR = frac(0, 0, .5, .5), frac(.5, 0, 1, .5), frac(0, .5, .5, 1), frac(.5, .5, 1, 1)
+
+
+def fr(s, c):
+    return s.geom(s.frame(c))
+
+
+def preview(s):
+    """The snap preview: (its geometry, its depth), if it's showing."""
+    for k in s.root.query_tree().children:
+        try:
+            if s.prop(k, 'WM_NAME') == 'g4-wm snap preview' and k.get_attributes().map_state == X.IsViewable:
+                g = k.get_geometry()
+                return (g.x, g.y, g.width, g.height), g.depth
+        except error.BadWindow:
+            pass
+    return None
+
+
+def title_drag(s, c, to, release=True, grab=None):
+    """Drag a window by its title bar (grab: where on it, from its frame's left) to a point."""
+    fx, fy, fw, fh = fr(s, c)
+    gx = fx + (grab if grab is not None else fw // 2)
+    xdo('mousemove', gx, fy + 12)
+    xdo('mousedown', 1)
+    steps = 8
+    for i in range(1, steps + 1):
+        xdo('mousemove', gx + (to[0] - gx) * i // steps, fy + 12 + (to[1] - fy - 12) * i // steps)
+        time.sleep(0.01)
+    if release:
+        xdo('mouseup', 1)
+
+
+def t_snap_drag(s):
+    """Dragged by the title bar to a screen's edge: the left or right half of the work area,
+    all of it at the top, a quarter in a corner; a preview shows where while near the edge
+    (an outline without a compositor, see-through blue with one), and letting go commits."""
+    bars(s)
+    c = s.make('Snapper', 400, 300, x=300, y=200, hints=dict(flags=Xutil.USPosition, x=300, y=200))
+    targets = [('left', (2, 400), HALF_L), ('right', (SW - 3, 400), HALF_R), ('top', (500, 2), FILL),
+               ('top left', (2, 30), TL), ('top right', (SW - 3, 30), TR), ('bottom left', (2, SH - 20), BL),
+               ('bottom right', (SW - 3, SH - 20), BR)]
+    for name, point, want in targets:
+        title_drag(s, c, point, release=False)
+        check(wait_for(lambda: preview(s) and preview(s)[0] == want), '%s: the preview where it will go: %r, %r' %
+              (name, preview(s), want))
+        if name == 'left':
+            s.shot('snap-preview-outline')
+        xdo('mouseup', 1)
+        check(wait_for(lambda: fr(s, c) == want), '%s: snapped there: %r, %r' % (name, fr(s, c), want))
+        check(wait_for(lambda: preview(s) is None), '%s: the preview gone' % name)
+        zoomed = '_NET_WM_STATE_MAXIMIZED_VERT' in s.states(c)
+        check(zoomed == (name == 'top'), '%s: zoomed only at the top' % name)
+        # Tiles have square corners (as Split View's do); zoomed, round as ever.
+        want_frame = FRAME if name == 'top' else [0, 1, 26, 1]
+        check(s.prop(s.win(s.frame(c)), '_G4_FRAME') == want_frame, '%s: _G4_FRAME %r' %
+              (name, s.prop(s.win(s.frame(c)), '_G4_FRAME')))
+        first = s.win(s.frame(c)).shape_get_rectangles(shape.SK.Bounding).rectangles[0]
+        check((first.x == 0) == (name != 'top'), '%s: corners %s' % (name, 'square' if name != 'top' else 'round'))
+    # A drag that comes back from the edge before letting go: no snap.
+    s.message(c, '_NET_WM_STATE', 0, s.atom('_NET_WM_STATE_MAXIMIZED_VERT'), s.atom('_NET_WM_STATE_MAXIMIZED_HORZ'))
+    fx, fy, fw, fh = fr(s, c)
+    xdo('mousemove', fx + fw // 2, fy + 12)
+    xdo('mousedown', 1)
+    for x in (300, 100, 3, 3, 200, 400):
+        xdo('mousemove', x, 300)
+        time.sleep(0.03)
+    check(wait_for(lambda: preview(s) is None), 'away from the edge again: the preview gone')
+    xdo('mouseup', 1)
+    time.sleep(0.2)
+    check(fr(s, c)[2:] == (402, 327), 'not snapped: %r' % (fr(s, c),))
+    # With a compositor: see-through, with an alpha channel.
+    owner = s.root.create_window(-10, -10, 1, 1, 0, s.d.screen().root_depth)
+    owner.set_selection_owner(s.atom('_NET_WM_CM_S0'), X.CurrentTime)
+    s.d.sync()
+    title_drag(s, c, (SW - 3, 400), release=False)
+    check(wait_for(lambda: preview(s) and preview(s)[1] == 32), 'with a compositor: an alpha channel: %r' % (preview(s),))
+    xdo('mouseup', 1)
+    check(wait_for(lambda: fr(s, c) == HALF_R), 'snapped right')
+    check(wait_for(lambda: preview(s) is None, 2), 'faded and gone')
+    owner.destroy()
+    s.d.sync()
+
+
+def t_snap_unsnap(s):
+    """Dragged away, a snapped or zoomed window has its size back, the pointer at the same
+    place across its title bar; a double click on the title bar still minimises."""
+    bars(s)
+    c = s.make('Unsnap', 400, 300, x=300, y=200, hints=dict(flags=Xutil.USPosition, x=300, y=200))
+    check(wait_for(lambda: s.active() == c), 'in front')
+    xdo('key', 'super+alt+Left')
+    check(wait_for(lambda: fr(s, c) == HALF_L), 'snapped left')
+    fx, fy, fw, fh = fr(s, c)
+    title_drag(s, c, (600, 300), grab=100)
+    check(wait_for(lambda: s.geom(c)[2:] == (400, 300)), 'its size back: %r' % (s.geom(c),))
+    check(s.prop(s.win(s.frame(c)), '_G4_FRAME') == FRAME, 'unsnapped: round corners again')
+    nx, ny, nw, nh = fr(s, c)
+    want_x = 600 - round(100 / fw * nw)
+    check(abs(nx - want_x) <= 2 and ny == 300 - 12, 'the pointer where it was on the title bar: %r (x %d)' %
+          ((nx, ny), want_x))
+    xdo('key', 'super+alt+Up')
+    check(wait_for(lambda: fr(s, c) == FILL), 'zoomed')
+    title_drag(s, c, (500, 400), grab=512)
+    check(wait_for(lambda: s.geom(c)[2:] == (400, 300)), 'zoomed, dragged away: its size back: %r' % (s.geom(c),))
+    check('_NET_WM_STATE_MAXIMIZED_VERT' not in s.states(c), 'not zoomed')
+    xdo('key', 'super+alt+Right')
+    check(wait_for(lambda: fr(s, c) == HALF_R), 'snapped right')
+    # Taken hold of, then Escape: back as it was, snapped.
+    title_drag(s, c, (400, 400), release=False)
+    check(wait_for(lambda: s.geom(c)[2:] == (400, 300)), 'taken hold of: its size from before')
+    xdo('key', 'Escape')
+    xdo('mouseup', 1)
+    check(wait_for(lambda: fr(s, c) == HALF_R), 'Escape: back where it was, snapped: %r' % (fr(s, c),))
+    fx, fy, fw, fh = fr(s, c)
+    time.sleep(0.5)
+    xdo('mousemove', fx + fw // 2, fy + 12)
+    xdo('click', '--repeat', 2, '--delay', 80, 1)
+    check(wait_for(lambda: s.wm_state(c) == 3), 'a double click on the title bar: minimised')
+    s.message(c, '_NET_ACTIVE_WINDOW', 2, 0)
+    check(wait_for(lambda: s.wm_state(c) == 1 and fr(s, c) == HALF_R), 'back, still snapped right')
+
+
+def t_snap_keys(s):
+    """Command-Option and Left or Right (again: a third, two thirds, a half), Up (all of it),
+    Down (the size before), U I J K (the quarters), C (in the middle); _G4_SNAP for the
+    compositor's glide; a full-screen window left as it is."""
+    bars(s)
+    c = s.make('Keys', 400, 300, x=300, y=200, hints=dict(flags=Xutil.USPosition, x=300, y=200))
+    check(wait_for(lambda: s.active() == c), 'in front')
+    before = fr(s, c)
+    for key, want, what in [
+            ('Left', HALF_L, 'left half'), ('Left', frac(0, 0, 1 / 3, 1), 'left third'),
+            ('Left', frac(0, 0, 2 / 3, 1), 'left two thirds'), ('Left', HALF_L, 'left half again'),
+            ('Right', HALF_R, 'right half'), ('Right', frac(2 / 3, 0, 1, 1), 'right third'),
+            ('Right', frac(1 / 3, 0, 1, 1), 'right two thirds'), ('Right', HALF_R, 'right half again'),
+            ('u', TL, 'top left quarter'), ('i', TR, 'top right quarter'), ('j', BL, 'bottom left quarter'),
+            ('k', BR, 'bottom right quarter'), ('Up', FILL, 'all of the work area')]:
+        old = fr(s, c)
+        xdo('key', 'super+alt+' + key)
+        check(wait_for(lambda: fr(s, c) == want), '%s: %r, %r' % (what, fr(s, c), want))
+        g = s.prop(s.win(s.frame(c)), '_G4_SNAP')
+        check(g == list(old) + list(want), '%s: _G4_SNAP from and to: %r' % (what, g))
+    check('_NET_WM_STATE_MAXIMIZED_HORZ' in s.states(c), 'Up: zoomed')
+    xdo('key', 'super+alt+Down')
+    check(wait_for(lambda: fr(s, c) == before), 'Down: the size and place before: %r, %r' % (fr(s, c), before))
+    xdo('key', 'super+alt+k')
+    check(wait_for(lambda: fr(s, c) == BR), 'a quarter')
+    xdo('key', 'super+alt+c')
+    cx = WA[0] + (WA[2] - BR[2]) // 2
+    cy = WA[1] + (WA[3] - BR[3]) // 2
+    check(wait_for(lambda: fr(s, c) == (cx, cy, BR[2], BR[3])), 'C: in the middle, its size kept: %r' % (fr(s, c),))
+    xdo('key', 'super+alt+Down')
+    time.sleep(0.3)
+    check(fr(s, c) == (cx, cy, BR[2], BR[3]), 'centred, not snapped: Down leaves it')
+    subprocess.run(['wmctrl', '-i', '-r', hex(c), '-b', 'add,fullscreen'])
+    check(wait_for(lambda: s.geom(c) == (0, 0, SW, SH)), 'full screen')
+    xdo('key', 'super+alt+Left')
+    time.sleep(0.3)
+    check(s.geom(c) == (0, 0, SW, SH), 'full screen: not snapped')
+    subprocess.run(['wmctrl', '-i', '-r', hex(c), '-b', 'remove,fullscreen'])
+    check(wait_for(lambda: s.geom(c)[2] < SW), 'out of full screen')
+    # Control-Option-Shift-arrows: still the workspace, not a snap.
+    xdo('key', 'ctrl+alt+shift+Right')
+    check(wait_for(lambda: s.prop(s.root, '_NET_CURRENT_DESKTOP') == [1]), 'Control-Option-Shift-Right: workspace 2')
+    check(s.prop(s.win(c), '_NET_WM_DESKTOP') == [1], 'and the window along')
+
+
+def grip_drag(s, start, to):
+    xdo('mousemove', *start)
+    xdo('mousedown', 1)
+    for i in range(1, 7):
+        xdo('mousemove', start[0] + (to[0] - start[0]) * i // 6, start[1] + (to[1] - start[1]) * i // 6)
+        time.sleep(0.01)
+    xdo('mouseup', 1)
+
+
+def t_snap_split(s):
+    """Two windows snapped side by side share the edge between them: dragging it resizes
+    both (neither smaller than it can be); four quarters share both lines; a window moved
+    by hand leaves the record, and its old neighbour's edge is its own again."""
+    bars(s)
+    a = s.make('Split A', 400, 300, cls='Aa')
+    xdo('key', 'super+alt+Left')
+    check(wait_for(lambda: fr(s, a) == HALF_L), 'A left')
+    b = s.make('Split B', 400, 300, cls='Bb')
+    check(wait_for(lambda: s.active() == b), 'B in front')
+    xdo('key', 'super+alt+Right')
+    check(wait_for(lambda: fr(s, b) == HALF_R), 'B right')
+    edge = HALF_R[0]
+    grip_drag(s, (edge - 3, 400), (edge + 97, 400))   # (B's grip, just over A's edge: B is in front)
+    check(wait_for(lambda: fr(s, a)[2] == edge + 100), 'A wider by 100: %r' % (fr(s, a),))
+    check(wait_for(lambda: fr(s, b)[0] == edge + 100), 'B narrower by 100: %r' % (fr(s, b),))
+    fa, fb = fr(s, a), fr(s, b)
+    check(fa[0] + fa[2] == fb[0] and fa[2] + fb[2] == WA[2] and fa[1] == fb[1] == WA[1] and fa[3] == fb[3] == WA[3],
+          'the edge still shared, the two filling the work area: %r %r' % (fa, fb))
+    s.shot('snap-split')
+    grip_drag(s, (fb[0] - 3, 400), (20, 400))
+    check(wait_for(lambda: fr(s, a)[2] == 100), "A no narrower than it can be (100): %r" % (fr(s, a),))
+    check(fr(s, b)[0] == 100 and fr(s, b)[2] == WA[2] - 100, 'B the rest: %r' % (fr(s, b),))
+    grip_drag(s, (97, 400), (edge - 3, 400))
+    check(wait_for(lambda: fr(s, a) == HALF_L and fr(s, b) == HALF_R), 'and back to halves')
+    # B moved by hand: out of the record. A's right edge is then its own (and A leaves too).
+    title_drag(s, b, (700, 300))
+    check(wait_for(lambda: s.geom(b)[2:] == (400, 300)), 'B moved away: its own size back')
+    s.message(a, '_NET_ACTIVE_WINDOW', 2, 0)
+    check(wait_for(lambda: s.active() == a), 'A in front')
+    fa = fr(s, a)
+    grip_drag(s, (fa[0] + fa[2] + 3, 300), (fa[0] + fa[2] - 97, 300))
+    check(wait_for(lambda: fr(s, a)[2] == fa[2] - 100), 'A resized alone: %r' % (fr(s, a),))
+    check(s.geom(b)[2:] == (400, 300), 'B untouched')
+    # Four quarters: the lines they share.
+    s.win(b).destroy()
+    s.d.sync()
+    q = {}
+    for key, name in (('u', 'TL'), ('i', 'TR'), ('j', 'BL'), ('k', 'BR')):
+        w = q[name] = s.make('Quarter ' + name, 300, 200, cls='Q' + name)
+        check(wait_for(lambda: s.active() == w), '%s in front (active %x, it %x, clients %s)' %
+              (name, s.active(), w, [hex(x) for x in s.clients()]))
+        xdo('key', 'super+alt+' + key)
+    s.win(a).destroy()
+    s.d.sync()
+    want = {'TL': TL, 'TR': TR, 'BL': BL, 'BR': BR}
+    check(wait_for(lambda: all(fr(s, q[n]) == want[n] for n in q)), 'four quarters')
+    # The vertical line, from the top right's grip (it's in front of the top left).
+    s.message(q['TR'], '_NET_ACTIVE_WINDOW', 2, 0)
+    time.sleep(0.2)
+    grip_drag(s, (TR[0] - 3, 150), (TR[0] + 47, 150))
+    x = TR[0] + 50
+    check(wait_for(lambda: fr(s, q['TL'])[2] == x and fr(s, q['BL'])[2] == x and fr(s, q['TR'])[0] == x and
+                   fr(s, q['BR'])[0] == x), 'the vertical line moved for all four: %r' % ({n: fr(s, q[n]) for n in q},))
+    # The horizontal line, from the bottom left's grip.
+    s.message(q['BL'], '_NET_ACTIVE_WINDOW', 2, 0)
+    time.sleep(0.2)
+    grip_drag(s, (100, BL[1] - 3), (100, BL[1] + 37))
+    y = BL[1] + 40
+    check(wait_for(lambda: fr(s, q['TL'])[3] == y - WA[1] and fr(s, q['TR'])[3] == y - WA[1] and
+                   fr(s, q['BL'])[1] == y and fr(s, q['BR'])[1] == y),
+          'the horizontal line moved for all four: %r' % ({n: fr(s, q[n]) for n in q},))
+    for n in q:
+        f = fr(s, q[n])
+        check(WA[0] <= f[0] and f[0] + f[2] <= WA[0] + WA[2] and WA[1] <= f[1] and f[1] + f[3] <= WA[1] + WA[3],
+              '%s within the work area' % n)
+    s.shot('snap-split-quarters')
+
+
+def t_snap_hints(s):
+    """Snapping keeps to size hints: a terminal in whole characters (the most that fit),
+    against the screen's edge; a fixed-size dialog its size, against the edge, in the
+    middle of the height; a window whose minimum is more than a quarter, its minimum."""
+    bars(s)
+    s.spawn(['xterm', '-geometry', '80x24', '-title', 'Snap Term'], 'xsnap')
+    t = s.find('Snap Term')
+    check(wait_for(lambda: s.active() == t), 'in front')
+    hints = s.win(t).get_wm_normal_hints()
+    for key, region, side in (('Left', HALF_L, 'left'), ('Right', HALF_R, 'right')):
+        xdo('key', 'super+alt+' + key)
+        check(wait_for(lambda: fr(s, t)[2] <= region[2] and fr(s, t)[2] > region[2] - hints.width_inc - 3 and
+                       (fr(s, t)[0] == region[0] if side == 'left' else fr(s, t)[0] + fr(s, t)[2] == region[0] + region[2])),
+              '%s: against the %s edge: %r in %r' % (key, side, fr(s, t), region))
+        w, h = s.geom(t)[2:]
+        check((w - hints.base_width) % hints.width_inc == 0 and (h - hints.base_height) % hints.height_inc == 0,
+              '%s: whole characters: %dx%d' % (key, w, h))
+        check(fr(s, t)[1] == WA[1] and fr(s, t)[3] <= WA[3] and fr(s, t)[3] > WA[3] - hints.height_inc - 3,
+              '%s: the height, in whole lines: %r' % (key, fr(s, t)))
+    fixed = s.make('Fixed Dialog', 250, 120, kind='DIALOG', hints=dict(flags=Xutil.PMinSize | Xutil.PMaxSize,
+                   min_width=250, min_height=120, max_width=250, max_height=120))
+    check(wait_for(lambda: s.active() == fixed), 'the dialog in front')
+    xdo('key', 'super+alt+Left')
+    fw, fh = 252, 147
+    check(wait_for(lambda: fr(s, fixed) == (WA[0], WA[1] + (WA[3] - fh) // 2, fw, fh)),
+          'fixed: its size, against the left, in the middle of the height: %r' % (fr(s, fixed),))
+    xdo('key', 'super+alt+k')
+    check(wait_for(lambda: fr(s, fixed) == (WA[0] + WA[2] - fw, WA[1] + WA[3] - fh, fw, fh)),
+          'fixed: in the bottom right corner: %r' % (fr(s, fixed),))
+    big = s.make('Big Minimum', 700, 500, hints=dict(flags=Xutil.PMinSize, min_width=700, min_height=500))
+    check(wait_for(lambda: s.active() == big), 'in front')
+    xdo('key', 'super+alt+u')
+    check(wait_for(lambda: fr(s, big) == (WA[0], WA[1], 702, 527)), 'its minimum, in the corner: %r' % (fr(s, big),))
+    xdo('key', 'super+alt+k')
+    check(wait_for(lambda: fr(s, big) == (WA[0] + WA[2] - 702, WA[1] + WA[3] - 527, 702, 527)),
+          'its minimum, against the bottom right: %r' % (fr(s, big),))
+
+
+def t_snap_restart(s):
+    """Snapped windows started afresh with (SIGHUP, a new build): still snapped, still
+    sharing their edge, and a zoomed one's size from before still there."""
+    bars(s)
+    a = s.make('Keep A', 400, 300, cls='Ka')
+    xdo('key', 'super+alt+Left')
+    check(wait_for(lambda: fr(s, a) == HALF_L), 'A left')
+    b = s.make('Keep B', 400, 300, cls='Kb')
+    check(wait_for(lambda: s.active() == b), 'B in front')
+    xdo('key', 'super+alt+Right')
+    check(wait_for(lambda: fr(s, b) == HALF_R), 'B right')
+    z = s.make('Keep Zoom', 300, 200, x=100, y=100, cls='Kz', hints=dict(flags=Xutil.USPosition, x=100, y=100))
+    check(wait_for(lambda: s.active() == z), 'Z in front')
+    zb = fr(s, z)
+    xdo('key', 'super+alt+Up')
+    check(wait_for(lambda: fr(s, z) == FILL), 'Z zoomed')
+    os.kill(s.wm.pid, signal.SIGHUP)
+    time.sleep(0.5)
+    check(wait_for(lambda: s.prop(s.root, '_NET_SUPPORTING_WM_CHECK') and all(s.frame(w) for w in (a, b, z)), 5),
+          'started afresh, every window taken back')
+    time.sleep(0.3)
+    check(fr(s, a) == HALF_L and fr(s, b) == HALF_R and fr(s, z) == FILL, 'all where they were')
+    s.message(b, '_NET_ACTIVE_WINDOW', 2, 0)
+    time.sleep(0.3)
+    edge = HALF_R[0]
+    grip_drag(s, (edge - 3, 400), (edge + 57, 400))
+    check(wait_for(lambda: fr(s, a)[2] == edge + 60 and fr(s, b)[0] == edge + 60),
+          'their edge still shared: %r %r' % (fr(s, a), fr(s, b)))
+    s.message(z, '_NET_ACTIVE_WINDOW', 2, 0)
+    check(wait_for(lambda: s.active() == z), 'Z in front')
+    xdo('key', 'super+alt+Down')
+    check(wait_for(lambda: fr(s, z) == zb), 'Z: its size from before the zoom: %r, %r' % (fr(s, z), zb))
+
+
+def t_fullscreen_reveal(s):
+    """Full screen, as Catalina has it: the pointer at the top edge brings the menu bar over
+    the full-screen window (a click on its very top row reaches it), at the bottom edge the
+    Dock; they go again once the pointer has left, not while a menu of theirs is open."""
+    bar = dock(s, 'Menu Bar', 0, 24, top=24, events=X.ButtonPressMask)
+    dk = dock(s, 'Dock', SH - 70, 70, bottom=70)
+    c = s.make('Movie', 400, 300, cls='Player')
+    check(wait_for(lambda: s.active() == c), 'in front')
+    xdo('mousemove', 500, 400)
+    subprocess.run(['wmctrl', '-i', '-r', hex(c), '-b', 'add,fullscreen'])
+    check(wait_for(lambda: s.geom(c) == (0, 0, SW, SH)), 'full screen')
+    above = lambda w: s.stacking().index(w) > s.stacking().index(c)
+    check(wait_for(lambda: not above(bar) and not above(dk)), 'the menu bar and Dock under it')
+    xdo('mousemove', 500, 0)
+    check(wait_for(lambda: above(bar)), 'the pointer at the top: the menu bar over it')
+    check(not above(dk), 'the Dock still under it')
+    s.events()
+    xdo('click', 1)
+    time.sleep(0.2)
+    check(any(e.type == X.ButtonPress and e.window.id == bar for e in s.events()),
+          'a click on its very top row reaches the menu bar')
+    check(s.active() == c, 'and the full-screen window keeps the keyboard')
+    xdo('mousemove', 500, 400)
+    check(wait_for(lambda: not above(bar), 2), 'the pointer gone from it: back under')
+    xdo('mousemove', 500, SH - 1)
+    check(wait_for(lambda: above(dk)), 'the pointer at the bottom: the Dock over it')
+    xdo('mousemove', 500, 300)
+    check(wait_for(lambda: not above(dk), 2), 'and back under')
+    # A menu of the menu bar's open (a window of its own just below it): the bar stays.
+    xdo('mousemove', 500, 0)
+    check(wait_for(lambda: above(bar)), 'the menu bar over it again')
+    menu = s.root.create_window(480, 24, 200, 260, 0, s.d.screen().root_depth, X.InputOutput, X.CopyFromParent,
+                                override_redirect=True, background_pixel=s.d.screen().white_pixel)
+    menu.map()
+    s.d.sync()
+    xdo('mousemove', 560, 200)
+    time.sleep(0.6)
+    check(above(bar), 'a menu open below it: it stays')
+    menu.destroy()
+    s.d.sync()
+    xdo('mousemove', 560, 400)
+    check(wait_for(lambda: not above(bar), 2), 'the menu closed: back under')
+    subprocess.run(['wmctrl', '-i', '-r', hex(c), '-b', 'remove,fullscreen'])
+    check(wait_for(lambda: s.geom(c)[2] < SW), 'out of full screen')
+    xdo('mousemove', 500, 0)
+    time.sleep(0.3)
+    check(above(bar), 'not full screen: the menu bar above it as always')
+
+
+def t_reused_ids(s):
+    """A program destroying a window and at once making another that gets the same id (X
+    lets ids be used again): the new window is managed, never taken for the old one (an
+    event about the old one, or a request g4-wm made about it, mistaken for the new)."""
+    base = set(s.clients())
+    w = s.make('Reuse 0', 200, 100)
+    reused = 0
+    for i in range(1, 40):
+        old = w
+        # (g4-wm paused for some of them, as a slow G4 would be: the old window's going
+        # and the new one's coming are both waiting when it next looks.)
+        pause = i % 3 == 0
+        if pause:
+            check(wait_for(lambda: old in s.clients() and s.frame(old)), 'window %d managed' % (i - 1))
+            os.kill(s.wm.pid, signal.SIGSTOP)
+        s.win(w).destroy()
+        w = s.make('Reuse %d' % i, 200, 100, wait=False)
+        reused += w == old
+        s.d.sync()
+        if pause:
+            os.kill(s.wm.pid, signal.SIGCONT)
+    s.d.sync()
+    print('      (%d of 39 new windows had the old one\'s id)' % reused)
+    check(reused > 0, 'ids were used again (or the test proves nothing)')
+    check(wait_for(lambda: set(s.clients()) == base | {w}, 5), 'only the last one managed: %r' %
+          [hex(x) for x in set(s.clients()) - base])
+    check(wait_for(lambda: s.frame(w) and s.viewable(w)), 'framed and showing')
+    check(wait_for(lambda: s.active() == w), 'in front')
+    time.sleep(0.5)
+    check(w in s.clients() and s.frame(w), 'and still managed a moment later')
+
+
 TESTS = [t_startup, t_xterm, t_gtk, t_chooser, t_csd, t_tk, t_transient, t_modal, t_override, t_selfresize,
          t_hints, t_fullscreen, t_minimise, t_desktops, t_struts, t_crash, t_stress, t_close, t_focus_stealing,
          t_restart, t_replace, t_exit, t_move, t_keys, t_shaped, t_frame_extents, t_argb, t_zenity, t_adopt,
-         t_moveresize, t_sync, t_click_focus, t_close_focus, t_layers, t_take_focus, t_screen_resize, t_monitors, t_mpv, t_wmaker, t_titles, t_log, t_looks]
+         t_moveresize, t_sync, t_click_focus, t_close_focus, t_layers, t_take_focus, t_screen_resize, t_monitors, t_mpv, t_wmaker, t_titles, t_log, t_snap_drag, t_snap_unsnap, t_snap_keys, t_snap_split,
+         t_snap_hints, t_snap_restart, t_fullscreen_reveal, t_reused_ids, t_looks]
 
 
 def sanitizer_reports():

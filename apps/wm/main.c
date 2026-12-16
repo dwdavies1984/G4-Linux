@@ -274,7 +274,7 @@ static void root_resized(int w, int h)
 	for (Client *c = clients; c; c = c->next) {
 		if (c->has_strut)
 			read_strut(c);
-		if (c->fullscreen || c->max_v || c->max_h)
+		if (c->fullscreen || c->max_v || c->max_h || c->snap)
 			refit(c);
 		else if (c->decorated)
 			clamp_to_workarea(c);
@@ -282,9 +282,17 @@ static void root_resized(int w, int h)
 	dirty_workarea = dirty_stack = true;
 }
 
+static bool trace_on;           /* G4_WM_TRACE: every event about windows coming and going */
+
 static void handle_event(XEvent *e)
 {
 	Client *c;
+	if (trace_on && (e->type == MapRequest || e->type == UnmapNotify || e->type == DestroyNotify ||
+			 e->type == ReparentNotify || e->type == CreateNotify))
+		debug("event %d on 0x%lx for 0x%lx, serial %lu (next %lu)", e->type, e->xany.window,
+		      e->type == MapRequest ? e->xmaprequest.window : e->type == UnmapNotify ? e->xunmap.window :
+		      e->type == DestroyNotify ? e->xdestroywindow.window : e->type == ReparentNotify ?
+		      e->xreparent.window : e->xcreatewindow.window, e->xany.serial, NextRequest(dpy));
 	switch (e->type) {
 	case MapRequest:
 		map_request(e->xmaprequest.window);
@@ -294,8 +302,8 @@ static void handle_event(XEvent *e)
 		break;
 	case UnmapNotify:
 		c = client_of(e->xunmap.window);
-		if (!c)
-			break;
+		if (!c || e->xany.serial < c->serial)
+			break;          /* (not ours, or about an earlier window with its id) */
 		if (e->xunmap.event == c->frame) {
 			if (c->ignore_unmap > 0)
 				c->ignore_unmap--;
@@ -309,6 +317,8 @@ static void handle_event(XEvent *e)
 		break;
 	case DestroyNotify:
 		if ((c = client_of(e->xdestroywindow.window))) {
+			if (e->xany.serial < c->serial)
+				break;
 			unmanage(c, U_DESTROYED);
 		} else if ((c = find_client(e->xdestroywindow.window)) && c->user_time_win == e->xdestroywindow.window) {
 			XDeleteContext(dpy, c->user_time_win, ctx_client);
@@ -317,7 +327,7 @@ static void handle_event(XEvent *e)
 		break;
 	case ReparentNotify:
 		c = client_of(e->xreparent.window);
-		if (c && e->xreparent.parent != c->frame) {
+		if (c && e->xreparent.parent != c->frame && e->xany.serial >= c->serial) {
 			/* Taken elsewhere by its program (into another, say): not ours now. */
 			XRemoveFromSaveSet(dpy, c->win);
 			unmanage(c, U_DESTROYED);
@@ -345,6 +355,8 @@ static void handle_event(XEvent *e)
 	case EnterNotify:
 	case LeaveNotify:
 		last_time = e->xcrossing.time;
+		if (e->type == EnterNotify && reveal_enter(&e->xcrossing))
+			break;
 		handle_crossing(&e->xcrossing);
 		break;
 	case KeyPress:
@@ -361,8 +373,13 @@ static void handle_event(XEvent *e)
 		    e->xfocus.detail == NotifyDetailNone)
 			break;
 		c = client_of(e->xfocus.window);
-		if (c && c != active && c->visible && !cycling)
+		if (c && c != active && c->visible && !cycling) {
+			debug("0x%lx took the focus itself (detail %d)", c->win, e->xfocus.detail);
 			set_active(c);
+		}
+		break;
+	case Expose:
+		snap_expose(&e->xexpose);
 		break;
 	case ConfigureNotify:
 		if (e->xconfigure.window == root)
@@ -455,13 +472,19 @@ static void run(void)
 		int top = MAX(xfd, wake[0]);
 		/* (Asleep until an event, or until a program being resized has been waited
 		 * on long enough.) */
-		long wait = drag_wait_ms();
+		long wait = drag_wait_ms(), fade = snap_wait_ms(), rv = reveal_wait_ms();
+		if (fade >= 0 && (wait < 0 || fade < wait))
+			wait = fade;           /* (the snap preview fading in or out) */
+		if (rv >= 0 && (wait < 0 || rv < wait))
+			wait = rv;             /* (a panel over full screen: has the pointer left it?) */
 		struct timeval tv = {wait / 1000, (wait % 1000) * 1000};
 		int n = select(top + 1, &rd, NULL, NULL, wait >= 0 ? &tv : NULL);
 		if (n < 0 && errno != EINTR)
 			break;
 		if (n == 0)
 			drag_timer();
+		snap_timer();
+		reveal_timer();
 		if (wake[0] >= 0 && FD_ISSET(wake[0], &rd)) {
 			char b[16];
 			while (read(wake[0], b, sizeof b) > 0) {
@@ -475,6 +498,8 @@ static void leave(bool restarting)
 {
 	if (dragging())
 		end_drag(false);
+	for (Client *c = clients; c; c = c->next)
+		snap_save(c);
 	unmanage_all();
 	ewmh_quit(restarting);
 	XUngrabKey(dpy, AnyKey, AnyModifier, root);
@@ -554,6 +579,7 @@ int main(int argc, char **argv)
 	}
 	if (getenv("G4_WM_DEBUG"))
 		debug_on = true;
+	trace_on = debug_on && getenv("G4_WM_TRACE");
 	setlocale(LC_ALL, "");
 	if (!XSupportsLocale())
 		setlocale(LC_ALL, "C");

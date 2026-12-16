@@ -571,7 +571,8 @@ void move_resize(Client *c, int x, int y, int w, int h)
  * zoomed or full screen (it is told where it stays). */
 void request_geometry(Client *c, unsigned mask, int x, int y, int w, int h, int gravity)
 {
-	if (c->fullscreen) {
+	/* (Snapped, its place is the person's choice, as full screen is: it keeps it.) */
+	if (c->fullscreen || c->snap) {
 		send_configure(c);
 		return;
 	}
@@ -660,6 +661,10 @@ void refit(Client *c)
 		move_resize(c, m.x, m.y, m.w, m.h);
 		return;
 	}
+	if (c->snap) {
+		snap_refit(c, false);
+		return;
+	}
 	if (!c->max_v && !c->max_h)
 		return;
 	Rect wa = workarea_of(monitor_of(c));
@@ -684,10 +689,13 @@ void set_maximised(Client *c, bool v, bool h)
 		v = h = false;
 	if (v == c->max_v && h == c->max_h)
 		return;
-	if (!c->max_v && !c->max_h && !c->fullscreen) {
+	/* The size before: kept once (a snapped window's is the one from before the snap). */
+	if (!c->max_v && !c->max_h && !c->fullscreen && !c->snap) {
 		c->saved = (Rect){c->x, c->y, c->w, c->h};
 		c->have_saved = true;
 	}
+	if (v || h)
+		snap_set(c, SNAP_NONE);
 	bool was_v = c->max_v, was_h = c->max_h;
 	c->max_v = v;
 	c->max_h = h;
@@ -887,8 +895,10 @@ void manage(Window w, bool adopting)
 	XWindowAttributes wa;
 	if (!w || w == root || w == wmwin || find_client(w))
 		return;
+	unsigned long serial = NextRequest(dpy);
 	XGrabServer(dpy);
 	if (!XGetWindowAttributes(dpy, w, &wa) || wa.override_redirect || wa.class == InputOnly) {
+		debug("0x%lx: not to be managed (gone, override-redirect or input-only)", w);
 		XUngrabServer(dpy);
 		return;
 	}
@@ -904,6 +914,7 @@ void manage(Window w, bool adopting)
 		XUngrabServer(dpy);
 		return;
 	}
+	c->serial = serial;
 	XSelectInput(dpy, w, PropertyChangeMask | FocusChangeMask);
 	if (has_shape) {
 		int bs, cs, xb, yb, xc, yc;
@@ -925,8 +936,10 @@ void manage(Window w, bool adopting)
 	read_pid(c);
 	read_gtk_extents(c);
 	long iconic_before = 0;
-	if (adopting)
+	if (adopting) {
 		get_long_prop(w, A(WM_STATE), A(WM_STATE), &iconic_before);
+		snap_load(c);            /* (snapped before a restart: still) */
+	}
 
 	/* Its workspace: its window's, one it asked for, or the one shown. Panels and
 	 * the desktop are on all of them. */
@@ -960,20 +973,25 @@ void manage(Window w, bool adopting)
 	XAddToSaveSet(dpy, w);
 	XSetWindowBorderWidth(dpy, w, 0);
 	XReparentWindow(dpy, w, c->frame, c->ext.l, c->ext.t);
-	XUngrabServer(dpy);
 
 	XSaveContext(dpy, w, ctx_client, (XPointer)c);
 	c->next = clients;
 	clients = c;
 	stack_add(c);
 	update_decoration(c);
-	if (c->decorated)
-		read_icon(c);
 	set_desktop_prop(c);
 	if (want_fs)
 		set_fullscreen(c, true);
-	if (want_v || want_h)
+	if (want_v || want_h) {
+		/* (Zoomed before a restart: the size from before that, kept too.) */
+		Rect kept = c->saved;
+		bool had = c->have_saved;
 		set_maximised(c, want_v, want_h);
+		if (had) {
+			c->saved = kept;
+			c->have_saved = true;
+		}
+	}
 	c->minimised = adopting ? iconic_before == IconicState : c->start_iconic;
 	set_wm_state(c, c->minimised ? IconicState : NormalState);
 	set_net_state(c);
@@ -988,7 +1006,17 @@ void manage(Window w, bool adopting)
 	} else if (is_visible_here(c)) {
 		show_client(c);
 	}
+	/* (The server held until now: everything asked of the window, its map above all,
+	 * is done while it's still this window. Let go sooner, a program destroying it and
+	 * making another at once that gets the same id could have the new one mapped here,
+	 * unmanaged.) */
+	XUngrabServer(dpy);
 	c->managing = false;
+	/* Its icon, for the title bar (it may be large: read with the server let go). */
+	if (c->decorated) {
+		read_icon(c);
+		frame_redraw(c);
+	}
 	c->never_focused = true;
 	if (c->has_strut)
 		dirty_workarea = true;
@@ -1015,6 +1043,7 @@ void manage(Window w, bool adopting)
 			focus_client(c, last_time);
 	} else {
 		/* Not given focus: it waits behind the window in front, asking for attention. */
+		debug("0x%lx: not given the focus (0x%lx in front)", c->win, active ? active->win : 0);
 		stack_below_active(c);
 		if (c->type != T_DOCK && c->type != T_DESKTOP && c->type != T_MENU && c->type != T_SPLASH &&
 		    c->type != T_NOTIFICATION) {
@@ -1027,6 +1056,7 @@ void manage(Window w, bool adopting)
 void map_request(Window w)
 {
 	Client *c = client_of(w);
+	debug("map request 0x%lx%s", w, c ? " (managed)" : find_client(w) ? " (one of ours)" : "");
 	if (!c) {
 		manage(w, false);
 		return;
@@ -1040,6 +1070,12 @@ void map_request(Window w)
 }
 
 /* ---- Letting a window go ---- */
+
+static Bool is_destroy_of(Display *d, XEvent *e, XPointer arg)
+{
+	(void)d;
+	return e->type == DestroyNotify && e->xdestroywindow.window == *(Window *)arg;
+}
 
 void unmanage(Client *c, int how)
 {
@@ -1057,6 +1093,15 @@ void unmanage(Client *c, int how)
 	}
 
 	XGrabServer(dpy);
+	if (how == U_WITHDRAWN) {
+		/* Gone already (destroyed, the event not yet read)? Then its id may already
+		 * name another window, a new one: not to be touched. (With the server held,
+		 * nothing can change between looking and acting.) */
+		XEvent ev;
+		XSync(dpy, False);
+		if (XCheckIfEvent(dpy, &ev, is_destroy_of, (XPointer)&c->win))
+			how = U_DESTROYED;
+	}
 	if (how != U_DESTROYED) {
 		int rx, ry;
 		ungravitate(c, c->gravity, &rx, &ry);

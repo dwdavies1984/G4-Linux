@@ -35,6 +35,9 @@ static const unsigned btn_mark[B_COUNT] = {0x680804, 0x854e00, 0x00580c};
 
 static PangoFontDescription *title_font;
 static cairo_font_options_t *font_opts;
+/* One layout for every title, kept: made afresh for each drawing, pango would set up a
+ * context and match the font each time (slow on a G4, and titles are drawn often). */
+static PangoLayout *title_layout;
 
 void frame_init(void)
 {
@@ -44,6 +47,13 @@ void frame_init(void)
 	cairo_font_options_set_antialias(font_opts, CAIRO_ANTIALIAS_GRAY);
 	cairo_font_options_set_hint_style(font_opts, CAIRO_HINT_STYLE_SLIGHT);
 	cairo_font_options_set_hint_metrics(font_opts, CAIRO_HINT_METRICS_ON);
+	PangoContext *ctx = pango_font_map_create_context(pango_cairo_font_map_get_default());
+	pango_cairo_context_set_font_options(ctx, font_opts);
+	title_layout = pango_layout_new(ctx);
+	g_object_unref(ctx);
+	pango_layout_set_font_description(title_layout, title_font);
+	pango_layout_set_single_paragraph_mode(title_layout, TRUE);
+	pango_layout_set_ellipsize(title_layout, PANGO_ELLIPSIZE_END);
 }
 
 Extents decor_extents(Client *c)
@@ -161,10 +171,18 @@ static void draw_button(cairo_t *cr, Client *c, int b)
 
 /* ---- The title bar ---- */
 
+/* The top corners' radius: round, but square while snapped beside others (tiles meet
+ * edge to edge, as Split View's do). Zoomed windows keep theirs. */
+int frame_radius(Client *c)
+{
+	return c->snap ? 0 : RADIUS;
+}
+
 /* What the title bar shows, in a word, to tell whether it needs drawing again. */
 static unsigned title_key(Client *c)
 {
-	unsigned k = c->focused | (c->hover << 1) | ((c->pressed + 1) << 2) | (c->pressed_in << 5);
+	unsigned k = c->focused | (c->hover << 1) | ((c->pressed + 1) << 2) | (c->pressed_in << 5) |
+		     ((frame_radius(c) == 0) << 9);
 	for (int b = 0; b < B_COUNT; b++)
 		k |= button_enabled(c, b) << (6 + b);
 	return k ^ (c->title_gen << 10);
@@ -176,15 +194,20 @@ static void paint_title(Client *c, cairo_t *cr, int w)
 	/* The edge colour all over, then the bar inside it, its top corners round. */
 	set_source(cr, on ? C_EDGE_ON : C_EDGE_OFF);
 	cairo_paint(cr);
-	double r = RADIUS;
+	double r = frame_radius(c);
 	cairo_new_path(cr);
-	cairo_move_to(cr, 1, TITLE_H);
-	cairo_line_to(cr, 1, r);
-	cairo_arc(cr, r, r, r - 1, M_PI, 1.5 * M_PI);
-	cairo_line_to(cr, w - r, 1);
-	cairo_arc(cr, w - r, r, r - 1, 1.5 * M_PI, 2 * M_PI);
-	cairo_line_to(cr, w - 1, TITLE_H);
-	cairo_close_path(cr);
+	if (r > 1) {
+		cairo_move_to(cr, 1, TITLE_H);
+		cairo_line_to(cr, 1, r);
+		cairo_arc(cr, r, r, r - 1, M_PI, 1.5 * M_PI);
+		cairo_line_to(cr, w - r, 1);
+		cairo_arc(cr, w - r, r, r - 1, 1.5 * M_PI, 2 * M_PI);
+		cairo_line_to(cr, w - 1, TITLE_H);
+		cairo_close_path(cr);
+	} else {
+		r = 0;
+		cairo_rectangle(cr, 1, 1, w - 2, TITLE_H - 1);
+	}
 	if (on) {
 		cairo_pattern_t *g = cairo_pattern_create_linear(0, 1, 0, TITLE_H - 1);
 		cairo_pattern_add_color_stop_rgb(g, 0, ((C_BAR_TOP_ON >> 16) & 0xff) / 255.0,
@@ -200,7 +223,7 @@ static void paint_title(Client *c, cairo_t *cr, int w)
 	}
 	/* A highlight along the top, as light catches it. */
 	cairo_set_source_rgba(cr, 1, 1, 1, on ? 0.7 : 0.5);
-	cairo_rectangle(cr, r, 1, w - 2 * r, 1);
+	cairo_rectangle(cr, MAX(r, 1), 1, w - 2 * MAX(r, 1), 1);
 	cairo_fill(cr);
 	/* The line between the title bar and the window. */
 	set_source(cr, on ? C_LINE_ON : C_LINE_OFF);
@@ -212,20 +235,13 @@ static void paint_title(Client *c, cairo_t *cr, int w)
 
 	/* The title in the middle, with its program's icon before it; clear of the lights. */
 	const char *text = c->name && c->name[0] ? c->name : "";
-	PangoLayout *l = pango_cairo_create_layout(cr);
-	pango_cairo_context_set_font_options(pango_layout_get_context(l), font_opts);
-	pango_layout_context_changed(l);
-	pango_layout_set_font_description(l, title_font);
+	PangoLayout *l = title_layout;
 	pango_layout_set_text(l, text, -1);
-	pango_layout_set_single_paragraph_mode(l, TRUE);
-	pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
 	int icon = c->icon ? 16 + 5 : 0;
 	int left = (int)btn_x(B_COUNT - 1) + BTN_D / 2 + 10, right = w - 10;
 	int room = right - left - icon;
-	if (room < 8) {
-		g_object_unref(l);
+	if (room < 8)
 		return;
-	}
 	pango_layout_set_width(l, room * PANGO_SCALE);
 	PangoRectangle ink, logical;
 	pango_layout_get_pixel_extents(l, &ink, &logical);
@@ -243,7 +259,6 @@ static void paint_title(Client *c, cairo_t *cr, int w)
 	set_source(cr, on ? C_TEXT_ON : C_TEXT_OFF);
 	cairo_move_to(cr, x + icon - logical.x, ty);
 	pango_cairo_show_layout(cr, l);
-	g_object_unref(l);
 }
 
 /* Draw the title bar again if what it shows has changed (or its width has). */
@@ -296,7 +311,8 @@ void frame_shape(Client *c)
 	}
 	XShapeCombineMask(dpy, c->frame, ShapeInput, 0, 0, None, ShapeSet);
 	XRectangle rects[RADIUS + 2];
-	int n = 0, r = fw >= 4 * RADIUS && fh >= 2 * RADIUS ? RADIUS : 0;
+	int R = frame_radius(c);
+	int n = 0, r = R && fw >= 4 * R && fh >= 2 * R ? R : 0;
 	for (int i = 0; i < r; i++) {
 		int in = inset(r, i);
 		rects[n++] = (XRectangle){(short)in, (short)i, (unsigned short)(fw - 2 * in), 1};
@@ -416,6 +432,16 @@ void frame_layout(Client *c)
 	XMoveResizeWindow(dpy, c->grip, c->x - GRIP, c->y - GRIP, fw + 2 * GRIP, fh + 2 * GRIP);
 	if (!ours)
 		frame_shape(c);
+}
+
+/* Snapped or not: its corners square or round, and the compositor told. */
+void frame_update_corners(Client *c)
+{
+	if (!c->frame)
+		return;
+	frame_redraw(c);
+	frame_shape(c);
+	set_g4_frame(c);
 }
 
 void frame_set_focus_look(Client *c)

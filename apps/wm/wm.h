@@ -35,13 +35,16 @@
 #define ALL_DESKTOPS 0xFFFFFFFFUL
 
 /* ---- Layers, bottom to top ---- */
-enum { L_DESKTOP, L_BELOW, L_NORMAL, L_ABOVE, L_DOCK, L_FULLSCREEN, L_COUNT };
+enum { L_DESKTOP, L_BELOW, L_NORMAL, L_ABOVE, L_DOCK, L_FULLSCREEN, L_REVEAL, L_COUNT };
 
 /* ---- The traffic lights ---- */
 enum { B_CLOSE, B_MIN, B_ZOOM, B_COUNT };
 
 /* ---- Which edges a resize moves ---- */
 enum { E_LEFT = 1, E_RIGHT = 2, E_TOP = 4, E_BOTTOM = 8 };
+
+/* ---- Snapping: where a window goes (and, past SNAP_BR, what the keys ask) ---- */
+enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_FILL, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR, SNAP_RESTORE, SNAP_CENTRE };
 
 /* ---- Window types, as the manager treats them ---- */
 enum { T_NORMAL, T_DIALOG, T_UTILITY, T_SPLASH, T_DOCK, T_DESKTOP, T_MENU, T_NOTIFICATION, T_TOOLBAR };
@@ -90,6 +93,9 @@ struct Client {
 	bool max_v, max_h, fullscreen, minimised, above, below, modal;
 	bool skip_taskbar, skip_pager, sticky, attention, focused;
 	bool min_with_owner;        /* minimised because the window it belongs to was */
+	int snap;                   /* SNAP_LEFT...SNAP_BR, or SNAP_NONE (zoomed is max_v/max_h) */
+	int snap_step;              /* left or right: 0 a half, 1 a third, 2 two thirds; -1 its own */
+	double sx0, sy0, sx1, sy1;  /* its region, as fractions of its screen's work area */
 	unsigned long desktop;      /* 0..NDESKTOPS-1, or ALL_DESKTOPS */
 	bool visible;               /* its frame is mapped */
 
@@ -128,6 +134,8 @@ struct Client {
 	int s_mark;
 
 	int ignore_unmap;           /* unmaps of the program's window that were ours */
+	unsigned long serial;       /* the first request of ours about it: events from before
+				     * are about an earlier window with the same id */
 	Time ping_sent, ping_answer;
 	Time close_asked;           /* when closing was last asked of it */
 	bool managing;              /* still being set up */
@@ -160,7 +168,7 @@ extern bool dirty_stack, dirty_lists, dirty_workarea, dirty_titles;
 /* ---- Atoms ---- */
 enum {
 	WM_PROTOCOLS, WM_DELETE_WINDOW, WM_TAKE_FOCUS, WM_STATE, WM_CHANGE_STATE, WM_CLIENT_LEADER,
-	UTF8_STRING, MANAGER, MOTIF_WM_HINTS, GTK_FRAME_EXTENTS, G4_FRAME, G4_WM_TIME,
+	UTF8_STRING, MANAGER, MOTIF_WM_HINTS, GTK_FRAME_EXTENTS, G4_FRAME, G4_WM_TIME, G4_SNAP, G4_WM_SNAP,
 	NET_SUPPORTED, NET_SUPPORTING_WM_CHECK, NET_WM_NAME, NET_WM_VISIBLE_NAME, NET_WM_ICON_NAME,
 	NET_CLIENT_LIST, NET_CLIENT_LIST_STACKING, NET_NUMBER_OF_DESKTOPS, NET_DESKTOP_GEOMETRY,
 	NET_DESKTOP_VIEWPORT, NET_CURRENT_DESKTOP, NET_DESKTOP_NAMES, NET_ACTIVE_WINDOW, NET_WORKAREA,
@@ -271,6 +279,8 @@ bool in_button_group(Client *c, int x, int y);
 bool button_enabled(Client *c, int b);
 Extents decor_extents(Client *c);
 void frame_update_grip(Client *c);
+int frame_radius(Client *c);
+void frame_update_corners(Client *c);
 
 /* ---- stack.c (stacking and focus) ---- */
 int layer_of(Client *c);
@@ -321,6 +331,40 @@ void drag_timer(void);
 void drag_sync_alarm(XEvent *e);
 Client *drag_client(void);
 void cycle_forget(Client *c);
+
+/* ---- reveal.c ---- */
+bool reveal_over_fullscreen(Client *c);
+void reveal_update(void);
+bool reveal_enter(XCrossingEvent *e);
+long reveal_wait_ms(void);
+void reveal_timer(void);
+
+/* ---- snap.c ---- */
+bool snappable(Client *c);
+void snap_set(Client *c, int snap);
+void snap_to(Client *c, int target, int step);
+void snap_to_on(Client *c, int target, int step, Rect mon);
+void snap_refit(Client *c, bool glide);
+void snap_forget(Client *c);
+void snap_restore(Client *c);
+void snap_unsnap_at(Client *c, int px, int py);
+void snap_key(Client *c, int action);
+int snap_target_at(int x, int y, Rect *mon);
+Rect snap_target_frame(Client *c, int target, Rect mon);
+void snap_preview_show(Client *c, Rect r);
+void snap_preview_hide(void);
+void snap_preview_forget(Client *c);
+Window snap_preview_below(Client **c);
+long snap_wait_ms(void);
+void snap_timer(void);
+void snap_expose(XExposeEvent *e);
+bool split_begin(Client *c, int edges);
+void split_motion(int dx, int dy);
+bool split_active(void);
+void split_end(void);
+void split_forget(Client *c);
+void snap_save(Client *c);
+void snap_load(Client *c);
 
 /* ---- main.c ---- */
 extern Cursor cur_normal, cur_move, cur_resize[16];

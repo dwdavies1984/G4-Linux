@@ -71,6 +71,29 @@ def main():
         check(s.wm.poll() is None, 'g4-wm still running')
         time.sleep(1)
         s.shot('desktop-shell-after' + ('-comp' if with_comp else ''))
+        # Full screen, Catalina's way: the real menu bar brought over it at the top edge,
+        # staying while one of its menus is open.
+        bar = [c for c in s.clients() if '_NET_WM_WINDOW_TYPE_DOCK' in
+               [s.name(a) for a in (s.prop(s.win(c), '_NET_WM_WINDOW_TYPE') or [])] and s.geom(c)[1] == 0][0]
+        subprocess.run(['wmctrl', '-i', '-r', hex(b), '-b', 'add,fullscreen'])
+        check(wait_for(lambda: s.geom(b) == (0, 0, w.SW, w.SH)), 'the terminal full screen')
+        above = lambda: s.stacking().index(bar) > s.stacking().index(b)
+        xdo('mousemove', 600, 400)
+        check(wait_for(lambda: not above()), 'the menu bar under it')
+        xdo('mousemove', 600, 0)
+        check(wait_for(lambda: above()), 'the pointer at the top: the menu bar over it')
+        time.sleep(0.5)
+        xdo('mousemove', 245, 10)          # the Window menu
+        xdo('click', 1)
+        time.sleep(0.8)
+        xdo('mousemove', 260, 60)
+        time.sleep(0.6)
+        check(above(), 'its Window menu open: it stays')
+        s.shot('fullscreen-reveal' + ('-comp' if with_comp else ''))
+        xdo('key', 'Escape')
+        xdo('mousemove', 600, 400)
+        check(wait_for(lambda: not above(), 3), 'menu closed, pointer away: under again')
+        subprocess.run(['wmctrl', '-i', '-r', hex(b), '-b', 'remove,fullscreen'])
     except w.Fail as e:
         print('FAIL', e)
         ok = False
