@@ -16,7 +16,7 @@ PKG_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(PKGS))
 PKG_LIBS := $(shell $(PKG_CONFIG) --libs $(PKGS))
 
 SRCS = main.c window.c loader.c thumbs.c grid.c columns.c covers.c gallery.c preview.c quickview.c info.c ops.c volumes.c \
-	tags.c search.c media.c
+	tags.c search.c media.c apps.c
 OBJS = $(SRCS:.c=.o)
 
 all: g4-files

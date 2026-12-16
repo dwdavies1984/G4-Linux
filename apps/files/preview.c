@@ -4,7 +4,7 @@
  * size; "Information" (Created, Modified, Last opened, a picture's dimensions, a song's
  * or film's length, and with Show More where it is and its exact size); its tags; and
  * at the bottom its quick actions: Rotate Left for pictures that can be turned without
- * loss, and More… (the programs that open it).
+ * loss, Markup for a picture or PDF (in Pictures), and More… (the programs that open it).
  *
  * It keeps none of the views' Entries: what it shows is copied when it is told, and the
  * item is found again by its Loader and key when its big preview arrives. Arrow keys
@@ -28,7 +28,7 @@ struct Preview {
 	Win *w;
 	gboolean big;
 	GtkWidget *box, *pic, *name, *kind, *empty, *content, *more_link, *grid, *keys[N_ROWS], *vals[N_ROWS];
-	GtkWidget *tags_box, *tags_names, *actions, *rotate_btn;
+	GtkWidget *tags_box, *tags_names, *actions, *rotate_btn, *markup_btn;
 	gboolean show_more, have_big;
 	/* what it shows */
 	GFile *file;
@@ -355,6 +355,8 @@ void preview_show(Preview *p, GList *entries)
 	for (GList *l = entries; l && turn; l = l->next)
 		turn = ops_can_rotate(l->data);
 	gtk_widget_set_visible(p->rotate_btn, turn);
+	apps_refresh();
+	gtk_widget_set_visible(p->markup_btn, p->count == 1 && !file_is_trash(win_target_dir(p->w)) && markup_can(e));
 	gtk_label_set_text(GTK_LABEL(p->tags_names), "");
 	GList *kids = gtk_container_get_children(GTK_CONTAINER(p->tags_box));
 	for (GList *k = kids; k; k = k->next)
@@ -384,6 +386,13 @@ static void on_rotate(GtkButton *b, Preview *p)
 	GList *sel = win_selected(p->w);
 	ops_rotate_left(GTK_WINDOW(p->w->window), sel);
 	g_list_free(sel);
+}
+
+static void on_markup(GtkButton *b, Preview *p)
+{
+	(void)b;
+	if (p->file)
+		markup_open(GTK_WINDOW(p->w->window), p->file);
 }
 
 static void on_open_with(GtkMenuItem *mi, Preview *p)
@@ -590,6 +599,12 @@ Preview *preview_new(Win *w, gboolean big)
 	gtk_widget_set_no_show_all(p->rotate_btn, TRUE);
 	gtk_widget_show_all(gtk_bin_get_child(GTK_BIN(p->rotate_btn)));
 	gtk_box_pack_start(GTK_BOX(p->actions), p->rotate_btn, FALSE, FALSE, 0);
+	p->markup_btn = action_button("markup", "Markup");
+	gtk_widget_set_tooltip_text(p->markup_btn, "Draw, write and sign on it, crop and turn it, in Pictures");
+	g_signal_connect(p->markup_btn, "clicked", G_CALLBACK(on_markup), p);
+	gtk_widget_set_no_show_all(p->markup_btn, TRUE);
+	gtk_widget_show_all(gtk_bin_get_child(GTK_BIN(p->markup_btn)));
+	gtk_box_pack_start(GTK_BOX(p->actions), p->markup_btn, FALSE, FALSE, 0);
 	GtkWidget *more = action_button("more-actions", "More…");
 	g_signal_connect(more, "clicked", G_CALLBACK(on_more), p);
 	gtk_box_pack_start(GTK_BOX(p->actions), more, FALSE, FALSE, 0);

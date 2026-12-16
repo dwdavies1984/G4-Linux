@@ -361,6 +361,16 @@ static gboolean open_doc(Doc *d)
 
 /* ---- Search, text, annotations ---- */
 
+/* Where a file is written before it takes the place of dest: beside it, hidden (".name.what"),
+ * so a folder shown in Files doesn't flash a half-made file. */
+static char *hidden_beside(const char *dest, const char *what)
+{
+	g_autofree char *dir = g_path_get_dirname(dest), *base = g_path_get_basename(dest);
+	g_autofree char *name = g_strdup_printf(".%s.%s", base, what);
+	return g_build_filename(dir, name, NULL);
+}
+
+
 static void search_step(Doc *d)
 {
 	fz_context *ctx = d->ctx;
@@ -727,7 +737,7 @@ static void do_save(Doc *d, Task *t)
 				pdf_save_document(ctx, d->pdf, dest, &o);
 			} else {
 				/* The whole file, written beside it and then put in its place. */
-				tmp = g_strdup_printf("%s.saving", dest);
+				tmp = hidden_beside(dest, "saving");
 				o.do_garbage = 1;
 				pdf_save_document(ctx, d->pdf, tmp, &o);
 			}

@@ -262,7 +262,9 @@ static void mk_size(gpointer data)
 static gboolean draw_canvas(GtkWidget *wd, cairo_t *cr, ImgMarkup *im)
 {
 	int vw = gtk_widget_get_allocated_width(wd), vh = gtk_widget_get_allocated_height(wd);
-	cairo_set_source_rgb(cr, .93, .93, .94);
+	GdkRGBA bg = {.925, .925, .937, 1};
+	gtk_style_context_lookup_color(gtk_widget_get_style_context(wd), "g4_window", &bg);   /* (Light or Dark) */
+	gdk_cairo_set_source_rgba(cr, &bg);
 	cairo_paint(cr);
 	if (!im->work)
 		return TRUE;
@@ -349,6 +351,16 @@ static gboolean canvas_release(GtkWidget *wd, GdkEventButton *e, ImgMarkup *im)
 static void mk_redraw(gpointer data) { gtk_widget_queue_draw(((ImgMarkup *)data)->canvas); }
 
 /* ---- Saving ---- */
+
+/* Where a file is written before it takes the place of dest: beside it, hidden (".name.what"),
+ * so a folder shown in Files doesn't flash a half-made file. */
+static char *hidden_beside(const char *dest, const char *what)
+{
+	g_autofree char *dir = g_path_get_dirname(dest), *base = g_path_get_basename(dest);
+	g_autofree char *name = g_strdup_printf(".%s.%s", base, what);
+	return g_build_filename(dir, name, NULL);
+}
+
 
 typedef struct {
 	char *src, *dest;
@@ -444,7 +456,7 @@ static gboolean turn_losslessly(SaveJob *j, GError **error)
 	if (orient < 1 || orient > 8 || camera_quarters[orient] < 0)
 		return FALSE;
 	int total = (((q + camera_quarters[orient]) % 4) + 4) % 4;
-	g_autofree char *tmp = g_strdup_printf("%s.turning", j->dest);
+	g_autofree char *tmp = hidden_beside(j->dest, "turning");
 	char deg[8];
 	g_snprintf(deg, sizeof deg, "%d", total * 90);
 	const char *argv[] = {jt, "-copy", "all", "-perfect", "-rotate", deg, "-outfile", tmp, j->src, NULL};
@@ -513,7 +525,7 @@ static void save_thread(GTask *task, gpointer src, gpointer data, GCancellable *
 		cairo_surface_destroy(s);
 	}
 	const char *fmt = format_of(j->dest);
-	g_autofree char *tmp = g_strdup_printf("%s.saving", j->dest);
+	g_autofree char *tmp = hidden_beside(j->dest, "saving");
 	gboolean ok = !g_strcmp0(fmt, "jpeg") ? gdk_pixbuf_save(done, tmp, "jpeg", &e, "quality", "92", NULL)
 						: gdk_pixbuf_save(done, tmp, fmt ? fmt : "png", &e, NULL);
 	g_object_unref(done);

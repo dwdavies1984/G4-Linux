@@ -186,6 +186,30 @@ static gboolean draw_glyph(GtkWidget *w, cairo_t *cr, gpointer data)
 			cairo_arc(cr, .5 + i * .17, .5, .055, 0, 2 * G_PI);
 			cairo_fill(cr);
 		}
+	} else if (!strcmp(name, "markup")) {           /* a pen's nib in a ring: Markup, as Pictures' */
+		cairo_set_line_width(cr, 1.4 / s);
+		cairo_arc(cr, .5, .5, .4, 0, 2 * G_PI);
+		cairo_stroke(cr);
+		cairo_move_to(cr, .33, .72);
+		cairo_line_to(cr, .5, .27);
+		cairo_line_to(cr, .67, .72);
+		cairo_move_to(cr, .4, .55);
+		cairo_line_to(cr, .6, .55);
+		cairo_stroke(cr);
+	} else if (!strcmp(name, "share")) {            /* a box with an arrow rising out of it */
+		cairo_set_line_width(cr, 1.5 / s);
+		cairo_move_to(cr, .38, .4);
+		cairo_line_to(cr, .22, .4);
+		cairo_line_to(cr, .22, .9);
+		cairo_line_to(cr, .78, .9);
+		cairo_line_to(cr, .78, .4);
+		cairo_line_to(cr, .62, .4);
+		cairo_move_to(cr, .5, .64);
+		cairo_line_to(cr, .5, .08);
+		cairo_move_to(cr, .35, .22);
+		cairo_line_to(cr, .5, .08);
+		cairo_line_to(cr, .65, .22);
+		cairo_stroke(cr);
 	} else if (!strcmp(name, "eye")) {
 		cairo_move_to(cr, .06, .5);
 		cairo_curve_to(cr, .3, .16, .7, .16, .94, .5);
@@ -774,101 +798,156 @@ void show_error(GtkWindow *parent, const char *primary, const char *secondary)
 
 /* ---- Look ---- */
 
+/* (in the theme's colours, g4_*: Light and Dark both; Quick Look stays dark) */
 static const char *CSS =
-	"window.g4-files, window.g4-files-aux { background: #f6f6f8; }"
+	"window.g4-files, window.g4-files-aux { background: @g4_window; }"
 	".g4-files label, .g4-files entry, .g4-files button, .g4-files-aux label, .g4-files-aux entry, .g4-files-aux button,"
-	" .g4-files treeview, .g4-files-aux treeview { font-family: Inter; font-size: 13px; color: #1d1d1f; }"
+	" .g4-files treeview, .g4-files-aux treeview { font-family: Inter; font-size: 13px; color: @g4_text; }"
 	".g4-files .bar-holder, .g4-files .bar-holder viewport { background: none; border: none; box-shadow: none; }"
-	".g4-files .toolbar { background: #e9e8ea; border-bottom: 1px solid #cdcccf; padding: 6px 10px 7px; }"
-	".g4-files .toolbar button { min-height: 22px; min-width: 26px; padding: 0 7px; border-radius: 5px; border: 1px solid #c9c8cc;"
-	"  background: #fbfbfc; box-shadow: 0 1px rgba(0,0,0,.05); color: #5c5c61; outline: none; }"
-	".g4-files .toolbar button:hover { background: #ffffff; }"
-	".g4-files .toolbar button:active { background: #dcdcdf; color: #1d1d1f; }"
-	".g4-files .toolbar button:checked { background: #6b6b70; border-color: #626267; color: #ffffff; }"
-	".g4-files .toolbar button:disabled { color: #b6b6ba; background: #f6f6f7; }"
+	".g4-files .toolbar { background: mix(@g4_toolbar_top, @g4_toolbar_bottom, 0.5); border-bottom: 1px solid @g4_toolbar_line; padding: 6px 10px 7px; }"
+	".g4-files .toolbar button { min-height: 22px; min-width: 26px; padding: 0 7px; border-radius: 5px; border: 1px solid @g4_border;"
+	"  background: @g4_control; box-shadow: 0 1px @g4_shadow; color: mix(@g4_text_secondary, @g4_text, 0.3); outline: none; }"
+	".g4-files .toolbar button:hover { background: @g4_control_hover; }"
+	".g4-files .toolbar button:active { background: @g4_control_active; color: @g4_text; }"
+	".g4-files .toolbar button:checked { background: mix(@g4_text_secondary, @g4_window, 0.2); border-color: @g4_border; color: #ffffff; }"
+	".g4-files .toolbar button:disabled { color: @g4_text_disabled; background: @g4_control_disabled; }"
 	".g4-files .toolbar .linked button { border-radius: 0; border-right-width: 0; }"
 	".g4-files .toolbar .linked button:first-child { border-radius: 5px 0 0 5px; }"
 	".g4-files .toolbar .linked button:last-child { border-radius: 0 5px 5px 0; border-right-width: 1px; }"
-	".g4-files .toolbar entry { min-height: 22px; border-radius: 6px; border: 1px solid #cbcace; background: #ffffff; padding: 0 6px; box-shadow: none; }"
-	".g4-files .toolbar entry:focus { border-color: #0a78f0; box-shadow: 0 0 0 3px rgba(10,120,240,.28); }"
-	".g4-files .tabbar { background: #d4d3d6; border-bottom: 1px solid #bdbcc0; min-height: 24px; }"
-	".g4-files .tabbar .tab { border: none; border-right: 1px solid #bdbcc0; border-radius: 0; background: #d4d3d6; box-shadow: none;"
+	".g4-files .toolbar entry { min-height: 22px; border-radius: 6px; border: 1px solid @g4_border; background: @g4_content; padding: 0 6px; box-shadow: none; }"
+	".g4-files .toolbar entry:focus { border-color: @g4_accent; box-shadow: 0 0 0 3px alpha(@g4_accent, .28); }"
+	".g4-files .tabbar { background: @g4_toolbar_bottom; border-bottom: 1px solid @g4_toolbar_line; min-height: 24px; }"
+	".g4-files .tabbar .tab { border: none; border-right: 1px solid @g4_toolbar_line; border-radius: 0; background: @g4_toolbar_bottom; box-shadow: none;"
 	"  padding: 0 4px; min-height: 24px; }"
-	".g4-files .tabbar .tab:hover { background: #cbcacd; }"
-	".g4-files .tabbar .tab.current { background: #e9e8ea; }"
-	".g4-files .tabbar .tab label { font-size: 12px; color: #4a4a4f; }"
-	".g4-files .tabbar .tab.current label { color: #1d1d1f; }"
-	".g4-files .tabbar .tab.drop-row { background: #b8d4f5; }"
+	".g4-files .tabbar .tab:hover { background: shade(@g4_toolbar_bottom, 0.96); }"
+	".g4-files .tabbar .tab.current { background: @g4_window; }"
+	".g4-files .tabbar .tab label { font-size: 12px; color: @g4_text_secondary; }"
+	".g4-files .tabbar .tab.current label { color: @g4_text; }"
+	".g4-files .tabbar .tab.drop-row { background: alpha(@g4_accent, .3); }"
 	".g4-files .tabbar button.close, .g4-files .tabbar button.new-tab { border: none; background: none; box-shadow: none; padding: 0 3px;"
-	"  min-height: 16px; min-width: 16px; color: #6b6b70; }"
-	".g4-files .tabbar button.close:hover, .g4-files .tabbar button.new-tab:hover { background: rgba(0,0,0,.08); border-radius: 3px; }"
-	".g4-files .pane { background: #ffffff; border-left: 1px solid #dcdcdf; }"
+	"  min-height: 16px; min-width: 16px; color: @g4_text_secondary; }"
+	".g4-files .tabbar button.close:hover, .g4-files .tabbar button.new-tab:hover { background: @g4_hover; border-radius: 3px; }"
+	".g4-files .pane { background: @g4_content; border-left: 1px solid @g4_separator; }"
 	".g4-files .pane .pane-name { font-weight: 600; font-size: 14px; }"
-	".g4-files .pane .pane-kind, .g4-files .pane .key { color: #86868b; font-size: 12px; }"
-	".g4-files .pane .pane-value { font-size: 12px; color: #1d1d1f; }"
+	".g4-files .pane .pane-kind, .g4-files .pane .key { color: @g4_text_secondary; font-size: 12px; }"
+	".g4-files .pane .pane-value { font-size: 12px; color: @g4_text; }"
 	".g4-files .pane .pane-head { font-weight: 700; font-size: 13px; }"
-	".g4-files .pane .pane-rule { background: #e3e3e6; min-height: 1px; }"
-	".g4-files .pane button.link { border: none; background: none; box-shadow: none; padding: 0 2px; min-height: 16px; color: #0a78f0; }"
-	".g4-files .pane button.link label { color: #0a78f0; font-size: 12px; }"
-	".g4-files .pane button.action { border: none; background: none; box-shadow: none; padding: 2px 6px; color: #5c5c61; }"
-	".g4-files .pane button.action:hover { background: rgba(0,0,0,.05); border-radius: 6px; }"
-	".g4-files .pane button.action label { font-size: 11px; color: #5c5c61; }"
+	".g4-files .pane .pane-rule { background: @g4_separator; min-height: 1px; }"
+	".g4-files .pane button.link { border: none; background: none; box-shadow: none; padding: 0 2px; min-height: 16px; color: @g4_link; }"
+	".g4-files .pane button.link label { color: @g4_link; font-size: 12px; }"
+	".g4-files .pane button.action { border: none; background: none; box-shadow: none; padding: 2px 6px; color: @g4_text_secondary; }"
+	".g4-files .pane button.action:hover { background: @g4_hover; border-radius: 6px; }"
+	".g4-files .pane button.action label { font-size: 11px; color: @g4_text_secondary; }"
 	".g4-files .pane .tag-name { font-size: 12px; }"
-	".g4-files .gallery-strip { background: #ffffff; }"
+	".g4-files .gallery-strip { background: @g4_content; }"
 	".g4-files .group-head { font-weight: 700; }"
 	".tags-pop .pop-title { font-weight: 700; padding: 0 2px 4px; }"
-	".g4-files .sidebar, .g4-files .sidebar list, .g4-files .sidebar viewport { background: #e8ebef; border: none; }"
-	".g4-files .sidebar { border-right: 1px solid #c8ccd2; }"
+	".g4-files .sidebar, .g4-files .sidebar list, .g4-files .sidebar viewport { background: @g4_sidebar; border: none; }"
+	".g4-files .sidebar { border-right: 1px solid @g4_separator; }"
 	".g4-files .sidebar list { padding: 4px 0 10px; }"
-	".g4-files .sidebar .section { font-size: 11px; font-weight: 700; color: #7b8089; padding: 10px 12px 3px; }"
+	".g4-files .sidebar .section { font-size: 11px; font-weight: 700; color: @g4_text_secondary; padding: 10px 12px 3px; }"
 	".g4-files .sidebar row { padding: 2px 6px 2px 16px; min-height: 22px; background: none; border: none; outline: none; box-shadow: none; }"
-	".g4-files .sidebar row:hover { background: rgba(0,0,0,.04); }"
-	".g4-files .sidebar row:selected { background: #0a78f0; }"
+	".g4-files .sidebar row:hover { background: @g4_hover; }"
+	".g4-files .sidebar row:selected { background: @g4_accent; }"
 	".g4-files .sidebar row:selected label { color: #ffffff; font-weight: 600; }"
-	".g4-files .sidebar row.drop-row, .g4-files .sidebar row:drop(active) { background: rgba(10,120,240,.18); box-shadow: inset 0 0 0 2px #0a78f0; }"
-	".g4-files .sidebar button { padding: 0 3px; min-height: 16px; min-width: 16px; border: none; background: none; box-shadow: none; color: #6b6f77; }"
+	".g4-files .sidebar row.drop-row, .g4-files .sidebar row:drop(active) { background: alpha(@g4_accent, .18); box-shadow: inset 0 0 0 2px @g4_accent; }"
+	".g4-files .sidebar button { padding: 0 3px; min-height: 16px; min-width: 16px; border: none; background: none; box-shadow: none; color: @g4_text_secondary; }"
 	".g4-files .sidebar row:selected button { color: #ffffff; }"
-	".g4-files .sidebar .side-glyph { color: #76777c; }"
+	".g4-files .sidebar .side-glyph { color: @g4_text_secondary; }"
 	".g4-files .sidebar row:selected .side-glyph { color: #ffffff; }"
-	".g4-files .content, .g4-files .content viewport { background: #ffffff; }"
-	".g4-files .pathbar { background: #f6f6f8; border-top: 1px solid #d6d6db; padding: 0 6px; min-height: 22px; }"
+	".g4-files .content, .g4-files .content viewport { background: @g4_content; }"
+	".g4-files .pathbar { background: @g4_window; border-top: 1px solid @g4_separator; padding: 0 6px; min-height: 22px; }"
 	".g4-files .pathbar button { border: none; background: none; box-shadow: none; padding: 1px 3px; min-height: 18px; border-radius: 4px; }"
-	".g4-files .pathbar button:hover { background: rgba(0,0,0,.06); }"
+	".g4-files .pathbar button:hover { background: @g4_hover; }"
 	".g4-files .pathbar button label { font-size: 12px; }"
-	".g4-files .pathbar .sep { color: #8e8e93; font-size: 10px; }"
-	".g4-files .status { background-image: linear-gradient(#ececef, #dcdce0); border-top: 1px solid #c3c3c8; min-height: 22px; padding: 0 10px; }"
-	".g4-files .status label { font-size: 12px; color: #4a4a4f; }"
+	".g4-files .pathbar .sep { color: @g4_text_secondary; font-size: 10px; }"
+	".g4-files .status { background-image: linear-gradient(@g4_toolbar_top, @g4_toolbar_bottom); border-top: 1px solid @g4_toolbar_line; min-height: 22px; padding: 0 10px; }"
+	".g4-files .status label { font-size: 12px; color: @g4_text_secondary; }"
 	".g4-files .status scale { min-width: 90px; padding: 0; margin: 0; }"
-	".g4-files .status scale trough { min-height: 3px; background: #b9b9be; border: none; border-radius: 2px; }"
-	".g4-files .status scale slider { min-width: 11px; min-height: 11px; margin: -5px; border-radius: 6px; background: #ffffff; border: 1px solid #9a9aa0; }"
+	".g4-files .status scale trough { min-height: 3px; background: @g4_trough; border: none; border-radius: 2px; }"
+	".g4-files .status scale slider { min-width: 11px; min-height: 11px; margin: -5px; border-radius: 6px; background: #ffffff; border: 1px solid @g4_border; }"
 	".g4-files treeview.view, .g4-files-aux treeview.view { background-color: transparent; }"
-	".g4-files treeview.view:selected, .g4-files-aux treeview.view:selected { background-color: #0a78f0; color: #ffffff; }"
-	".g4-files treeview.view:selected:backdrop { background-color: #c9c9ce; color: #1d1d1f; }"
-	".g4-files treeview.view header button { background: #ffffff; border: none; border-bottom: 1px solid #d6d6db; border-right: 1px solid #e6e6ea;"
+	".g4-files treeview.view:selected, .g4-files-aux treeview.view:selected { background-color: @g4_accent; color: #ffffff; }"
+	".g4-files treeview.view:selected:backdrop { background-color: @g4_unfocused_selection; color: @g4_text; }"
+	".g4-files treeview.view header button { background: @g4_header; border: none; border-bottom: 1px solid @g4_separator; border-right: 1px solid @g4_separator;"
 	"  box-shadow: none; padding: 1px 6px; min-height: 18px; }"
-	".g4-files treeview.view header button label { color: #4a4a4f; font-size: 12px; font-weight: 500; }"
-	".g4-files treeview.view header button:hover { background: #f3f3f5; }"
-	".g4-files treeview.view.dnd-row { border: 2px solid #0a78f0; }"
-	".g4-files .column { background: #ffffff; border-right: 1px solid #e1e1e6; }"
-	".g4-files .preview { background: #ffffff; padding: 18px 14px; }"
+	".g4-files treeview.view header button label { color: @g4_text_secondary; font-size: 12px; font-weight: 500; }"
+	".g4-files treeview.view header button:hover { background: @g4_control_hover; }"
+	".g4-files treeview.view.dnd-row { border: 2px solid @g4_accent; }"
+	".g4-files .column { background: @g4_content; border-right: 1px solid @g4_separator; }"
+	".g4-files .preview { background: @g4_content; padding: 18px 14px; }"
 	".g4-files .preview .name { font-weight: 600; }"
-	".g4-files .preview .key, .g4-files-aux .key { color: #77777d; }"
-	".g4-files .rename entry, .g4-files entry.rename { border: 1px solid #0a78f0; border-radius: 3px; padding: 0 3px; min-height: 18px; background: #ffffff;"
+	".g4-files .preview .key, .g4-files-aux .key { color: @g4_text_secondary; }"
+	".g4-files .rename entry, .g4-files entry.rename { border: 1px solid @g4_accent; border-radius: 3px; padding: 0 3px; min-height: 18px; background: @g4_content;"
 	"  box-shadow: 0 1px 4px rgba(0,0,0,.25); }"
-	".g4-files paned > separator { background: #c8ccd2; min-width: 1px; min-height: 1px; }"
-	".g4-files .covers-pane > separator { min-height: 6px; background-image: linear-gradient(#e9e9ec, #d2d2d6); border-top: 1px solid #b8b8bd; }"
+	".g4-files paned > separator { background: @g4_separator; min-width: 1px; min-height: 1px; }"
+	".g4-files .covers-pane > separator { min-height: 6px; background-image: linear-gradient(@g4_toolbar_top, @g4_toolbar_bottom); border-top: 1px solid @g4_toolbar_line; }"
 	".g4-files-aux.quickview { background: #2b2b2e; }"
 	".g4-files-aux.quickview label { color: #f2f2f4; }"
 	".g4-files-aux.quickview .sub { color: #a9a9ae; }"
 	".g4-files-aux.quickview .title { font-weight: 600; }"
-	".g4-files-aux.quickview textview, .g4-files-aux.quickview textview text { background: #ffffff; color: #1d1d1f; font-family: Inter; font-size: 12px; }"
+	".g4-files-aux.quickview textview, .g4-files-aux.quickview textview text { background: @g4_content; color: @g4_text; font-family: Inter; font-size: 12px; }"
 	".g4-files-aux.quickview scrolledwindow { border: none; }"
-	".g4-files-aux.info { background: #ececef; }"
+	".g4-files-aux.quickview .qv-bar { padding: 6px 10px; background-image: linear-gradient(#45454a, #38383c); border-bottom: 1px solid #1c1c1e; }"
+	".g4-files-aux.quickview .qv-bar button { min-height: 22px; padding: 1px 9px; border-radius: 5px; border: 1px solid #1f1f22;"
+	"  background-image: linear-gradient(#5c5c61, #4e4e53); box-shadow: inset 0 1px rgba(255,255,255,.10); color: #f2f2f4; }"
+	".g4-files-aux.quickview .qv-bar button:hover { background-image: linear-gradient(#67676c, #58585d); }"
+	".g4-files-aux.quickview .qv-bar button:active { background-image: linear-gradient(#45454a, #505055); }"
+	".g4-files-aux.info { background: @g4_window; }"
 	".g4-files-aux.info .name { font-weight: 600; font-size: 14px; }"
 	".g4-files-aux.info expander title label { font-weight: 600; }"
 	".g4-files-aux.info .small, .g4-files-aux .small { font-size: 11px; }"
-	".g4-files-aux.progress { background: #f6f6f8; }"
-	".g4-files-aux.progress .job { padding: 10px 14px; border-bottom: 1px solid #dcdce0; }";
+	".g4-files-aux.progress { background: @g4_window; }"
+	".g4-files-aux.progress .job { padding: 10px 14px; border-bottom: 1px solid @g4_separator; }";
+
+/* ---- The theme's colours, for what Files draws itself (files.h) ---- */
+
+unsigned c_text = 0x1d1d1f, c_grey = 0x77777d, c_window = 0xf6f6f8, c_accent = 0x0a78f0, c_content = 0xffffff, c_row_alt = 0xf4f5f5, c_separator = 0xe1e1e5,
+	 c_unfocused = 0xcfcfd4;
+
+static unsigned theme_colour(GtkStyleContext *sc, const char *name, unsigned fallback)
+{
+	GdkRGBA c;
+	if (!gtk_style_context_lookup_color(sc, name, &c))
+		return fallback;
+	return ((unsigned)(c.red * 255 + .5) << 16) | ((unsigned)(c.green * 255 + .5) << 8) | (unsigned)(c.blue * 255 + .5);
+}
+
+void theme_colours_update(void)
+{
+	GtkWidgetPath *path = gtk_widget_path_new();
+	gtk_widget_path_append_type(path, GTK_TYPE_WINDOW);
+	GtkStyleContext *sc = gtk_style_context_new();
+	gtk_style_context_set_path(sc, path);
+	gtk_style_context_set_screen(sc, gdk_screen_get_default());
+	c_text = theme_colour(sc, "g4_text", 0x1d1d1f);
+	c_grey = theme_colour(sc, "g4_text_secondary", 0x77777d);
+	c_window = theme_colour(sc, "g4_window", 0xf6f6f8);
+	c_accent = theme_colour(sc, "g4_accent", 0x0a78f0);
+	c_content = theme_colour(sc, "g4_content", 0xffffff);
+	c_row_alt = theme_colour(sc, "g4_row_alt", 0xf4f5f5);
+	c_separator = theme_colour(sc, "g4_separator", 0xe1e1e5);
+	c_unfocused = theme_colour(sc, "g4_unfocused_selection", 0xcfcfd4);
+	g_object_unref(sc);
+	gtk_widget_path_unref(path);
+}
+
+static gboolean theme_later(gpointer u)
+{
+	(void)u;
+	theme_colours_update();
+	for (GList *w = gtk_window_list_toplevels(); w; w = g_list_delete_link(w, w))
+		gtk_widget_queue_draw(w->data);
+	return G_SOURCE_REMOVE;
+}
+
+static void on_theme_changed(GObject *o, GParamSpec *p, gpointer u)
+{
+	(void)o;
+	(void)p;
+	(void)u;
+	g_idle_add(theme_later, NULL);   /* (once GTK has read the new theme) */
+}
 
 /* ---- Starting ---- */
 
@@ -1045,12 +1124,15 @@ static void on_startup(GApplication *a, gpointer u)
 	gtk_css_provider_load_from_data(css, CSS, -1, NULL);
 	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 	g_object_unref(css);
+	theme_colours_update();
+	g_signal_connect(gtk_settings_get_default(), "notify::gtk-theme-name", G_CALLBACK(on_theme_changed), NULL);
 	char *m = g_find_program_in_path("mutool");
 	have_mutool = m != NULL;
 	g_free(m);
 	m = g_find_program_in_path("jpegtran");
 	have_jpegtran = m != NULL;
 	g_free(m);
+	apps_init();
 	thumbs_init();
 }
 

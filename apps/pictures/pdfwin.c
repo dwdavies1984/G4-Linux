@@ -320,16 +320,28 @@ static void quads(cairo_t *cr, const float *f, int n)
 	}
 }
 
+/* One of the theme's colours (g4_*: Light or Dark), or FALLBACK. */
+static GdkRGBA theme_colour(GtkWidget *wd, const char *name, const char *fallback)
+{
+	GdkRGBA c;
+	if (!gtk_style_context_lookup_color(gtk_widget_get_style_context(wd), name, &c))
+		gdk_rgba_parse(&c, fallback);
+	return c;
+}
+
 static gboolean draw_view(GtkWidget *wd, cairo_t *cr, PWin *w)
 {
 	int vw = gtk_widget_get_allocated_width(wd), vh = gtk_widget_get_allocated_height(wd);
-	cairo_set_source_rgb(cr, .82, .82, .84);
+	/* Around the pages: a shade darker than the window (Light or Dark); the paper stays white. */
+	GdkRGBA around = theme_colour(wd, "g4_window", "#ececec");
+	cairo_set_source_rgb(cr, around.red * .88, around.green * .88, around.blue * .88);
 	cairo_paint(cr);
 	if (!w->npages) {
 		PangoLayout *l = gtk_widget_create_pango_layout(wd, w->message ? w->message : "Opening…");
 		int tw, th;
 		pango_layout_get_pixel_size(l, &tw, &th);
-		cairo_set_source_rgb(cr, .35, .35, .38);
+		GdkRGBA ink = theme_colour(wd, "g4_text_secondary", "#6e6e73");
+		gdk_cairo_set_source_rgba(cr, &ink);
 		cairo_move_to(cr, (vw - tw) / 2.0, (vh - th) / 2.0);
 		pango_cairo_show_layout(cr, l);
 		g_object_unref(l);
@@ -385,7 +397,8 @@ static gboolean draw_view(GtkWidget *wd, cairo_t *cr, PWin *w)
 			}
 		}
 		if (w->sel && w->sel_page == i && w->sel->len) {
-			cairo_set_source_rgba(cr, .04, .47, .94, .28);
+			GdkRGBA sel = theme_colour(wd, "g4_accent", "#007aff");
+			cairo_set_source_rgba(cr, sel.red, sel.green, sel.blue, .28);
 			quads(cr, (float *)w->sel->data, (int)(w->sel->len / 8));
 			cairo_fill(cr);
 		}
@@ -423,12 +436,9 @@ static void thumbs_layout(PWin *w)
 static gboolean draw_thumbs(GtkWidget *wd, cairo_t *cr, PWin *w)
 {
 	int tw = gtk_widget_get_allocated_width(wd), th = gtk_widget_get_allocated_height(wd);
-	GdkRGBA bg;
-	GtkStyleContext *sc = gtk_widget_get_style_context(wd);
-	if (!gtk_style_context_lookup_color(sc, "theme_bg_color", &bg))
-		gdk_rgba_parse(&bg, "#e8ebef");
 	if (!w->npages)
 		return FALSE;
+	GdkRGBA ink = theme_colour(wd, "g4_text_secondary", "#6e6e73"), accent = theme_colour(wd, "g4_accent", "#007aff");
 	double each = thumb_each(w), ty = gtk_adjustment_get_value(w->tadj);
 	int a = MAX(0, (int)(ty / each)), b = MIN(w->npages - 1, (int)((ty + th) / each));
 	PangoLayout *l = gtk_widget_create_pango_layout(wd, "");
@@ -441,7 +451,7 @@ static gboolean draw_thumbs(GtkWidget *wd, cairo_t *cr, PWin *w)
 			x = (tw - ww) / 2;
 		}
 		if (i == w->last_page) {
-			cairo_set_source_rgba(cr, .04, .47, .94, .22);
+			cairo_set_source_rgba(cr, accent.red, accent.green, accent.blue, .28);
 			cairo_rectangle(cr, x - 6, y - 5, ww + 12, h + 10);
 			cairo_fill(cr);
 		}
@@ -465,7 +475,7 @@ static gboolean draw_thumbs(GtkWidget *wd, cairo_t *cr, PWin *w)
 		pango_layout_set_text(l, num, -1);
 		int lw, lh;
 		pango_layout_get_pixel_size(l, &lw, &lh);
-		cairo_set_source_rgb(cr, .3, .3, .33);
+		gdk_cairo_set_source_rgba(cr, &ink);
 		cairo_move_to(cr, (tw - lw) / 2.0, y + h + 5);
 		pango_cairo_show_layout(cr, l);
 	}
@@ -1480,17 +1490,18 @@ static void on_fit(GtkButton *b, PWin *w)
 	set_zoom(w, w->zoom == Z_WIDTH ? Z_PAGE : Z_WIDTH, 0);
 }
 
+/* (in the theme's colours, g4_*: Light and Dark both) */
 static const char css[] =
-	".g4-pdf .pdf-side { border-right: 1px solid #c8ccd2; background-color: #e8ebef; }\n"
+	".g4-pdf .pdf-side { border-right: 1px solid @g4_separator; background-color: @g4_sidebar; }\n"
 	".g4-pdf .pdf-side .side-switch { margin: 6px 8px; }\n"
 	".g4-pdf .pdf-side .side-switch button { padding: 1px 8px; font-size: 11px; }\n"
 	".g4-pdf .pdf-side treeview.view, .g4-pdf .pdf-side list { background-color: transparent; }\n"
 	".g4-pdf .pdf-side list row { padding: 5px 12px; }\n"
-	".g4-pdf .pdf-side .count { color: #7b8089; }\n"
-	".g4-pdf .search-bar { background-image: linear-gradient(#ececef, #e1e1e5); border-bottom: 1px solid #c3c3c8; padding: 2px 10px; }\n"
-	".g4-pdf .search-bar label { font-size: 12px; color: #4a4a4f; }\n"
+	".g4-pdf .pdf-side .count { color: @g4_text_secondary; }\n"
+	".g4-pdf .search-bar { background-image: linear-gradient(@g4_toolbar_top, @g4_toolbar_bottom); border-bottom: 1px solid @g4_toolbar_line; padding: 2px 10px; }\n"
+	".g4-pdf .search-bar label { font-size: 12px; color: @g4_text_secondary; }\n"
 	".g4-pdf .search-bar button { min-height: 18px; padding: 0 7px; }\n"
-	".g4-pdf .markup-bar { background-image: linear-gradient(#f3f3f5, #e6e6ea); border-bottom: 1px solid #c3c3c8; padding: 4px 10px; }\n"
+	".g4-pdf .markup-bar { background-image: linear-gradient(@g4_toolbar_top, @g4_toolbar_bottom); border-bottom: 1px solid @g4_toolbar_line; padding: 4px 10px; }\n"
 	".g4-pdf .markup-bar button { min-height: 22px; min-width: 24px; padding: 0 6px; }\n"
 	".g4-pdf .markup-bar button.more { min-width: 12px; padding: 0 2px; }\n"
 	".g4-pdf .markup-bar button.suggested-action { padding: 0 12px; }\n";

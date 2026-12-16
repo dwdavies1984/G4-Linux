@@ -18,10 +18,18 @@
 #include <gio/gio.h>
 #include <gio/gdesktopappinfo.h>
 
-#define C_TEXT   0x1d1d1f
-#define C_GREY   0x77777d
-#define C_ACCENT 0x0a78f0
-#define C_BG     0xf6f6f8
+/* Drawing colours, from the theme (Light or Dark, and the accent): theme_colours_update()
+ * (main.c) reads them again when the theme changes. */
+extern unsigned c_text, c_grey, c_window, c_accent, c_content, c_row_alt, c_separator, c_unfocused;
+void theme_colours_update(void);
+#define C_TEXT   c_text
+#define C_GREY   c_grey
+#define C_ACCENT c_accent
+#define C_CONTENT c_content
+#define C_ROW_ALT c_row_alt
+#define C_SEPARATOR c_separator
+#define C_UNFOCUSED c_unfocused
+#define C_BG     c_window
 
 /* ---- Rows ---- */
 
@@ -156,6 +164,23 @@ gboolean media_dimensions(const char *path, const char *type, int *w, int *h);
 gint64 media_duration_ms(const char *path, const char *type);    /* -1: not known; in a thread */
 gboolean media_is_timed(const char *type);
 
+/* ---- The other programs: Markup (Pictures), Share > Mail, Compress (apps.c) ---- */
+
+extern gboolean have_pictures, have_mail, have_archive;
+void apps_init(void);
+void apps_refresh(void);              /* installed or removed since? (at most every 3 s) */
+void win_apps_changed(void);          /* window.c: Share shown or hidden in every toolbar */
+gboolean markup_can(Entry *e);
+void markup_open(GtkWindow *parent, GFile *file);
+gboolean pictures_opens(Entry *e);
+void pictures_open(GtkWindow *parent, GFile *file);
+gboolean share_can(GList *entries);
+void share_mail(GtkWindow *parent, GList *entries);
+GtkWidget *share_menu(Win *w, GList *entries);
+gboolean compress_can(Win *w, GList *entries);
+char *compress_label(GList *entries);
+void compress_items(Win *w, GList *entries);
+
 /* ---- Misc helpers (main.c) ---- */
 
 extern gboolean have_mutool, have_jpegtran;
@@ -238,7 +263,7 @@ struct Win {
 	GtkTreePath *list_defer_path;
 	/* Narrow windows: the toolbar folds what doesn't fit into », the search field
 	 * becomes a button, the sidebar hides itself (window.c, "Narrow windows"). */
-	GtkWidget *side, *tool_nav, *tool_views, *tool_group, *tool_act, *tool_tags, *search_btn, *more_btn, *pathbar_sw;
+	GtkWidget *side, *tool_nav, *tool_views, *tool_group, *tool_act, *tool_share, *tool_tags, *search_btn, *more_btn, *pathbar_sw;
 	int side_pref, tb_width, page_width;
 	gboolean pane_fitted;
 	GtkTreeModel *grouped_src;    /* what the List view's grouped rows follow */
@@ -350,6 +375,7 @@ void columns_show_preview(Columns *c, gboolean on);
 void quickview_toggle(Win *w);
 void quickview_close(Win *w);
 void quickview_update(Win *w);
+void quickview_file_changed(Win *w);   /* the file shown may have changed on disk */
 gboolean quickview_open(Win *w);
 void info_show(GtkWindow *parent, GFile *file);
 

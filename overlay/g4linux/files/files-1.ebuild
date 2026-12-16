@@ -21,7 +21,8 @@ DEPEND="
 "
 # Its own thumbnails and volume handling: no Tumbler or thunar-volman. mutool (mupdf)
 # for a PDF's first page in Quick View and Gallery; jpegtran (libjpeg-turbo) to turn
-# JPEGs without loss (Rotate Left).
+# JPEGs without loss (Rotate Left). Markup (g4linux/pictures), Share > Mail
+# (g4linux/mail) and Compress (g4linux/archive) are offered when those are installed.
 RDEPEND="${DEPEND}
 	gnome-base/gvfs[udisks]
 	gnome-base/librsvg

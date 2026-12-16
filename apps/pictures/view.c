@@ -161,10 +161,12 @@ static void draw_message(View *v, cairo_t *cr, const char *text)
 	pango_layout_set_width(l, (vw - 40) * PANGO_SCALE);
 	pango_layout_set_alignment(l, PANGO_ALIGN_CENTER);
 	pango_layout_get_pixel_size(l, &w, &h);
+	GdkRGBA ink = {.45, .45, .48, 1};
+	gtk_style_context_lookup_color(gtk_widget_get_style_context(v->da), "g4_text_secondary", &ink);
 	if (v->dark)
 		cairo_set_source_rgb(cr, .75, .75, .78);
 	else
-		cairo_set_source_rgb(cr, .45, .45, .48);
+		gdk_cairo_set_source_rgba(cr, &ink);
 	cairo_move_to(cr, 20, (vh - h) / 2);
 	pango_cairo_show_layout(cr, l);
 	g_object_unref(l);
@@ -172,11 +174,12 @@ static void draw_message(View *v, cairo_t *cr, const char *text)
 
 static gboolean on_draw(GtkWidget *da, cairo_t *cr, View *v)
 {
-	(void)da;
+	GdkRGBA bg = {.925, .925, .937, 1};
+	gtk_style_context_lookup_color(gtk_widget_get_style_context(da), "g4_window", &bg);   /* (Light or Dark) */
 	if (v->dark)
 		cairo_set_source_rgb(cr, 0, 0, 0);
 	else
-		cairo_set_source_rgb(cr, .925, .925, .937);
+		gdk_cairo_set_source_rgba(cr, &bg);
 	cairo_paint(cr);
 	if (v->message) {
 		draw_message(v, cr, v->message);

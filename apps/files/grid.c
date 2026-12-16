@@ -254,7 +254,7 @@ static void draw_label(Grid *g, cairo_t *cr, Entry *e, int i, gboolean focus)
 			double x = lr.x + log.x / PANGO_SCALE - 5, y = lr.y + log.y / PANGO_SCALE, w = log.width / PANGO_SCALE + 10,
 			       h = log.height / PANGO_SCALE;
 			rounded(cr, x, y, w, h + 1, (h + 1) / 2.0);
-			set_rgb(cr, focus ? C_ACCENT : 0xcfcfd4, 1);
+			set_rgb(cr, focus ? C_ACCENT : C_UNFOCUSED, 1);
 			cairo_fill(cr);
 		} while (pango_layout_iter_next_line(it));
 		pango_layout_iter_free(it);
@@ -298,7 +298,7 @@ static gboolean on_draw(GtkWidget *a, cairo_t *cr, Grid *g)
 	ensure_rows(g);
 	if (g->width != gtk_widget_get_allocated_width(a) || g->height != gtk_widget_get_allocated_height(a))
 		relayout(g);
-	cairo_set_source_rgb(cr, 1, 1, 1);
+	set_rgb(cr, C_CONTENT, 1);
 	cairo_paint(cr);
 	if (!g->layout) {
 		g->layout = gtk_widget_create_pango_layout(a, NULL);
@@ -334,7 +334,7 @@ static gboolean on_draw(GtkWidget *a, cairo_t *cr, Grid *g)
 			cairo_move_to(cr, MARGIN + 4, hy + 6);
 			pango_cairo_show_layout(cr, g->head_layout);
 			cairo_rectangle(cr, MARGIN, hy + HEAD_H - 5, g->width - 2 * MARGIN, 1);
-			set_rgb(cr, 0xe1e1e5, 1);
+			set_rgb(cr, C_SEPARATOR, 1);
 			cairo_fill(cr);
 		}
 		int r0 = MAX(0, (int)((v - sc->y0) / g->ch)), r1 = MIN(srows - 1, (int)((v + H - sc->y0) / g->ch));

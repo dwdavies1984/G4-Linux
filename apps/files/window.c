@@ -77,7 +77,7 @@ static void name_text_data(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeMode
 		return;
 	}
 	if (e->header) {   /* a group's title, with Group By */
-		g_object_set(r, "text", e->name, "foreground", "#1d1d1f", "style", PANGO_STYLE_NORMAL, "weight", PANGO_WEIGHT_BOLD, NULL);
+		g_object_set(r, "text", e->name, "foreground", NULL, "style", PANGO_STYLE_NORMAL, "weight", PANGO_WEIGHT_BOLD, NULL);
 		return;
 	}
 	g_object_set(r, "text", e->name, "foreground", e->dummy || e->hidden ? "#8e8e93" : NULL,
@@ -177,7 +177,7 @@ static gboolean list_stripes(GtkWidget *tvw, cairo_t *cr, gpointer u)
 	(void)u;
 	GtkTreeView *tv = GTK_TREE_VIEW(tvw);
 	int W = gtk_widget_get_allocated_width(tvw), H = gtk_widget_get_allocated_height(tvw);
-	cairo_set_source_rgb(cr, 1, 1, 1);
+	set_rgb(cr, C_CONTENT, 1);
 	cairo_paint(cr);
 	GdkRectangle vis;
 	gtk_tree_view_get_visible_rect(tv, &vis);
@@ -200,7 +200,7 @@ static gboolean list_stripes(GtkWidget *tvw, cairo_t *cr, gpointer u)
 			break;
 		if (k % 2) {
 			cairo_rectangle(cr, 0, MAX(y, oy), W, rh - MAX(0, oy - y));
-			set_rgb(cr, 0xf1f5fa, 1);
+			set_rgb(cr, C_ROW_ALT, 1);
 			cairo_fill(cr);
 		}
 	}
@@ -527,7 +527,7 @@ void list_attach_dnd(Win *w, GtkWidget *tv)
 static GtkTreeViewColumn *text_column(GtkTreeView *tv, const char *title, int sort, int width, float xalign, GtkTreeCellDataFunc f, Win *w)
 {
 	GtkCellRenderer *r = gtk_cell_renderer_text_new();
-	g_object_set(r, "xalign", xalign, "ellipsize", PANGO_ELLIPSIZE_END, "foreground", "#4a4a4f", NULL);
+	g_object_set(r, "xalign", xalign, "ellipsize", PANGO_ELLIPSIZE_END, NULL);
 	GtkTreeViewColumn *c = gtk_tree_view_column_new();
 	gtk_tree_view_column_set_title(c, title);
 	gtk_tree_view_column_pack_start(c, r, TRUE);
@@ -979,6 +979,7 @@ static void on_changed(Loader *l, gpointer p)
 	Win *w = p;
 	try_select_after(w);
 	win_selection_changed(w);
+	quickview_file_changed(w);
 }
 
 static void update_nav_buttons(Win *w)
@@ -1514,6 +1515,15 @@ static void win_do(Win *w, const char *a)
 		GList *sel = win_selected(w);
 		ops_rotate_left(gw, sel);
 		g_list_free(sel);
+	} else if (!strcmp(a, "markup")) {
+		GList *sel = win_selected(w);
+		if (sel && !sel->next && markup_can(sel->data))
+			markup_open(gw, ((Entry *)sel->data)->file);
+		g_list_free(sel);
+	} else if (!strcmp(a, "compress")) {
+		GList *sel = win_selected(w);
+		compress_items(w, sel);
+		g_list_free(sel);
 	} else if (!strcmp(a, "tags")) {
 		on_tags_btn(GTK_BUTTON(w->tags_btn), w);
 	} else if (g_str_has_prefix(a, "view")) {
@@ -1558,6 +1568,7 @@ static void menu_sep(GtkWidget *menu)
 
 static GtkWidget *build_menu(Win *w, gboolean on_items)
 {
+	apps_refresh();
 	GtkWidget *menu = gtk_menu_new();
 	GList *sel = on_items ? win_selected(w) : NULL;
 	int n = g_list_length(sel);
@@ -1605,15 +1616,28 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 		menu_sep(menu);
 		menu_add(menu, w, "Get Info", "info", TRUE);
 		menu_add(menu, w, "Rename", "rename", n == 1 && !in_trash && !e->is_app);
+		if (compress_can(w, sel)) {
+			/* As Catalina: Compress "name", or Compress N Items (Archive Utility). */
+			char *cl = compress_label(sel);
+			menu_add(menu, w, cl, "compress", TRUE);
+			g_free(cl);
+		}
 		menu_add(menu, w, "Duplicate", "duplicate", !in_trash);
 		char *qv = n == 1 ? g_strdup_printf("Quick View “%s”", e->name) : g_strdup_printf("Quick View %d Items", n);
 		menu_add(menu, w, qv, "quickview", TRUE);
 		g_free(qv);
+		if (n == 1 && !in_trash && markup_can(e))
+			menu_add(menu, w, "Markup", "markup", TRUE);
 		gboolean turn = !in_trash && n <= 100;
 		for (GList *l = sel; l && turn; l = l->next)
 			turn = ops_can_rotate(l->data);
 		if (turn)
 			menu_add(menu, w, "Rotate Left", "rotate", TRUE);
+		if (!in_trash && share_can(sel)) {
+			GtkWidget *sh = gtk_menu_item_new_with_label("Share");
+			gtk_menu_item_set_submenu(GTK_MENU_ITEM(sh), share_menu(w, sel));
+			gtk_menu_shell_append(GTK_MENU_SHELL(menu), sh);
+		}
 		menu_sep(menu);
 		char *cp = n == 1 ? g_strdup_printf("Copy “%s”", e->name) : g_strdup_printf("Copy %d Items", n);
 		menu_add(menu, w, cp, "copy", TRUE);
@@ -1708,6 +1732,16 @@ void win_popup_menu(Win *w, GdkEvent *ev, gboolean on_items)
 	gtk_menu_attach_to_widget(GTK_MENU(menu), w->window, NULL);
 	g_signal_connect(menu, "deactivate", G_CALLBACK(menu_destroy_later), NULL);
 	gtk_menu_popup_at_pointer(GTK_MENU(menu), ev);
+}
+
+static void on_share_btn(GtkButton *b, Win *w)
+{
+	GList *sel = win_selected(w);
+	GtkWidget *menu = share_menu(w, sel);
+	g_list_free(sel);
+	gtk_menu_attach_to_widget(GTK_MENU(menu), w->window, NULL);
+	g_signal_connect(menu, "deactivate", G_CALLBACK(menu_destroy_later), NULL);
+	gtk_menu_popup_at_widget(GTK_MENU(menu), GTK_WIDGET(b), GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, NULL);
 }
 
 static void on_action_button(GtkButton *b, Win *w)
@@ -2695,10 +2729,13 @@ static int item_width(GtkWidget *wd, GtkWidget *like)
 	return k ? k : 40;
 }
 
+#define N_FOLD 5
+static int n_fold = 4;          /* the groups that fold: Share's too, where Mail is */
+
 static int total(int nav, const int *width, const gboolean *show, int entry_w, int more)
 {
 	int t = nav + TOOL_GAP + entry_w + (more ? TOOL_GAP + more : 0);
-	for (int i = 0; i < 4; i++)
+	for (int i = 0; i < n_fold; i++)
 		if (show[i])
 			t += TOOL_GAP + width[i];
 	return t;
@@ -2714,11 +2751,14 @@ static void toolbar_fold_now(Win *w)
 	if (w->closing || w->tb_width <= 0)
 		return;
 	int avail = w->tb_width - TOOL_PAD;
-	/* Right to left, the order they fold in. */
-	GtkWidget *items[] = {w->tool_tags, w->tool_act, w->tool_group, w->tool_views};
-	int width[4];
-	gboolean show[4];
-	for (int i = 0; i < 4; i++) {
+	/* Right to left, the order they fold in (Share only where Mail is). */
+	GtkWidget *items[N_FOLD] = {w->tool_tags, w->tool_share, w->tool_act, w->tool_group, w->tool_views};
+	if (!have_mail)
+		memmove(items + 1, items + 2, sizeof items[0] * (N_FOLD - 2));
+	n_fold = have_mail ? N_FOLD : N_FOLD - 1;
+	int width[N_FOLD];
+	gboolean show[N_FOLD];
+	for (int i = 0; i < n_fold; i++) {
 		width[i] = item_width(items[i], NULL);
 		show[i] = TRUE;
 	}
@@ -2734,14 +2774,14 @@ static void toolbar_fold_now(Win *w)
 			entry_w = sbtn;
 		}
 	}
-	for (int i = 0; i < 4 && TOOL_TOTAL() > avail; i++) {
+	for (int i = 0; i < n_fold && TOOL_TOTAL() > avail; i++) {
 		show[i] = FALSE;
 		folded = TRUE;
 	}
 	if (entry && TOOL_TOTAL() > avail)   /* an open search field gives way last, down to a little */
 		entry_w = MAX(70, entry_w - (TOOL_TOTAL() - avail));
 #undef TOOL_TOTAL
-	for (int i = 0; i < 4; i++)
+	for (int i = 0; i < n_fold; i++)
 		gtk_widget_set_visible(items[i], show[i]);
 	gtk_widget_set_visible(w->more_btn, folded);
 	gtk_widget_set_visible(w->search_btn, !entry);
@@ -2762,6 +2802,19 @@ static void queue_fold(Win *w)
 {
 	if (!w->fold_id && !w->closing)
 		w->fold_id = g_idle_add_full(G_PRIORITY_HIGH_IDLE + 15, toolbar_fold, w, NULL);
+}
+
+/* Mail installed or removed while Files is open: every toolbar lays itself out again. */
+void win_apps_changed(void)
+{
+	for (GList *l = windows; l; l = l->next) {
+		Win *w = l->data;
+		if (!have_mail)
+			gtk_widget_hide(w->tool_share);
+		else if (!gtk_widget_get_visible(w->tool_share))
+			gtk_widget_show(w->tool_share);   /* (folded again into » if it doesn't fit) */
+		queue_fold(w);
+	}
 }
 
 static void on_toolbar_size(GtkWidget *sw, GdkRectangle *r, Win *w)
@@ -2906,6 +2959,13 @@ static void on_more(GtkButton *b, Win *w)
 		GtkWidget *mi = gtk_menu_item_new_with_label("Action");
 		gtk_menu_item_set_submenu(GTK_MENU_ITEM(mi), sub);
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
+	}
+	if (have_mail && !gtk_widget_get_visible(w->tool_share)) {
+		GList *sel = win_selected(w);
+		GtkWidget *mi = gtk_menu_item_new_with_label("Share");
+		gtk_menu_item_set_submenu(GTK_MENU_ITEM(mi), share_menu(w, sel));
+		gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
+		g_list_free(sel);
 	}
 	if (!gtk_widget_get_visible(w->tool_tags)) {
 		GList *sel = win_selected(w);
@@ -3680,6 +3740,13 @@ static Win *tab_new(Frame *f, GFile *location, ViewMode mode, Win *like)
 	g_signal_connect(act, "clicked", G_CALLBACK(on_action_button), w);
 	gtk_box_pack_start(GTK_BOX(tb), act, FALSE, FALSE, 0);
 	w->tool_act = act;
+	/* Share (Mail), where Mail is installed. */
+	w->tool_share = tool_button("share", "Share", FALSE);
+	g_signal_connect(w->tool_share, "clicked", G_CALLBACK(on_share_btn), w);
+	gtk_widget_show_all(w->tool_share);
+	gtk_widget_set_no_show_all(w->tool_share, TRUE);
+	gtk_widget_set_visible(w->tool_share, have_mail);
+	gtk_box_pack_start(GTK_BOX(tb), w->tool_share, FALSE, FALSE, 0);
 	w->tags_btn = tool_button("tag", "Tags", FALSE);
 	g_signal_connect(w->tags_btn, "clicked", G_CALLBACK(on_tags_btn), w);
 	gtk_box_pack_start(GTK_BOX(tb), w->tags_btn, FALSE, FALSE, 0);

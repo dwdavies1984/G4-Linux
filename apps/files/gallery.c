@@ -346,7 +346,7 @@ static gboolean draw_area(GtkWidget *a, cairo_t *cr, Gallery *g)
 	gint64 t0 = g_get_monotonic_time();
 	ensure_rows(g);
 	int W = gtk_widget_get_allocated_width(a), H = gtk_widget_get_allocated_height(a);
-	cairo_set_source_rgb(cr, 1, 1, 1);
+	set_rgb(cr, C_CONTENT, 1);
 	cairo_paint(cr);
 	Entry *e = row(g, g->cur);
 	if (!e)
@@ -404,7 +404,7 @@ static gboolean draw_strip(GtkWidget *a, cairo_t *cr, Gallery *g)
 {
 	ensure_rows(g);
 	int W = gtk_widget_get_allocated_width(a), H = gtk_widget_get_allocated_height(a), n = g->rows->len;
-	cairo_set_source_rgb(cr, 1, 1, 1);
+	set_rgb(cr, C_CONTENT, 1);
 	cairo_paint(cr);
 	int i0 = MAX(0, (int)((g->sx - 8) / CELL_W)), i1 = MIN(n - 1, (int)((g->sx + W) / CELL_W) + 1);
 	double cy = H / 2.0;
@@ -413,7 +413,7 @@ static gboolean draw_strip(GtkWidget *a, cairo_t *cr, Gallery *g)
 		double x = cell_x(i) - g->sx;
 		if (e->sel) {
 			rounded(cr, x + 2, cy - CELL_W / 2.0 + 2, CELL_W - 4, CELL_W - 4, 6);
-			set_rgb(cr, i == g->cur && gtk_widget_has_focus(g->area) ? 0xc6c6cb : 0xdcdce0, 1);
+			set_rgb(cr, i == g->cur && gtk_widget_has_focus(g->area) ? C_SEPARATOR : C_UNFOCUSED, 1);
 			cairo_fill(cr);
 		}
 		gboolean mine = e->thumb && e->thumb_plain && e->thumb_size == STRIP_PX;

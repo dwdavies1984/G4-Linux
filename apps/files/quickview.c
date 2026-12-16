@@ -1,18 +1,26 @@
 /* Quick View: the space bar shows what the chosen file holds without opening it.
  * Pictures scaled to fit, the start of a text file, a PDF's first page (drawn by
- * mutool), and for anything else its big icon, name, kind and size. The window never
+ * mutool, as big as the window), and for anything else its big icon, name, kind and
+ * size. Along the top, as Catalina's Quick Look: Rotate Left, Markup (in Pictures),
+ * Share, and Open with Pictures (or the program that opens it). The window never
  * takes the keyboard, so the arrow keys keep moving through the files and it follows;
- * space or Escape closes it.
+ * space or Escape closes it. When the file shown changes (Markup saved), it's read again.
  */
 #include "files.h"
 #include <glib/gstdio.h>
 #include <string.h>
 
+#define QV_BAR_H 36             /* the bar along the top: Rotate, Markup, Share, Open */
+
 struct QuickView {
 	Win *w;
 	GtkWidget *win, *stack, *area, *text, *icon, *name, *kind, *size, *date, *caption;
+	GtkWidget *bar, *b_rotate, *b_markup, *b_share, *b_open;
 	GdkPixbuf *pixbuf;
 	GFile *file;
+	gint64 mtime;
+	int pdf_w, pdf_h;       /* the box the PDF's page was drawn to fit (0: not a PDF) */
+	guint grow_id;          /* drawing it again, bigger, once the window has grown */
 	GCancellable *cancel;
 	guint gen;
 };
@@ -209,6 +217,99 @@ static gboolean is_text(const char *type)
 	       !strcmp(type, "application/javascript") || !strcmp(type, "application/x-perl") || !strcmp(type, "application/x-ruby");
 }
 
+/* ---- The bar along the top ---- */
+
+static Entry *qv_entry(QuickView *q)
+{
+	GList *sel = win_selected(q->w);
+	Entry *e = sel ? sel->data : NULL;
+	g_list_free(sel);
+	return e;
+}
+
+static void on_qv_rotate(GtkButton *b, QuickView *q)
+{
+	(void)b;
+	GList *sel = win_selected(q->w);
+	ops_rotate_left(GTK_WINDOW(q->w->window), sel);
+	g_list_free(sel);
+}
+
+static void on_qv_markup(GtkButton *b, QuickView *q)
+{
+	(void)b;
+	Entry *e = qv_entry(q);
+	if (!e || !markup_can(e))
+		return;
+	markup_open(GTK_WINDOW(q->w->window), e->file);
+	quickview_close(q->w);          /* Markup goes on in Pictures */
+}
+
+static void on_qv_share(GtkButton *b, QuickView *q)
+{
+	GList *sel = win_selected(q->w);
+	GtkWidget *menu = share_menu(q->w, sel);
+	g_list_free(sel);
+	gtk_menu_attach_to_widget(GTK_MENU(menu), q->win, NULL);
+	g_signal_connect(menu, "deactivate", G_CALLBACK(menu_destroy_later), NULL);
+	gtk_menu_popup_at_widget(GTK_MENU(menu), GTK_WIDGET(b), GDK_GRAVITY_SOUTH_EAST, GDK_GRAVITY_NORTH_EAST, NULL);
+}
+
+static void on_qv_open(GtkButton *b, QuickView *q)
+{
+	(void)b;
+	Entry *e = qv_entry(q);
+	if (!e)
+		return;
+	if (pictures_opens(e)) {
+		pictures_open(GTK_WINDOW(q->w->window), e->file);
+	} else {
+		GList *one = g_list_prepend(NULL, e);
+		win_open(q->w, one, FALSE);
+		g_list_free(one);
+	}
+	quickview_close(q->w);
+}
+
+static void qv_bar(QuickView *q, Entry *e, int count)
+{
+	apps_refresh();
+	gboolean one = e && count == 1;
+	gboolean in_trash = file_is_trash(win_target_dir(q->w));
+	gtk_widget_set_visible(q->b_rotate, one && !in_trash && ops_can_rotate(e));
+	gtk_widget_set_visible(q->b_markup, one && !in_trash && markup_can(e));
+	GList *sel = e ? win_selected(q->w) : NULL;
+	gtk_widget_set_visible(q->b_share, have_mail && !in_trash && share_can(sel));
+	g_list_free(sel);
+	char *label = NULL;
+	if (one && pictures_opens(e)) {
+		label = g_strdup("Open with Pictures");
+	} else if (one && !e->is_dir && e->type) {
+		GAppInfo *def = g_app_info_get_default_for_type(e->type, FALSE);
+		label = def ? g_strdup_printf("Open with %s", g_app_info_get_name(def)) : NULL;
+		g_clear_object(&def);
+	} else if (one) {
+		label = g_strdup("Open");
+	}
+	gtk_widget_set_visible(q->b_open, label != NULL);
+	if (label)
+		gtk_button_set_label(GTK_BUTTON(q->b_open), label);
+	g_free(label);
+}
+
+static GtkWidget *qv_button(const char *glyph, const char *tip, GCallback cb, QuickView *q)
+{
+	GtkWidget *b = gtk_button_new();
+	gtk_container_add(GTK_CONTAINER(b), glyph_new(glyph, 16));
+	gtk_widget_set_tooltip_text(b, tip);
+	gtk_widget_set_focus_on_click(b, FALSE);
+	gtk_widget_set_valign(b, GTK_ALIGN_CENTER);
+	g_signal_connect(b, "clicked", cb, q);
+	gtk_widget_show_all(b);
+	gtk_widget_set_no_show_all(b, TRUE);
+	return b;
+}
+
 /* ---- Showing the chosen file ---- */
 
 static void qv_show(QuickView *q, Entry *e, int count)
@@ -223,10 +324,14 @@ static void qv_show(QuickView *q, Entry *e, int count)
 	gtk_label_set_text(GTK_LABEL(q->caption), "");
 	if (!e) {
 		gtk_window_set_title(GTK_WINDOW(q->win), "Quick View");
+		qv_bar(q, NULL, 0);
 		qv_info(q, NULL, NULL);
 		return;
 	}
 	q->file = g_object_ref(e->file);
+	q->mtime = e->mtime;
+	q->pdf_w = q->pdf_h = 0;
+	qv_bar(q, e, count);
 	char *title = count > 1 ? g_strdup_printf("%s (1 of %d)", e->name, count) : g_strdup(e->name);
 	gtk_window_set_title(GTK_WINDOW(q->win), title);
 	g_free(title);
@@ -248,9 +353,21 @@ static void qv_show(QuickView *q, Entry *e, int count)
 		show_pixbuf(q, quick);
 		g_clear_object(&quick);
 		r->tmp = g_strdup_printf("%s/page-%u.png", temp_dir(), q->gen);
+		/* The first page as big as the window shows it, no bigger (a G4 draws it); before
+		 * the window is laid out, as big as it will be. */
+		int aw = gtk_widget_get_allocated_width(q->area), ah = gtk_widget_get_allocated_height(q->area);
+		if (aw <= 100 || ah <= 100) {
+			gtk_window_get_default_size(GTK_WINDOW(q->win), &aw, &ah);
+			ah -= QV_BAR_H;
+		}
+		q->pdf_w = CLAMP(aw - 24, 200, 1600);
+		q->pdf_h = CLAMP(ah - 24, 200, 1600);
+		char wpx[16], hpx[16];
+		g_snprintf(wpx, sizeof wpx, "%d", q->pdf_w);
+		g_snprintf(hpx, sizeof hpx, "%d", q->pdf_h);
 		GError *err = NULL;
 		GSubprocess *sp = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE, &err, "mutool", "draw",
-						   "-o", r->tmp, "-r", "72", path, "1", NULL);
+						   "-o", r->tmp, "-w", wpx, "-h", hpx, path, "1", NULL);
 		if (sp) {
 			g_subprocess_wait_check_async(sp, q->cancel, pdf_done, r);
 			g_object_unref(sp);
@@ -272,6 +389,19 @@ static void qv_show(QuickView *q, Entry *e, int count)
 		g_free(extra);
 		req_free(r);
 	}
+}
+
+/* The file shown changed on disk (Markup saved it, say): shown afresh. */
+void quickview_file_changed(Win *w)
+{
+	QuickView *q = w->qv;
+	if (!q || !q->file)
+		return;
+	GList *sel = win_selected(w);
+	Entry *e = sel ? sel->data : NULL;
+	if (e && g_file_equal(e->file, q->file) && e->mtime != q->mtime)
+		qv_show(q, e, g_list_length(sel));
+	g_list_free(sel);
 }
 
 void quickview_update(Win *w)
@@ -302,6 +432,30 @@ static gboolean on_qv_delete(GtkWidget *wid, GdkEvent *e, QuickView *q)
 	return TRUE;
 }
 
+static gboolean grow_now(gpointer p)
+{
+	QuickView *q = p;
+	q->grow_id = 0;
+	quickview_update(q->w);
+	return G_SOURCE_REMOVE;
+}
+
+/* A PDF's page is drawn again when the window has grown well past it. */
+static void on_area_size(GtkWidget *a, GdkRectangle *al, QuickView *q)
+{
+	(void)a;
+	if (!q->pdf_w || q->grow_id)
+		return;
+	if (al->width - 24 > q->pdf_w + 48 || al->height - 24 > q->pdf_h + 48)
+		q->grow_id = g_timeout_add(300, grow_now, q);
+}
+
+/* As Catalina's: a PDF's window is tall, for a page that stands upright. */
+static gboolean is_pdf_entry(Entry *e)
+{
+	return e && e->type && !strcmp(e->type, "application/pdf");
+}
+
 gboolean quickview_open(Win *w)
 {
 	if (w->qv) {
@@ -318,16 +472,42 @@ gboolean quickview_open(Win *w)
 	gtk_window_set_type_hint(GTK_WINDOW(q->win), GDK_WINDOW_TYPE_HINT_UTILITY);
 	gtk_window_set_accept_focus(GTK_WINDOW(q->win), FALSE);
 	gtk_window_set_focus_on_map(GTK_WINDOW(q->win), FALSE);
-	gtk_window_set_default_size(GTK_WINDOW(q->win), 600, 470);
+	GList *sel = win_selected(w);
+	int height = 470;
+	if (sel && is_pdf_entry(sel->data)) {
+		GdkRectangle wa = {0, 0, 1024, 768};
+		GdkWindow *pw = gtk_widget_get_window(w->window);
+		GdkMonitor *m = pw ? gdk_display_get_monitor_at_window(gdk_window_get_display(pw), pw) : NULL;
+		if (m)
+			gdk_monitor_get_workarea(m, &wa);
+		height = CLAMP(wa.height - 80, 470, 900);
+	}
+	g_list_free(sel);
+	gtk_window_set_default_size(GTK_WINDOW(q->win), 600, height);
 	gtk_window_set_position(GTK_WINDOW(q->win), GTK_WIN_POS_CENTER_ON_PARENT);
 	g_signal_connect(q->win, "key-press-event", G_CALLBACK(on_qv_key), q);
 	g_signal_connect(q->win, "delete-event", G_CALLBACK(on_qv_delete), q);
 	GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_add(GTK_CONTAINER(q->win), v);
+	q->bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	add_class(q->bar, "qv-bar");
+	q->b_open = gtk_button_new_with_label("Open");
+	gtk_widget_set_focus_on_click(q->b_open, FALSE);
+	g_signal_connect(q->b_open, "clicked", G_CALLBACK(on_qv_open), q);
+	gtk_widget_set_no_show_all(q->b_open, TRUE);
+	q->b_share = qv_button("share", "Share", G_CALLBACK(on_qv_share), q);
+	q->b_markup = qv_button("markup", "Markup, in Pictures", G_CALLBACK(on_qv_markup), q);
+	q->b_rotate = qv_button("rotate-left", "Rotate Left", G_CALLBACK(on_qv_rotate), q);
+	gtk_box_pack_end(GTK_BOX(q->bar), q->b_open, FALSE, FALSE, 0);
+	gtk_box_pack_end(GTK_BOX(q->bar), q->b_share, FALSE, FALSE, 0);
+	gtk_box_pack_end(GTK_BOX(q->bar), q->b_markup, FALSE, FALSE, 0);
+	gtk_box_pack_end(GTK_BOX(q->bar), q->b_rotate, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(v), q->bar, FALSE, FALSE, 0);
 	q->stack = gtk_stack_new();
 	gtk_box_pack_start(GTK_BOX(v), q->stack, TRUE, TRUE, 0);
 	q->area = gtk_drawing_area_new();
 	g_signal_connect(q->area, "draw", G_CALLBACK(draw_image), q);
+	g_signal_connect(q->area, "size-allocate", G_CALLBACK(on_area_size), q);
 	gtk_stack_add_named(GTK_STACK(q->stack), q->area, "image");
 	GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
 	gtk_widget_set_margin_start(sw, 14);
@@ -375,6 +555,11 @@ void quickview_close(Win *w)
 		return;
 	w->qv = NULL;
 	q->gen++;
+	if (q->grow_id) {
+		g_source_remove(q->grow_id);
+		q->grow_id = 0;
+	}
+	q->pdf_w = 0;
 	if (q->cancel) {
 		g_cancellable_cancel(q->cancel);
 		g_object_unref(q->cancel);
