@@ -4,11 +4,11 @@
 # System Information (g4-sysinfo).
 PKG_CONFIG ?= pkg-config
 CFLAGS ?= -O2
-override CFLAGS += -std=gnu11 -Wall -Wextra $(shell $(PKG_CONFIG) --cflags gtk+-3.0 alsa x11)
-override LDLIBS += $(shell $(PKG_CONFIG) --libs gtk+-3.0 alsa x11) -lm
+override CFLAGS += -std=gnu11 -Wall -Wextra $(shell $(PKG_CONFIG) --cflags gtk+-3.0 alsa x11 xcomposite xext)
+override LDLIBS += $(shell $(PKG_CONFIG) --libs gtk+-3.0 alsa x11 xcomposite xext) -lm
 
 all: g4-shell g4-login g4-welcome g4-store g4-compositor g4-power g4-sysinfo
-g4-shell g4-login g4-welcome g4-store: %: %.c glass.h volume.h stats.h notify.h
+g4-shell g4-login g4-welcome g4-store: %: %.c glass.h volume.h stats.h notify.h capture.h search.h stacks.h
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)
 g4-compositor: g4-compositor.c
 	$(CC) -O2 $(filter-out -std=gnu11,$(CFLAGS)) -std=gnu11 $(LDFLAGS) -o $@ $< $(shell $(PKG_CONFIG) --libs gl x11 xcomposite xdamage xfixes xext) -lm

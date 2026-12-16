@@ -8,9 +8,13 @@
  *   g4-shell                  run the desktop
  *   g4-shell --wallpaper FILE change the wallpaper of the one that is running
  *   g4-shell --about          show "About This PowerBook"
- *   g4-shell --open WINDOW    open update, about, wallpaper or activity in the one that is running
+ *   g4-shell --open WINDOW    open update, about, wallpaper, activity, search or screenshot
+ *                             in the one that is running
  *
- * Settings: ~/.config/g4linux/{wallpaper,dock.conf,menu.conf}; the defaults
+ * G4 Linux 27 adds the Mac's screenshots and screen recording (capture.h: Command-Shift-3,
+ * 4 and 5), Search (search.h: Command-Space) and folders in the Dock (stacks.h).
+ *
+ * Settings: ~/.config/g4linux/{wallpaper,dock.conf,menu.conf,screenshot}; the defaults
  * are in /usr/share/g4linux/shell.
  */
 #define _GNU_SOURCE
@@ -272,6 +276,7 @@ static void put_on_root(void)
 
 /* ----------------------------------------------------------------- Dock -- */
 
+typedef struct Stack Stack;   /* a folder in the Dock (stacks.h) */
 typedef struct {
 	char *name, *cmd, **match;
 	gboolean pinned, trash;
@@ -279,7 +284,14 @@ typedef struct {
 	GArray *wins;           /* Window */
 	int x;                  /* its left edge in the Dock */
 	int hop;                /* frames left of its launch hop */
+	Stack *stack;           /* a folder's, on the Dock's right */
 } Item;
+
+static void stack_open(Item *it);
+static void stack_menu(Item *it, GtkWidget *menu);
+static void stack_free(Stack *s);
+static void stacks_draw_drop(cairo_t *cr, double *x, double *size);
+static guint right_start(void);
 
 static GtkWidget *dock, *tag, *tag_label;
 static cairo_surface_t *dock_glass;
@@ -513,6 +525,7 @@ static void item_free(Item *it)
 	if (it->icon)
 		cairo_surface_destroy(it->icon);
 	g_array_free(it->wins, TRUE);
+	stack_free(it->stack);
 	g_free(it);
 }
 
@@ -716,8 +729,10 @@ static void layout_dock(void)
 	int x = PAD + 2, rules = 0;
 	for (guint i = 0; i < items->len; i++) {
 		Item *it = items->pdata[i], *before = i ? items->pdata[i - 1] : NULL;
-		/* A rule sets off the programs that are only visiting, and the Trash. */
-		if (before && (it->pinned != before->pinned || (it->trash && before->pinned)))
+		/* A rule sets off the programs that are only visiting, and the right-hand end:
+		 * the folders and the Trash. */
+		gboolean right = it->stack || it->trash, was_right = before && (before->stack || before->trash);
+		if (before && ((!right && it->pinned != before->pinned) || (right && !was_right)))
 			rules = 1, x += 9;
 		it->x = x;
 		x += ICON + GAP;
@@ -811,6 +826,8 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 			cairo_fill(cr);
 		}
 	}
+	if (n)
+		stacks_draw_drop(cr, x, size);
 	return TRUE;
 }
 
@@ -880,6 +897,10 @@ static void launch(Item *it)
 
 static void click_item(Item *it)
 {
+	if (it->stack) {
+		stack_open(it);
+		return;
+	}
 	if (!it->wins->len) {
 		launch(it);
 		return;
@@ -983,6 +1004,8 @@ static void item_menu(Item *it, GdkEventButton *e)
 		menu_line(menu);
 	if (it->trash)
 		menu_add(menu, "Empty Trash", G_CALLBACK(on_empty_trash), NULL);
+	if (it->stack)
+		stack_menu(it, menu);
 	if (it->cmd)
 		menu_add(menu, it->wins->len ? "New Window" : "Open", G_CALLBACK(on_new_window), it);
 	if (it->wins->len)
@@ -3589,6 +3612,11 @@ static GtkWidget *panel(const char *role)
 #include "notify.h"
 /* ---- end of notifications ---- */
 
+/* ---- G4 Linux 27: screenshots and recording, Search, folders in the Dock ---- */
+#include "capture.h"
+#include "search.h"
+#include "stacks.h"
+
 static void make_bar(void)
 {
 	bar = panel("menubar");
@@ -3624,6 +3652,9 @@ static void make_bar(void)
 	style_menu(window_menu);
 	bar_item(left, gtk_label_new("Window"), window_menu);
 
+	/* G4 Linux 27: the recording's stop button, first of the right-hand items (capture.h). */
+	capture_bar_item(right);
+
 	GtkWidget *hm = gtk_menu_new();
 	g_signal_connect(hm, "show", G_CALLBACK(on_help_menu), NULL);
 	menu_add(hm, "Help Session", NULL, NULL);
@@ -3658,7 +3689,9 @@ static void make_bar(void)
 	clock_label = gtk_label_new("");
 	GtkWidget *clock = bar_item(right, clock_label, NULL);
 	g_signal_connect(clock, "button-press-event", G_CALLBACK(on_clock), NULL);
-	/* G4 Linux 27: the day's notifications, at the right-hand end; starts the service (notify.h). */
+	/* G4 Linux 27: Search's magnifying glass, then the day's notifications at the right-hand
+	 * end (search.h; notify.h, which starts the service). */
+	search_bar_item(right);
 	notify_bar_item(right);
 	gtk_widget_show_all(box);
 	gtk_widget_set_no_show_all(help_item, TRUE);
@@ -3711,8 +3744,8 @@ static void update_windows(void)
 				pic = icon_of_window(v[i]);
 			class[0] = g_ascii_toupper(class[0]);
 			it = item_new(k && k->name ? k->name : class, NULL, match, pic, FALSE);
-			/* Before the Trash, which is always last. */
-			g_ptr_array_insert(items, items->len ? (int)items->len - 1 : 0, it);
+			/* Before the right-hand end: the folders and the Trash, always last. */
+			g_ptr_array_insert(items, (int)right_start(), it);
 		}
 		g_array_append_val(it->wins, v[i]);
 		it->hop = MIN(it->hop, 10);
@@ -3789,6 +3822,10 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 		volume_key(ev->xkey.keycode);
 		return GDK_FILTER_REMOVE;
 	}
+	/* Command-Shift-3, 4 and 5, Command-Space, Command-Control-Escape (capture.h). */
+	if (ev->type == KeyPress && desktop_key(&ev->xkey))
+		return GDK_FILTER_REMOVE;
+
 	if (ev->type == PropertyNotify && ev->xproperty.state == PropertyNewValue) {
 		if (ev->xproperty.atom == atom("_G4_WALLPAPER")) {
 			g_autofree char *file = take_root_string(ev->xproperty.atom);
@@ -3804,12 +3841,31 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 				wallpapers(NULL, NULL);
 			else if (!g_strcmp0(what, "activity") && stats_area)
 				on_stats(gtk_widget_get_parent(stats_area), NULL, NULL);
+			else if (!g_strcmp0(what, "search"))
+				search_toggle();
+			else if (!g_strcmp0(what, "screenshot"))
+				tb_open();
 		}
 	}
 	if (ev->type == PropertyNotify && !waiting
 	    && (ev->xproperty.atom == atom("_NET_CLIENT_LIST") || ev->xproperty.atom == atom("_NET_ACTIVE_WINDOW"))) {
 		waiting = TRUE;
 		g_timeout_add(60, later, &waiting);
+	}
+	return GDK_FILTER_CONTINUE;
+}
+
+/* A new keyboard layout (MappingNotify, which names no window, so this filter is
+ * GDK's global one): the keys' codes may have moved, so take them again. */
+static GdkFilterReturn on_any_event(GdkXEvent *x, GdkEvent *e, gpointer u)
+{
+	(void)e; (void)u;
+	XEvent *ev = (XEvent *)x;
+	if (ev->type == MappingNotify && ev->xmapping.request != MappingPointer) {
+		XRefreshKeyboardMapping(&ev->xmapping);
+		XUngrabKey(dpy, AnyKey, AnyModifier, root);
+		grab_volume_keys();
+		grab_desktop_keys();
 	}
 	return GDK_FILTER_CONTINUE;
 }
@@ -3849,10 +3905,18 @@ static void make_dock(void)
 	for (char **g = groups; g && *g; g++) {
 		g_autofree char *icon = g_key_file_get_string(k, *g, "Icon", NULL);
 		g_autofree char *cmd = g_key_file_get_string(k, *g, "Exec", NULL);
-		Item *it = item_new(*g, cmd, g_key_file_get_string_list(k, *g, "Match", NULL, NULL),
+		g_autofree char *folder = g_key_file_get_string(k, *g, "Folder", NULL);
+		Item *it = item_new(*g, folder ? NULL : cmd, g_key_file_get_string_list(k, *g, "Match", NULL, NULL),
 				    icon ? icon_named(icon) : NULL, TRUE);
 		it->trash = !g_strcmp0(icon, "trash");
 		g_ptr_array_add(items, it);
+		if (folder) {
+			/* A folder in the Dock (stacks.h). */
+			g_autofree char *sort = g_key_file_get_string(k, *g, "Sort", NULL);
+			g_autofree char *disp = g_key_file_get_string(k, *g, "Display", NULL);
+			g_autofree char *view = g_key_file_get_string(k, *g, "View", NULL);
+			stack_new(it, folder, sort, disp, view);
+		}
 	}
 
 	dock = panel("dock");
@@ -3869,6 +3933,7 @@ static void make_dock(void)
 	g_signal_connect(dock, "leave-notify-event", G_CALLBACK(on_dock_leave), NULL);
 	g_signal_connect(dock, "button-press-event", G_CALLBACK(on_dock_press), NULL);
 	g_signal_connect(dock, "button-release-event", G_CALLBACK(on_dock_release), NULL);
+	stacks_accept_drops();
 
 	tag = gtk_window_new(GTK_WINDOW_POPUP);
 	gtk_window_set_type_hint(GTK_WINDOW(tag), GDK_WINDOW_TYPE_HINT_TOOLTIP);
@@ -3913,7 +3978,12 @@ static const char *CSS =
 	".g4-walls flowboxchild label { font-family: Inter; font-size: 13px; color: #1d1d1f; }"
 	".g4-walls flowboxchild:hover { background: #ececef; }"
 	".g4-walls flowboxchild:selected { background: #0a78f0; }"
-	".g4-walls flowboxchild:selected label { color: #fff; }";
+	".g4-walls flowboxchild:selected label { color: #fff; }"
+	/* Search's field: big, light, on the window's own glass. */
+	".g4-search entry { background: transparent; border: none; box-shadow: none; outline: none; padding: 0;"
+	"  min-height: 0; font-family: Inter; font-size: 22px; font-weight: 300; color: #1d1d1f; caret-color: #1d1d1f; }"
+	".g4-search entry image { color: #8e8e93; }"
+	".g4-search entry selection { background: #b3d7ff; color: #1d1d1f; }";
 
 /* SIGHUP: start again in place (the same process, so the session doesn't count it as
  * a crash), reading icons, fonts and settings afresh: what the Mac Look sends after
@@ -4023,7 +4093,9 @@ int main(int argc, char **argv)
 	GdkWindow *rw = gdk_screen_get_root_window(screen);
 	gdk_window_set_events(rw, gdk_window_get_events(rw) | GDK_PROPERTY_CHANGE_MASK);
 	gdk_window_add_filter(rw, on_root_event, NULL);
+	gdk_window_add_filter(NULL, on_any_event, NULL);
 	grab_volume_keys();
+	grab_desktop_keys();
 	update_active();
 	tick(NULL);
 	g_timeout_add_seconds(5, tick, NULL);
