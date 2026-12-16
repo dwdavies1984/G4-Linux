@@ -1,0 +1,8 @@
+--- a/shell/menu.conf	2026-12-17 07:16:52
++++ b/shell/menu.conf	2026-12-17 07:16:52
+@@ -28,4 +28,5 @@
+ Calculator=g4-run apps galculator
+ 
+ [System]
++System Settings=g4-settings
+ Activity (htop)=g4-terminal --title=Activity --geometry=100x30 -x htop

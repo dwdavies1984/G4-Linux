@@ -1,0 +1,29 @@
+[Desktop Entry]
+Type=Application
+Name=System Settings
+GenericName=Settings
+Comment=Change the wallpaper, screens, sound, keyboard, trackpad, energy, lock screen and more
+Exec=g4-settings
+Icon=g4-settings
+Terminal=false
+StartupNotify=true
+StartupWMClass=System Settings
+Categories=GTK;Settings;DesktopSettings;
+Keywords=preferences;settings;wallpaper;dock;display;resolution;sound;volume;keyboard;trackpad;mouse;energy;battery;lock;screensaver;password;login;time;timezone;
+Actions=displays;sound;keyboard;energy;
+
+[Desktop Action displays]
+Name=Displays
+Exec=g4-settings displays
+
+[Desktop Action sound]
+Name=Sound
+Exec=g4-settings sound
+
+[Desktop Action keyboard]
+Name=Keyboard & Trackpad
+Exec=g4-settings keyboard
+
+[Desktop Action energy]
+Name=Energy Saver
+Exec=g4-settings energy

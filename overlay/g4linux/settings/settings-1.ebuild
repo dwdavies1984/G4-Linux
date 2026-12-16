@@ -1,0 +1,51 @@
+# System Settings: G4 Linux's own settings app (g4-settings), new in G4 Linux 27, after
+# Mac OS X 10.15's: Show All's grid of panes, each opened in place with back and
+# forward. Desktop & Dock, Displays, Sound, Keyboard & Trackpad, Energy Saver, Lock
+# Screen, Users & Login, Wi-Fi, Date & Time and Software Update, each reading and
+# writing the settings files the desktop already uses. g4-settingsd applies at each
+# login what X forgets (g4-session starts it); what needs root goes through pkexec to
+# g4-settings-helper, whose polkit actions are one for each task.
+EAPI=8
+inherit toolchain-funcs xdg
+
+DESCRIPTION="System Settings: G4 Linux's settings app, with its login-time applier and root helper"
+SRC_URI="g4-${P}.tar.gz"
+S="${WORKDIR}/settings"
+LICENSE="GPL-2"
+SLOT="0"
+KEYWORDS="ppc"
+RESTRICT="fetch mirror"
+
+DEPEND="
+	dev-libs/glib:2
+	media-libs/alsa-lib
+	x11-libs/gtk+:3[X]
+	x11-libs/libX11
+	x11-libs/libXi
+	x11-libs/libXrandr
+	x11-libs/libxkbfile
+"
+# pkexec and polkit for the helper; passwd and usermod (shadow); elogind for the
+# backlight; XKB's rules for the layouts; Adwaita's symbols for the panes' pictures.
+RDEPEND="${DEPEND}
+	media-fonts/inter
+	sys-apps/shadow
+	sys-auth/elogind
+	sys-auth/polkit
+	x11-misc/xkeyboard-config
+	x11-themes/adwaita-icon-theme
+"
+BDEPEND="virtual/pkgconfig"
+
+pkg_nofetch() {
+	einfo "${A} is made from the G4 Linux source tree by forge/overlay.sh."
+}
+
+src_compile() {
+	emake CC="$(tc-getCC)" PKG_CONFIG="$(tc-getPKG_CONFIG)"
+}
+
+src_install() {
+	# (The polkit policy names the helper at /usr/libexec/g4-settings-helper.)
+	emake DESTDIR="${D}" PREFIX=/usr LIBEXECDIR=/usr/libexec install
+}

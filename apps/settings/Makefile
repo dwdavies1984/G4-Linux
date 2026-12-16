@@ -1,0 +1,65 @@
+# System Settings (g4-settings), the part that applies its settings at each login
+# (g4-settingsd) and the helper for what needs root (g4-settings-helper).
+#   make && make DESTDIR=... install
+# The polkit policy names the helper at /usr/libexec/g4-settings-helper: keep
+# PREFIX=/usr and LIBEXECDIR=/usr/libexec for an installed system.
+
+PREFIX ?= /usr
+LIBEXECDIR ?= $(PREFIX)/libexec
+DESTDIR ?=
+CC ?= cc
+PKG_CONFIG ?= pkg-config
+CFLAGS ?= -O2 -pipe
+LDFLAGS ?=
+# Kept apart from CFLAGS, so a CFLAGS given on the command line keeps them.
+WARN = -std=gnu11 -Wall -Wextra
+DEFS = -DHELPER='"$(LIBEXECDIR)/g4-settings-helper"' -DSETTINGSD='"$(LIBEXECDIR)/g4-settingsd"'
+
+APP_PKGS = gtk+-3.0 alsa x11 xrandr xi xkbfile
+DAEMON_PKGS = glib-2.0 x11 xrandr xi xkbfile
+APP_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(APP_PKGS))
+APP_LIBS := $(shell $(PKG_CONFIG) --libs $(APP_PKGS)) -lutil -lm
+DAEMON_LIBS := $(shell $(PKG_CONFIG) --libs $(DAEMON_PKGS)) -lm
+
+SHARED = apply.c kv.c
+APP_SRC = main.c ui.c util.c passwd.c pane-desktop.c pane-displays.c pane-sound.c pane-input.c \
+	pane-energy.c pane-lock.c pane-users.c pane-wifi.c pane-datetime.c pane-update.c
+APP_OBJ = $(APP_SRC:.c=.o)
+SHARED_OBJ = $(SHARED:.c=.o)
+
+all: g4-settings g4-settingsd g4-settings-helper
+
+$(APP_OBJ) $(SHARED_OBJ) settingsd.o: %.o: %.c settings.h apply.h kv.h volume.h Makefile
+	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) $(DEFS) $(APP_CFLAGS) -c -o $@ $<
+
+g4-settings: $(APP_OBJ) $(SHARED_OBJ)
+	$(CC) $(WARN) $(CFLAGS) $(LDFLAGS) -o $@ $(APP_OBJ) $(SHARED_OBJ) $(APP_LIBS)
+
+g4-settingsd: settingsd.o $(SHARED_OBJ)
+	$(CC) $(WARN) $(CFLAGS) $(LDFLAGS) -o $@ settingsd.o $(SHARED_OBJ) $(DAEMON_LIBS)
+
+# libc only: nothing more runs as root than must.
+g4-settings-helper: helper.c Makefile
+	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) $(LDFLAGS) -o $@ helper.c
+
+# A helper that acts inside TEST_ROOT, with stand-ins for the programs it runs: for
+# the tests, never for installing.
+TEST_ROOT ?= /tmp/g4-settings-test/root
+test-helper: helper.c Makefile
+	$(CC) $(WARN) $(CFLAGS) -DROOT='"$(TEST_ROOT)"' -DFIRST_UID=500 -DG4_SETUP='"$(TEST_ROOT)/bin/g4-setup"' \
+		-DUSERMOD='"$(TEST_ROOT)/bin/usermod"' -DRC_SERVICE='"$(TEST_ROOT)/bin/rc-service"' \
+		-DRC_UPDATE='"$(TEST_ROOT)/bin/rc-update"' -o g4-settings-helper-test helper.c
+
+install: all
+	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(LIBEXECDIR) $(DESTDIR)$(PREFIX)/share/applications \
+		$(DESTDIR)$(PREFIX)/share/polkit-1/actions
+	install -m 755 g4-settings $(DESTDIR)$(PREFIX)/bin/g4-settings
+	install -m 755 g4-settingsd $(DESTDIR)$(LIBEXECDIR)/g4-settingsd
+	install -m 755 g4-settings-helper $(DESTDIR)$(LIBEXECDIR)/g4-settings-helper
+	install -m 644 g4-settings.desktop $(DESTDIR)$(PREFIX)/share/applications/g4-settings.desktop
+	install -m 644 org.g4linux.settings.policy $(DESTDIR)$(PREFIX)/share/polkit-1/actions/org.g4linux.settings.policy
+
+clean:
+	rm -f g4-settings g4-settingsd g4-settings-helper g4-settings-helper-test *.o
+
+.PHONY: all install clean test-helper

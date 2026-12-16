@@ -1,0 +1,31 @@
+--- a/branding/desktop/g4-session	2026-12-17 07:16:52
++++ b/branding/desktop/g4-session	2026-12-17 07:16:52
+@@ -70,6 +70,16 @@
+ ) &
+ agent=$!
+ 
++# System Settings' choices that X forgets at logout (the keyboard's layout and key
++# repeat, the trackpad and mouse, the screens' arrangement, the night tint, the alert
++# bell, the sound output), applied now, and again as keyboards, pointers and screens
++# come and go (g4-settingsd, from g4linux/settings).
++settingsd=
++if [ -x /usr/libexec/g4-settingsd ]; then
++	/usr/libexec/g4-settingsd &
++	settingsd=$!
++fi
++
+ # The menu bar, the Dock and the wallpaper; started again if it ever stops. Only
+ # quick failures count (stopping within 30 seconds, five in a row): one that ran a
+ # while and then stopped is started again, however long the session.
+@@ -120,9 +130,10 @@
+ 	if [ $(( $(date +%s) - started )) -lt 30 ]; then tries=$((tries + 1)); else tries=0; fi
+ 	sleep 1
+ done
+-kill "$shell" "$lock" "$agent" 2>/dev/null
++kill "$shell" "$lock" "$agent" $settingsd 2>/dev/null
+ pkill -u "$(id -u)" -x g4-shell 2>/dev/null
+ pkill -u "$(id -u)" -x g4-compositor 2>/dev/null
+ pkill -u "$(id -u)" -x g4-lock 2>/dev/null
+ pkill -u "$(id -u)" -x g4-polkit-agent 2>/dev/null
++pkill -u "$(id -u)" -x g4-settingsd 2>/dev/null
+ exit 0

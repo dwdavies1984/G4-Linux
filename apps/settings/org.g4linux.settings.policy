@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- System Settings' changes that need root, each through its own action, by the
+     helper's first argument (pkexec's exec.argv1): what's only yours (your picture, the
+     screen's brightness) needs no password from the person at the Mac; your name needs
+     your own; what changes the whole Mac needs an administrator's, as on the Mac. The
+     helper (/usr/libexec/g4-settings-helper) checks every argument again, and changes
+     only the picture, name and automatic login of the account that asked. -->
+<policyconfig>
+  <vendor>G4 Linux</vendor>
+  <vendor_url>https://g4linux.com</vendor_url>
+
+  <action id="org.g4linux.settings.timezone">
+    <description>Change the time zone</description>
+    <message>System Settings needs an administrator's password to change the time zone.</message>
+    <icon_name>preferences-system-time</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">timezone</annotate>
+  </action>
+
+  <action id="org.g4linux.settings.network-time">
+    <description>Set the clock from the network, or stop</description>
+    <message>System Settings needs an administrator's password to change how the clock is set.</message>
+    <icon_name>preferences-system-time</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">network-time</annotate>
+  </action>
+
+  <action id="org.g4linux.settings.set-time">
+    <description>Set the date and time</description>
+    <message>System Settings needs an administrator's password to set the date and time.</message>
+    <icon_name>preferences-system-time</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">set-time</annotate>
+  </action>
+
+  <action id="org.g4linux.settings.autologin">
+    <description>Turn automatic login on or off</description>
+    <message>System Settings needs an administrator's password to change automatic login.</message>
+    <icon_name>system-users</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">autologin</annotate>
+  </action>
+
+  <action id="org.g4linux.settings.keyboard">
+    <description>Change the login screen's keyboard layout</description>
+    <message>System Settings needs an administrator's password to change the login screen's keyboard.</message>
+    <icon_name>input-keyboard</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">keyboard</annotate>
+  </action>
+
+  <action id="org.g4linux.settings.real-name">
+    <description>Change your name</description>
+    <message>System Settings needs your password to change your name.</message>
+    <icon_name>system-users</icon_name>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">real-name</annotate>
+  </action>
+
+  <action id="org.g4linux.settings.picture">
+    <description>Change your picture at the login window</description>
+    <message>System Settings needs your password to change your picture.</message>
+    <icon_name>system-users</icon_name>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">picture</annotate>
+  </action>
+
+  <action id="org.g4linux.settings.picture-remove">
+    <description>Remove your picture from the login window</description>
+    <message>System Settings needs your password to remove your picture.</message>
+    <icon_name>system-users</icon_name>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">picture-remove</annotate>
+  </action>
+
+  <action id="org.g4linux.settings.brightness">
+    <description>Change the screen's brightness</description>
+    <message>System Settings needs a password to change the screen's brightness.</message>
+    <icon_name>video-display</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">brightness</annotate>
+  </action>
+</policyconfig>

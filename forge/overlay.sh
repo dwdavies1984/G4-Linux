@@ -78,6 +78,7 @@ pack g4linux/savers "g4-savers-@PV@.tar.gz" "$ROOT/apps" savers
 pack g4linux/polkit-agent "g4-polkit-agent-@PV@.tar.gz" "$ROOT/apps" polkit
 pack g4linux/wm "g4-wm-@PV@.tar.gz" "$ROOT/apps" wm
 pack g4linux/dm "g4-dm-@PV@.tar.gz" "$ROOT/apps" dm
+pack g4linux/settings "g4-settings-@PV@.tar.gz" "$ROOT/apps" settings
 # The AirPort Extreme's firmware: cut from Broadcom's driver, as Gentoo does.
 remote g4linux/wifi-firmware https://sources.openwrt.org/broadcom-wl-5.100.138.tar.bz2
 # The kernel, as a package, from the last kernel build: a tarball of it, and

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="project">
+		<name>G4 Linux</name>
+	</maintainer>
+	<longdescription>System Settings: G4 Linux's settings app, after Mac OS X's, with the part that applies its settings at each login and a small root helper reached through pkexec</longdescription>
+</pkgmetadata>

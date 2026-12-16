@@ -1,0 +1,20 @@
+--- a/overlay/g4linux/desktop/desktop-4.ebuild	2026-12-17 07:16:52
++++ b/overlay/g4linux/desktop/desktop-4.ebuild	2026-12-17 07:16:52
+@@ -6,7 +6,8 @@
+ SLOT="0"
+ KEYWORDS="ppc"
+ 
+-# desktop-4 (G4 Linux 27): Mac-style icons built in (g4linux/icons, WhiteSur), and the Mac
++# desktop-4 (G4 Linux 27): System Settings (g4linux/settings), G4 Linux's own settings app;
++# Mac-style icons built in (g4linux/icons, WhiteSur), and the Mac
+ # Look add-on taken away (its blocker); G4 Linux's own window manager (g4linux/wm) in place of Window Maker,
+ # login screen (g4linux/dm) in place of WDM (with it goes Window Maker's WINGs library, its
+ # last user), lock screen (g4linux/lock) in place of xscreensaver, and password prompts
+@@ -40,6 +41,7 @@
+ 	x11-apps/mesa-progs
+ 	g4linux/wm
+ 	g4linux/dm
++	g4linux/settings
+ 	g4linux/icons
+ 	!g4linux/mac-look
+ 	g4linux/shell
