@@ -1191,6 +1191,17 @@ static int same_program(Window a, Window b)
 	return same;
 }
 
+/* A sticky note (Stickies): it belongs on the desktop, so showing the desktop (F11)
+   leaves it where it is rather than sliding it away with the windows. */
+static int desktop_note(Window c)
+{
+	XClassHint h = {0};
+	int yes = XGetClassHint(dpy, c, &h) && h.res_name && !strcmp(h.res_name, "g4-stickies");
+	if (h.res_name) XFree(h.res_name);
+	if (h.res_class) XFree(h.res_class);
+	return yes;
+}
+
 static double expo_dur(void) { return 0.35 * expo.slow * slow; }
 
 /* 0: where they are; 1: laid out. */
@@ -1267,6 +1278,11 @@ static void expo_start(int mode, int shift)
 	expo.on = 1; expo.mode = mode; expo.closing = 0; expo.hover = -1; expo.pick = NULL;
 	expo.slow = shift ? 5 : 1; expo.t0 = now();
 	expo_layout();
+	if (mode == EX_DESKTOP)   /* sticky notes stay on the desktop being shown */
+		for (int i = 0; i < expo.n; i++)
+			if (desktop_note(expo.w[i]->client)) {
+				expo.tx[i] = expo.w[i]->x; expo.ty[i] = expo.w[i]->y; expo.ts[i] = 1; expo.ta[i] = 1;
+			}
 	if (mode == EX_APP)    /* only the front program's: the others fade where they are */
 		for (int i = 0; i < expo.n; i++)
 			if (expo.w[i] != front && !same_program(expo.w[i]->client, front->client)) {
