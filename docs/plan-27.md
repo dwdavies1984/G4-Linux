@@ -49,6 +49,52 @@ Versions from now on, as the Mac does them: one big release a year named for it 
 | Tasman wallpapers | in progress | The user's call: every wallpaper is on the disc, and they're all Tasman's, plus the G4 processor (AltiVec). Silk, Dunes, Iris, Southern Alps, Southern Lights and the PowerBook render have gone, and so has Get More Wallpapers (Apple's, downloaded). Still to do: a few stunning photographs of the Tasman (Abel Tasman's beaches, Golden Bay, the Tasman Glacier, Aoraki, the Tasman Sea at sunset) under a licence that lets G4 Linux pass them on (CC0, Unsplash or Pexels), credited in the wallpaper chooser, at 1024x768 and 1680x1260; and AltiVec at 1680x1260. |
 | Archive Utility | planned | Opens and makes .zip, .tar, .sit (StuffIt, for old Mac files) and .dmg where possible; replaces xarchiver. |
 
+## 2a. The direction: Catalina, not Leopard (the user's call, 17 December)
+
+Dylan wants G4 Linux 27 to look and work like macOS 10.15 Catalina, "a nice version of OS X", modern and useful, rather than a Leopard clone, as far as a G4 can manage today. The guide is 512 Pixels' Catalina screenshot library, downloaded to out/reference/catalina/ (294 screens, light and dark; kept out of git). Our own artwork and words throughout, never Apple's.
+
+**The look (Minerale, Catalina-style)**
+- Title bars unified with toolbars, flat and light grey.
+- Translucent sidebars (the frosted glass we already draw).
+- Large, soft window shadows.
+- Light and Dark appearance, plus Auto, with an accent colour (Catalina's eight).
+- Inter for San Francisco.
+- WhiteSur's flat icons.
+- The Dock: Catalina's is our Modern style. Classic stays as Dylan's choice.
+
+**The shell**
+
+| Catalina | G4 Linux 27 |
+|---|---|
+| Notification Center with Today widgets | Our notifications get a Today view: date, calendar, weather, stocks, world clock, Night Shift and Do Not Disturb. Replaces the Dashboard idea. |
+| Mission Control with the Spaces bar | All Windows plus a bar of workspaces along the top, with thumbnails and + to add one. |
+| Launchpad | A full-screen grid of programs, with folders and pages. |
+| Spotlight (the bar) | Search, being built |
+| Command-Tab switcher, Force Quit window, Fast User Switching | To build (Cmd-Tab with big icons, Cmd-Option-Esc) |
+| Split View, full-screen apps | Snapping in g4-wm, being built |
+| Screenshot toolbar with screen recording | Being built, with the microphone (Dylan's ask) |
+
+**Apps that make sense on a G4**
+
+| Catalina | G4 Linux 27 |
+|---|---|
+| Finder (Gallery view, tags, tabs) | Files: add Gallery, tags and tabs |
+| Music, Podcasts | Music, with a Podcasts section (RSS) |
+| TV, QuickTime | A Videos library and a simple player over mpv |
+| Preview | Pictures, plus PDF (MuPDF) and Markup |
+| TextEdit | Text |
+| Notes, Reminders, Stickies, Voice Memos | New, local first |
+| Calendar, Contacts | New, local plus CalDAV/CardDAV |
+| Mail | Being built |
+| Books | An EPUB reader (light) |
+| Photos | Light albums over Pictures |
+| Calculator, Activity Monitor, Disk Utility | Being built |
+| Chess, Dictionary, Font Book, Console | Small, to build |
+| Keychain Access | Passwords (libsecret) |
+| System Preferences | System Settings, being built |
+
+**Left out (no G4 can do them, or they need Apple's services):** Maps, News, Stocks as an app, FaceTime, Photo Booth, Siri, Find My, Screen Time, Sidecar, Touch ID, Automator, Time Machine and Front Row.
+
 ## 2b. Everything Leopard had (the user's call: all of it but Front Row and Time Machine)
 
 | Work | Status | Notes |
