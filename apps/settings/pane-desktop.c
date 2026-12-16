@@ -278,9 +278,9 @@ static void on_dock_changed(void)
 static void on_dock_scale(GtkRange *r, gpointer u) { (void)r; (void)u; on_dock_changed(); }
 static void on_mag_switch(GObject *o, GParamSpec *ps, gpointer u) { (void)o; (void)ps; (void)u; on_dock_changed(); }
 
-/* The Dock's style and glass, ~/.config/g4linux/dock-style: Style=classic (the default:
- * nearly square corners, darker glass, a triangle under each open program) or modern
- * (today's rounded, lighter Dock); Shade=0 (light white frost) to 100 (dark smoke),
+/* The Dock's style and glass, ~/.config/g4linux/dock-style: Style=modern (the default:
+ * Catalina's rounded, lighter Dock, a dot under each open program) or classic (nearly
+ * square corners, darker glass, a triangle under each); Shade=0 (light white frost) to 100 (dark smoke),
  * and without it, the style's own (80 classic, 20 modern). Each is kept when the
  * other changes. g4-shell reads the file only as it starts (load_dock_style). */
 static const char *styles[2] = {"classic", "modern"};
@@ -300,7 +300,7 @@ static int dock_style(void)
 {
 	g_autoptr(GKeyFile) k = style_file();
 	g_autofree char *style = g_key_file_get_string(k, "Dock", "Style", NULL);
-	return !g_strcmp0(style, "modern");     /* as g4-shell reads it: anything else is classic */
+	return !style || g_strcmp0(style, "classic");   /* as g4-shell reads it: modern unless it says classic */
 }
 
 /* The shade the Dock has: the file's, else its style's. */

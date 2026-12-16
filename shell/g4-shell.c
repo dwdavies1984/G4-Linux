@@ -51,8 +51,8 @@
  * default, is the flatter bar of Mac OS X's early years, with nearly square corners,
  * darker glass and a small triangle under each open program; modern is today's
  * rounded, lighter one. */
-static gboolean dock_classic = TRUE;
-static int dock_shade = 80;   /* the glass, 0 (light, frosted white) to 100 (dark, smoky): Shade= in dock-style */
+static gboolean dock_classic = FALSE;   /* Catalina's Dock (Modern) by default; Classic in System Settings */
+static int dock_shade = 20;   /* the glass, 0 (light, frosted white) to 100 (dark, smoky): Shade= in dock-style */
 #define RADIUS (dock_classic ? 6 : 17)
 
 static int SW, SH;            /* the screen */
@@ -2623,7 +2623,7 @@ static void load_dock_style(void)
 	g_autofree char *f = settings_file("dock-style");
 	if (g_key_file_load_from_file(k, f, G_KEY_FILE_NONE, NULL)) {
 		g_autofree char *style = g_key_file_get_string(k, "Dock", "Style", NULL);
-		if (style) dock_classic = g_strcmp0(style, "modern") != 0;
+		if (style) dock_classic = g_strcmp0(style, "classic") == 0;
 		/* (Modern's own default is lighter: frosted, as today's.) */
 		dock_shade = dock_classic ? 80 : 20;
 		GError *e = NULL;
