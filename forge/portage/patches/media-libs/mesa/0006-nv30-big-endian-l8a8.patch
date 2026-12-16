@@ -1,0 +1,32 @@
+--- a/src/gallium/drivers/nouveau/nv30/nv30_format.c	2026-12-17 11:39:15
++++ b/src/gallium/drivers/nouveau/nv30/nv30_format.c	2026-12-17 11:39:22
+@@ -26,6 +26,7 @@
+ #include "nv30/nv30-40_3d.xml.h"
+ #include "nv30/nv30_context.h"
+ #include "nv30/nv30_format.h"
++#include "util/u_endian.h"
+ 
+ #define NV30_3D_RT_FORMAT_COLOR_X1R5G5B5 2
+ 
+@@ -94,10 +95,21 @@
+    _(DXT3_SRGBA          , S___),
+    _(DXT5_RGBA           , S___),
+    _(DXT5_SRGBA          , S___),
++#if UTIL_ARCH_BIG_ENDIAN
++   /* G4 Linux: on big-endian the chip reads these two-byte texels with their bytes
++    * swapped (luminance and alpha trade places: a see-through white texel shows as
++    * solid black), so they aren't offered for sampling and the state tracker stores
++    * them as 4-byte RGBA, which is right. As vertex data R8G8 still works. */
++   _(L8A8_UNORM          , ____),
++   _(L8A8_SRGB           , ____),
++   _(R8G8_UNORM          , __V_),
++   _(R8G8_SNORM          , ____),
++#else
+    _(L8A8_UNORM          , S___),
+    _(L8A8_SRGB           , S___),
+    _(R8G8_UNORM          , S_V_),
+    _(R8G8_SNORM          , S___),
++#endif
+    _(R8G8B8_UNORM        , __V_),
+    _(Z16_UNORM           , SZ__),
+    _(X8Z24_UNORM         , SZ__),
