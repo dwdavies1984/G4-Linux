@@ -35,7 +35,7 @@
 static int SW, SH;
 #include "glass.h"
 
-typedef struct { char *login, *name, *wallpaper; } User;
+typedef struct { char *login, *name, *wallpaper; cairo_surface_t *picture; } User;
 
 static GPtrArray *users;
 static int chosen;                 /* which user; -1: typing a name */
@@ -193,8 +193,46 @@ static void text(cairo_t *cr, const char *s, const char *font, double x, double 
 static double face_x(int i) { return SW / 2. + (i - ((int)users->len - 1) / 2.) * 150; }
 static double face_y(void) { return SH * .575; }
 
-static void face(cairo_t *cr, double x, double y, double r, int i, const char *name)
+/* A person's picture, as System Settings keeps a copy for the login window (which
+ * can't read home folders): /var/lib/g4linux/pictures/LOGIN.png, root's, put there
+ * by g4-settings-helper (a checked PNG of 1024 x 1024 at most). NULL: none. */
+static cairo_surface_t *picture_of(const char *login)
 {
+	g_autofree char *f = g_strdup_printf("/var/lib/g4linux/pictures/%s.png", login);
+	struct stat st;
+	if (lstat(f, &st) || !S_ISREG(st.st_mode) || st.st_uid != 0 || st.st_size > (1 << 20))
+		return NULL;
+	cairo_surface_t *s = cairo_image_surface_create_from_png(f);
+	if (cairo_surface_status(s) != CAIRO_STATUS_SUCCESS) {
+		cairo_surface_destroy(s);
+		return NULL;
+	}
+	return s;
+}
+
+static void face(cairo_t *cr, double x, double y, double r, int i, const char *name, cairo_surface_t *picture)
+{
+	if (picture) {
+		int pw = cairo_image_surface_get_width(picture), ph = cairo_image_surface_get_height(picture);
+		cairo_arc(cr, x, y + 1.5, r + 1, 0, 2 * G_PI);
+		cairo_set_source_rgba(cr, 0, 0, 0, .22);
+		cairo_fill(cr);
+		cairo_save(cr);
+		cairo_arc(cr, x, y, r, 0, 2 * G_PI);
+		cairo_clip(cr);
+		double k = 2 * r / MIN(pw, ph);
+		cairo_translate(cr, x - pw * k / 2, y - ph * k / 2);
+		cairo_scale(cr, k, k);
+		cairo_set_source_surface(cr, picture, 0, 0);
+		cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+		cairo_paint(cr);
+		cairo_restore(cr);
+		cairo_arc(cr, x, y, r - .75, 0, 2 * G_PI);
+		cairo_set_source_rgba(cr, 1, 1, 1, .55);
+		cairo_set_line_width(cr, 1.5);
+		cairo_stroke(cr);
+		return;
+	}
 	const double *c = COLOURS[i % 6];
 	cairo_pattern_t *g = cairo_pattern_create_linear(0, y - r, 0, y + r);
 	cairo_pattern_add_color_stop_rgb(g, 0, c[0], c[1], c[2]);
@@ -266,11 +304,11 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 		for (guint i = 0; i < users->len; i++) {
 			User *p = users->pdata[i];
 			gboolean on = (int)i == chosen;
-			face(cr, face_x(i), on ? y : y + 8, on ? FACE / 2. : FACE / 2. - 10, i, p->name);
+			face(cr, face_x(i), on ? y : y + 8, on ? FACE / 2. : FACE / 2. - 10, i, p->name, p->picture);
 			text(cr, p->name, on ? "Inter Semi-Bold 17px" : "Inter Medium 15px", face_x(i), y + FACE / 2 + 11, on ? 1 : .75);
 		}
 	} else {
-		face(cr, SW / 2., y, FACE / 2., 0, "?");
+		face(cr, SW / 2., y, FACE / 2., 0, "?", NULL);
 		text(cr, "Log in as another user", "Inter Semi-Bold 17px", SW / 2., y + FACE / 2 + 11, 1);
 	}
 	if (*message)
@@ -414,6 +452,7 @@ static void find_users(void)
 		g_auto(GStrv) parts = g_strsplit(p->pw_gecos ? p->pw_gecos : "", ",", 2);
 		v->name = g_strdup(parts[0] && *parts[0] ? parts[0] : p->pw_name);
 		v->wallpaper = wallpaper_of(p->pw_dir);
+		v->picture = picture_of(v->login);
 		g_ptr_array_add(users, v);
 	}
 	endpwent();
