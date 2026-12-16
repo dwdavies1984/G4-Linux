@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Stickies
+GenericName=Sticky Notes
+Comment=Coloured notes that stay on your desktop
+Exec=g4-stickies
+Icon=g4-stickies
+Terminal=false
+StartupNotify=true
+StartupWMClass=Stickies
+Categories=GTK;Utility;
+Keywords=stickies;sticky;notes;post-it;memo;desktop;

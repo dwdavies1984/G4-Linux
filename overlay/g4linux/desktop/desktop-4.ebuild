@@ -72,6 +72,10 @@ RDEPEND="
 	x11-themes/adwaita-icon-theme
 	x11-themes/hicolor-icon-theme
 	g4linux/text
+	g4linux/notes
+	g4linux/reminders
+	g4linux/stickies
+	g4linux/voicememos
 	g4linux/pictures
 	app-arch/xarchiver
 "

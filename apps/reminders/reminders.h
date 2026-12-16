@@ -43,33 +43,36 @@ struct Reminder {
 	char *parent;           /* the uid of the reminder it's a subtask of, or NULL */
 	gint64 created;
 	gint64 stamp;           /* the file's, when last read or written */
+	gboolean unsaved;       /* new, and not yet written */
 };
 
 /* The colours a list can have: the G4's rainbow, and two quieter ones. */
-extern const char *const list_colours[];
-extern const char *const list_colour_names[];
+extern const char *const rem_colours[];
+extern const char *const rem_colour_names[];
 #define N_COLOURS 8
 
-const char *store_root(void);
-void store_load(void);
-GPtrArray *store_lists(void);           /* List*: "Reminders" first, then by name */
-GPtrArray *store_reminders(void);       /* Reminder*: every one, oldest first */
-List *store_list_by_id(const char *id);
-Reminder *store_find(const char *uid);
-List *store_default_list(void);
-List *store_list_new(const char *name, const char *colour);
-void store_list_rename(List *l, const char *name);
-void store_list_set_colour(List *l, const char *colour);
-void store_list_delete(List *l);
-Reminder *store_reminder_new(List *l, const char *title);
-gboolean store_reminder_save(Reminder *r);
-void store_reminder_delete(Reminder *r);        /* its subtasks too */
-void store_reminder_move(Reminder *r, List *to);
-GPtrArray *store_subtasks(Reminder *r);         /* Reminder*, unowned */
-/* Read again what's changed on disk (another program, the daemon): TRUE if anything has. */
-gboolean store_reload(void);
-/* Call back (on the main loop, after a moment's quiet) when the files change. */
-void store_watch(GCallback changed, gpointer data);
+const char *rem_root(void);
+void rem_load(void);
+GPtrArray *rem_lists(void);           /* List*: "Reminders" first, then by name */
+GPtrArray *rem_reminders(void);       /* Reminder*: every one, oldest first */
+List *rem_list_by_id(const char *id);
+Reminder *rem_find(const char *uid);
+List *rem_default_list(void);           /* "Reminders", made if there are no lists */
+List *rem_list_new(const char *name, const char *colour);
+void rem_list_rename(List *l, const char *name);
+void rem_list_set_colour(List *l, const char *colour);
+void rem_list_delete(List *l);
+Reminder *rem_reminder_new(List *l, const char *title);
+gboolean rem_reminder_save(Reminder *r);
+void rem_reminder_delete(Reminder *r);        /* its subtasks too */
+void rem_reminder_move(Reminder *r, List *to);
+GPtrArray *rem_subtasks(Reminder *r);         /* Reminder*, unowned */
+/* Read again what's changed on disk (another program, the daemon): TRUE if anything has.
+ * It frees reminders that have gone: call it when nothing holds one. */
+gboolean rem_reload(void);
+/* Call back (on the main loop, after a moment's quiet) when the files change; the
+ * callback calls rem_reload() when it's ready to. */
+void rem_watch(GCallback changed, gpointer data);
 
 /* When to say a reminder is due: its time, or 9 in the morning of its day. 0: never. */
 gint64 reminder_alarm(Reminder *r);
@@ -78,9 +81,9 @@ gboolean reminder_overdue(Reminder *r);
 /* "Today, 3:00 pm", "Tomorrow", "Fri 19 Dec 2026, 9:30 am"... */
 char *reminder_due_text(Reminder *r);
 
-/* ---- The daemon: daemon.c ---- */
+/* ---- Saying when they're due: alerts.c (also a library: see reminder-alerts.h) ---- */
 
-int daemon_run(void);
+#include "reminder-alerts.h"
 
 /* ---- The window: window.c ---- */
 

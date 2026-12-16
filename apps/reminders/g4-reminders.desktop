@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Reminders
+GenericName=To-Do List
+Comment=Lists of things to do, with alerts when they're due
+Exec=g4-reminders
+Icon=g4-reminders
+Terminal=false
+StartupNotify=true
+StartupWMClass=Reminders
+Categories=GTK;Utility;
+Keywords=reminders;todo;to-do;tasks;list;due;alarm;

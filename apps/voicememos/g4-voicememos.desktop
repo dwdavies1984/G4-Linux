@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Voice Memos
+GenericName=Voice Recorder
+Comment=Record from the microphone, and play, trim and rename what you record
+Exec=g4-voicememos
+Icon=g4-voicememos
+Terminal=false
+StartupNotify=true
+StartupWMClass=Voice Memos
+Categories=GTK;AudioVideo;Audio;Recorder;
+Keywords=voice;memo;record;recorder;microphone;dictation;audio;

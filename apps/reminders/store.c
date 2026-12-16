@@ -14,10 +14,10 @@
 #include <string.h>
 #include <sys/stat.h>
 
-const char *const list_colours[N_COLOURS] = {
+const char *const rem_colours[N_COLOURS] = {
 	"#e03a3e", "#f5821f", "#fdb827", "#61bb46", "#009ddc", "#963d97", "#a2845e", "#7d8590",
 };
-const char *const list_colour_names[N_COLOURS] = {
+const char *const rem_colour_names[N_COLOURS] = {
 	"Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Brown", "Graphite",
 };
 
@@ -27,7 +27,7 @@ static char *root;
 static GPtrArray *lists;        /* List* */
 static GPtrArray *items;        /* Reminder* */
 
-const char *store_root(void)
+const char *rem_root(void)
 {
 	if (!root)
 		root = g_build_filename(g_get_user_data_dir(), "g4linux", "reminders", NULL);
@@ -346,7 +346,7 @@ static void read_list_meta(List *l)
 	l->name = name && *name ? name : g_strdup(l->id);
 	if (name && !*name)
 		g_free(name);
-	l->colour = valid_colour(colour) ? g_strndup(colour, 7) : g_strdup(list_colours[4]);
+	l->colour = valid_colour(colour) ? g_strndup(colour, 7) : g_strdup(rem_colours[4]);
 	g_free(colour);
 }
 
@@ -367,7 +367,7 @@ static gint by_age(gconstpointer a, gconstpointer b)
 	return g_strcmp0(x->uid, y->uid);
 }
 
-void store_load(void)
+void rem_load(void)
 {
 	if (lists)
 		g_ptr_array_free(lists, TRUE);
@@ -375,13 +375,13 @@ void store_load(void)
 		g_ptr_array_free(items, TRUE);
 	lists = g_ptr_array_new_with_free_func((GDestroyNotify)list_free);
 	items = g_ptr_array_new_with_free_func((GDestroyNotify)reminder_free);
-	g_mkdir_with_parents(store_root(), 0700);
-	GDir *d = g_dir_open(store_root(), 0, NULL);
+	g_mkdir_with_parents(rem_root(), 0700);
+	GDir *d = g_dir_open(rem_root(), 0, NULL);
 	const char *name;
 	while (d && (name = g_dir_read_name(d))) {
 		if (name[0] == '.')
 			continue;
-		g_autofree char *dir = g_build_filename(store_root(), name, NULL);
+		g_autofree char *dir = g_build_filename(rem_root(), name, NULL);
 		if (!g_file_test(dir, G_FILE_TEST_IS_DIR))
 			continue;
 		List *l = g_new0(List, 1);
@@ -407,16 +407,14 @@ void store_load(void)
 	}
 	if (d)
 		g_dir_close(d);
-	if (!lists->len)
-		store_list_new("Reminders", list_colours[4]);
 	g_ptr_array_sort(lists, by_list_order);
 	g_ptr_array_sort(items, by_age);
 }
 
-GPtrArray *store_lists(void) { return lists; }
-GPtrArray *store_reminders(void) { return items; }
+GPtrArray *rem_lists(void) { return lists; }
+GPtrArray *rem_reminders(void) { return items; }
 
-List *store_list_by_id(const char *id)
+List *rem_list_by_id(const char *id)
 {
 	for (guint i = 0; id && i < lists->len; i++)
 		if (!strcmp(((List *)lists->pdata[i])->id, id))
@@ -424,7 +422,7 @@ List *store_list_by_id(const char *id)
 	return NULL;
 }
 
-Reminder *store_find(const char *uid)
+Reminder *rem_find(const char *uid)
 {
 	for (guint i = 0; uid && i < items->len; i++)
 		if (!g_strcmp0(((Reminder *)items->pdata[i])->uid, uid))
@@ -432,15 +430,15 @@ Reminder *store_find(const char *uid)
 	return NULL;
 }
 
-List *store_default_list(void)
+List *rem_default_list(void)
 {
 	for (guint i = 0; i < lists->len; i++)
 		if (!g_strcmp0(((List *)lists->pdata[i])->name, "Reminders"))
 			return lists->pdata[i];
-	return lists->len ? lists->pdata[0] : store_list_new("Reminders", list_colours[4]);
+	return lists->len ? lists->pdata[0] : rem_list_new("Reminders", rem_colours[4]);
 }
 
-GPtrArray *store_subtasks(Reminder *r)
+GPtrArray *rem_subtasks(Reminder *r)
 {
 	GPtrArray *out = g_ptr_array_new();
 	for (guint i = 0; i < items->len; i++) {
@@ -453,15 +451,15 @@ GPtrArray *store_subtasks(Reminder *r)
 
 /* ---- Lists ---- */
 
-List *store_list_new(const char *name, const char *colour)
+List *rem_list_new(const char *name, const char *colour)
 {
 	g_autofree char *u = new_uid();
 	List *l = g_new0(List, 1);
 	l->id = g_strndup(u, 8);
-	l->dir = g_build_filename(store_root(), l->id, NULL);
+	l->dir = g_build_filename(rem_root(), l->id, NULL);
 	g_mkdir_with_parents(l->dir, 0700);
 	l->name = g_strdup(name);
-	l->colour = g_strdup(valid_colour(colour) ? colour : list_colours[4]);
+	l->colour = g_strdup(valid_colour(colour) ? colour : rem_colours[4]);
 	write_line(l->dir, "displayname", l->name);
 	write_line(l->dir, "color", l->colour);
 	g_ptr_array_add(lists, l);
@@ -469,7 +467,7 @@ List *store_list_new(const char *name, const char *colour)
 	return l;
 }
 
-void store_list_rename(List *l, const char *name)
+void rem_list_rename(List *l, const char *name)
 {
 	g_free(l->name);
 	l->name = g_strdup(name);
@@ -477,7 +475,7 @@ void store_list_rename(List *l, const char *name)
 	g_ptr_array_sort(lists, by_list_order);
 }
 
-void store_list_set_colour(List *l, const char *colour)
+void rem_list_set_colour(List *l, const char *colour)
 {
 	if (!valid_colour(colour))
 		return;
@@ -486,7 +484,7 @@ void store_list_set_colour(List *l, const char *colour)
 	write_line(l->dir, "color", colour);
 }
 
-void store_list_delete(List *l)
+void rem_list_delete(List *l)
 {
 	for (guint i = items->len; i-- > 0;) {
 		Reminder *r = items->pdata[i];
@@ -509,7 +507,7 @@ void store_list_delete(List *l)
 
 /* ---- Reminders ---- */
 
-Reminder *store_reminder_new(List *l, const char *title)
+Reminder *rem_reminder_new(List *l, const char *title)
 {
 	Reminder *r = g_new0(Reminder, 1);
 	r->list = l;
@@ -527,11 +525,12 @@ Reminder *store_reminder_new(List *l, const char *title)
 	r->title = g_strdup(title ? title : "");
 	r->notes = g_strdup("");
 	r->created = g_get_real_time() / G_USEC_PER_SEC;
+	r->unsaved = TRUE;
 	g_ptr_array_add(items, r);
 	return r;
 }
 
-gboolean store_reminder_save(Reminder *r)
+gboolean rem_reminder_save(Reminder *r)
 {
 	write_fields(r);
 	char *text = icalcomponent_as_ical_string_r(r->cal);
@@ -546,19 +545,20 @@ gboolean store_reminder_save(Reminder *r)
 		return FALSE;
 	}
 	r->stamp = file_stamp(r->path);
+	r->unsaved = FALSE;
 	return TRUE;
 }
 
-void store_reminder_delete(Reminder *r)
+void rem_reminder_delete(Reminder *r)
 {
-	g_autoptr(GPtrArray) subs = store_subtasks(r);
+	g_autoptr(GPtrArray) subs = rem_subtasks(r);
 	for (guint i = 0; i < subs->len; i++)
-		store_reminder_delete(subs->pdata[i]);
+		rem_reminder_delete(subs->pdata[i]);
 	g_unlink(r->path);
 	g_ptr_array_remove(items, r);
 }
 
-void store_reminder_move(Reminder *r, List *to)
+void rem_reminder_move(Reminder *r, List *to)
 {
 	if (r->list == to)
 		return;
@@ -571,14 +571,14 @@ void store_reminder_move(Reminder *r, List *to)
 	r->list = to;
 	r->stamp = file_stamp(r->path);
 	/* Its subtasks go with it. */
-	g_autoptr(GPtrArray) subs = store_subtasks(r);
+	g_autoptr(GPtrArray) subs = rem_subtasks(r);
 	for (guint i = 0; i < subs->len; i++)
-		store_reminder_move(subs->pdata[i], to);
+		rem_reminder_move(subs->pdata[i], to);
 }
 
 /* ---- Changes from elsewhere ---- */
 
-gboolean store_reload(void)
+gboolean rem_reload(void)
 {
 	gboolean changed = FALSE;
 	/* Lists gone, and the names and colours of those still here. */
@@ -599,6 +599,8 @@ gboolean store_reload(void)
 	/* Reminders gone or changed. */
 	for (guint i = items->len; i-- > 0;) {
 		Reminder *r = items->pdata[i];
+		if (r->unsaved)         /* new, its title still being typed */
+			continue;
 		gint64 s = file_stamp(r->path);
 		if (!s) {
 			g_ptr_array_remove_index(items, i);
@@ -610,15 +612,15 @@ gboolean store_reload(void)
 		}
 	}
 	/* New lists and reminders. */
-	GDir *d = g_dir_open(store_root(), 0, NULL);
+	GDir *d = g_dir_open(rem_root(), 0, NULL);
 	const char *name;
 	while (d && (name = g_dir_read_name(d))) {
 		if (name[0] == '.')
 			continue;
-		g_autofree char *dir = g_build_filename(store_root(), name, NULL);
+		g_autofree char *dir = g_build_filename(rem_root(), name, NULL);
 		if (!g_file_test(dir, G_FILE_TEST_IS_DIR))
 			continue;
-		List *l = store_list_by_id(name);
+		List *l = rem_list_by_id(name);
 		if (!l) {
 			l = g_new0(List, 1);
 			l->id = g_strdup(name);
@@ -676,8 +678,7 @@ static gboolean settle(gpointer u)
 	(void)u;
 	watch.timer = 0;
 	watch_dirs();   /* a new list's folder is watched too */
-	if (store_reload())
-		((void (*)(gpointer))watch.cb)(watch.data);
+	((void (*)(gpointer))watch.cb)(watch.data);
 	return G_SOURCE_REMOVE;
 }
 
@@ -705,12 +706,12 @@ static void watch_dir(const char *dir)
 
 static void watch_dirs(void)
 {
-	watch_dir(store_root());
+	watch_dir(rem_root());
 	for (guint i = 0; i < lists->len; i++)
 		watch_dir(((List *)lists->pdata[i])->dir);
 }
 
-void store_watch(GCallback changed, gpointer data)
+void rem_watch(GCallback changed, gpointer data)
 {
 	watch.cb = changed;
 	watch.data = data;
