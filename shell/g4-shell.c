@@ -600,7 +600,7 @@ static void paint_dock_glass(void)
 		cairo_set_source_rgba(cr, 0.05, 0.06, 0.09, (dark - .5) * 2 * (dock_light < .35 ? .62 : .78));
 		cairo_paint(cr);
 	} else {
-		cairo_set_source_rgba(cr, 1, 1, 1, (.5 - dark) * 2 * (dock_classic ? (dock_light < .35 ? .34 : .50) : (dock_light < .35 ? .26 : .34)));
+		cairo_set_source_rgba(cr, 1, 1, 1, (.5 - dark) * 2 * (dock_classic ? (dock_light < .35 ? .34 : .50) : (dock_light < .35 ? .40 : .42)));
 		cairo_paint(cr);
 	}
 	if (!dock_classic) {
@@ -4048,8 +4048,6 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 	/* Command-Shift-3, 4 and 5, Command-Space, Command-Control-Escape (capture.h). */
 	if (ev->type == KeyPress && desktop_key(&ev->xkey))
 		return GDK_FILTER_REMOVE;
-	if (ev->type == KeyRelease)
-		desktop_key_up(&ev->xkey);       /* (so a held key's repeats aren't taken as presses) */
 
 	if (ev->type == PropertyNotify && ev->xproperty.state == PropertyNewValue) {
 		if (ev->xproperty.atom == atom("_G4_WALLPAPER")) {
