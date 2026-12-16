@@ -2,10 +2,12 @@
  * panning and zooming (as documentary film-makers move across a still photograph),
  * crossfading from one to the next. With no pictures there, G4 Linux's wallpapers.
  *
- * Nothing ever waits for a picture: a thread of its own reads each one (gdk-pixbuf,
- * scaled down as it's read, so a big photo costs little), turns it into the graphics
- * chip's own pixels, and hands it over; it then goes to the chip a slice a frame,
- * while the one on screen keeps moving. On screen, each frame is one picture drawn
+ * Nothing ever waits for a picture, and the processor is never run hard: a thread of
+ * its own, at the lowest priority there is, reads each one slowly (a JPEG at a half,
+ * quarter or eighth of its size, by libjpeg itself), keeps a copy at the screen's size
+ * in ~/.cache/g4linux/saver-photos so it's read from the original only once, turns it
+ * into the graphics chip's own pixels, and hands it over; it then goes to the chip a
+ * slice a frame, while the one on screen keeps moving. On screen, each frame is one picture drawn
  * (two while they crossfade): nothing the GeForce FX finds hard.
  *
  *   photos --window 0xID   (the lock screen)       photos --test   (to try it)
@@ -27,7 +29,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sched.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #define FADE 2.0                /* seconds of crossfade */
@@ -132,43 +137,81 @@ static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
 static Picture *ready;          /* read, waiting to be taken */
 static bool wanted;             /* the main thread would like another */
 static bool none_left;          /* none of the files could be read */
-static int want_w, want_h;      /* the size to read them at */
 static bool want_pot;           /* sides a power of two (no rectangle textures) */
 static int max_side;
 
+/* ---- Reading one gently ----
+ *
+ * A big photo is a second or two of a G4's processor, so it's read once and kept at
+ * the screen's size (~/.cache/g4linux/saver-photos); a JPEG is read at a half, a
+ * quarter or an eighth of its size by libjpeg itself, which costs a fraction; and the
+ * reading goes slowly, a piece at a time with rests between, on a thread that has only
+ * the time nothing else wants. The next picture is asked for as soon as one is shown,
+ * so there are some ten seconds to do it in. */
+
+static char *cache_dir;
+static int cover_w, cover_h;    /* the size a picture is kept at: covering the screen */
+
+/* Rest for three times as long as the work since the last rest took (a quarter of
+ * the processor, at most); not in tests, which want their pictures now. */
+static double worked_since;
+
+static void rest(void)
+{
+	double t = now();
+	if (!S.frames_mode && worked_since) {
+		double d = (t - worked_since) * 3;
+		if (d > .5)
+			d = .5;
+		if (d > .0005)
+			g_usleep((gulong)(d * 1e6));
+	}
+	worked_since = now();
+}
+
 typedef struct {
-	int w, h;
-	bool too_big;
+	bool jpeg, too_big;
 } Size;
 
 static void on_size(GdkPixbufLoader *l, int w, int h, gpointer data)
 {
 	Size *s = data;
-	if (w <= 0 || h <= 0 || (gint64)w * h > 60000000) {
+	if (w <= 0 || h <= 0 || (gint64)w * h > (s->jpeg ? 60000000 : 24000000)) {
 		s->too_big = true;
 		gdk_pixbuf_loader_set_size(l, 1, 1);
 		return;
 	}
-	/* Enough to cover the screen however it's turned (the photo's own note of which
-	 * way up comes later); exactly right once it's turned. */
-	double k = fmax(fmax((double)s->w / w, (double)s->h / h), fmax((double)s->w / h, (double)s->h / w));
-	if (k < 1)
-		gdk_pixbuf_loader_set_size(l, MAX(1, (int)ceil(w * k)), MAX(1, (int)ceil(h * k)));
+	if (!s->jpeg)
+		return;         /* (read whole, then made smaller here, in pieces) */
+	/* libjpeg reads at 1/1, 1/2, 1/4 or 1/8: the smallest that still covers nine
+	 * tenths of the screen. Asking for exactly that size means nothing is scaled
+	 * after. */
+	double k = fmax((double)cover_w / w, (double)cover_h / h) * .9;
+	int d = 8;
+	while (d > 1 && 1.0 / d < k)
+		d /= 2;
+	if (d > 1)
+		gdk_pixbuf_loader_set_size(l, (w + d - 1) / d, (h + d - 1) / d);
 }
 
-static GdkPixbuf *read_file(const char *path, int w, int h)
+static GdkPixbuf *read_file(const char *path)
 {
 	FILE *f = fopen(path, "rbe");
 	if (!f)
 		return NULL;
 	GdkPixbufLoader *l = gdk_pixbuf_loader_new();
-	Size size = {w, h, false};
+	const char *dot = strrchr(path, '.');
+	Size size = {dot && (!g_ascii_strcasecmp(dot, ".jpg") || !g_ascii_strcasecmp(dot, ".jpeg") ||
+			     !g_ascii_strcasecmp(dot, ".jpe")), false};
 	g_signal_connect(l, "size-prepared", G_CALLBACK(on_size), &size);
-	static guchar buf[65536];
+	static guchar buf[16384];
 	size_t n;
 	bool ok = true;
-	while (ok && (n = fread(buf, 1, sizeof buf, f)) > 0)
+	worked_since = now();
+	while (ok && !size.too_big && (n = fread(buf, 1, sizeof buf, f)) > 0) {
 		ok = gdk_pixbuf_loader_write(l, buf, n, NULL);
+		rest();
+	}
 	fclose(f);
 	ok = gdk_pixbuf_loader_close(l, NULL) && ok;
 	GdkPixbuf *p = ok && !size.too_big ? gdk_pixbuf_loader_get_pixbuf(l) : NULL;
@@ -183,6 +226,62 @@ static GdkPixbuf *read_file(const char *path, int w, int h)
 	return p;
 }
 
+/* p made w x h, a band of rows at a time, resting between. */
+static GdkPixbuf *scale_gently(GdkPixbuf *p, int w, int h)
+{
+	int pw = gdk_pixbuf_get_width(p), ph = gdk_pixbuf_get_height(p);
+	GdkPixbuf *out = gdk_pixbuf_new(GDK_COLORSPACE_RGB, gdk_pixbuf_get_has_alpha(p), 8, w, h);
+	if (!out)
+		return NULL;
+	double sx = (double)w / pw, sy = (double)h / ph;
+	worked_since = now();
+	for (int y = 0; y < h; y += 32) {
+		int rows = MIN(32, h - y);
+		gdk_pixbuf_scale(p, out, 0, y, w, rows, 0, 0, sx, sy, GDK_INTERP_BILINEAR);
+		rest();
+	}
+	return out;
+}
+
+/* Where its screen-sized copy is kept: named for where it is, its size and age, and
+ * the screen's. */
+static char *cache_file(const char *path)
+{
+	struct stat st;
+	if (!cache_dir || stat(path, &st))
+		return NULL;
+	g_autofree char *key = g_strdup_printf("%s\n%lld\n%lld\n%dx%d", path, (long long)st.st_size,
+					       (long long)st.st_mtime, cover_w, cover_h);
+	g_autofree char *sum = g_compute_checksum_for_string(G_CHECKSUM_SHA1, key, -1);
+	return g_strdup_printf("%s/%s.jpg", cache_dir, sum);
+}
+
+/* The cache: at most 400 pictures (some 100 MB); the oldest go. */
+static void tidy_cache(void)
+{
+	GDir *d = cache_dir ? g_dir_open(cache_dir, 0, NULL) : NULL;
+	if (!d)
+		return;
+	GPtrArray *names = g_ptr_array_new_with_free_func(g_free);
+	const char *n;
+	while ((n = g_dir_read_name(d)))
+		if (g_str_has_suffix(n, ".jpg"))
+			g_ptr_array_add(names, g_build_filename(cache_dir, n, NULL));
+	g_dir_close(d);
+	while (names->len > 400) {
+		guint oldest = 0;
+		time_t when = 0;
+		for (guint i = 0; i < names->len; i++) {
+			struct stat st;
+			if (!stat(names->pdata[i], &st) && (!when || st.st_mtime < when))
+				when = st.st_mtime, oldest = i;
+		}
+		unlink(names->pdata[oldest]);
+		g_ptr_array_remove_index_fast(names, oldest);
+	}
+	g_ptr_array_free(names, TRUE);
+}
+
 static int pot(int n, int most)
 {
 	int p = 1;
@@ -193,17 +292,45 @@ static int pot(int n, int most)
 
 static Picture *make_picture(const char *path)
 {
-	GdkPixbuf *p = read_file(path, want_w, want_h);
+	/* Kept from before? Then that, which is quick. Otherwise the original, made to
+	 * cover the screen, and kept for next time. */
+	g_autofree char *kept = cache_file(path);
+	GdkPixbuf *p = kept ? read_file(kept) : NULL;
+	bool from_cache = p != NULL;
+	if (!p)
+		p = read_file(path);
 	if (!p || gdk_pixbuf_get_bits_per_sample(p) != 8 || gdk_pixbuf_get_n_channels(p) < 3) {
 		if (p)
 			g_object_unref(p);
 		return NULL;
 	}
 	int w = gdk_pixbuf_get_width(p), h = gdk_pixbuf_get_height(p);
-	/* Its final size: covering the screen (with room to zoom), no bigger than the
-	 * chip takes; squeezed to powers of two where it must be (drawn unsqueezed). */
-	double k = fmin(1, fmax((double)want_w / w, (double)want_h / h));
-	int tw = MAX(1, (int)lround(w * k)), th = MAX(1, (int)lround(h * k));
+	if (!from_cache) {
+		/* No bigger than covering the screen with a little room to zoom (its pan and
+		 * zoom shows at most four fifths of it). */
+		double k = fmax((double)cover_w / w, (double)cover_h / h) * 1.1;
+		if (k < .77) {
+			GdkPixbuf *sc = scale_gently(p, MAX(1, (int)lround(w * k)), MAX(1, (int)lround(h * k)));
+			g_object_unref(p);
+			if (!sc)
+				return NULL;
+			p = sc;
+			w = gdk_pixbuf_get_width(p);
+			h = gdk_pixbuf_get_height(p);
+		}
+		if (kept) {
+			/* (Written whole under another name first: never half a picture.) */
+			g_autofree char *part = g_strconcat(kept, ".part", NULL);
+			if (gdk_pixbuf_save(p, part, "jpeg", NULL, "quality", "90", NULL))
+				rename(part, kept);
+			else
+				unlink(part);
+		}
+		rest();
+	}
+	/* Its texture's size: no bigger than the chip takes; squeezed to powers of two
+	 * where it must be (drawn unsqueezed). */
+	int tw = w, th = h;
 	if (tw > max_side || th > max_side) {
 		double s = fmin((double)max_side / tw, (double)max_side / th);
 		tw = MAX(1, (int)(tw * s));
@@ -214,7 +341,7 @@ static Picture *make_picture(const char *path)
 		th = pot(th, max_side);
 	}
 	if (tw != w || th != h) {
-		GdkPixbuf *sc = gdk_pixbuf_scale_simple(p, tw, th, GDK_INTERP_BILINEAR);
+		GdkPixbuf *sc = scale_gently(p, tw, th);
 		g_object_unref(p);
 		if (!sc)
 			return NULL;
@@ -230,6 +357,7 @@ static Picture *make_picture(const char *path)
 	}
 	/* Whole words, so the byte order takes care of itself; see-through parts on
 	 * black. */
+	worked_since = now();
 	for (int y = 0; y < th; y++) {
 		const guchar *a = src + (size_t)y * rs;
 		uint32_t *d = px + (size_t)y * tw;
@@ -237,6 +365,8 @@ static Picture *make_picture(const char *path)
 			uint32_t al = alpha ? a[3] : 255;
 			d[x] = 0xff000000u | (a[0] * al / 255) << 16 | (a[1] * al / 255) << 8 | (a[2] * al / 255);
 		}
+		if (y % 64 == 63)
+			rest();
 	}
 	g_object_unref(p);
 	Picture *pic = g_new0(Picture, 1);
@@ -256,6 +386,20 @@ static void free_picture(Picture *p)
 static void *reader(void *arg)
 {
 	(void)arg;
+	/* Only the time nothing else wants (as the whole saver has, under the lock
+	 * screen; this thread, always). */
+	setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 19);
+	struct sched_param sp = {0};
+	pthread_setschedparam(pthread_self(), SCHED_IDLE, &sp);
+	const char *xdg = g_getenv("XDG_CACHE_HOME");
+	char *base = xdg && *xdg == '/' ? g_strdup(xdg) : g_build_filename(g_get_home_dir(), ".cache", NULL);
+	cache_dir = g_build_filename(base, "g4linux", "saver-photos", NULL);
+	g_free(base);
+	if (g_mkdir_with_parents(cache_dir, 0700)) {
+		g_free(cache_dir);
+		cache_dir = NULL;
+	}
+	tidy_cache();
 	find_pictures();
 	guint next = 0, failed = 0;
 	for (;;) {
@@ -287,10 +431,10 @@ static void *reader(void *arg)
 	}
 }
 
-static void start_reader(int w, int h, bool pot_only, int most)
+static void start_reader(bool pot_only, int most)
 {
-	want_w = w;
-	want_h = h;
+	cover_w = S.w;
+	cover_h = S.h;
 	want_pot = pot_only;
 	max_side = most;
 	pthread_t t;
@@ -435,8 +579,8 @@ static bool start(void)
 		glTexParameteri(target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 		glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 	}
-	/* Read at the screen's size, with room to zoom a quarter in. */
-	start_reader((int)(S.w * 1.25), (int)(S.h * 1.25), !S.rect, most);
+	/* Read at the screen's size (a little more, to zoom into). */
+	start_reader(!S.rect, most);
 	ask_for_one();
 	glDisable(GL_DEPTH_TEST);
 	glDisable(GL_LIGHTING);
@@ -567,7 +711,7 @@ static bool soft_frame(cairo_t *cr, int w, int h, double t)
 	if (!soft_started) {
 		soft_started = true;
 		show_for = setting_num("SECONDS", 8, 3, 60);
-		start_reader(w, h, false, 4096);
+		start_reader(false, 4096);
 		ask_for_one();
 	}
 	/* A new picture to draw on (the start, or the screen's size changed): all of it

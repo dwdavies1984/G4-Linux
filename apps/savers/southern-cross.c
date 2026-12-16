@@ -7,7 +7,8 @@
  *
  * For the graphics chip: the far sky never changes, so it's sent once and kept there
  * (a band of texture for the Milky Way, a few thousand tiny sprites for the stars);
- * each frame is just the camera turning. The twinkling is a texture of slow flicker
+ * each frame is just the camera turning. The sky round the band is drawn too, black,
+ * so the screen is never cleared. The twinkling is a texture of slow flicker
  * on a second unit, slid along a little each frame: no work here at all. Only the
  * near stars, a few hundred, are moved each frame.
  *
@@ -31,6 +32,7 @@
 #define MW_B 42.0f              /* the Milky Way's band: this many degrees either side */
 #define BAND_L 96               /* its strip: this many steps round */
 #define BAND_B 12               /* and this many across */
+#define BAND_ROWS (BAND_B + 5)  /* its rows, with two more each side out to the poles */
 
 /* A star's corner: where, its picture (u v), its place on the twinkle texture (s t). */
 typedef struct {
@@ -215,6 +217,8 @@ static void make_milky_way(void)
 				px[(y * MW_W + x) * 3 + k] = (unsigned char)lrintf(clampf(c[k] * .7f * edge, 0, 1) * 255);
 		}
 	mw_tex = tex_make(MW_W, MW_H, GL_RGB, px, TEX_REPEAT | TEX_MIPMAP);
+	/* (Round the sky it repeats; beyond its band, its black edge goes on.) */
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 	free(px);
 }
 
@@ -376,12 +380,18 @@ static void make_far_sky(void)
 	stars_send(&far, true);
 	stars_send(&glows, true);
 
-	/* The Milky Way's band: a strip of the sky round the galaxy's plane. */
-	stars_init(&band, BAND_B * (BAND_L + 1) * 2);
-	for (int j = 0; j < BAND_B; j++)
+	/* The Milky Way's band round the galaxy's plane, and the rest of the sky to the
+	 * poles (black): the whole sky, so it can be drawn first, opaque, and the screen
+	 * need never be cleared. */
+	float lats[BAND_ROWS];
+	lats[0] = -90, lats[1] = -62, lats[BAND_ROWS - 2] = 62, lats[BAND_ROWS - 1] = 90;
+	for (int j = 0; j <= BAND_B; j++)
+		lats[j + 2] = ((float)j / BAND_B * 2 - 1) * MW_B;
+	stars_init(&band, (BAND_ROWS - 1) * (BAND_L + 1) * 2);
+	for (int j = 0; j < BAND_ROWS - 1; j++)
 		for (int i = 0; i <= BAND_L; i++)
 			for (int k = 0; k < 2; k++) {
-				float l = 360.0f * i / BAND_L, b = ((float)(j + k) / BAND_B * 2 - 1) * MW_B;
+				float l = 360.0f * i / BAND_L, b = lats[j + k];
 				galactic(l, b, d);
 				StarVert *v = &band.v[band.n++];
 				*v = (StarVert){d[0] * SKY * 1.1f, d[1] * SKY * 1.1f, d[2] * SKY * 1.1f,
@@ -509,7 +519,9 @@ static void draw(double t, double dt)
 	 * and out as they come close, so none pops. */
 	near_v.n = 0;
 	float half_px = 1.0f / (S.h ? S.h : 768) * 2 * tanf(fov * (float)M_PI / 360);
-	int count = S.strain ? near_count / 2 : near_count;    /* (fewer, if it can't keep up) */
+	/* (fewer at the lower levels) */
+	static const float share[4] = {.3f, .5f, .75f, 1};
+	int count = (int)(near_count * share[S.level]);
 	for (int i = 0; i < count; i++) {
 		float rel[3], dist2 = 0;
 		for (int k = 0; k < 3; k++) {
@@ -551,7 +563,6 @@ static void draw(double t, double dt)
 	cost_mark();
 	stars_send(&near_v, false);
 
-	glClear(GL_COLOR_BUFFER_BIT);
 	glMatrixMode(GL_PROJECTION);
 	glLoadIdentity();
 	{
@@ -568,11 +579,13 @@ static void draw(double t, double dt)
 	glEnable(GL_TEXTURE_2D);
 	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 
-	/* The Milky Way. */
+	/* The Milky Way, and the dark sky round it: opaque, the first thing drawn. */
+	glDisable(GL_BLEND);
 	glBindTexture(GL_TEXTURE_2D, mw_tex);
 	stars_bind(&band);
-	for (int j = 0; j < BAND_B; j++)
+	for (int j = 0; j < BAND_ROWS - 1; j++)
 		glDrawArrays(GL_QUAD_STRIP, j * (BAND_L + 1) * 2, (BAND_L + 1) * 2);
+	glEnable(GL_BLEND);
 
 	/* The stars twinkle: a second unit multiplies each by its place on the flicker
 	 * texture, which slides along as time goes. */
@@ -589,18 +602,19 @@ static void draw(double t, double dt)
 	glBindTexture(GL_TEXTURE_2D, star_tex);
 	stars_bind(&far);
 	glDrawArrays(GL_QUADS, 0, far_n);
+
+	/* The bright stars' glows and rays, and the Magellanic Clouds: no twinkling (a
+	 * second texture costs as much again on the GeForce FX, and they're soft). */
+	glActiveTextureARB(GL_TEXTURE1_ARB);
+	glDisable(GL_TEXTURE_2D);
+	glActiveTextureARB(GL_TEXTURE0_ARB);
 	stars_bind(&glows);
-	if (S.strain < 2) {
+	if (S.level >= 1) {
 		glBindTexture(GL_TEXTURE_2D, glow_tex);
 		glDrawArrays(GL_QUADS, 0, spikes_at);
 		glBindTexture(GL_TEXTURE_2D, spike_tex);
 		glDrawArrays(GL_QUADS, spikes_at, spikes_n);
 	}
-
-	/* The Magellanic Clouds don't twinkle. */
-	glActiveTextureARB(GL_TEXTURE1_ARB);
-	glDisable(GL_TEXTURE_2D);
-	glActiveTextureARB(GL_TEXTURE0_ARB);
 	glBindTexture(GL_TEXTURE_2D, glow_tex);
 	glDrawArrays(GL_QUADS, clouds_at, clouds_n);
 

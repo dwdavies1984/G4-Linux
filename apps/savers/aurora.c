@@ -3,9 +3,11 @@
  * and fade; behind them, curtains of the aurora australis ripple: green at their
  * sharp lower edge, rising through teal and violet into pink.
  *
- * All additive light on black, as a GeForce FX or Radeon of 2003 does it: soft glow
- * sprites and ribbons, a few thousand of them a frame, from one buffer of vertices
- * sent to the chip once a frame. Nothing is read back; nothing waits.
+ * Light on black, as a GeForce FX or Radeon of 2003 does it: soft glow sprites and
+ * ribbons, a few thousand of them a frame, from one buffer of vertices sent to the
+ * chip once a frame. The far curtain, stretched to the screen's edges, is drawn first
+ * and opaque, so the screen is never cleared (on the 12-inch's GeForce a clear costs a
+ * quarter of a frame); everything else is added to it.
  *
  *   aurora --window 0xID   (the lock screen)       aurora --test   (to try it)
  *
@@ -45,6 +47,7 @@ typedef struct {
 
 typedef struct {
 	float p[3], v[3];
+	float drift[3];         /* the swirl's wandering part where it is (worked out now and then) */
 	float age, life, size, hue, bright;
 } Spark;
 
@@ -70,13 +73,14 @@ static void cross(const float a[3], const float b[3], float out[3])
 
 static float normalise(float v[3])
 {
-	float l = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-	if (l > 1e-6f) {
-		v[0] /= l;
-		v[1] /= l;
-		v[2] /= l;
-	}
-	return l;
+	float l2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+	if (l2 < 1e-12f)
+		return 0;
+	float k = inv_sqrt(l2);
+	v[0] *= k;
+	v[1] *= k;
+	v[2] *= k;
+	return l2 * k;
 }
 
 /* The swirl that carries everything round: turning about an axis that itself turns
@@ -98,15 +102,30 @@ static void swirl_step(double t)
 	swirl_t = t * .2;
 }
 
-static void swirl(const float p[3], float out[3])
+/* Its wandering part, from smooth noise: the costly part. */
+static void swirl_drift(const float p[3], float out[3])
+{
+	float tt = (float)swirl_t;
+	out[0] = noise3(p[0] * .4f, p[1] * .4f, tt) * .6f;
+	out[1] = noise3(p[1] * .4f + 31, p[2] * .4f, tt) * .6f;
+	out[2] = noise3(p[2] * .4f + 57, p[0] * .4f, tt) * .4f;
+}
+
+/* The turning, plus a wandering part already worked out. */
+static void swirl_with(const float p[3], const float drift[3], float out[3])
 {
 	float d[3] = {p[0] - swirl_c[0], p[1] - swirl_c[1], p[2] - swirl_c[2]};
 	float r[3];
 	cross(swirl_ax, d, r);
-	float tt = (float)swirl_t;
-	out[0] = r[0] * swirl_s + noise3(p[0] * .4f, p[1] * .4f, tt) * .6f;
-	out[1] = r[1] * swirl_s + noise3(p[1] * .4f + 31, p[2] * .4f, tt) * .6f;
-	out[2] = r[2] * swirl_s + noise3(p[2] * .4f + 57, p[0] * .4f, tt) * .4f;
+	for (int k = 0; k < 3; k++)
+		out[k] = r[k] * swirl_s + drift[k];
+}
+
+static void swirl(const float p[3], float out[3])
+{
+	float drift[3];
+	swirl_drift(p, drift);
+	swirl_with(p, drift, out);
 }
 
 static void stream_target(const Stream *s, double t, float out[3])
@@ -149,6 +168,7 @@ static void add_spark(const Stream *s)
 	k->size = .035f + frand() * .055f;
 	k->hue = s->hue + srand1() * .04f;
 	k->bright = .45f + frand() * .55f;
+	swirl_drift(k->p, k->drift);
 }
 
 static void step(float h)
@@ -189,8 +209,11 @@ static void step(float h)
 				s->count++;
 		}
 		/* Sparks, more of them the faster it goes. */
-		float speed = sqrtf(s->v[0] * s->v[0] + s->v[1] * s->v[1] + s->v[2] * s->v[2]);
-		s->emit += h * spark_rate * (1 - .22f * S.strain) * (.5f + fminf(speed, 3) * .35f);
+		float v2 = s->v[0] * s->v[0] + s->v[1] * s->v[1] + s->v[2] * s->v[2];
+		float speed = v2 > 1e-12f ? v2 * inv_sqrt(v2) : 0;
+		/* (fewer at the lower levels: three quarters, half, a third) */
+		static const float share[4] = {.35f, .5f, .75f, 1};
+		s->emit += h * spark_rate * share[S.level] * (.5f + fminf(speed, 3) * .35f);
 		while (s->emit >= 1) {
 			s->emit -= 1;
 			add_spark(s);
@@ -200,6 +223,8 @@ static void step(float h)
 	if (++steps & 1)
 		return;
 	h *= 2;
+	static unsigned turn;
+	turn++;
 	for (int i = 0; i < nsparks;) {
 		Spark *k = &sparks[i];
 		k->age += h;
@@ -207,8 +232,11 @@ static void step(float h)
 			*k = sparks[--nsparks];
 			continue;
 		}
+		/* The noise in its swirl changes slowly: a quarter of them each time. */
+		if ((i + turn) % 4 == 0)
+			swirl_drift(k->p, k->drift);
 		float sw[3];
-		swirl(k->p, sw);
+		swirl_with(k->p, k->drift, sw);
 		float drag = 1 - .9f * h;
 		for (int c = 0; c < 3; c++) {
 			k->v[c] = k->v[c] * drag + sw[c] * .35f * h;
@@ -219,6 +247,18 @@ static void step(float h)
 }
 
 /* ---- Drawing ---- */
+
+/* A ribbon's width and brightness along it (worked out once). */
+static float width_at[TRAIL], bright_at[TRAIL];
+
+static void make_profiles(void)
+{
+	for (int i = 0; i < TRAIL; i++) {
+		float f = (float)i / (TRAIL - 1);
+		width_at[i] = (.2f + .8f * powf(f, .55f)) * sqrtf(fmaxf(0, 1 - f * f));
+		bright_at[i] = powf(1 - f, 1.3f) * (i < 3 ? i / 3.0f : 1);
+	}
+}
 
 /* A stream's ribbon: a strip along its trail, `width` wide, folding as it twists.
  * strand > 0 is one of the threads that wind round it, spreading as they trail. */
@@ -231,6 +271,12 @@ static int ribbon(const Stream *s, float width, float alpha, bool fold, int stra
 	if (!v)
 		return 0;
 	float last[3] = {0, 0, 0};
+	/* The fold's and the thread's angles, turned a step at a time along it. */
+	float fc = cosf(s->twist), fs = sinf(s->twist);
+	const float fdc = cosf(.09f), fds = sinf(.09f);
+	float a0 = s->twist * 1.7f + strand * 3.1416f;
+	float tc = cosf(a0), ts = sinf(a0);
+	const float tdc = cosf(.16f), tds = sinf(.16f);
 	for (int i = 0; i < n; i++) {
 		const float *pt = s->trail[i];
 		const float *a = s->trail[i > 0 ? i - 1 : 0], *b = s->trail[i < n - 1 ? i + 1 : n - 1];
@@ -250,23 +296,26 @@ static int ribbon(const Stream *s, float width, float alpha, bool fold, int stra
 		float p[3] = {pt[0], pt[1], pt[2]};
 		if (strand) {
 			/* Round the middle, further out the further back. */
-			float ang = s->twist * 1.7f + i * .16f + strand * 3.1416f;
 			float r = (.04f + .5f * f) * (strand == 1 ? 1 : .8f);
 			for (int k = 0; k < 3; k++)
-				p[k] += (side[k] * cosf(ang) + toward[k] * sinf(ang)) * r;
+				p[k] += (side[k] * tc + toward[k] * ts) * r;
+			float c = tc * tdc - ts * tds;
+			ts = ts * tdc + tc * tds;
+			tc = c;
 		}
-		float w = width * (.2f + .8f * powf(f, .55f)) * sqrtf(fmaxf(0, 1 - f * f));
+		float w = width * width_at[i];
 		float sd[3] = {side[0], side[1], side[2]};
 		if (fold) {
 			/* Turn the strip about its length: edge on, it narrows to a thread. */
-			float th = s->twist + i * .09f;
-			float c = cosf(th), sn = sinf(th);
 			for (int k = 0; k < 3; k++)
-				sd[k] = side[k] * c + toward[k] * sn;
+				sd[k] = side[k] * fc + toward[k] * fs;
+			float c = fc * fdc - fs * fds;
+			fs = fs * fdc + fc * fds;
+			fc = c;
 		}
 		float col[3];
 		colour_at(s->hue + f * .38f + strand * .07f, col);
-		float al = alpha * powf(1 - f, 1.3f) * (i < 3 ? i / 3.0f : 1);
+		float al = alpha * bright_at[i];
 		v[i * 2] = (Vert){p[0] - sd[0] * w, p[1] - sd[1] * w, p[2] - sd[2] * w, .5f, 0, col[0], col[1], col[2], al};
 		v[i * 2 + 1] = (Vert){p[0] + sd[0] * w, p[1] + sd[1] * w, p[2] + sd[2] * w, .5f, 1, col[0], col[1], col[2], al};
 	}
@@ -284,7 +333,7 @@ static void sparks_quads(void)
 		float hot = (1 - fminf(1, k->age * 2.5f)) * .5f;      /* new ones nearly white */
 		for (int c = 0; c < 3; c++)
 			col[c] = mixf(col[c], 1, hot);
-		float half = k->size * (.6f + f * 2.6f);
+		float half = k->size * (.6f + f * 1.3f);
 		/* Drawn out along its way across the screen, a little. */
 		float dir[3] = {k->v[0], k->v[1], 0};
 		float sp = normalise(dir);
@@ -301,10 +350,13 @@ static void sparks_quads(void)
 	}
 }
 
-/* The curtains: strips hanging from a folding line, sharp and green at the foot. */
-static int curtain(int which, double t)
+/* The curtains: strips hanging from a folding line, sharp and green at the foot.
+ * The far one (opaque) is the background: black rows far above and below it reach the
+ * screen's edges, and its colours are its light already (premultiplied), as added to
+ * black. Returns how many strips. */
+static int curtain(int which, double t, bool opaque)
 {
-	Vert *v = batch_add(&batch, (CURTAIN_COLS + 1) * 6);
+	Vert *v = batch_add(&batch, (CURTAIN_COLS + 1) * (opaque ? 10 : 6));
 	if (!v)
 		return 0;
 	float z0 = which ? -24 : -18, ph = which * 2.1f;
@@ -343,31 +395,43 @@ static int curtain(int which, double t)
 			o[0] = xw;
 			o[1] = ys[r];
 			o[2] = z;
-			o[3] = u * 5 + (float)t * .011f;
+			o[3] = u * (which ? 1.1f : 1.8f) + (float)t * .006f;
 			o[4] = cs[r][0];
 			o[5] = cs[r][1];
 			o[6] = cs[r][2];
 			o[7] = as[r] * (which ? .75f : 1);
 		}
 	}
-	/* Three strips (foot to green, green to violet, violet to top) of quad pairs. */
-	int n = 0;
-	for (int r = 0; r < 3; r++)
+	/* Strips (foot to green, green to violet, violet to top; and for the background
+	 * black below the foot and above the top) of quad pairs. */
+	int n = 0, first = opaque ? -1 : 0, last = opaque ? 4 : 3;
+	for (int r = first; r < last; r++)
 		for (int c = 0; c <= CURTAIN_COLS; c++)
 			for (int k = 0; k < 2; k++) {
-				const float *o = rows[r + k][c];
-				v[n++] = (Vert){o[0], o[1], o[2], o[3], (float)(r + k) / 3, o[4], o[5], o[6], o[7]};
+				int row = r + k;
+				if (row < 0 || row > 3) {
+					const float *o = rows[row < 0 ? 0 : 3][c];
+					v[n++] = (Vert){o[0], row < 0 ? -14.0f : 17.0f, o[2], o[3], 0, 0, 0, 0, 1};
+					continue;
+				}
+				const float *o = rows[row][c];
+				if (opaque)
+					v[n++] = (Vert){o[0], o[1], o[2], o[3], (float)row / 3, o[4] * o[7], o[5] * o[7],
+							o[6] * o[7], 1};
+				else
+					v[n++] = (Vert){o[0], o[1], o[2], o[3], (float)row / 3, o[4], o[5], o[6], o[7]};
 			}
-	return n;
+	return last - first;
 }
 
 static bool start(void)
 {
 	nstreams = (int)setting_num("STREAMS", S.detail == 0 ? 4 : S.detail == 2 ? 7 : 5, 1, MAX_STREAMS);
-	spark_rate = S.detail == 0 ? 45 : S.detail == 2 ? 100 : 70;
+	spark_rate = S.detail == 0 ? 30 : S.detail == 2 ? 70 : 42;
 	const char *c = setting_str("CURTAINS");
 	curtains = !(c && (!strcmp(c, "no") || !strcmp(c, "0") || !strcmp(c, "false")));
 	glow_tex = tex_glow(64, 1.4f);
+	make_profiles();
 	/* The curtains' rays: streaks of light along them, a band of noise. */
 	unsigned char rays[512];
 	for (int i = 0; i < 512; i++) {
@@ -375,8 +439,9 @@ static bool start(void)
 		float r = .78f + .2f * fbm2(x * 12, .5f, 3, 12) + .06f * noise2(x * 64, 3.5f, 64);
 		rays[i] = (unsigned char)lrintf(clampf(r, .4f, 1) * 255);
 	}
-	rays_tex = tex_make(512, 1, GL_LUMINANCE, rays, TEX_REPEAT | TEX_MIPMAP);
-	batch_init(&batch, MAX_SPARKS * 4 + MAX_STREAMS * TRAIL * 8 + 2 * (CURTAIN_COLS + 1) * 6 + 256);
+	/* (Always magnified on screen, so one level: four texels a pixel, not eight.) */
+	rays_tex = tex_make(512, 1, GL_LUMINANCE, rays, TEX_REPEAT);
+	batch_init(&batch, MAX_SPARKS * 4 + MAX_STREAMS * TRAIL * 8 + (CURTAIN_COLS + 1) * 16 + 256);
 	if (!batch.v)
 		return false;
 	for (int i = 0; i < nstreams; i++)
@@ -414,16 +479,12 @@ static void draw(double t, double dt)
 	}
 
 	batch_clear(&batch);
-	int cur[2] = {0, 0}, cur_at[2] = {0, 0};
-	/* (Drawing less if it can't keep up: the far curtain first, then the threads.) */
-	int ncurtains = !curtains || S.strain >= 3 ? 0 : S.strain >= 1 ? 1 : 2;
-	for (int k = ncurtains - 1; k >= 0; k--) {
-		cur_at[k] = batch.n;
-		cur[k] = curtain(k, sim_t);
-	}
+	/* The far curtain is the background; the near one only at levels 2 and 3. */
+	int far_at = batch.n, far_strips = curtains ? curtain(1, sim_t, true) : 0;
+	int near_at = batch.n, near_strips = curtains && S.level >= 2 ? curtain(0, sim_t, false) : 0;
 	int glow_at = batch.n, glow_n[MAX_STREAMS];
 	for (int i = 0; i < nstreams; i++)
-		glow_n[i] = ribbon(&streams[i], .85f, .3f, false, 0);
+		glow_n[i] = ribbon(&streams[i], .5f, .38f, false, 0);
 	int sparks_at = batch.n;
 	sparks_quads();
 	int sparks_n = batch.n - sparks_at;
@@ -431,7 +492,7 @@ static void draw(double t, double dt)
 	for (int i = 0; i < nstreams; i++) {
 		core_n[i * 3] = ribbon(&streams[i], .17f, 1, true, 0);
 		for (int k = 1; k <= 2; k++)
-			core_n[i * 3 + k] = S.detail && S.strain < 2 ? ribbon(&streams[i], .05f, .7f, false, k) : 0;
+			core_n[i * 3 + k] = S.detail && S.level >= 3 ? ribbon(&streams[i], .05f, .7f, false, k) : 0;
 	}
 	int heads_at = batch.n;
 	for (int i = 0; i < nstreams; i++) {
@@ -442,37 +503,59 @@ static void draw(double t, double dt)
 		Vert *q = batch_add(&batch, 8);
 		if (!q)
 			break;
-		sprite(q, s->p[0], s->p[1], s->p[2], AXIS_X, AXIS_Y, .8f, col[0], col[1], col[2], .22f * pulse);
+		sprite(q, s->p[0], s->p[1], s->p[2], AXIS_X, AXIS_Y, S.level ? .62f : .45f, col[0], col[1], col[2],
+		       .26f * pulse);
 		sprite(q + 4, s->p[0], s->p[1], s->p[2], AXIS_X, AXIS_Y, .2f, .6f + col[0] * .4f,
 		       .6f + col[1] * .4f, .6f + col[2] * .4f, .8f * pulse);
 	}
 	int heads_n = batch.n - heads_at;
 	cost_mark();
 	batch_send(&batch);
+	cost_part("sending");
 
-	glClear(GL_COLOR_BUFFER_BIT);
 	glLoadIdentity();
-	glEnable(GL_BLEND);
-	glBlendFunc(GL_SRC_ALPHA, GL_ONE);      /* light adds to light */
 	glEnable(GL_TEXTURE_2D);
 	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+	if (!far_strips) {
+		/* (No curtains: black, as a quad, which is cheaper than a clear.) */
+		glDisable(GL_TEXTURE_2D);
+		glDisable(GL_BLEND);
+		glColor3f(0, 0, 0);
+		glBegin(GL_QUADS);
+		glVertex3f(-50, -50, -40), glVertex3f(50, -50, -40), glVertex3f(50, 50, -40), glVertex3f(-50, 50, -40);
+		glEnd();
+		glEnable(GL_TEXTURE_2D);
+	}
 	batch_bind(&batch, 1);
-
+	/* The far curtain: coloured vertices only, opaque (its rays, dim and far, hardly
+	 * showed, and cost the GeForce FX a third as much again). */
+	glDisable(GL_TEXTURE_2D);
+	glDisable(GL_BLEND);
+	for (int r = 0; r < far_strips; r++)
+		glDrawArrays(GL_QUAD_STRIP, far_at + r * (CURTAIN_COLS + 1) * 2, (CURTAIN_COLS + 1) * 2);
+	cost_part("far curtain");
+	glEnable(GL_TEXTURE_2D);
 	glBindTexture(GL_TEXTURE_2D, rays_tex);
-	for (int k = ncurtains - 1; k >= 0; k--)
-		for (int r = 0; r < 3 && cur[k]; r++)
-			glDrawArrays(GL_QUAD_STRIP, cur_at[k] + r * (CURTAIN_COLS + 1) * 2, (CURTAIN_COLS + 1) * 2);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_SRC_ALPHA, GL_ONE);      /* light adds to light */
+	for (int r = 0; r < near_strips; r++)
+		glDrawArrays(GL_QUAD_STRIP, near_at + r * (CURTAIN_COLS + 1) * 2, (CURTAIN_COLS + 1) * 2);
+	cost_part("near curtain");
 	glBindTexture(GL_TEXTURE_2D, glow_tex);
 	for (int i = 0, at = glow_at; i < nstreams; at += glow_n[i], i++)
 		if (glow_n[i])
 			glDrawArrays(GL_QUAD_STRIP, at, glow_n[i]);
+	cost_part("glow ribbons");
 	if (sparks_n)
 		glDrawArrays(GL_QUADS, sparks_at, sparks_n);
+	cost_part("sparks");
 	for (int i = 0, at = core_at; i < nstreams * 3; at += core_n[i], i++)
 		if (core_n[i])
 			glDrawArrays(GL_QUAD_STRIP, at, core_n[i]);
+	cost_part("cores and threads");
 	if (heads_n)
 		glDrawArrays(GL_QUADS, heads_at, heads_n);
+	cost_part("heads");
 	batch_unbind(1);
 }
 

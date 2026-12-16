@@ -34,6 +34,8 @@ cp branding/art/wallpapers/g4/*.jpg "$PICS/" 2>/dev/null
 [ -f "$PICS/gradient.png" ] || convert -size 1600x1200 gradient:'#203a70-#e0a060' "$PICS/gradient.png"
 [ -f "$PICS/portrait.jpg" ] || convert -size 900x1400 plasma:fractal -blur 0x2 "$PICS/portrait.jpg"
 export G4_SAVER_FOLDER="$ROOT/$PICS"
+# (Photos keeps screen-sized copies here, not in this account's own cache.)
+export XDG_CACHE_HOME="$ROOT/$OUT/cache"
 
 X="xvfb-run -a -s"
 fails=0

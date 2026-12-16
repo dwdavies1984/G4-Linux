@@ -184,3 +184,60 @@ Measured 07:41, on the 12-inch PowerBook. ~/Pictures is empty there, so it showe
 These wallpapers are small, so they don't show the bursts Dylan saw with big pictures.
 For a fair "after", also try a folder of a few big photos: set G4_SAVER_FOLDER, or put
 them in ~/Pictures, only if Dylan agrees.
+
+---
+
+# Finished 17 December, 08:30 (after the commit 3b8c3d4)
+
+All measured on the 12-inch PowerBook under `saver-host --cover`. That is an
+override-redirect black window over the whole screen, marked _NET_WM_BYPASS_COMPOSITOR
+as g4-lock's cover is, so the compositor stands aside. The saver is started in it with
+`--window` and runs at SCHED_IDLE and nice 19, then is stopped as g4-lock stops it.
+
+| Saver | Before (installed build) | After (level 3 from the start) | A whole frame now |
+|---|---|---|---|
+| Aurora | 17.3 fps, stepping down to 20.1 | 28.4 (first 5 s, with start-up), then 29.6 | 5.7 ms |
+| Southern Cross | 29.8 / 29.7 | 29.9 / 29.6 | 2.3 ms |
+| Glass G4 | 27.1 / 28.6 | 28.7 (first 5 s), then 29.6 | 3.2 ms |
+| Photos | 29.7 / 29.5 / 29.8 | 29.7 / 29.5 / 29.6 | — |
+
+- The "after" runs show about 1 late frame in 5 s. Half of that is the start-to-finish
+  timing frame (one every 10 s with --debug).
+- "Before" used the old --debug, which did a glFinish every frame, so it reads a little
+  low. The first table (composited --test windows) also carried the compositor's cost.
+
+Photos with six big pictures (4–5k JPEGs and a 2560 PNG), 62 s, top every 2 s, whole
+system:
+
+| | Whole system, average | Whole system, peak | The photos process |
+|---|---|---|---|
+| Before | 24.4% | 98.5%, with bursts of 40–62% at each picture | 20.5% average, 87% peak |
+| After, cache empty | 13.6% | 39.3% at start-up, then 28% at most | 10.6%, 29.7% |
+| After, cache warm | 9.7% | 44.1% at start-up, then 23% at most | 5.8%, 23.7% |
+
+What changed since parking:
+- **Level:** S.level 0–3 steps down below 27 fps and back up when a timed frame takes
+  under 20 ms.
+- **--debug:** no longer serialises every frame. It counts late frames and samples a
+  whole frame now and then. --profile gives each part's cost.
+- **Aurora:**
+  - the far curtain is opaque and untextured, its black rows just past the screen's
+    edges, so there's no clear;
+  - the rays texture is magnified rather than minified;
+  - sparks fewer and smaller; glow ribbons narrower;
+  - tables instead of powf; fast inverse square root; spark noise refreshed every
+    fourth step.
+- **Southern Cross:** the band is extended to the poles and drawn opaque (no clear);
+  glows and rays on one texture unit.
+- **Glass G4:**
+  - 2,494 vertices (loops traced, simplified, faces ear-clipped);
+  - no depth buffer (sides before faces); the backdrop as coloured vertices; the floor
+    reflection on one unit with per-vertex fade; back faces on one unit.
+- **Photos:** the cache (XDG_CACHE_HOME/g4linux/saver-photos), JPEGs at libjpeg's own
+  scale, the reader at SCHED_IDLE and nice 19, paced reading and conversion.
+- **Tests:** scripts/tests/saver-host.c has the --cover mode. overlay/g4linux/savers/
+  Manifest is regenerated. The PowerPC savers, lock, saverbench and saver-host build
+  warning-free.
+- **Lesson for the Dock:** on NV34 a textured layer stretched far past the screen was
+  the single biggest cost (Aurora's frame went from about 30 ms to 6 ms without it).
+  Clears and depth cost 8 ms a screen each.

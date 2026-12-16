@@ -4,10 +4,13 @@
  * purple, blue); its edges glow where light runs along the glass.
  *
  * The letters are G4 Linux's own (branding/art/g4shape.py): measured here as a
- * distance from their outline, cut into faces and sides once at the start, and kept
- * on the graphics chip. Glass the 2003 way, without shaders: two cube maps (the
- * world round it, made here), looked up by the chip with each face's bent normal
- * (refraction) and its mirror direction (reflection), in four passes, blended.
+ * distance from their outline, cut into faces and sides once at the start (a few
+ * thousand vertices), and kept on the graphics chip. Glass the 2003 way, without
+ * shaders: two cube maps (the world round it, made here), looked up by the chip with
+ * each face's bent normal (refraction) and its mirror direction (reflection), in four
+ * passes, blended. The world behind is drawn first, opaque (coloured vertices), so the
+ * screen is never cleared; and there's no depth buffer, the glass's sides drawn before
+ * its faces instead.
  *
  *   glass-g4 --window 0xID   (the lock screen)       glass-g4 --test   (to try it)
  *
@@ -34,7 +37,11 @@ typedef struct {
 
 static GVert *mesh;
 static int mesh_n, caps_n;              /* the faces first, then the sides */
-static unsigned vbo, stripe_tex, fade_tex, world_cube, bent_cube, glow_tex;
+static unsigned vbo, fade_vbo, stripe_tex, world_cube, bent_cube, glow_tex;
+static Batch backdrop;                  /* the world behind, as coloured vertices */
+#define BACK_X 24
+#define BACK_Y 18
+static float *fade;                     /* the floor reflection's colour at each vertex */
 static float aspect = 4.0f / 3, fovy = 30;
 
 /* ---- The letters, as distances (g4shape.py's shapes; x right, y down, units) ---- */
@@ -85,19 +92,22 @@ static float g4(float X, float Y)
 	return fminf(letter_g(x, y), letter_4(x - 24, y));
 }
 
-static void g4_normal(float X, float Y, float n[2])
-{
-	const float e = .04f;
-	n[0] = g4(X + e, Y) - g4(X - e, Y);
-	n[1] = g4(X, Y + e) - g4(X, Y - e);
-	float l = sqrtf(n[0] * n[0] + n[1] * n[1]);
-	if (l < 1e-6f)
-		n[0] = 1, n[1] = 0;
-	else
-		n[0] /= l, n[1] /= l;
-}
+/* ---- Cutting it into triangles ----
+ *
+ * The outline is found on a grid from the letters' distances (marching squares), its
+ * pieces joined into loops and made simpler where they run straight; the faces are cut
+ * from the loops ear by ear, and the sides stood along them. A few thousand vertices:
+ * cut square by square, the faces alone were twenty-three thousand, and every vertex
+ * is worked on four times a frame. */
 
-/* ---- Cutting it into triangles ---- */
+typedef struct {
+	float x, y;
+} P2;
+
+typedef struct {
+	P2 *p;
+	int n, cap;
+} Loop;
 
 static int mesh_cap;
 
@@ -116,41 +126,200 @@ static GVert *more(int n)
 	return p;
 }
 
+static void loop_add(Loop *l, P2 p)
+{
+	if (l->n == l->cap) {
+		l->cap = l->cap ? l->cap * 2 : 64;
+		l->p = realloc(l->p, sizeof *l->p * l->cap);
+	}
+	l->p[l->n++] = p;
+}
+
 static float stripe_v(float Y) { return (12 - Y) / 24; }
 
-static void cap_triangle(const float a[2], const float b[2], const float c[2])
+static float cross2(P2 o, P2 a, P2 b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); }
+
+static float area(const Loop *l)
+{
+	float s = 0;
+	for (int i = 0; i < l->n; i++) {
+		P2 a = l->p[i], b = l->p[(i + 1) % l->n];
+		s += a.x * b.y - b.x * a.y;
+	}
+	return s / 2;
+}
+
+/* Fewer points where the outline runs (nearly) straight. */
+static void simplify(Loop *l, float eps)
+{
+	for (bool changed = true; changed && l->n > 3;) {
+		changed = false;
+		for (int i = 0; i < l->n && l->n > 3; i++) {
+			P2 a = l->p[(i + l->n - 1) % l->n], c = l->p[(i + 1) % l->n], b = l->p[i];
+			float dx = c.x - a.x, dy = c.y - a.y, len = sqrtf(dx * dx + dy * dy);
+			if (len > 1e-6f && fabsf(cross2(a, c, b)) / len < eps) {
+				memmove(l->p + i, l->p + i + 1, sizeof *l->p * (l->n - i - 1));
+				l->n--;
+				changed = true;
+			}
+		}
+	}
+}
+
+static bool inside_loop(const Loop *l, P2 q)
+{
+	bool in = false;
+	for (int i = 0, j = l->n - 1; i < l->n; j = i++) {
+		P2 a = l->p[i], b = l->p[j];
+		if ((a.y > q.y) != (b.y > q.y) && q.x < (b.x - a.x) * (q.y - a.y) / (b.y - a.y) + a.x)
+			in = !in;
+	}
+	return in;
+}
+
+static bool segments_cross(P2 a, P2 b, P2 c, P2 d)
+{
+	float d1 = cross2(c, d, a), d2 = cross2(c, d, b), d3 = cross2(a, b, c), d4 = cross2(a, b, d);
+	return ((d1 > 0) != (d2 > 0)) && ((d3 > 0) != (d4 > 0)) && d1 && d2 && d3 && d4;
+}
+
+/* A hole joined into the outline round it, by a cut from its rightmost point to a
+ * point of the outline it can see: one loop, which ears can be cut from. */
+static void join_hole(Loop *outer, const Loop *hole, Loop **all, int nall)
+{
+	int m = 0;
+	for (int i = 1; i < hole->n; i++)
+		if (hole->p[i].x > hole->p[m].x)
+			m = i;
+	P2 M = hole->p[m];
+	int best = -1;
+	float best_d = 1e30f;
+	for (int i = 0; i < outer->n; i++) {
+		P2 P = outer->p[i];
+		float d = (P.x - M.x) * (P.x - M.x) + (P.y - M.y) * (P.y - M.y);
+		if (d >= best_d)
+			continue;
+		bool seen = true;
+		for (int k = 0; k < nall && seen; k++)
+			for (int e = 0; e < all[k]->n && seen; e++)
+				if (segments_cross(M, P, all[k]->p[e], all[k]->p[(e + 1) % all[k]->n]))
+					seen = false;
+		if (seen)
+			best = i, best_d = d;
+	}
+	if (best < 0)
+		return;
+	Loop joined = {0};
+	for (int i = 0; i <= best; i++)
+		loop_add(&joined, outer->p[i]);
+	for (int i = 0; i <= hole->n; i++)
+		loop_add(&joined, hole->p[(m + i) % hole->n]);
+	for (int i = best; i < outer->n; i++)
+		loop_add(&joined, outer->p[i]);
+	free(outer->p);
+	*outer = joined;
+}
+
+static void cap_triangle(P2 a, P2 b, P2 c)
 {
 	GVert *v = more(6);
 	if (!v)
 		return;
-	const float *front[3] = {a, b, c}, *back[3] = {a, c, b};
+	P2 front[3] = {a, b, c}, back[3] = {a, c, b};
 	for (int i = 0; i < 3; i++) {
-		v[i] = (GVert){front[i][0], front[i][1], DEPTH / 2, 0, 0, 1, .5f, stripe_v(front[i][1])};
-		v[3 + i] = (GVert){back[i][0], back[i][1], -DEPTH / 2, 0, 0, -1, .5f, stripe_v(back[i][1])};
+		v[i] = (GVert){front[i].x, front[i].y, DEPTH / 2, 0, 0, 1, .5f, stripe_v(front[i].y)};
+		v[3 + i] = (GVert){back[i].x, back[i].y, -DEPTH / 2, 0, 0, -1, .5f, stripe_v(back[i].y)};
 	}
 }
 
-/* A side: the strip of glass along an edge from p to q (inside on the left), its
- * normals leaning towards the faces at front and back, as a rounded edge would. */
-static void side(const float p[2], const float q[2])
+static bool in_triangle(P2 q, P2 a, P2 b, P2 c)
 {
-	GVert *v = more(8);
-	if (!v)
+	return cross2(a, b, q) > 0 && cross2(b, c, q) > 0 && cross2(c, a, q) > 0;
+}
+
+/* The faces of one loop (anticlockwise, its holes joined in), an ear at a time. */
+static void cut_ears(const Loop *l)
+{
+	int n = l->n, *next = malloc(sizeof(int) * n), *prev = malloc(sizeof(int) * n);
+	if (!next || !prev) {
+		free(next);
+		free(prev);
 		return;
-	float np[2], nq[2];
-	g4_normal(p[0], p[1], np);
-	g4_normal(q[0], q[1], nq);
-	const float zs[3] = {DEPTH / 2, 0, -DEPTH / 2}, lean[3] = {.8f, 0, -.8f};
-	GVert row[3][2];
-	for (int r = 0; r < 3; r++)
-		for (int k = 0; k < 2; k++) {
-			const float *pt = k ? q : p, *n = k ? nq : np;
-			float nx = n[0], ny = n[1], nz = lean[r], l = sqrtf(nx * nx + ny * ny + nz * nz);
-			row[r][k] = (GVert){pt[0], pt[1], zs[r], nx / l, ny / l, nz / l, .5f, stripe_v(pt[1])};
+	}
+	for (int i = 0; i < n; i++)
+		next[i] = (i + 1) % n, prev[i] = (i + n - 1) % n;
+	int left = n, i = 0, tries = 0;
+	while (left > 3) {
+		int p = prev[i], q = next[i];
+		P2 a = l->p[p], b = l->p[i], c = l->p[q];
+		bool ear = cross2(a, b, c) > 0;
+		for (int k = next[q]; ear && k != p; k = next[k]) {
+			P2 x = l->p[k];
+			/* (The cut's two ends appear twice: never in the way of themselves.) */
+			if ((x.x == a.x && x.y == a.y) || (x.x == b.x && x.y == b.y) || (x.x == c.x && x.y == c.y))
+				continue;
+			if (in_triangle(x, a, b, c))
+				ear = false;
 		}
-	/* Two quads, front half and back half, wound to face outwards. */
-	v[0] = row[0][1], v[1] = row[0][0], v[2] = row[1][0], v[3] = row[1][1];
-	v[4] = row[1][1], v[5] = row[1][0], v[6] = row[2][0], v[7] = row[2][1];
+		if (ear || tries > left) {
+			if (cross2(a, b, c) > 0)
+				cap_triangle(a, b, c);
+			next[p] = q;
+			prev[q] = p;
+			left--;
+			tries = 0;
+			i = q;
+		} else {
+			i = next[i];
+			tries++;
+		}
+	}
+	if (left == 3)
+		cap_triangle(l->p[prev[i]], l->p[i], l->p[next[i]]);
+	free(next);
+	free(prev);
+}
+
+/* The sides along a loop: each edge a strip of glass, its normals leaning towards the
+ * faces at front and back as a rounded edge's would; smooth round curves, sharp at
+ * corners. */
+static void sides(const Loop *l)
+{
+	int n = l->n;
+	for (int i = 0; i < n; i++) {
+		P2 p = l->p[i], q = l->p[(i + 1) % n];
+		P2 before = l->p[(i + n - 1) % n], after = l->p[(i + 2) % n];
+		/* Outward: to the right of the way round (inside is on the left). */
+		float ex = q.x - p.x, ey = q.y - p.y, el = sqrtf(ex * ex + ey * ey);
+		if (el < 1e-6f)
+			continue;
+		float nx = ey / el, ny = -ex / el;
+		float ends[2][2];
+		for (int k = 0; k < 2; k++) {
+			P2 a = k ? q : before, b = k ? after : p;       /* the edge before, or after */
+			float fx = b.x - a.x, fy = b.y - a.y, fl = sqrtf(fx * fx + fy * fy);
+			float mx = fl > 1e-6f ? fy / fl : nx, my = fl > 1e-6f ? -fx / fl : ny;
+			if (mx * nx + my * ny > .77f) {         /* under 40 degrees: one curve */
+				float sx = mx + nx, sy = my + ny, sl = sqrtf(sx * sx + sy * sy);
+				ends[k][0] = sx / sl, ends[k][1] = sy / sl;
+			} else
+				ends[k][0] = nx, ends[k][1] = ny;
+		}
+		GVert *v = more(8);
+		if (!v)
+			return;
+		const float zs[3] = {DEPTH / 2, 0, -DEPTH / 2}, lean[3] = {.8f, 0, -.8f};
+		GVert row[3][2];
+		for (int r = 0; r < 3; r++)
+			for (int k = 0; k < 2; k++) {
+				P2 pt = k ? q : p;
+				float ax = ends[k][0], ay = ends[k][1], az = lean[r], al = sqrtf(ax * ax + ay * ay + az * az);
+				row[r][k] = (GVert){pt.x, pt.y, zs[r], ax / al, ay / al, az / al, .5f, stripe_v(pt.y)};
+			}
+		/* Two quads, front half and back half, wound to face outwards. */
+		v[0] = row[0][1], v[1] = row[0][0], v[2] = row[1][0], v[3] = row[1][1];
+		v[4] = row[1][1], v[5] = row[1][0], v[6] = row[2][0], v[7] = row[2][1];
+	}
 }
 
 static void make_mesh(void)
@@ -158,89 +327,115 @@ static void make_mesh(void)
 	const float x0 = -22.5f, y0 = -13.5f;
 	const int nx = (int)(45 / CELL) + 1, ny = (int)(27 / CELL) + 1;
 	float *d = malloc(sizeof *d * nx * ny);
-	if (!d)
-		return;
+	int *from_edge = malloc(sizeof(int) * 2 * nx * ny);
+	int nseg = 0, segcap = 4096, *seg_to = malloc(sizeof(int) * segcap);
+	P2 *seg_p = malloc(sizeof(P2) * segcap);
+	if (!d || !from_edge || !seg_to || !seg_p)
+		goto out;
 	for (int j = 0; j < ny; j++)
 		for (int i = 0; i < nx; i++)
 			d[j * nx + i] = g4(x0 + i * CELL, y0 + j * CELL);
-	/* Where an edge of the grid crosses the outline: always worked out from the same
-	 * end, so the two squares that share it agree exactly. */
-#define AT(i, j) d[(j) * nx + (i)]
-#define PT(i, j, out) ((out)[0] = x0 + (i) * CELL, (out)[1] = y0 + (j) * CELL)
-	/* Pass 1: the faces, square by square; then the sides, from the same crossings. */
-	for (int pass = 0; pass < 2; pass++) {
-		for (int j = 0; j < ny - 1; j++)
-			for (int i = 0; i < nx - 1; i++) {
-				int ci[4] = {i, i + 1, i + 1, i}, cj[4] = {j, j, j + 1, j + 1};
-				float val[4], poly[8][2];
-				bool in[4];
-				int n = 0, inside = 0;
-				for (int k = 0; k < 4; k++) {
-					val[k] = AT(ci[k], cj[k]);
-					in[k] = val[k] < 0;
-					inside += in[k];
-				}
-				if (!inside)
-					continue;
-				int cross_at[4];
-				for (int k = 0; k < 4; k++) {
-					int m = (k + 1) & 3;
-					if (in[k])
-						PT(ci[k], cj[k], poly[n]), n++;
-					cross_at[k] = -1;
-					if (in[k] != in[m]) {
-						/* From the lower-numbered grid point of the two. */
-						int a = k, b = m;
-						if (cj[b] < cj[a] || (cj[b] == cj[a] && ci[b] < ci[a]))
-							a = m, b = k;
-						float t = val[a] / (val[a] - val[b]);
-						float pa[2], pb[2];
-						PT(ci[a], cj[a], pa);
-						PT(ci[b], cj[b], pb);
-						poly[n][0] = pa[0] + (pb[0] - pa[0]) * t;
-						poly[n][1] = pa[1] + (pb[1] - pa[1]) * t;
-						cross_at[k] = n++;
-					}
-				}
-				bool saddle = inside == 2 && in[0] == in[2];
-				float mid = (val[0] + val[1] + val[2] + val[3]) / 4;
-				if (pass == 0) {
-					if (saddle && mid >= 0) {
-						/* Two separate corners inside: a triangle each. */
-						for (int k = 0; k < 4; k++)
-							if (in[k]) {
-								int before = cross_at[(k + 3) & 3], after = cross_at[k];
-								float c[2];
-								PT(ci[k], cj[k], c);
-								cap_triangle(c, poly[after], poly[before]);
-							}
-					} else {
-						for (int k = 1; k + 1 < n; k++)
-							cap_triangle(poly[0], poly[k], poly[k + 1]);
-					}
-				} else {
-					/* The outline's pieces in this square: each runs from where it
-					 * leaves the inside (edge k) to where it comes back in (edge m),
-					 * inside on its left. */
-					for (int k = 0; k < 4; k++) {
-						if (!(in[k] && !in[(k + 1) & 3]))
-							continue;
-						int m;
-						if (saddle)
-							m = mid >= 0 ? (k + 1) & 3 : (k + 3) & 3;
-						else
-							for (m = (k + 1) & 3; cross_at[m] < 0; m = (m + 1) & 3)
-								;
-						side(poly[cross_at[k]], poly[cross_at[m]]);
-					}
-				}
+	for (int k = 0; k < 2 * nx * ny; k++)
+		from_edge[k] = -1;
+	/* Each square's piece of outline: from where it leaves the inside to where it comes
+	 * back in, inside on its left. A crossing is named by its edge of the grid, and
+	 * worked out from the same end of it whichever square asks, so pieces meet. */
+	for (int j = 0; j < ny - 1; j++)
+		for (int i = 0; i < nx - 1; i++) {
+			int ci[4] = {i, i + 1, i + 1, i}, cj[4] = {j, j, j + 1, j + 1};
+			int edge[4] = {2 * (j * nx + i), 2 * (j * nx + i + 1) + 1, 2 * ((j + 1) * nx + i), 2 * (j * nx + i) + 1};
+			float val[4];
+			bool in[4];
+			int inside = 0;
+			for (int k = 0; k < 4; k++) {
+				val[k] = d[cj[k] * nx + ci[k]];
+				in[k] = val[k] < 0;
+				inside += in[k];
 			}
-		if (pass == 0)
-			caps_n = mesh_n;
+			if (!inside || inside == 4)
+				continue;
+			P2 at[4];
+			for (int k = 0; k < 4; k++) {
+				int m = (k + 1) & 3;
+				if (in[k] == in[m])
+					continue;
+				int a = k, b = m;
+				if (cj[b] < cj[a] || (cj[b] == cj[a] && ci[b] < ci[a]))
+					a = m, b = k;
+				float t = val[a] / (val[a] - val[b]);
+				at[k].x = x0 + (ci[a] + (ci[b] - ci[a]) * t) * CELL;
+				at[k].y = y0 + (cj[a] + (cj[b] - cj[a]) * t) * CELL;
+			}
+			/* (Two opposite corners inside: joined if the middle is inside too.) */
+			bool saddle = inside == 2 && in[0] == in[2];
+			bool joined = (val[0] + val[1] + val[2] + val[3]) < 0;
+			for (int k = 0; k < 4; k++) {
+				if (!(in[k] && !in[(k + 1) & 3]))
+					continue;
+				int m;
+				if (saddle)
+					m = joined ? (k + 1) & 3 : (k + 3) & 3;
+				else
+					for (m = (k + 1) & 3; in[m] == in[(m + 1) & 3]; m = (m + 1) & 3)
+						;
+				if (nseg == segcap) {
+					segcap *= 2;
+					seg_to = realloc(seg_to, sizeof(int) * segcap);
+					seg_p = realloc(seg_p, sizeof(P2) * segcap);
+					if (!seg_to || !seg_p)
+						goto out;
+				}
+				from_edge[edge[k]] = nseg;
+				seg_to[nseg] = edge[m];
+				seg_p[nseg] = at[k];
+				nseg++;
+			}
+		}
+	/* Pieces into loops. */
+	bool *used = calloc(nseg, 1);
+	Loop loops[16] = {{0}};
+	int nloops = 0;
+	for (int s0 = 0; used && s0 < nseg && nloops < 16; s0++) {
+		if (used[s0])
+			continue;
+		Loop *l = &loops[nloops++];
+		for (int s = s0; s >= 0 && !used[s]; s = from_edge[seg_to[s]]) {
+			used[s] = true;
+			loop_add(l, seg_p[s]);
+		}
 	}
+	free(used);
+	for (int i = 0; i < nloops; i++)
+		simplify(&loops[i], .008f);
+	/* The sides; then the faces: outlines (anticlockwise) with their holes joined in. */
+	Loop *all[16];
+	for (int i = 0; i < nloops; i++)
+		all[i] = &loops[i];
+	Loop faces[16] = {{0}};
+	int nfaces = 0;
+	for (int i = 0; i < nloops; i++)
+		if (area(&loops[i]) > 0) {
+			Loop *f = &faces[nfaces++];
+			for (int k = 0; k < loops[i].n; k++)
+				loop_add(f, loops[i].p[k]);
+			for (int h = 0; h < nloops; h++)
+				if (area(&loops[h]) < 0 && inside_loop(&loops[i], loops[h].p[0]))
+					join_hole(f, &loops[h], all, nloops);
+		}
+	for (int i = 0; i < nfaces; i++) {
+		cut_ears(&faces[i]);
+		free(faces[i].p);
+	}
+	caps_n = mesh_n;
+	for (int i = 0; i < nloops; i++) {
+		sides(&loops[i]);
+		free(loops[i].p);
+	}
+out:
 	free(d);
-#undef AT
-#undef PT
+	free(from_edge);
+	free(seg_to);
+	free(seg_p);
 }
 
 /* ---- The world round it, as cube maps ---- */
@@ -376,13 +571,26 @@ static bool start(void)
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 	/* (rows run top to bottom here: v = 0 is the top stripe, green) */
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 4, 256, 0, GL_RGB, GL_UNSIGNED_BYTE, st);
-	/* The floor's reflection fades with height. */
-	unsigned char fade[64];
-	for (int i = 0; i < 64; i++) {
-		float f = i / 63.0f;
-		fade[i] = (unsigned char)lrintf(255 * .5f * (1 - f) * (1 - f) * (1 - f));
+	/* The floor's reflection, fading with height: a colour for each vertex (so it needs
+	 * only one texture). */
+	fade = malloc(sizeof(float) * 4 * mesh_n);
+	if (!fade)
+		return false;
+	for (int i = 0; i < mesh_n; i++) {
+		float h = clampf((mesh[i].y + 12) / 24, 0, 1), k = .5f * (1 - h) * (1 - h) * (1 - h);
+		float c = i < caps_n ? .32f : .45f;
+		fade[i * 4] = fade[i * 4 + 1] = fade[i * 4 + 2] = c;
+		fade[i * 4 + 3] = k;
 	}
-	fade_tex = tex_make(64, 1, GL_ALPHA, fade, 0);
+	if (S.vbo) {
+		glGenBuffersARB(1, &fade_vbo);
+		glBindBufferARB(GL_ARRAY_BUFFER_ARB, fade_vbo);
+		glBufferDataARB(GL_ARRAY_BUFFER_ARB, (GLsizeiptrARB)mesh_n * 4 * sizeof(float), fade, GL_STATIC_DRAW_ARB);
+		glBindBufferARB(GL_ARRAY_BUFFER_ARB, 0);
+	}
+	/* The world behind, for the screen: smooth, so coloured vertices (a grid of the
+	 * lines of sight) draw it more cheaply than the cube map would. */
+	batch_init(&backdrop, BACK_Y * (BACK_X + 1) * 2);
 	world_cube = make_cube(S.detail ? 128 : 64, false);
 	bent_cube = make_cube(32, true);
 	glow_tex = tex_glow(64, .5f);
@@ -399,6 +607,25 @@ static void resize(int w, int h)
 	glViewport(0, 0, w, h);
 	aspect = (float)w / (h ? h : 1);
 	fovy = aspect < 1.5f ? 30 : 27;
+	/* The backdrop's grid for this shape of screen. */
+	batch_clear(&backdrop);
+	float ty = tanf(fovy * (float)M_PI / 360), tx = ty * aspect, z = 300;
+	for (int j = 0; j < BACK_Y; j++) {
+		Vert *v = batch_add(&backdrop, (BACK_X + 1) * 2);
+		if (!v)
+			break;
+		for (int i = 0; i <= BACK_X; i++)
+			for (int k = 0; k < 2; k++) {
+				float dx = ((float)i / BACK_X * 2 - 1) * tx, dy = ((float)(j + k) / BACK_Y * 2 - 1) * ty;
+				float d[3] = {dx, dy, -1}, c[3];
+				float l = sqrtf(dx * dx + dy * dy + 1);
+				for (int m = 0; m < 3; m++)
+					d[m] /= l;
+				world(d, c);
+				*v++ = (Vert){dx * z, dy * z, -z, 0, 0, c[0], c[1], c[2], 1};
+			}
+	}
+	batch_send_static(&backdrop);
 }
 
 static void bind_mesh(void)
@@ -417,13 +644,18 @@ static void bind_mesh(void)
 		glBindBufferARB(GL_ARRAY_BUFFER_ARB, 0);
 }
 
-/* The two parts, faces and sides, each in a colour of its own. */
+/* The two parts, sides and faces, each in a colour of its own (NULL: the colours
+ * already given, one for each vertex). There's no depth buffer (on the GeForce FX it
+ * costs more than all the rest): the sides go first and the faces over them, which
+ * is right for an extruded shape seen from the front, as this always is. */
 static void draw_mesh(const float caps[4], const float sides[4])
 {
-	glColor4fv(caps);
-	glDrawArrays(GL_TRIANGLES, 0, caps_n);
-	glColor4fv(sides);
+	if (sides)
+		glColor4fv(sides);
 	glDrawArrays(GL_QUADS, caps_n, mesh_n - caps_n);
+	if (caps)
+		glColor4fv(caps);
+	glDrawArrays(GL_TRIANGLES, 0, caps_n);
 }
 
 /* Unit 1: a cube map looked up along each vertex's normal (bent: the light through
@@ -486,31 +718,20 @@ static void draw(double t, double dt)
 {
 	(void)dt;
 	cost_mark();
-	glDepthMask(GL_TRUE);
-	glClear(GL_DEPTH_BUFFER_BIT);
 	perspective(fovy, aspect, 20, 400);
 
-	/* The world behind: the cube map, looked up along each corner's line of sight. */
+	/* The world behind: opaque, the first thing drawn (so no clearing). */
 	glLoadIdentity();
 	glDisable(GL_DEPTH_TEST);
 	glDisable(GL_BLEND);
 	glActiveTextureARB(GL_TEXTURE0_ARB);
-	glEnable(GL_TEXTURE_CUBE_MAP_ARB);
-	glBindTexture(GL_TEXTURE_CUBE_MAP_ARB, world_cube);
-	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
-	{
-		float ty = tanf(fovy * (float)M_PI / 360), tx = ty * aspect, z = 300;
-		glBegin(GL_QUADS);
-		static const float corners[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
-		for (int k = 0; k < 4; k++) {
-			float dx = corners[k][0] * tx, dy = corners[k][1] * ty;
-			glTexCoord3f(dx, dy, -1);
-			glVertex3f(dx * z, dy * z, -z);
-		}
-		glEnd();
-	}
-	glDisable(GL_TEXTURE_CUBE_MAP_ARB);
+	glDisable(GL_TEXTURE_2D);
+	batch_bind(&backdrop, 0);
+	for (int j = 0; j < BACK_Y; j++)
+		glDrawArrays(GL_QUAD_STRIP, j * (BACK_X + 1) * 2, (BACK_X + 1) * 2);
+	batch_unbind(0);
 	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+	cost_part("the world behind");
 
 	bind_mesh();
 	glEnable(GL_TEXTURE_2D);
@@ -518,55 +739,50 @@ static void draw(double t, double dt)
 	glEnable(GL_BLEND);
 	glEnable(GL_CULL_FACE);
 
-	/* Its reflection in the floor: the stripes, faint, fading with height. (Left out
-	 * if the chip can't keep up.) */
-	if (S.strain < 1) {
+	/* Its reflection in the floor: the stripes, faint, fading with height (at the
+	 * top two levels). */
+	if (S.level >= 2) {
 		place(t, true);
 		glFrontFace(GL_CW);
 		glCullFace(GL_BACK);
-		glActiveTextureARB(GL_TEXTURE1_ARB);
-		glEnable(GL_TEXTURE_2D);
-		glBindTexture(GL_TEXTURE_2D, fade_tex);
-		glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-		GLfloat plane[4] = {0, 1.0f / 24, 0, .5f};      /* 0 at its foot, 1 at its top */
-		glTexGeni(GL_S, GL_TEXTURE_GEN_MODE, GL_OBJECT_LINEAR);
-		glTexGenfv(GL_S, GL_OBJECT_PLANE, plane);
-		glEnable(GL_TEXTURE_GEN_S);
-		glActiveTextureARB(GL_TEXTURE0_ARB);
 		glBlendFunc(GL_SRC_ALPHA, GL_ONE);
-		draw_mesh((float[4]){.32f, .32f, .32f, 1}, (float[4]){.45f, .45f, .45f, 1});
-		glActiveTextureARB(GL_TEXTURE1_ARB);
-		glDisable(GL_TEXTURE_GEN_S);
-		glDisable(GL_TEXTURE_2D);
-		glActiveTextureARB(GL_TEXTURE0_ARB);
+		if (fade_vbo)
+			glBindBufferARB(GL_ARRAY_BUFFER_ARB, fade_vbo);
+		glColorPointer(4, GL_FLOAT, 0, fade_vbo ? NULL : fade);
+		if (fade_vbo)
+			glBindBufferARB(GL_ARRAY_BUFFER_ARB, 0);
+		glEnableClientState(GL_COLOR_ARRAY);
+		draw_mesh(NULL, NULL);
+		glDisableClientState(GL_COLOR_ARRAY);
 		glFrontFace(GL_CCW);
+		cost_part("floor reflection");
 	}
 
-	/* The glass: its far faces first, through which the near ones are seen; each the
-	 * stripes' colour times the light bent through it. */
+	/* The glass: its far faces first (the stripes, darker), through which the near
+	 * ones are seen (the stripes' colour times the light bent through them). */
 	place(t, false);
-	glEnable(GL_DEPTH_TEST);
 	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	if (S.level >= 1) {
+		glCullFace(GL_FRONT);
+		draw_mesh((float[4]){.55f, .55f, .6f, .62f}, (float[4]){.72f, .72f, .72f, .8f});
+		cost_part("far faces");
+	}
 	cube_unit(GL_TEXTURE1_ARB, bent_cube, GL_NORMAL_MAP_ARB, true);
 	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 	glActiveTextureARB(GL_TEXTURE0_ARB);
-	if (S.strain < 2) {
-		glCullFace(GL_FRONT);
-		draw_mesh((float[4]){.62f, .62f, .66f, .62f}, (float[4]){.8f, .8f, .8f, .8f});
-	}
 	glCullFace(GL_BACK);
 	draw_mesh((float[4]){1, 1, 1, .52f}, (float[4]){1, 1, 1, .85f});
 	cube_unit_off(GL_TEXTURE1_ARB);
+	cost_part("near faces");
 
 	/* The studio's lights, mirrored in its near faces: added. */
 	glDisable(GL_TEXTURE_2D);
-	glDepthMask(GL_FALSE);
 	cube_unit(GL_TEXTURE0_ARB, world_cube, GL_REFLECTION_MAP_ARB, false);
 	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 	glBlendFunc(GL_ONE, GL_ONE);
 	draw_mesh((float[4]){.75f, .75f, .75f, 1}, (float[4]){.55f, .55f, .55f, 1});
 	cube_unit_off(GL_TEXTURE0_ARB);
-	glDepthMask(GL_TRUE);
+	cost_part("highlights");
 
 	glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 	glDisableClientState(GL_NORMAL_ARRAY);
@@ -625,7 +841,6 @@ int main(int argc, char **argv)
 	static const SaverInfo info = {
 		.name = "glass-g4",
 		.title = "Glass G4",
-		.depth = true,
 		.start = start,
 		.resize = resize,
 		.draw = draw,

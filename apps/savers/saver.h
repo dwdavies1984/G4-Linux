@@ -55,9 +55,9 @@ typedef struct {
 /* What saver.c found out, for the savers to read. */
 struct saver_state {
 	int w, h;               /* the drawing's size in pixels */
-	int detail;             /* 0: modest (Radeon 9200, or a big screen on a small chip); 1: normal; 2: more */
+	int detail;             /* fixed at the start, for how much to make: 0 modest, 1 normal, 2 more */
 	double speed;           /* G4_SAVER_SPEED, 0.25 to 4 */
-	bool debug;
+	bool debug, profile;
 	bool frames_mode;       /* --frames: a fixed step each frame (for tests) */
 	bool vbo;               /* ARB_vertex_buffer_object */
 	bool rect;              /* rectangle textures (ARB or NV_texture_rectangle) */
@@ -67,7 +67,9 @@ struct saver_state {
 	int max_tex;            /* the biggest texture's side */
 	int max_rect;           /* the biggest rectangle texture's side */
 	const char *renderer;   /* GL_RENDERER */
-	int strain;             /* 0, then up to 3 as it fails to keep up: draw less */
+	int level;              /* how much to draw each frame, 0 to 3 (3: all of it). It starts at
+				 * what this chip holds at thirty frames a second, steps down if it
+				 * doesn't keep up, and up again when frames take well under the time */
 	int copy_present;       /* show frames by copying (never page flips), every n refreshes */
 	uint32_t seed;
 };
@@ -95,7 +97,19 @@ double now(void);                                   /* seconds, monotonic */
  * how much was which. */
 void cost_mark(void);
 
+/* For --profile: what the chip took for what's been drawn since the last call (it
+ * waits for the chip, so it's for finding costs, never for normal use). */
+void cost_part(const char *name);
+
 /* ---- Numbers ---- */
+
+/* 1/sqrt(x), quickly (a G4 has no square root instruction): near enough for lighting. */
+static inline float inv_sqrt(float x)
+{
+	union { float f; uint32_t i; } u = {x};
+	u.i = 0x5f375a86u - (u.i >> 1);
+	return u.f * (1.5f - .5f * x * u.f * u.f);
+}
 
 static inline float clampf(float x, float lo, float hi) { return x < lo ? lo : x > hi ? hi : x; }
 static inline float mixf(float a, float b, float t) { return a + (b - a) * t; }

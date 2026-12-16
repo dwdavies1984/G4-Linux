@@ -10,6 +10,7 @@
  *   NAME ... --frames N       draws N frames, a thirtieth of a second apart, and ends
  *                             (--shot FILE.png keeps the last as a picture)
  *   NAME ... --debug          what each frame costs, every five seconds, on standard error
+ *   NAME ... --profile        and what each part of a frame costs the chip (slower)
  *   NAME ... --soft           the gentle version, as on a Mac without 3D
  *   NAME ... --software-ok    run on a software renderer (llvmpipe) rather than
  *                             falling back: for tests and screenshots on a PC
@@ -512,25 +513,48 @@ static void shot_from_x(Window w)
 
 static struct {
 	double since, cpu0;
-	long frames;
+	long frames, late;      /* late: frames more than 1.25 frames' time after the last */
 	double draw, draw_max, swap, own;
 } cost;
 static struct {
 	long frames;
 	double draw, swap, own;
 } total;
-static double frame_began, marked;
+static double frame_began, marked, sampled;     /* sampled: a whole frame, start to finish */
+static struct {
+	const char *name;
+	double sum;
+	long n;
+} parts[12];
+static double part_since;
 
 void cost_mark(void)
 {
 	marked = now();
+	part_since = marked;
+}
+
+void cost_part(const char *name)
+{
+	if (!S.profile)
+		return;
+	glFinish();
+	double t = now();
+	for (int i = 0; i < 12; i++)
+		if (!parts[i].name || parts[i].name == name || !strcmp(parts[i].name, name)) {
+			parts[i].name = name;
+			parts[i].sum += t - part_since;
+			parts[i].n++;
+			break;
+		}
+	part_since = t;
 }
 
 static void cost_start(void)
 {
 	cost.since = now();
 	cost.cpu0 = cpu_now();
-	cost.frames = 0;
+	cost.frames = cost.late = 0;
 	cost.draw = cost.draw_max = cost.swap = cost.own = 0;
 }
 
@@ -553,10 +577,27 @@ static void cost_frame(double draw, double swap)
 	if (t - cost.since < 5 && !(frames && total.frames == frames))
 		return;
 	double wall = t - cost.since, cpu = cpu_now() - cost.cpu0;
-	say("%.1f fps; a frame: %.2f ms drawing (at most %.1f; the saver's own part %.2f), %.2f ms showing; "
-	    "processor %.1f ms a frame (%.0f%% of one); memory %ld MB",
-	    cost.frames / wall, cost.draw / cost.frames * 1e3, cost.draw_max * 1e3, cost.own / cost.frames * 1e3,
-	    cost.swap / cost.frames * 1e3, cpu / cost.frames * 1e3, cpu / wall * 100, memory_mb());
+	say("%.1f fps at level %d, %ld late; a frame: %.2f ms drawing (at most %.1f; the saver's own part %.2f), "
+	    "%.2f ms showing; processor %.1f ms a frame (%.0f%% of one); memory %ld MB%s",
+	    cost.frames / wall, S.level, cost.late, cost.draw / cost.frames * 1e3, cost.draw_max * 1e3,
+	    cost.own / cost.frames * 1e3, cost.swap / cost.frames * 1e3, cpu / cost.frames * 1e3, cpu / wall * 100,
+	    memory_mb(), S.profile ? " (profiling: slower)" : "");
+	if (sampled)
+		say("a whole frame, timed start to finish (now and then; not counted as late): %.1f ms of the 33",
+		    sampled * 1e3);
+	if (S.profile) {
+		char line[600];
+		int n = 0;
+		for (int i = 0; i < 12 && parts[i].name; i++) {
+			n += snprintf(line + n, sizeof line - n, "%s%s %.1f", i ? ", " : "", parts[i].name,
+				      parts[i].sum / parts[i].n * 1e3);
+			parts[i].sum = 0;
+			parts[i].n = 0;
+			if (n >= (int)sizeof line)
+				break;
+		}
+		say("the chip's time for each part (ms): %s", line);
+	}
 	cost_start();
 }
 
@@ -583,25 +624,25 @@ static bool is_software(const char *r)
 	return false;
 }
 
-/* The level of detail to draw at: modest on the Radeon 9200 (r200, slow in Mesa
- * Amber) and older, and on a big screen for a small chip; normal otherwise. */
-static int choose_detail(const char *r, const char *version)
+/* Where to start: what this chip draws at thirty frames a second. The GeForce FX and
+ * the Radeon 9500 and later all of it; the Radeon 9200 (r200, slow in Mesa Amber) and
+ * older, or a small chip on a big screen, a step or two less. */
+static int choose_level(const char *r, const char *version)
 {
-	const char *d = setting_str("DETAIL");
+	const char *d = setting_str("LEVEL");
 	if (d)
-		return !strcmp(d, "low") ? 0 : !strcmp(d, "high") ? 2 : 1;
+		return (int)setting_num("LEVEL", 3, 0, 3);
 	/* (Radeons before the 9500, and GeForces before the FX: "NV1x" and "NV2x".) */
 	static const char *slow[] = {"R100", "RV100", "RV200", "R200", "RV250", "RV280", "Rage 128", "NV1", "NV2"};
 	for (unsigned i = 0; i < sizeof slow / sizeof *slow; i++)
 		if (strstr(r, slow[i]))
-			return 0;
+			return 1;
 	if (version && (!strncmp(version, "1.0", 3) || !strncmp(version, "1.1", 3) || !strncmp(version, "1.2", 3)))
 		return 0;
-	/* The 12-inch's GeForce FX Go5200 fills about 80 million pixels a second: plenty
-	 * for its own screen, not for a big one as well. */
+	/* The 12-inch's GeForce FX Go5200 at its 100 MHz: its own screen, not a big one too. */
 	if ((strstr(r, "NV34") || strstr(r, "NV31") || strstr(r, "NV36")) && (long)S.w * S.h > 1400000)
-		return 0;
-	return 1;
+		return 1;
+	return 3;
 }
 
 static const char *why_not;     /* why there's no OpenGL, for the log */
@@ -690,7 +731,9 @@ static bool gl_setup(void)
 	if (S.rect)
 		glGetIntegerv(GL_MAX_RECTANGLE_TEXTURE_SIZE_ARB, &n);
 	S.max_rect = n;
-	S.detail = choose_detail(S.renderer, version);
+	S.level = choose_level(S.renderer, version);
+	const char *dd = setting_str("DETAIL");
+	S.detail = dd ? (!strcmp(dd, "low") ? 0 : !strcmp(dd, "high") ? 2 : 1) : S.level >= 3 ? 1 : 0;
 
 	/* In step with the screen: a frame every other refresh at 60 Hz, which is 30 a
 	 * second; the refresh from the driver where it says (GLX_OML_sync_control). */
@@ -725,8 +768,8 @@ static bool gl_setup(void)
 	} else if (has(glx, "GLX_SGI_swap_control") && sgi && interval)
 		vsync = sgi(interval) == 0;
 	if (S.debug) {
-		say("OpenGL %s on %s (%s); detail %d", version ? version : "?", S.renderer,
-		    glXIsDirect(dpy, ctx) ? "direct" : "indirect", S.detail);
+		say("OpenGL %s on %s (%s); starting at level %d of 3", version ? version : "?", S.renderer,
+		    glXIsDirect(dpy, ctx) ? "direct" : "indirect", S.level);
 		say("%s, %s rectangle textures, %s cube maps, %d texture units of up to %d; "
 		    "in step with the screen: %s (every %d of %.0f Hz)",
 		    S.vbo ? "vertex buffers" : "vertex arrays", S.rect ? "with" : "no", S.cube ? "with" : "no",
@@ -807,24 +850,55 @@ static int run_gl(void)
 	if (S.debug)
 		say("ready in %.2f s", now() - started);
 	double t = 0, last = now(), next = last, cpu0 = cpu_now(), wall0 = last;
-	double pace_since = last;
+	/* (The first two seconds don't count: textures going to the chip, the compositor
+	 * standing aside.) */
+	double pace_since = last + 2, sample_at = last + 2, hold_until = 0;
 	long pace_frames = 0;
+	int good = 0;
 	cost_start();
 	for (long f = 0;; f++) {
 		events();
 		if (resized) {
 			resized = false;
 			I->resize(S.w, S.h);
+			pace_since = sample_at = now() + 2;
+			pace_frames = 0;
 		}
 		double n = now();
 		double dt = frames ? 1.0 / FPS : fmin(n - last, .25);
 		last = n;
 		t += dt * S.speed;
+		/* Every three seconds (below the top level, or for --debug) a frame timed
+		 * from start to finish: the chip idle first, and waited for after. (Every
+		 * frame for --profile.) */
+		bool sample = !frames && (S.level < 3 || S.debug) && n >= sample_at;
+		static double last_start;
+		static bool last_sampled;
+		if (!frames && last_start && !last_sampled && n - last_start > 1.25 / FPS && n >= pace_since)
+			cost.late++;
+		last_start = n;
+		last_sampled = sample;
+		if (sample || S.profile)
+			glFinish();
 		double a = frame_began = now();
 		I->draw(t, dt * S.speed);
-		if (S.debug)
-			glFinish();     /* (so the drawing's cost includes the chip's part) */
+		if (sample || S.profile)
+			glFinish();
 		double b = now();
+		if (sample) {
+			/* (Every three seconds below the top level; every ten, only to report, at it.) */
+			sample_at = b + (S.level < 3 ? 3 : 10);
+			sampled = b - a;
+			good = b - a < .020 && n >= hold_until && S.level < 3 ? good + 1 : 0;
+			if (good >= 2) {
+				S.level++;
+				good = 0;
+				hold_until = b + 6;
+				if (S.debug)
+					say("a frame takes %.0f ms of the 33 there are: drawing more (level %d)", (b - a) * 1e3,
+					    S.level);
+			}
+		}
 		if (shot && frames && f == frames - 1)
 			gl_shot();
 		present();
@@ -832,15 +906,18 @@ static int run_gl(void)
 		cost_frame(b - a, c - b);
 		if (frames && f + 1 >= frames)
 			break;
-		/* Not keeping up (a slow chip, a big screen, a busy processor)? Then the
-		 * saver is told to draw less, a step at a time, three at most. */
-		pace_frames++;
-		if (!frames && c - pace_since >= 4) {
+		/* Not keeping up (a slow chip, a big screen, a busy processor)? A step down,
+		 * and none up again for twenty seconds. */
+		if (c >= pace_since)
+			pace_frames++;
+		if (!frames && c - pace_since >= 3) {
 			double fps = pace_frames / (c - pace_since);
-			if (fps < 25 && S.strain < 3) {
-				S.strain++;
+			if (fps < 27 && S.level > 0) {
+				S.level--;
+				hold_until = c + 20;
+				good = 0;
 				if (S.debug)
-					say("only %.0f frames a second: drawing less (step %d)", fps, S.strain);
+					say("only %.0f frames a second: drawing less (level %d)", fps, S.level);
 			}
 			pace_since = c;
 			pace_frames = 0;
@@ -988,6 +1065,7 @@ static void usage(void)
 		"  %s --test            try it in a window of its own (any key ends it)\n"
 		"     --frames N        draw N frames and end    --shot FILE.png   keep the last\n"
 		"     --debug           what each frame costs    --soft            the gentle version\n"
+		"     --profile         what each part costs the chip (slower)\n"
 		"     --software-ok     run on a software OpenGL (for tests)\n"
 		"     --size WxH        --test's window size     --seed N          the same each time\n",
 		I->name, I->title, I->name, I->name);
@@ -1010,6 +1088,8 @@ int saver_main(const SaverInfo *info, int argc, char **argv)
 			shot = argv[++i];
 		else if (!strcmp(a, "--debug"))
 			S.debug = true;
+		else if (!strcmp(a, "--profile"))
+			S.debug = S.profile = true;
 		else if (!strcmp(a, "--soft"))
 			soft = true;
 		else if (!strcmp(a, "--software-ok"))
