@@ -1,0 +1,29 @@
+# The programs scripts/perf/measure.sh measures: NAME|CLASS|MODE|COMMAND
+#   CLASS  small or big: which targets apply (docs/plan-27.md, section 4)
+#   MODE   fresh   a new process (with G4_<NAME>_NO_UNIQUE=1 when one is already running)
+#          daemon  a window from the process that is always running (Files, Reminders)
+#          single  no second process: if one is running, it is measured where it is. Also
+#                  for programs that keep your own things (notes, recordings), so that a
+#                  second copy never saves over what the first has open.
+#          term:DIR  never closed by its windows (closing a sticky note deletes it): quit
+#                  with SIGTERM, and what its first run left in ~/DIR put back as it was
+# Programs that aren't installed are passed over. Files is given a folder: with none, a
+# Files that isn't in front only brings its last window forward, and no window opens.
+Calculator|small|fresh|g4-calculator
+Stickies|small|term:.local/share/g4linux/stickies|g4-stickies
+Notes|small|single|g4-notes
+Archive Utility|small|fresh|g4-archive
+Voice Memos|small|single|g4-voicememos
+Disk Utility|small|fresh|g4-diskutil
+Activity Monitor|small|fresh|g4-activity
+Text|small|fresh|g4-text
+Terminal|small|single|g4-terminal
+Help|small|single|g4-help
+Reminders|small|daemon|g4-reminders
+Pictures|big|fresh|g4-pictures /usr/share/g4linux/wallpapers/AltiVec.jpg
+Files|big|daemon|g4-files /usr/share/g4linux
+Music|big|single|g4-music
+Mail|big|fresh|g4-mail
+Calendar|big|fresh|g4-calendar
+Contacts|big|fresh|g4-contacts
+System Settings|big|fresh|g4-settings
