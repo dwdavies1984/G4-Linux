@@ -10,6 +10,7 @@
 
 #include <glib/gstdio.h>
 #include <gst/gst.h>
+#include <math.h>
 #include <string.h>
 
 #if G_BYTE_ORDER == G_BIG_ENDIAN
@@ -165,10 +166,62 @@ static void encoder_free(Encoder *e)
 
 /* ---- Recording ---- */
 
+/* ---- Automatic level: a G4's built-in microphone records some 30 dB quieter than speech
+ * should be (the PowerBooks' sound chips have no input gain in Linux), so the samples are
+ * brought up towards a normal speaking level (about -20 dBFS), by at most 30 dB. The gain
+ * rises slowly while someone speaks, falls quickly when it's loud, holds still in the
+ * quiet between words (so the hiss isn't pumped up), and a soft limiter keeps a sudden
+ * loud sound from clipping harshly. A USB microphone that is already loud is left about
+ * as it is. ---- */
+
+typedef struct {
+	float gain, env;
+	float *buf;
+	gsize cap;
+} Level;
+
+#define LEVEL_TARGET 0.1f        /* -20 dBFS, speech's usual level */
+#define LEVEL_MAX_GAIN 31.6f     /* +30 dB */
+#define LEVEL_GATE 0.0006f       /* below this (about -64 dBFS) it's the quiet between words */
+
+static float soft_limit(float y)
+{
+	float a = y < 0 ? -y : y;
+	if (a <= 0.9f)
+		return y;
+	float l = 0.9f + 0.1f * tanhf((a - 0.9f) / 0.1f);
+	return y < 0 ? -l : l;
+}
+
+/* Brings the n samples at f to level, into l->buf; returns it. */
+static const float *level_apply(Level *l, const float *f, gsize n)
+{
+	if (!n)
+		return f;
+	if (l->cap < n) {
+		l->buf = g_renew(float, l->buf, n);
+		l->cap = n;
+	}
+	double sum = 0;
+	for (gsize i = 0; i < n; i++)
+		sum += (double)f[i] * f[i];
+	float rms = (float)sqrt(sum / n);
+	l->env += (rms - l->env) * (rms > l->env ? 0.3f : 0.02f);
+	float want = l->gain;
+	if (l->env > LEVEL_GATE)
+		want = CLAMP(LEVEL_TARGET / l->env, 1.0f, LEVEL_MAX_GAIN);
+	float from = l->gain, to = l->gain + (want - l->gain) * (want < l->gain ? 0.3f : 0.04f);
+	for (gsize i = 0; i < n; i++)
+		l->buf[i] = soft_limit(f[i] * (from + (to - from) * (float)i / (float)n));
+	l->gain = to;
+	return l->buf;
+}
+
 struct Recorder {
 	GstElement *capture;
 	Encoder *enc;
 	GMutex lock;
+	Level level;
 	Peaks peaks;
 	gint64 samples;
 	gboolean paused, stopping;
@@ -188,10 +241,10 @@ static GstFlowReturn on_capture(GstElement *sink, gpointer u)
 	GstBuffer *b = gst_sample_get_buffer(s);
 	GstMapInfo map;
 	if (b && gst_buffer_map(b, &map, GST_MAP_READ)) {
-		const float *f = (const float *)map.data;
 		gsize n = map.size / sizeof(float);
 		g_mutex_lock(&r->lock);
 		gboolean keep = !r->paused && !r->stopping;
+		const float *f = keep ? level_apply(&r->level, (const float *)map.data, n) : NULL;
 		if (keep) {
 			peaks_add(&r->peaks, f, n);
 			r->samples += n;
@@ -239,6 +292,7 @@ Recorder *recorder_start(const char *path, RecorderDone done, gpointer data, GEr
 	Recorder *r = g_new0(Recorder, 1);
 	g_mutex_init(&r->lock);
 	r->peaks.peaks = g_byte_array_new();
+	r->level.gain = 8.0f;   /* +18 dB to start: the built-in microphone is quiet; it settles in a second */
 	r->capture = cap;
 	r->path = g_strdup(path);
 	r->done = done;
@@ -336,6 +390,7 @@ void recorder_free(Recorder *r)
 	encoder_free(r->enc);
 	g_byte_array_unref(r->peaks.peaks);
 	g_mutex_clear(&r->lock);
+	g_free(r->level.buf);
 	g_free(r->path);
 	g_free(r);
 }

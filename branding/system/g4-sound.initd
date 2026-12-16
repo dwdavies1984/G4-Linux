@@ -107,10 +107,12 @@ start() {
 		amixer -q -c "$c" sset Treble 50% 2>/dev/null
 		# Recording from the built-in microphone (Voice Memos, screen recording): the
 		# TAS3004 starts on its Line input, which on a laptop is silence until something
-		# is plugged in. Mic, at a gain that suits speech near the keyboard.
+		# is plugged in. There is no input gain to set: "Mic" (Mic Playback Volume) is
+		# the microphone looped back to the speakers, so it stays at 0, or the speakers
+		# feed the microphone. Voice Memos brings the quiet input up itself.
 		if amixer -c "$c" sget "Input Source" 2>/dev/null | grep -q "'Mic'"; then
 			amixer -q -c "$c" sset "Input Source" Mic 2>/dev/null
-			amixer -q -c "$c" sset Mic 80% 2>/dev/null
+			amixer -q -c "$c" sset Mic 0 2>/dev/null
 		fi
 	done
 	touch /var/lib/alsa/.g4-levels
