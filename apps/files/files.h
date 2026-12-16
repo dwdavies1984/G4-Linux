@@ -112,6 +112,7 @@ const char *kind_for_type(const char *type);
 void set_rgb(cairo_t *cr, guint32 c, double a);
 void rounded(cairo_t *cr, double x, double y, double w, double h, double r);
 GtkWidget *glyph_new(const char *name, int size);
+void menu_destroy_later(GtkWidget *menu);   /* window.c: for "deactivate" on popup menus */
 GtkWidget *label_new(const char *text, const char *cls, float xalign);
 void add_class(GtkWidget *w, const char *cls);
 char *file_display_path(GFile *f);

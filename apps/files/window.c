@@ -1242,6 +1242,21 @@ static void win_do(Win *w, const char *a)
 	}
 }
 
+/* A popup menu goes once it has closed. Not at once: GTK closes a menu ("deactivate")
+   before it runs the chosen item, and destroying the menu then would disconnect the
+   item's handler, so nothing would happen. */
+static gboolean menu_destroy_idle(gpointer menu)
+{
+	gtk_widget_destroy(menu);
+	g_object_unref(menu);
+	return G_SOURCE_REMOVE;
+}
+
+void menu_destroy_later(GtkWidget *menu)
+{
+	g_idle_add(menu_destroy_idle, g_object_ref(menu));
+}
+
 static void on_menu_item(GtkMenuItem *mi, Win *w)
 {
 	win_do(w, g_object_get_data(G_OBJECT(mi), "action"));
@@ -1373,7 +1388,7 @@ void win_popup_menu(Win *w, GdkEvent *ev, gboolean on_items)
 {
 	GtkWidget *menu = build_menu(w, on_items);
 	gtk_menu_attach_to_widget(GTK_MENU(menu), w->window, NULL);
-	g_signal_connect(menu, "deactivate", G_CALLBACK(gtk_widget_destroy), NULL);
+	g_signal_connect(menu, "deactivate", G_CALLBACK(menu_destroy_later), NULL);
 	gtk_menu_popup_at_pointer(GTK_MENU(menu), ev);
 }
 
@@ -1383,7 +1398,7 @@ static void on_action_button(GtkButton *b, Win *w)
 	GtkWidget *menu = build_menu(w, sel != NULL);
 	g_list_free(sel);
 	gtk_menu_attach_to_widget(GTK_MENU(menu), w->window, NULL);
-	g_signal_connect(menu, "deactivate", G_CALLBACK(gtk_widget_destroy), NULL);
+	g_signal_connect(menu, "deactivate", G_CALLBACK(menu_destroy_later), NULL);
 	gtk_menu_popup_at_widget(GTK_MENU(menu), GTK_WIDGET(b), GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, NULL);
 }
 
@@ -2027,7 +2042,7 @@ static gboolean on_side_press(GtkWidget *lb, GdkEventButton *ev, Win *w)
 	}
 	gtk_widget_show_all(menu);
 	gtk_menu_attach_to_widget(GTK_MENU(menu), w->window, NULL);
-	g_signal_connect(menu, "deactivate", G_CALLBACK(gtk_widget_destroy), NULL);
+	g_signal_connect(menu, "deactivate", G_CALLBACK(menu_destroy_later), NULL);
 	gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent *)ev);
 	return TRUE;
 }
@@ -2473,7 +2488,7 @@ static void on_more(GtkButton *b, Win *w)
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), sb);
 	gtk_widget_show_all(menu);
 	gtk_menu_attach_to_widget(GTK_MENU(menu), w->window, NULL);
-	g_signal_connect(menu, "deactivate", G_CALLBACK(gtk_widget_destroy), NULL);
+	g_signal_connect(menu, "deactivate", G_CALLBACK(menu_destroy_later), NULL);
 	gtk_menu_popup_at_widget(GTK_MENU(menu), GTK_WIDGET(b), GDK_GRAVITY_SOUTH_EAST, GDK_GRAVITY_NORTH_EAST, NULL);
 }
 
