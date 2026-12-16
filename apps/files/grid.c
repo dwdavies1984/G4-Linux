@@ -6,14 +6,27 @@
  * Mouse: click selects, Cmd- or Ctrl-click adds, Shift-click selects a range, dragging
  * on the background draws a selection rectangle, dragging items drags them (to other
  * folders or other programs), double-click opens, clicking the name of the one
- * selected item renames it.
+ * selected item renames it. Cmd-double-click or a middle click opens a folder in a new
+ * tab.
+ *
+ * With Group By, the items come in sections, each under its title, each starting a
+ * new row: a section's place is worked out once per layout, so drawing and hitting
+ * cost no more than without.
  */
 #include "files.h"
 #include <math.h>
 #include <string.h>
 
 #define MARGIN 14
+#define HEAD_H 30       /* a section's title */
+#define SECT_GAP 8
 #define CMD_MASK (GDK_CONTROL_MASK | GDK_MOD4_MASK | GDK_SUPER_MASK)
+
+typedef struct {
+	int start, n;       /* its items */
+	double y0;          /* the top of its first row of cells (from the top of everything) */
+	const char *title;  /* NULL: no sections */
+} Sect;
 
 struct Grid {
 	Win *w;
@@ -21,6 +34,7 @@ struct Grid {
 	GtkAdjustment *adj;
 	GtkTreeModel *model;
 	GPtrArray *rows;
+	GArray *sects;      /* Sect, in order */
 	gboolean dirty;
 	int icon, cw, ch, cols, width, height;
 	double cwf;
@@ -33,7 +47,7 @@ struct Grid {
 	int drop_item;
 	guint rename_timer, changed_id;
 	Entry *renaming;
-	PangoLayout *layout;
+	PangoLayout *layout, *head_layout;
 	gulong sig[5];
 };
 
@@ -60,6 +74,26 @@ static void ensure_rows(Grid *g)
 		}
 	}
 	g->dirty = FALSE;
+	if (!g->sects)
+		g->sects = g_array_new(FALSE, FALSE, sizeof(Sect));
+	g_array_set_size(g->sects, 0);
+	int group = g->w->group;
+	Sect cur = {0, 0, 0, NULL};
+	int rank = -1;
+	for (guint i = 0; i < g->rows->len; i++) {
+		Entry *e = g->rows->pdata[i];
+		int r = group ? group_rank(e, group) : 0;
+		if (i == 0 || r != rank) {
+			if (i)
+				g_array_append_val(g->sects, cur);
+			cur.start = i;
+			cur.n = 0;
+			cur.title = group ? group_title(e, group) : NULL;
+			rank = r;
+		}
+		cur.n++;
+	}
+	g_array_append_val(g->sects, cur);
 	int n = g->rows->len;
 	if (g->cursor >= n)
 		g->cursor = n - 1;
@@ -77,16 +111,40 @@ static void relayout(Grid *g)
 	g->ch = g->icon + 52;
 	g->cols = MAX(1, (W - 2 * MARGIN) / g->cw);
 	g->cwf = (double)MAX(g->cw, W - 2 * MARGIN) / g->cols;
-	int rows = ((int)g->rows->len + g->cols - 1) / g->cols;
-	double total = 2 * MARGIN + rows * g->ch;
+	double y = MARGIN;
+	for (guint k = 0; k < g->sects->len; k++) {
+		Sect *sc = &g_array_index(g->sects, Sect, k);
+		if (sc->title)
+			y += HEAD_H;
+		sc->y0 = y;
+		y += ((sc->n + g->cols - 1) / g->cols) * g->ch;
+		if (sc->title)
+			y += SECT_GAP;
+	}
+	double total = y + MARGIN;
 	double v = CLAMP(gtk_adjustment_get_value(g->adj), 0, MAX(0, total - H));
 	gtk_adjustment_configure(g->adj, v, 0, MAX(total, H), g->ch / 2.0, H * .9, H);
 }
 
+static Sect *sect_of(Grid *g, int i)
+{
+	int lo = 0, hi = (int)g->sects->len - 1;
+	while (lo < hi) {
+		int mid = (lo + hi + 1) / 2;
+		if (g_array_index(g->sects, Sect, mid).start <= i)
+			lo = mid;
+		else
+			hi = mid - 1;
+	}
+	return &g_array_index(g->sects, Sect, lo);
+}
+
 static void cell_rect(Grid *g, int i, double *x, double *y)
 {
-	*x = MARGIN + (i % g->cols) * g->cwf;
-	*y = MARGIN + (i / g->cols) * g->ch - gtk_adjustment_get_value(g->adj);
+	Sect *sc = sect_of(g, i);
+	int k = i - sc->start;
+	*x = MARGIN + (k % g->cols) * g->cwf;
+	*y = sc->y0 + (k / g->cols) * g->ch - gtk_adjustment_get_value(g->adj);
 }
 
 static void icon_rect(Grid *g, int i, GdkRectangle *r)
@@ -112,14 +170,24 @@ static void label_rect(Grid *g, int i, GdkRectangle *r)
 static int hit(Grid *g, double x, double y)
 {
 	ensure_rows(g);
-	double cy = y + gtk_adjustment_get_value(g->adj) - MARGIN, cx = x - MARGIN;
-	if (cx < 0 || cy < 0)
+	double Y = y + gtk_adjustment_get_value(g->adj), cx = x - MARGIN;
+	if (cx < 0 || !g->cols)
 		return -1;
-	int col = (int)(cx / g->cwf), row = (int)(cy / g->ch);
+	int col = (int)(cx / g->cwf);
 	if (col >= g->cols)
 		return -1;
-	int i = row * g->cols + col;
-	if (i >= (int)g->rows->len)
+	int i = -1;
+	for (guint k = 0; k < g->sects->len && i < 0; k++) {
+		Sect *sc = &g_array_index(g->sects, Sect, k);
+		double h = ((sc->n + g->cols - 1) / g->cols) * g->ch;
+		if (Y >= sc->y0 && Y < sc->y0 + h) {
+			int j = (int)((Y - sc->y0) / g->ch) * g->cols + col;
+			if (j >= sc->n)
+				return -1;
+			i = sc->start + j;
+		}
+	}
+	if (i < 0)
 		return -1;
 	GdkRectangle ir, lr;
 	icon_rect(g, i, &ir);
@@ -153,12 +221,16 @@ static void select_only(Grid *g, int i)
 
 static void scroll_to(Grid *g, int i)
 {
-	if (i < 0 || !g->cols)
+	if (i < 0 || !g->cols || i >= (int)g->rows->len)
 		return;
-	double top = MARGIN + (i / g->cols) * g->ch, v = gtk_adjustment_get_value(g->adj);
+	Sect *sc = sect_of(g, i);
+	int k = i - sc->start;
+	double top = sc->y0 + (k / g->cols) * g->ch, v = gtk_adjustment_get_value(g->adj);
 	int H = g->height;
-	if (top - MARGIN < v)
-		gtk_adjustment_set_value(g->adj, top - MARGIN);
+	/* The first row of a section brings its title into view with it. */
+	double above = k < g->cols && sc->title ? HEAD_H : 0;
+	if (top - MARGIN - above < v)
+		gtk_adjustment_set_value(g->adj, MAX(0, top - MARGIN - above));
 	else if (top + g->ch + MARGIN > v + H)
 		gtk_adjustment_set_value(g->adj, top + g->ch + MARGIN - H);
 }
@@ -190,6 +262,16 @@ static void draw_label(Grid *g, cairo_t *cr, Entry *e, int i, gboolean focus)
 	set_rgb(cr, e->sel && focus ? 0xffffff : C_TEXT, 1);
 	cairo_move_to(cr, lr.x, lr.y);
 	pango_cairo_show_layout(cr, l);
+	if (e->tags) {
+		/* Its tags' dots, just before the name's first line, as Catalina puts them. */
+		PangoLayoutIter *it = pango_layout_get_iter(l);
+		PangoRectangle log;
+		pango_layout_iter_get_line_extents(it, NULL, &log);
+		pango_layout_iter_free(it);
+		double x0 = lr.x + log.x / PANGO_SCALE, h = log.height / PANGO_SCALE;
+		double dw = tags_dots_width(e->tags, 4);
+		tags_draw_dots(cr, e->tags, x0 - dw - (e->sel ? 6 : 2), lr.y + log.y / PANGO_SCALE + h / 2.0, 4, 0xffffff);
+	}
 }
 
 static void draw_alias_badge(cairo_t *cr, GdkRectangle *r)
@@ -231,46 +313,73 @@ static gboolean on_draw(GtkWidget *a, cairo_t *cr, Grid *g)
 	GtkWidget *top = gtk_widget_get_toplevel(a);
 	gboolean focus = gtk_widget_has_focus(a) && GTK_IS_WINDOW(top) && gtk_window_is_active(GTK_WINDOW(top));
 	double v = gtk_adjustment_get_value(g->adj);
-	int H = g->height, n = g->rows->len;
-	int r0 = MAX(0, (int)((v - MARGIN) / g->ch)), r1 = (int)((v + H - MARGIN) / g->ch) + 1;
-	for (int r = r0; r <= r1; r++)
-		for (int c = 0; c < g->cols; c++) {
-			int i = r * g->cols + c;
-			if (i >= n)
-				break;
-			Entry *e = g->rows->pdata[i];
-			GdkRectangle ir;
-			icon_rect(g, i, &ir);
-			if (e->sel || i == g->drop_item) {
-				rounded(cr, ir.x - 4, ir.y - 3, ir.width + 8, ir.height + 6, 5);
-				if (i == g->drop_item) {
-					set_rgb(cr, C_ACCENT, .18);
-					cairo_fill_preserve(cr);
-					set_rgb(cr, C_ACCENT, 1);
-					cairo_set_line_width(cr, 2);
-					cairo_stroke(cr);
-				} else {
-					cairo_set_source_rgba(cr, 0, 0, 0, .11);
-					cairo_fill(cr);
-				}
+	int H = g->height, n = g->rows->len, last = -1;
+	for (guint k = 0; k < g->sects->len; k++) {
+		Sect *sc = &g_array_index(g->sects, Sect, k);
+		int srows = (sc->n + g->cols - 1) / g->cols;
+		double top = sc->y0 - (sc->title ? HEAD_H : 0), bot = sc->y0 + srows * g->ch;
+		if (bot < v || top > v + H)
+			continue;
+		if (sc->title) {
+			/* The section's title over a hairline, as Catalina's groups have. */
+			if (!g->head_layout) {
+				g->head_layout = gtk_widget_create_pango_layout(a, NULL);
+				PangoFontDescription *fd = pango_font_description_from_string("Inter Bold 12px");
+				pango_layout_set_font_description(g->head_layout, fd);
+				pango_font_description_free(fd);
 			}
-			if (e->can_thumb && !e->thumb_asked)
-				thumbs_request(e, FALSE, g->icon);
-			cairo_surface_t *s = e->thumb && e->thumb_size == g->icon ? e->thumb : icon_surface(e->icon, g->icon);
-			cairo_set_source_surface(cr, s, ir.x, ir.y);
-			if (e->hidden)
-				cairo_paint_with_alpha(cr, .5);
-			else
-				cairo_paint(cr);
-			if (e->is_link)
-				draw_alias_badge(cr, &ir);
-			if (e != g->renaming)
-				draw_label(g, cr, e, i, focus);
+			pango_layout_set_text(g->head_layout, sc->title, -1);
+			double hy = top - v;
+			set_rgb(cr, C_TEXT, 1);
+			cairo_move_to(cr, MARGIN + 4, hy + 6);
+			pango_cairo_show_layout(cr, g->head_layout);
+			cairo_rectangle(cr, MARGIN, hy + HEAD_H - 5, g->width - 2 * MARGIN, 1);
+			set_rgb(cr, 0xe1e1e5, 1);
+			cairo_fill(cr);
 		}
+		int r0 = MAX(0, (int)((v - sc->y0) / g->ch)), r1 = MIN(srows - 1, (int)((v + H - sc->y0) / g->ch));
+		for (int r = r0; r <= r1; r++)
+			for (int c = 0; c < g->cols; c++) {
+				int j = r * g->cols + c;
+				if (j >= sc->n)
+					break;
+				int i = sc->start + j;
+				last = MAX(last, i);
+				Entry *e = g->rows->pdata[i];
+				GdkRectangle ir;
+				icon_rect(g, i, &ir);
+				if (e->sel || i == g->drop_item) {
+					rounded(cr, ir.x - 4, ir.y - 3, ir.width + 8, ir.height + 6, 5);
+					if (i == g->drop_item) {
+						set_rgb(cr, C_ACCENT, .18);
+						cairo_fill_preserve(cr);
+						set_rgb(cr, C_ACCENT, 1);
+						cairo_set_line_width(cr, 2);
+						cairo_stroke(cr);
+					} else {
+						cairo_set_source_rgba(cr, 0, 0, 0, .11);
+						cairo_fill(cr);
+					}
+				}
+				gboolean mine = e->thumb && e->thumb_size == g->icon && !e->thumb_plain;
+				if (e->can_thumb && !mine && (!e->thumb_asked || e->thumb_px != g->icon || e->thumb_plain))
+					thumbs_request(e, FALSE, g->icon);
+				cairo_surface_t *sf = mine ? e->thumb : icon_surface(e->icon, g->icon);
+				cairo_set_source_surface(cr, sf, ir.x, ir.y);
+				if (e->hidden)
+					cairo_paint_with_alpha(cr, .5);
+				else
+					cairo_paint(cr);
+				if (e->is_link)
+					draw_alias_badge(cr, &ir);
+				if (e != g->renaming)
+					draw_label(g, cr, e, i, focus);
+			}
+	}
 	/* Ask for the next screenful's pictures as well, so scrolling finds them ready. */
-	for (int i = (r1 + 1) * g->cols; i < MIN(n, (r1 + 3) * g->cols); i++) {
+	for (int i = last + 1; i < MIN(n, last + 1 + 2 * g->cols * MAX(1, H / g->ch)); i++) {
 		Entry *e = g->rows->pdata[i];
-		if (e->can_thumb && !e->thumb_asked)
+		if (e->can_thumb && (!e->thumb_asked || e->thumb_px != g->icon || e->thumb_plain))
 			thumbs_request(e, FALSE, g->icon);
 	}
 	if (g->banding) {
@@ -421,6 +530,14 @@ void grid_select_all(Grid *g)
 		((Entry *)g->rows->pdata[i])->sel = 1;
 	gtk_widget_queue_draw(g->area);
 	grid_changed(g);
+}
+
+/* Group By changed: the sections are made again. */
+void grid_regroup(Grid *g)
+{
+	g->dirty = TRUE;
+	g->width = -1;
+	gtk_widget_queue_draw(g->area);
 }
 
 void grid_focus(Grid *g)
@@ -579,8 +696,13 @@ static gboolean on_press(GtkWidget *a, GdkEventButton *ev, Grid *g)
 		g->pressed = FALSE;
 		g->defer = FALSE;
 		if (i >= 0) {
+			/* (A Cmd-click's second click took it out of the choice again: it is put back.) */
+			row(g, i)->sel = 1;
 			GList *sel = grid_selected(g);
-			win_open(g->w, sel, (ev->state & CMD_MASK) != 0);
+			if (ev->state & CMD_MASK)
+				win_open_in_tab(g->w, sel);
+			else
+				win_open(g->w, sel, FALSE);
 			g_list_free(sel);
 		}
 		return TRUE;
@@ -600,6 +722,15 @@ static gboolean on_press(GtkWidget *a, GdkEventButton *ev, Grid *g)
 		gtk_widget_queue_draw(a);
 		grid_changed(g);
 		win_popup_menu(g->w, (GdkEvent *)ev, e != NULL);
+		return TRUE;
+	}
+	if (ev->button == 2) {
+		Entry *e = row(g, i);
+		if (e && e->is_dir) {
+			GList *l = g_list_prepend(NULL, e);
+			win_open_in_tab(g->w, l);
+			g_list_free(l);
+		}
 		return TRUE;
 	}
 	if (ev->button != 1)
@@ -731,8 +862,33 @@ static gboolean on_key(GtkWidget *a, GdkEventKey *ev, Grid *g)
 	switch (ev->keyval) {
 	case GDK_KEY_Left: to = i < 0 ? 0 : i - 1; break;
 	case GDK_KEY_Right: to = i < 0 ? 0 : i + 1; break;
-	case GDK_KEY_Up: to = i < 0 ? 0 : (i - g->cols >= 0 ? i - g->cols : i); break;
-	case GDK_KEY_Down: to = i < 0 ? 0 : (i + g->cols < n ? i + g->cols : (i / g->cols < (n - 1) / g->cols ? n - 1 : i)); break;
+	case GDK_KEY_Up:
+	case GDK_KEY_Down: {
+		if (i < 0) {
+			to = 0;
+			break;
+		}
+		/* Up and down go by rows as drawn, into the section before or after. */
+		Sect *sc = sect_of(g, i);
+		int k = i - sc->start, col = k % g->cols, si = (int)(sc - &g_array_index(g->sects, Sect, 0));
+		if (ev->keyval == GDK_KEY_Up) {
+			if (k >= g->cols)
+				to = i - g->cols;
+			else if (si > 0) {
+				Sect *p = &g_array_index(g->sects, Sect, si - 1);
+				int lastrow = (p->n - 1) / g->cols;
+				to = p->start + lastrow * g->cols + MIN(col, p->n - 1 - lastrow * g->cols);
+			}
+		} else {
+			if ((k / g->cols + 1) * g->cols < sc->n)
+				to = MIN(i + g->cols, sc->start + sc->n - 1);
+			else if (si + 1 < (int)g->sects->len) {
+				Sect *nx = &g_array_index(g->sects, Sect, si + 1);
+				to = nx->start + MIN(col, nx->n - 1);
+			}
+		}
+		break;
+	}
 	case GDK_KEY_Home: to = 0; break;
 	case GDK_KEY_End: to = n - 1; break;
 	case GDK_KEY_Page_Up: to = MAX(0, i - per_page); break;
@@ -775,7 +931,7 @@ static void on_drag_begin(GtkWidget *a, GdkDragContext *ctx, Grid *g)
 	if (!e && sel)
 		e = sel->data;
 	if (e) {
-		cairo_surface_t *s = e->thumb && e->thumb_size == g->icon ? e->thumb : icon_surface(e->icon, g->icon);
+		cairo_surface_t *s = e->thumb && e->thumb_size == g->icon && !e->thumb_plain ? e->thumb : icon_surface(e->icon, g->icon);
 		GdkRectangle ir;
 		icon_rect(g, g->press_item >= 0 ? g->press_item : 0, &ir);
 		cairo_surface_t *icon = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, g->icon, g->icon);
@@ -926,7 +1082,10 @@ void grid_free(Grid *g)
 		g_source_remove(g->rename_timer);
 	grid_set_model(g, NULL);
 	g_clear_pointer(&g->rows, g_ptr_array_unref);
+	if (g->sects)
+		g_array_unref(g->sects);
 	g_clear_object(&g->layout);
+	g_clear_object(&g->head_layout);
 	g_clear_pointer(&g->band_base, g_hash_table_destroy);
 	g_free(g);
 }

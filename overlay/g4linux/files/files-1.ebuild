@@ -1,9 +1,10 @@
-# Files: G4 Linux's file browser, in the spirit of Leopard's: icons, list, columns and
-# covers, Quick View and Get Info, every change to files made through GIO (g4-files).
+# Files: G4 Linux's file browser, as Catalina's Finder: icons, list, columns, gallery and
+# Cover Flow, tabs, tags, Recents, the preview pane, Quick View and Get Info, every
+# change to files made through GIO (g4-files).
 EAPI=8
 inherit toolchain-funcs xdg
 
-DESCRIPTION="Files: G4 Linux's file browser, with icon, list, column and cover views"
+DESCRIPTION="Files: G4 Linux's file browser, with icon, list, column, gallery and Cover Flow views"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/files"
 LICENSE="GPL-2"
@@ -19,12 +20,14 @@ DEPEND="
 	x11-libs/gdk-pixbuf:2[jpeg]
 "
 # Its own thumbnails and volume handling: no Tumbler or thunar-volman. mutool (mupdf)
-# for a PDF's first page in Quick View.
+# for a PDF's first page in Quick View and Gallery; jpegtran (libjpeg-turbo) to turn
+# JPEGs without loss (Rotate Left).
 RDEPEND="${DEPEND}
 	gnome-base/gvfs[udisks]
 	gnome-base/librsvg
 	media-fonts/inter
 	app-text/mupdf
+	media-libs/libjpeg-turbo
 "
 BDEPEND="virtual/pkgconfig"
 

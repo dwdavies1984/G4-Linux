@@ -225,8 +225,10 @@ static int dot_at(DotsItem *d)
 	gdk_window_get_device_position(win, gdk_seat_get_pointer(seat), &x, &y, NULL);
 	GtkAllocation a;
 	gtk_widget_get_allocation(d->area, &a);
-	x -= a.x;
-	y -= a.y;
+	if (!gtk_widget_get_has_window(d->area)) {   /* drawn in its parent's window */
+		x -= a.x;
+		y -= a.y;
+	}
 	if (y < 0 || y > a.height || x < DOT_LEFT - 4)
 		return -1;
 	int i = (x - DOT_LEFT + 4) / DOT_PITCH;

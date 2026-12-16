@@ -161,10 +161,10 @@ static void walk_recent(const char *dir, int depth, gint64 since, GHashTable *fo
 	g_ptr_array_unref(sub);
 }
 
-/* ---- The tag index: path -> tags, for everything under home that has any ---- */
+/* ---- The tag tag_idx: path -> tags, for everything under home that has any ---- */
 
 static GMutex index_lock;
-static GHashTable *index;     /* path -> GUINT_TO_POINTER(tags) */
+static GHashTable *tag_idx;     /* path -> GUINT_TO_POINTER(tags) */
 static gint64 index_made;
 #define INDEX_KEEP_US (60 * G_USEC_PER_SEC)
 
@@ -190,7 +190,7 @@ static void walk_tags(GString *path, int depth, GHashTable *out, int *dirs, int 
 			ssize_t n = getxattr(path->str, "user.xdg.tags", buf, sizeof buf - 1);
 			if (n > 0) {
 				buf[n] = 0;
-				/* The index holds what GIO would show: escaped the same way. */
+				/* The tag_idx holds what GIO would show: escaped the same way. */
 				char *names[2] = {buf, NULL};
 				char *esc = tags_join(names);
 				guint8 m = tags_from_string(esc);
@@ -277,7 +277,7 @@ static void search_thread(GTask *t, gpointer src, gpointer data, GCancellable *c
 		g_hash_table_destroy(found);
 	} else {
 		g_mutex_lock(&index_lock);
-		gboolean fresh = index && g_get_monotonic_time() - index_made < INDEX_KEEP_US;
+		gboolean fresh = tag_idx && g_get_monotonic_time() - index_made < INDEX_KEEP_US;
 		g_mutex_unlock(&index_lock);
 		if (!fresh) {
 			GHashTable *made = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
@@ -286,9 +286,9 @@ static void search_thread(GTask *t, gpointer src, gpointer data, GCancellable *c
 			g_string_free(p, TRUE);
 			g_mutex_lock(&index_lock);
 			if (!g_cancellable_is_cancelled(c)) {
-				if (index)
-					g_hash_table_destroy(index);
-				index = made;
+				if (tag_idx)
+					g_hash_table_destroy(tag_idx);
+				tag_idx = made;
 				index_made = g_get_monotonic_time();
 				made = NULL;
 			}
@@ -298,10 +298,10 @@ static void search_thread(GTask *t, gpointer src, gpointer data, GCancellable *c
 		}
 		GPtrArray *paths = g_ptr_array_new_with_free_func(g_free);
 		g_mutex_lock(&index_lock);
-		if (index) {
+		if (tag_idx) {
 			GHashTableIter hi;
 			gpointer k, v;
-			g_hash_table_iter_init(&hi, index);
+			g_hash_table_iter_init(&hi, tag_idx);
 			while (g_hash_table_iter_next(&hi, &k, &v))
 				if (GPOINTER_TO_UINT(v) & (1u << j->tag))
 					g_ptr_array_add(paths, g_strdup(k));
@@ -373,19 +373,19 @@ void search_start(Loader *l)
 	g_object_unref(t);
 }
 
-/* Files changed some tags: the index learns them, and the tags' places are read again. */
+/* Files changed some tags: the tag_idx learns them, and the tags' places are read again. */
 void search_tags_changed(GList *files, guint8 *tags)
 {
 	g_mutex_lock(&index_lock);
 	int k = 0;
-	for (GList *l = files; l && index; l = l->next, k++) {
+	for (GList *l = files; l && tag_idx; l = l->next, k++) {
 		const char *p = g_file_peek_path(l->data);
 		if (!p)
 			continue;
 		if (tags[k])
-			g_hash_table_insert(index, g_strdup(p), GUINT_TO_POINTER(tags[k]));
+			g_hash_table_insert(tag_idx, g_strdup(p), GUINT_TO_POINTER(tags[k]));
 		else
-			g_hash_table_remove(index, p);
+			g_hash_table_remove(tag_idx, p);
 	}
 	g_mutex_unlock(&index_lock);
 	refresh_kind(TRUE);

@@ -1,6 +1,7 @@
-/* Files: G4 Linux's file browser, in the spirit of the Leopard-era Mac's.
+/* Files: G4 Linux's file browser, as Catalina's Finder (on a G4: see window.c,
+ * gallery.c and the rest for how each part keeps quick on one).
  *
- *   g4-files [--view icons|list|columns|covers] [PATH|URI...]
+ *   g4-files [--view icons|list|columns|gallery|covers] [PATH|URI...]
  *
  * Opens a window at each folder given (a file given opens its folder with it chosen),
  * or at the home folder. One copy runs per session: a second start opens its windows
@@ -16,7 +17,9 @@
  *   --quickview FILE   open FILE's folder with FILE chosen and Quick View showing
  *   --info FILE        open FILE's Get Info window
  *   --demo SECONDS     in the Covers view, glide back and forth for SECONDS
- *   --fps              print the Covers view's frame rate and drawing time
+ *   --fps              print the Covers view's frame rate and drawing time, Gallery's
+ *                      timings, how long folders and searches take, and when a
+ *                      window first shows
  *   --size WxH         the first window's size
  *
  * G4_FILES_NO_UNIQUE=1 runs a separate copy even when one is running.
@@ -30,7 +33,8 @@
 
 GtkApplication *app;
 GList *windows;
-gboolean have_mutool;
+gint64 g4_t_start;
+gboolean have_mutool, have_jpegtran;
 gboolean debug_fps;
 
 /* ---- Small drawing helpers ---- */
@@ -72,6 +76,11 @@ static gboolean draw_glyph(GtkWidget *w, cairo_t *cr, gpointer data)
 	const char *name = data;
 	double s = MIN(gtk_widget_get_allocated_width(w), gtk_widget_get_allocated_height(w));
 	double ox = (gtk_widget_get_allocated_width(w) - s) / 2, oy = (gtk_widget_get_allocated_height(w) - s) / 2;
+	if (g_str_has_prefix(name, "tag:")) {             /* a tag's colour, in the sidebar */
+		int t = CLAMP(atoi(name + 4), 0, N_TAGS - 1);
+		tags_draw_dots(cr, (guint8)(1 << t), ox + s / 2 - 6, oy + s / 2, 4.5, tag_colours[t]);
+		return TRUE;
+	}
 	GdkRGBA fg;
 	GtkStyleContext *sc = gtk_widget_get_style_context(w);
 	gtk_style_context_get_color(sc, gtk_style_context_get_state(sc), &fg);
@@ -126,6 +135,57 @@ static gboolean draw_glyph(GtkWidget *w, cairo_t *cr, gpointer data)
 		}
 		cairo_rectangle(cr, .08, .76, .84, .07);
 		cairo_fill(cr);
+	} else if (!strcmp(name, "gallery")) {          /* one big picture over a row of small ones */
+		cairo_set_line_width(cr, 1.4 / s);
+		rounded(cr, .12, .16, .76, .44, .05);
+		cairo_fill(cr);
+		for (int i = 0; i < 4; i++) {
+			cairo_rectangle(cr, .12 + i * .2, .7, .16, .13);
+			cairo_fill(cr);
+		}
+	} else if (!strcmp(name, "group")) {            /* Group By: two rows of little squares */
+		for (int i = 0; i < 6; i++) {
+			rounded(cr, .12 + (i % 3) * .27, .22 + (i / 3) * .32, .21, .22, .03);
+			cairo_fill(cr);
+		}
+	} else if (!strcmp(name, "tag")) {              /* a luggage label on its side */
+		cairo_set_line_width(cr, 1.5 / s);
+		cairo_move_to(cr, .9, .3);
+		cairo_line_to(cr, .36, .3);
+		cairo_line_to(cr, .1, .5);
+		cairo_line_to(cr, .36, .7);
+		cairo_line_to(cr, .9, .7);
+		cairo_close_path(cr);
+		cairo_stroke(cr);
+		cairo_arc(cr, .32, .5, .05, 0, 2 * G_PI);
+		cairo_fill(cr);
+	} else if (!strcmp(name, "recents")) {          /* a clock */
+		cairo_set_line_width(cr, 1.5 / s);
+		cairo_arc(cr, .5, .5, .4, 0, 2 * G_PI);
+		cairo_stroke(cr);
+		cairo_move_to(cr, .5, .24);
+		cairo_line_to(cr, .5, .5);
+		cairo_line_to(cr, .68, .62);
+		cairo_stroke(cr);
+	} else if (!strcmp(name, "rotate-left")) {      /* a page with an arrow turning back over it */
+		cairo_set_line_width(cr, 1.4 / s);
+		rounded(cr, .3, .44, .5, .44, .05);
+		cairo_stroke(cr);
+		cairo_arc_negative(cr, .5, .44, .26, -.1, -G_PI * .95);
+		cairo_stroke(cr);
+		cairo_move_to(cr, .12, .32);
+		cairo_line_to(cr, .25, .5);
+		cairo_line_to(cr, .37, .32);
+		cairo_close_path(cr);
+		cairo_fill(cr);
+	} else if (!strcmp(name, "more-actions")) {     /* three dots in a ring */
+		cairo_set_line_width(cr, 1.4 / s);
+		cairo_arc(cr, .5, .5, .4, 0, 2 * G_PI);
+		cairo_stroke(cr);
+		for (int i = -1; i <= 1; i++) {
+			cairo_arc(cr, .5 + i * .17, .5, .055, 0, 2 * G_PI);
+			cairo_fill(cr);
+		}
 	} else if (!strcmp(name, "eye")) {
 		cairo_move_to(cr, .06, .5);
 		cairo_curve_to(cr, .3, .16, .7, .16, .94, .5);
@@ -457,6 +517,19 @@ cairo_surface_t *icon_surface(GIcon *icon, int size)
 	return s;
 }
 
+/* A picture as a cairo surface, premultiplied once, so painting it is a plain copy. */
+cairo_surface_t *surface_from_pixbuf(GdkPixbuf *pb)
+{
+	int w = gdk_pixbuf_get_width(pb), h = gdk_pixbuf_get_height(pb);
+	cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+	cairo_t *cr = cairo_create(s);
+	gdk_cairo_set_source_pixbuf(cr, pb, 0, 0);
+	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	return s;
+}
+
 GIcon *icon_for_names(const char *first, ...)
 {
 	GPtrArray *a = g_ptr_array_new();
@@ -478,6 +551,9 @@ GIcon *file_place_icon(GFile *f, gboolean is_dir)
 		return NULL;
 	if (file_is_trash(f))
 		return icon_for_names("user-trash", NULL);
+	if (file_is_virtual(f))
+		return virtual_tag(f) >= 0 ? icon_for_names("tag", "folder-saved-search", "folder", NULL)
+					   : icon_for_names("document-open-recent", "folder-recent", "folder", NULL);
 	const char *path = g_file_peek_path(f);
 	if (!path)
 		return icon_for_names("folder-remote", "folder", NULL);
@@ -530,6 +606,45 @@ const char *kind_for_type(const char *type)
 	g_free(d);
 	g_hash_table_insert(kinds, (char *)g_intern_string(type), (char *)k);
 	return k;
+}
+
+/* What sort of thing a type is, for Group By Kind. */
+int kind_category(const char *type, gboolean is_dir, gboolean is_app)
+{
+	if (is_dir)
+		return CAT_FOLDER;
+	if (is_app)
+		return CAT_APP;
+	if (!type)
+		return CAT_OTHER;
+	if (!strcmp(type, "application/pdf"))
+		return CAT_PDF;
+	if (g_str_has_prefix(type, "image/"))
+		return CAT_PICTURE;
+	if (g_str_has_prefix(type, "audio/"))
+		return CAT_MUSIC;
+	if (g_str_has_prefix(type, "video/"))
+		return CAT_MOVIE;
+	static const char *sheets[] = {"spreadsheet", "ms-excel", "sheet", "text/csv", "gnumeric", NULL};
+	static const char *shows[] = {"presentation", "powerpoint", "slideshow", NULL};
+	static const char *docs[] = {"opendocument.text", "msword", "wordprocessing", "rtf", "abiword", "epub", "x-tex", "postscript", NULL};
+	static const char *archives[] = {"zip", "x-tar", "gzip", "bzip", "x-xz", "7z", "rar", "compressed", "x-archive", "x-cpio",
+					 "x-lzma", "zstd", "x-iso9660", "x-apple-diskimage", "stuffit", NULL};
+	for (int i = 0; sheets[i]; i++)
+		if (strstr(type, sheets[i]))
+			return CAT_SPREADSHEET;
+	for (int i = 0; shows[i]; i++)
+		if (strstr(type, shows[i]))
+			return CAT_PRESENTATION;
+	for (int i = 0; docs[i]; i++)
+		if (strstr(type, docs[i]))
+			return CAT_DOCUMENT;
+	for (int i = 0; archives[i]; i++)
+		if (strstr(type, archives[i]))
+			return CAT_ARCHIVE;
+	if (g_str_has_prefix(type, "text/") || g_content_type_is_a(type, "text/plain"))
+		return CAT_TEXT;
+	return CAT_OTHER;
 }
 
 /* "Today, 3:04 pm", "Yesterday, 9:30 am", "12 Dec 2026, 4:05 pm" */
@@ -590,6 +705,10 @@ gboolean file_is_trash(GFile *f)
 /* What a person calls a place: "Trash", "dylan", "Documents". */
 char *file_display_name(GFile *f)
 {
+	if (file_is_virtual(f)) {
+		int t = virtual_tag(f);
+		return g_strdup(t >= 0 ? tag_names[t] : "Recents");
+	}
 	if (file_is_trash(f)) {
 		char *p = g_file_get_path(f);
 		gboolean root = !p || !strcmp(p, "/");
@@ -613,6 +732,8 @@ char *file_display_path(GFile *f)
 {
 	if (file_is_trash(f))
 		return g_strdup("Trash");
+	if (file_is_virtual(f))
+		return file_display_name(f);
 	return g_file_get_parse_name(f);
 }
 
@@ -658,17 +779,44 @@ static const char *CSS =
 	".g4-files label, .g4-files entry, .g4-files button, .g4-files-aux label, .g4-files-aux entry, .g4-files-aux button,"
 	" .g4-files treeview, .g4-files-aux treeview { font-family: Inter; font-size: 13px; color: #1d1d1f; }"
 	".g4-files .bar-holder, .g4-files .bar-holder viewport { background: none; border: none; box-shadow: none; }"
-	".g4-files .toolbar { background-image: linear-gradient(#f5f5f7, #e3e3e7); border-bottom: 1px solid #c3c3c8; padding: 6px 10px 7px; }"
-	".g4-files .toolbar button { min-height: 22px; min-width: 26px; padding: 0 7px; border-radius: 5px; border: 1px solid #b4b4ba;"
-	"  background-image: linear-gradient(#ffffff, #eeeef1); box-shadow: 0 1px rgba(0,0,0,.06); color: #4a4a4f; outline: none; }"
-	".g4-files .toolbar button:hover { background-image: linear-gradient(#ffffff, #e6e6ea); }"
-	".g4-files .toolbar button:active, .g4-files .toolbar button:checked { background-image: linear-gradient(#cfcfd4, #dcdce0); color: #1d1d1f; }"
-	".g4-files .toolbar button:disabled { color: #b0b0b5; background-image: linear-gradient(#f9f9fa, #f1f1f3); }"
+	".g4-files .toolbar { background: #e9e8ea; border-bottom: 1px solid #cdcccf; padding: 6px 10px 7px; }"
+	".g4-files .toolbar button { min-height: 22px; min-width: 26px; padding: 0 7px; border-radius: 5px; border: 1px solid #c9c8cc;"
+	"  background: #fbfbfc; box-shadow: 0 1px rgba(0,0,0,.05); color: #5c5c61; outline: none; }"
+	".g4-files .toolbar button:hover { background: #ffffff; }"
+	".g4-files .toolbar button:active { background: #dcdcdf; color: #1d1d1f; }"
+	".g4-files .toolbar button:checked { background: #6b6b70; border-color: #626267; color: #ffffff; }"
+	".g4-files .toolbar button:disabled { color: #b6b6ba; background: #f6f6f7; }"
 	".g4-files .toolbar .linked button { border-radius: 0; border-right-width: 0; }"
 	".g4-files .toolbar .linked button:first-child { border-radius: 5px 0 0 5px; }"
 	".g4-files .toolbar .linked button:last-child { border-radius: 0 5px 5px 0; border-right-width: 1px; }"
-	".g4-files .toolbar entry { min-height: 22px; border-radius: 11px; border: 1px solid #b4b4ba; background: #ffffff; padding: 0 8px; box-shadow: inset 0 1px rgba(0,0,0,.06); }"
-	".g4-files .toolbar entry:focus { border-color: #0a78f0; box-shadow: 0 0 0 2px rgba(10,120,240,.3); }"
+	".g4-files .toolbar entry { min-height: 22px; border-radius: 6px; border: 1px solid #cbcace; background: #ffffff; padding: 0 6px; box-shadow: none; }"
+	".g4-files .toolbar entry:focus { border-color: #0a78f0; box-shadow: 0 0 0 3px rgba(10,120,240,.28); }"
+	".g4-files .tabbar { background: #d4d3d6; border-bottom: 1px solid #bdbcc0; min-height: 24px; }"
+	".g4-files .tabbar .tab { border: none; border-right: 1px solid #bdbcc0; border-radius: 0; background: #d4d3d6; box-shadow: none;"
+	"  padding: 0 4px; min-height: 24px; }"
+	".g4-files .tabbar .tab:hover { background: #cbcacd; }"
+	".g4-files .tabbar .tab.current { background: #e9e8ea; }"
+	".g4-files .tabbar .tab label { font-size: 12px; color: #4a4a4f; }"
+	".g4-files .tabbar .tab.current label { color: #1d1d1f; }"
+	".g4-files .tabbar .tab.drop-row { background: #b8d4f5; }"
+	".g4-files .tabbar button.close, .g4-files .tabbar button.new-tab { border: none; background: none; box-shadow: none; padding: 0 3px;"
+	"  min-height: 16px; min-width: 16px; color: #6b6b70; }"
+	".g4-files .tabbar button.close:hover, .g4-files .tabbar button.new-tab:hover { background: rgba(0,0,0,.08); border-radius: 3px; }"
+	".g4-files .pane { background: #ffffff; border-left: 1px solid #dcdcdf; }"
+	".g4-files .pane .pane-name { font-weight: 600; font-size: 14px; }"
+	".g4-files .pane .pane-kind, .g4-files .pane .key { color: #86868b; font-size: 12px; }"
+	".g4-files .pane .pane-value { font-size: 12px; color: #1d1d1f; }"
+	".g4-files .pane .pane-head { font-weight: 700; font-size: 13px; }"
+	".g4-files .pane .pane-rule { background: #e3e3e6; min-height: 1px; }"
+	".g4-files .pane button.link { border: none; background: none; box-shadow: none; padding: 0 2px; min-height: 16px; color: #0a78f0; }"
+	".g4-files .pane button.link label { color: #0a78f0; font-size: 12px; }"
+	".g4-files .pane button.action { border: none; background: none; box-shadow: none; padding: 2px 6px; color: #5c5c61; }"
+	".g4-files .pane button.action:hover { background: rgba(0,0,0,.05); border-radius: 6px; }"
+	".g4-files .pane button.action label { font-size: 11px; color: #5c5c61; }"
+	".g4-files .pane .tag-name { font-size: 12px; }"
+	".g4-files .gallery-strip { background: #ffffff; }"
+	".g4-files .group-head { font-weight: 700; }"
+	".tags-pop .pop-title { font-weight: 700; padding: 0 2px 4px; }"
 	".g4-files .sidebar, .g4-files .sidebar list, .g4-files .sidebar viewport { background: #e8ebef; border: none; }"
 	".g4-files .sidebar { border-right: 1px solid #c8ccd2; }"
 	".g4-files .sidebar list { padding: 4px 0 10px; }"
@@ -736,7 +884,9 @@ static ViewMode parse_view(const char *s)
 		return VIEW_LIST;
 	if (!g_ascii_strcasecmp(s, "columns"))
 		return VIEW_COLUMNS;
-	if (!g_ascii_strcasecmp(s, "covers"))
+	if (!g_ascii_strcasecmp(s, "gallery"))
+		return VIEW_GALLERY;
+	if (!g_ascii_strcasecmp(s, "covers") || !g_ascii_strcasecmp(s, "coverflow"))
 		return VIEW_COVERS;
 	return VIEW_ICONS;
 }
@@ -779,7 +929,7 @@ static int on_command_line(GApplication *a, GApplicationCommandLine *cl, gpointe
 			g_strfreev(argv);
 			return 0;
 		} else if (!only_files && (!strcmp(s, "--help") || !strcmp(s, "-h"))) {
-			g_application_command_line_print(cl, "Usage: g4-files [--view icons|list|columns|covers] [PATH|URI...]\n"
+			g_application_command_line_print(cl, "Usage: g4-files [--view icons|list|columns|gallery|covers] [PATH|URI...]\n"
 							      "       g4-files --daemon | --quit\n");
 			g_ptr_array_unref(files);
 			g_strfreev(argv);
@@ -898,11 +1048,15 @@ static void on_startup(GApplication *a, gpointer u)
 	char *m = g_find_program_in_path("mutool");
 	have_mutool = m != NULL;
 	g_free(m);
+	m = g_find_program_in_path("jpegtran");
+	have_jpegtran = m != NULL;
+	g_free(m);
 	thumbs_init();
 }
 
 int main(int argc, char **argv)
 {
+	g4_t_start = g_get_monotonic_time();
 	gdk_set_allowed_backends("x11");
 	/* WM_CLASS ("g4-files", "Files"): the menu bar names the app from it. */
 	g_set_prgname("g4-files");

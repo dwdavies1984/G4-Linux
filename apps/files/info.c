@@ -1,6 +1,7 @@
-/* Get Info: a window about one item. General (kind, size, where, dates), Name,
- * Open with, Preview, and Sharing & Permissions. A folder's size is added up in a
- * thread, item by item through GIO, while the window shows it growing.
+/* Get Info: a window about one item. Its tags under its name, then General (kind,
+ * size, where, dates), Name, Open with, Preview, and Sharing & Permissions. A folder's
+ * size is added up in a thread, item by item through GIO, while the window shows it
+ * growing.
  */
 #include "files.h"
 #include <pwd.h>
@@ -288,6 +289,15 @@ void info_show(GtkWindow *parent, GFile *file)
 	g_free(ml);
 	gtk_box_pack_start(GTK_BOX(hdr), hv, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(box), hdr, FALSE, FALSE, 6);
+	if (path && !trash) {
+		/* Tags, under the name, as Catalina's Get Info has them: a dot a colour. */
+		GtkWidget *th = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+		gtk_box_pack_start(GTK_BOX(th), label_new("Tags:", "key", 0), FALSE, FALSE, 0);
+		GList *one = g_list_prepend(NULL, file);
+		gtk_box_pack_start(GTK_BOX(th), tags_editor(NULL, one), FALSE, FALSE, 0);
+		g_list_free(one);
+		gtk_box_pack_start(GTK_BOX(box), th, FALSE, FALSE, 2);
+	}
 	gtk_box_pack_start(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 0);
 
 	/* General */

@@ -1,6 +1,7 @@
 /* Columns view: one column per folder level, each a list read by its own Loader; the
- * last column shows a preview of a chosen file (its picture, name, kind, size and
- * dates). Left and Right move between columns, Up and Down within one.
+ * last column shows a preview of a chosen file: the preview pane (preview.c), which
+ * View > Show Preview turns on and off. Left and Right move between columns, Up and
+ * Down within one.
  */
 #include "files.h"
 #include <string.h>
@@ -22,9 +23,9 @@ struct Columns {
 	Win *w;
 	GtkWidget *scroll, *box;
 	GPtrArray *cols;
-	GtkWidget *preview, *preview_img;
-	Entry *preview_entry;
-	GCancellable *preview_cancel;
+	Preview *pane;
+	GtkWidget *pane_w;
+	gboolean show_pane;
 	int active;
 	gboolean changing;
 	guint scroll_id;
@@ -63,139 +64,45 @@ static void arrow_data(GtkTreeViewColumn *tc, GtkCellRenderer *r, GtkTreeModel *
 	g_object_set(r, "text", e && e->is_dir ? "▶" : "", NULL);
 }
 
-/* ---- Preview ---- */
+static void dots_data(GtkTreeViewColumn *tc, GtkCellRenderer *r, GtkTreeModel *m, GtkTreeIter *it, gpointer d)
+{
+	(void)tc;
+	(void)d;
+	Entry *e = row_entry(m, it);
+	g_object_set(r, "pixbuf", e && !e->dummy ? tags_dots_pixbuf(e->tags) : NULL, NULL);
+}
+
+/* ---- Preview: the pane, as the last column ---- */
 
 static void preview_clear(Columns *c)
 {
-	if (c->preview_cancel) {
-		g_cancellable_cancel(c->preview_cancel);
-		g_clear_object(&c->preview_cancel);
-	}
-	if (c->preview)
-		gtk_widget_destroy(c->preview);
-	c->preview = c->preview_img = NULL;
-	c->preview_entry = NULL;
+	if (c->pane_w)
+		gtk_widget_hide(c->pane_w);
+	if (c->pane)
+		preview_show(c->pane, NULL);
 }
 
-static void kv_row(GtkGrid *g, int row, const char *k, const char *v)
+static void preview_put(Columns *c, Entry *e)
 {
-	GtkWidget *kl = label_new(k, "key", 1), *vl = label_new(v ? v : "--", NULL, 0);
-	gtk_label_set_ellipsize(GTK_LABEL(vl), PANGO_ELLIPSIZE_END);
-	gtk_label_set_selectable(GTK_LABEL(vl), FALSE);
-	gtk_grid_attach(g, kl, 0, row, 1, 1);
-	gtk_grid_attach(g, vl, 1, row, 1, 1);
-	gtk_widget_show(kl);
-	gtk_widget_show(vl);
-}
-
-static void on_preview_info(GObject *src, GAsyncResult *res, gpointer p)
-{
-	GError *err = NULL;
-	GFileInfo *i = g_file_query_info_finish(G_FILE(src), res, &err);
-	if (!i) {
-		g_error_free(err);
+	if (!c->show_pane)
 		return;
+	if (!c->pane) {
+		c->pane = preview_new(c->w, TRUE);
+		c->pane_w = preview_widget(c->pane);
+		gtk_widget_set_size_request(c->pane_w, 260, -1);
+		gtk_box_pack_end(GTK_BOX(c->box), c->pane_w, FALSE, FALSE, 0);
 	}
-	GtkWidget *grid = p;  /* still alive: the request is cancelled with it */
-	GDateTime *cr = g_file_info_get_creation_date_time(i);
-	GDateTime *ac = g_file_info_get_access_date_time(i);
-	char *created = cr ? format_date(g_date_time_to_unix(cr)) : NULL, *opened = ac ? format_date(g_date_time_to_unix(ac)) : NULL;
-	kv_row(GTK_GRID(grid), 3, "Created", created);
-	kv_row(GTK_GRID(grid), 4, "Last opened", opened);
-	g_free(created);
-	g_free(opened);
-	if (cr)
-		g_date_time_unref(cr);
-	if (ac)
-		g_date_time_unref(ac);
-	g_object_unref(i);
+	GList *l = g_list_prepend(NULL, e);
+	preview_show(c->pane, l);
+	g_list_free(l);
+	gtk_widget_show(c->pane_w);
 }
 
-static GdkPixbuf *preview_picture(Entry *e)
+void columns_show_preview(Columns *c, gboolean on)
 {
-	if (e->big) {
-		g_object_ref(e->big);
-		return e->big;
-	}
-	return g_object_ref(icon_pixbuf(e->icon, 128));
-}
-
-static void on_more_info(GtkButton *b, Columns *c)
-{
-	GFile *f = g_object_get_data(G_OBJECT(b), "file");
-	info_show(GTK_WINDOW(c->w->window), f);
-}
-
-static void preview_show(Columns *c, Entry *e)
-{
-	preview_clear(c);
-	GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
-	add_class(v, "preview");
-	gtk_widget_set_size_request(v, 250, -1);
-	if (e->can_thumb && !e->big && !e->big_asked)
-		thumbs_request(e, TRUE, 256);
-	GdkPixbuf *pb = preview_picture(e);
-	int w = gdk_pixbuf_get_width(pb), h = gdk_pixbuf_get_height(pb);
-	if (w > 200 || h > 200) {
-		double k = 200.0 / MAX(w, h);
-		GdkPixbuf *s = gdk_pixbuf_scale_simple(pb, MAX(1, (int)(w * k)), MAX(1, (int)(h * k)), GDK_INTERP_BILINEAR);
-		g_object_unref(pb);
-		pb = s;
-	}
-	c->preview_img = gtk_image_new_from_pixbuf(pb);
-	g_object_unref(pb);
-	gtk_widget_set_margin_top(c->preview_img, 6);
-	gtk_box_pack_start(GTK_BOX(v), c->preview_img, FALSE, FALSE, 0);
-	GtkWidget *name = label_new(e->name, "name", .5);
-	gtk_label_set_line_wrap(GTK_LABEL(name), TRUE);
-	gtk_label_set_line_wrap_mode(GTK_LABEL(name), PANGO_WRAP_WORD_CHAR);
-	gtk_label_set_justify(GTK_LABEL(name), GTK_JUSTIFY_CENTER);
-	gtk_label_set_max_width_chars(GTK_LABEL(name), 26);
-	gtk_box_pack_start(GTK_BOX(v), name, FALSE, FALSE, 0);
-	GtkWidget *grid = gtk_grid_new();
-	gtk_grid_set_column_spacing(GTK_GRID(grid), 8);
-	gtk_grid_set_row_spacing(GTK_GRID(grid), 3);
-	gtk_widget_set_halign(grid, GTK_ALIGN_CENTER);
-	kv_row(GTK_GRID(grid), 0, "Kind", e->kind);
-	char *size = e->is_dir ? g_strdup("--") : g_format_size(e->size);
-	kv_row(GTK_GRID(grid), 1, "Size", size);
-	g_free(size);
-	char *mod = format_date(e->mtime);
-	kv_row(GTK_GRID(grid), 2, "Modified", mod);
-	g_free(mod);
-	gtk_box_pack_start(GTK_BOX(v), grid, FALSE, FALSE, 0);
-	GtkWidget *more = gtk_button_new_with_label("More Info…");
-	gtk_widget_set_halign(more, GTK_ALIGN_CENTER);
-	g_object_set_data_full(G_OBJECT(more), "file", g_object_ref(e->file), g_object_unref);
-	g_signal_connect(more, "clicked", G_CALLBACK(on_more_info), c);
-	gtk_box_pack_start(GTK_BOX(v), more, FALSE, FALSE, 4);
-	gtk_box_pack_start(GTK_BOX(c->box), v, FALSE, FALSE, 0);
-	gtk_widget_show_all(v);
-	c->preview = v;
-	c->preview_entry = e;
-	c->preview_cancel = g_cancellable_new();
-	g_file_query_info_async(e->file, "time::created,time::access,time::created-usec,time::access-usec", 0, G_PRIORITY_DEFAULT,
-				c->preview_cancel, on_preview_info, grid);
-}
-
-/* A big preview arrived for the file being shown. */
-static void on_row_changed(GtkTreeModel *m, GtkTreePath *p, GtkTreeIter *it, Col *col)
-{
-	(void)p;
-	Columns *c = col->c;
-	Entry *e = row_entry(m, it);
-	if (e && e == c->preview_entry && c->preview_img && e->big) {
-		GdkPixbuf *pb = preview_picture(e);
-		int w = gdk_pixbuf_get_width(pb), h = gdk_pixbuf_get_height(pb);
-		if (w > 200 || h > 200) {
-			double k = 200.0 / MAX(w, h);
-			GdkPixbuf *s = gdk_pixbuf_scale_simple(pb, MAX(1, (int)(w * k)), MAX(1, (int)(h * k)), GDK_INTERP_BILINEAR);
-			g_object_unref(pb);
-			pb = s;
-		}
-		gtk_image_set_from_pixbuf(GTK_IMAGE(c->preview_img), pb);
-		g_object_unref(pb);
-	}
+	c->show_pane = on;
+	if (!on)
+		preview_clear(c);
 }
 
 /* ---- Columns ---- */
@@ -344,11 +251,10 @@ static Col *col_add(Columns *c, GFile *dir, GtkTreeModel *model)
 	if (model)
 		col->model = g_object_ref(model);
 	else {
-		col->store = store_new(w->sort, w->order);
+		col->store = store_new(w->sort, w->order, w->group);
 		col->model = GTK_TREE_MODEL(g_object_ref(col->store));
 		col->loader = loader_new(dir, col->store, NULL, w->show_hidden, col_loaded, col_loaded, col);
 	}
-	g_signal_connect(col->model, "row-changed", G_CALLBACK(on_row_changed), col);
 	col->sw = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(col->sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_widget_set_size_request(col->sw, 210, -1);
@@ -368,6 +274,11 @@ static Col *col_add(Columns *c, GFile *dir, GtkTreeModel *model)
 	g_object_set(rt, "ellipsize", PANGO_ELLIPSIZE_MIDDLE, NULL);
 	gtk_tree_view_column_pack_start(tc, rt, TRUE);
 	gtk_tree_view_column_set_cell_data_func(tc, rt, name_data, NULL, NULL);
+	GtkCellRenderer *rd = gtk_cell_renderer_pixbuf_new();
+	g_object_set(rd, "xalign", 1.0, NULL);
+	gtk_cell_renderer_set_fixed_size(rd, 30, -1);   /* not measured from the first row, which may have none */
+	gtk_tree_view_column_pack_start(tc, rd, FALSE);
+	gtk_tree_view_column_set_cell_data_func(tc, rd, dots_data, NULL, NULL);
 	g_signal_connect(rt, "edited", G_CALLBACK(on_col_edited), col);
 	g_signal_connect(rt, "editing-canceled", G_CALLBACK(on_col_edit_canceled), col);
 	col->name_cell = rt;
@@ -409,7 +320,7 @@ static void col_sel_changed(GtkTreeSelection *s, Col *col)
 		if (e->is_dir)
 			col_add(c, e->file, NULL);
 		else
-			preview_show(c, e);
+			preview_put(c, e);
 		queue_scroll_end(c);
 	}
 	g_list_free(sel);
@@ -586,6 +497,7 @@ Columns *columns_new(Win *w)
 	Columns *c = g_new0(Columns, 1);
 	c->w = w;
 	c->cols = g_ptr_array_new();
+	c->show_pane = TRUE;
 	c->scroll = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(c->scroll), GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
 	add_class(c->scroll, "content");

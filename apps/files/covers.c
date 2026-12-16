@@ -182,13 +182,13 @@ typedef struct {
 	guint32 *buf;
 	int stride, W, H, floor_limit;
 	double x0, yc, S, f;
-} Frame;
+} Canvas;
 
 /* One cover: centre offset a (screen pixels at depth 0), depth zc, turned by phi;
  * only the rows by0 to by1 of it (the frame is drawn in bands of rows, so the rows
  * being written stay in the G4's cache and TLB: a column runs down through a page per
  * row or two, more pages than the TLB holds). */
-static void draw_cover(Frame *fr, Tex *t, double a, double zc, double phi, guint bright, Hit *hit, int by0, int by1)
+static void draw_cover(Canvas *fr, Tex *t, double a, double zc, double phi, guint bright, Hit *hit, int by0, int by1)
 {
 	double S = fr->S, f = fr->f, x0 = fr->x0, yc = fr->yc;
 	double cs = cos(phi), sn = sin(phi), Z = f + zc;
@@ -355,7 +355,7 @@ static void render(Covers *c, int W, int H, gboolean full)
 	c->t_flush += tc - tf;
 	guint32 *buf = (guint32 *)cairo_image_surface_get_data(c->surf);
 	int stride = cairo_image_surface_get_stride(c->surf) / 4;
-	Frame fr = {buf, stride, W, H, floor_limit, W / 2.0, yc, S, S * 2.4};
+	Canvas fr = {buf, stride, W, H, floor_limit, W / 2.0, yc, S, S * 2.4};
 	c->nhits = floor_limit > 0 ? MIN(np, 64) : 0;
 	/* A band of rows at a time: cleared to black, then every cover's part of it. */
 	for (int y0 = 0; y0 < floor_limit; y0 += BAND) {

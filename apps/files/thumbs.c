@@ -17,7 +17,7 @@ typedef struct {
 	const char *type;
 	gint64 mtime;
 	int px;
-	gboolean big;
+	gboolean big, plain;
 	GdkPixbuf *result;
 } TJob;
 
@@ -172,7 +172,7 @@ static GdkPixbuf *make(TJob *j)
 	g_free(path);
 	if (pb && !j->big) {
 		int w = gdk_pixbuf_get_width(pb), h = gdk_pixbuf_get_height(pb);
-		int room = MAX(8, j->px - 6);
+		int room = MAX(8, j->plain ? j->px : j->px - 6);
 		if (w > room || h > room) {
 			double k = (double)room / MAX(w, h);
 			GdkPixbuf *s = gdk_pixbuf_scale_simple(pb, MAX(1, (int)(w * k + .5)), MAX(1, (int)(h * k + .5)), GDK_INTERP_BILINEAR);
@@ -277,9 +277,10 @@ static gboolean deliver(gpointer p)
 				thumbs_forget(old);
 				old->big_asked = 0;
 			}
-		} else {
+		} else if (j->px == e->thumb_px && j->plain == e->thumb_plain) {
+			/* (A preview asked for at another size since is on its way: not this one.) */
 			g_clear_pointer(&e->thumb, cairo_surface_destroy);
-			e->thumb = decorate(j->result, j->px);
+			e->thumb = j->plain ? surface_from_pixbuf(j->result) : decorate(j->result, j->px);
 			e->thumb_size = j->px;
 		}
 		notify_row(e);
@@ -288,14 +289,17 @@ static gboolean deliver(gpointer p)
 	return G_SOURCE_REMOVE;
 }
 
-void thumbs_request(Entry *e, gboolean big, int px)
+static void request(Entry *e, gboolean big, int px, gboolean plain)
 {
 	if (!e || !e->can_thumb || !e->owner || !pool)
 		return;
 	if (big)
 		e->big_asked = 1;
-	else
+	else {
 		e->thumb_asked = 1;
+		e->thumb_px = px;
+		e->thumb_plain = plain;
+	}
 	TJob *j = g_new0(TJob, 1);
 	j->loader = e->owner->id;
 	j->seq = ++seq;
@@ -306,7 +310,19 @@ void thumbs_request(Entry *e, gboolean big, int px)
 	j->mtime = e->mtime;
 	j->px = px;
 	j->big = big;
+	j->plain = plain;
 	g_thread_pool_push(pool, j, NULL);
+}
+
+void thumbs_request(Entry *e, gboolean big, int px)
+{
+	request(e, big, px, FALSE);
+}
+
+/* Gallery's strip: the picture alone, without the white frame and shadow. */
+void thumbs_request_plain(Entry *e, int px)
+{
+	request(e, FALSE, px, TRUE);
 }
 
 /* A preview from the cache only, made now: for Quick View and Get Info. */

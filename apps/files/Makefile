@@ -15,7 +15,8 @@ PKGS = gtk+-3.0 gio-2.0 gio-unix-2.0
 PKG_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(PKGS))
 PKG_LIBS := $(shell $(PKG_CONFIG) --libs $(PKGS))
 
-SRCS = main.c window.c loader.c thumbs.c grid.c columns.c covers.c quickview.c info.c ops.c volumes.c
+SRCS = main.c window.c loader.c thumbs.c grid.c columns.c covers.c gallery.c preview.c quickview.c info.c ops.c volumes.c \
+	tags.c search.c media.c
 OBJS = $(SRCS:.c=.o)
 
 all: g4-files

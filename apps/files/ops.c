@@ -14,10 +14,27 @@
  *  - A move that can't be a simple rename (another disk) copies and leaves the
  *    original, and says so.
  * Long operations run in a thread with a progress window and a Stop button.
+ *
+ * Two more that change files, at the person's asking:
+ *  - Tags are the user.xdg.tags extended attribute, set through GIO's xattr::
+ *    namespace (and taken away with removexattr when none are left).
+ *  - Rotate Left turns a picture a quarter turn. A JPEG is turned by jpegtran, which
+ *    moves the compressed blocks without decoding them, so nothing is lost (its EXIF
+ *    orientation is taken into account and then set upright). One whose size isn't a
+ *    whole number of blocks has only its EXIF orientation changed, if it has one;
+ *    otherwise the part blocks at its edges go (jpegtran -trim). A PNG of 8 bits a
+ *    channel is turned by gdk-pixbuf, which keeps every pixel. Either is written beside
+ *    the original and moved over it only once it is complete.
  */
 #include "files.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <glib/gstdio.h>
 #include <stdarg.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/xattr.h>
+#include <unistd.h>
 
 const GtkTargetEntry uri_targets[] = {{"text/uri-list", 0, 0}};
 const int n_uri_targets = 1;
@@ -845,7 +862,7 @@ void ops_rename(GtkWindow *parent, GFile *file, const char *new_name)
 void ops_new_folder(Win *w)
 {
 	GFile *dir = win_target_dir(w);
-	if (!dir || file_is_trash(dir))
+	if (!dir || file_is_trash(dir) || file_is_virtual(dir))
 		return;
 	for (int n = 1; n < 10000; n++) {
 		char *name = n == 1 ? g_strdup("untitled folder") : g_strdup_printf("untitled folder %d", n);
@@ -1051,7 +1068,7 @@ static void paste_gnome(GtkClipboard *cb, GtkSelectionData *sel, gpointer p)
 void ops_paste(Win *w)
 {
 	GFile *dest = win_target_dir(w);
-	if (!dest || file_is_trash(dest))
+	if (!dest || file_is_trash(dest) || file_is_virtual(dest))
 		return;
 	PasteCtx *c = g_new0(PasteCtx, 1);
 	c->parent = GTK_WINDOW(w->window);
@@ -1095,6 +1112,8 @@ GdkDragAction dnd_action(GtkWidget *w, GdkDragContext *ctx, GFile *dest, GList *
 	if (!srcs || !dest)
 		return 0;
 	GdkDragAction allowed = gdk_drag_context_get_actions(ctx);
+	if (file_is_virtual(dest))   /* onto a tag: tags them; Recents takes nothing */
+		return virtual_tag(dest) >= 0 && g_file_peek_path(srcs->data) ? (allowed & GDK_ACTION_COPY ? GDK_ACTION_COPY : allowed) : 0;
 	GdkModifierType mods = 0;
 	GdkWindow *win = gtk_widget_get_window(w);
 	GdkDevice *dev = gdk_drag_context_get_device(ctx);
@@ -1131,7 +1150,9 @@ void dnd_drop(GtkWindow *parent, GtkSelectionData *data, GFile *dest, GdkDragAct
 {
 	GList *files = dnd_files(data);
 	if (files && dest && action) {
-		if (file_is_trash(dest))
+		if (file_is_virtual(dest))
+			ops_tag_drop(parent, files, dest);
+		else if (file_is_trash(dest))
 			ops_run(parent, OP_TRASH, files, NULL);
 		else
 			ops_run(parent, action == GDK_ACTION_MOVE ? OP_MOVE : OP_COPY, files, dest);
@@ -1245,7 +1266,9 @@ static void on_drag_received(GtkWidget *w, GdkDragContext *ctx, int x, int y, Gt
 	if (a && dest) {
 		GtkWidget *top = gtk_widget_get_toplevel(w);
 		GtkWindow *parent = GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : NULL;
-		if (file_is_trash(dest))
+		if (file_is_virtual(dest))
+			ops_tag_drop(parent, files, dest);
+		else if (file_is_trash(dest))
 			ops_run(parent, OP_TRASH, files, NULL);
 		else
 			ops_run(parent, a == GDK_ACTION_MOVE ? OP_MOVE : OP_COPY, files, dest);
@@ -1272,4 +1295,286 @@ void drop_setup(GtkWidget *w, GFile *(*dest)(GtkWidget *, int, int, gpointer),
 	g_signal_connect(w, "drag-leave", G_CALLBACK(on_drag_leave), d);
 	g_signal_connect(w, "drag-drop", G_CALLBACK(on_drag_drop), d);
 	g_signal_connect(w, "drag-data-received", G_CALLBACK(on_drag_received), d);
+}
+
+/* ---- Tags ---- */
+
+static gboolean remove_tags(GFile *f, GError **err)
+{
+	const char *p = g_file_peek_path(f);
+	if (!p)
+		return g_file_set_attribute_string(f, TAGS_ATTR, "", 0, NULL, err);
+	if (removexattr(p, "user.xdg.tags") == 0 || errno == ENODATA)
+		return TRUE;
+	int e = errno;
+	g_set_error_literal(err, G_IO_ERROR, g_io_error_from_errno(e), g_strerror(e));
+	return FALSE;
+}
+
+/* Puts tag on every file, or takes it off; other tags (and other programs' names for
+ * them) stay as they are. */
+void ops_set_tag(GtkWindow *parent, GList *files, int tag, gboolean on)
+{
+	if (tag < 0 || tag >= N_TAGS || !files)
+		return;
+	int n = g_list_length(files), k = 0;
+	guint8 *masks = g_new0(guint8, n);
+	GError *first = NULL;
+	char *first_name = NULL;
+	for (GList *l = files; l; l = l->next, k++) {
+		GFile *f = l->data;
+		GFileInfo *i = g_file_query_info(f, TAGS_ATTR, 0, NULL, NULL);
+		char **names = tags_split(i ? g_file_info_get_attribute_string(i, TAGS_ATTR) : NULL);
+		g_clear_object(&i);
+		GPtrArray *keep = g_ptr_array_new();
+		gboolean had = FALSE;
+		for (char **p = names; *p; p++) {
+			if (tag_index(*p) == tag) {
+				if (had || !on)
+					continue;   /* gone, or said twice ("Grey" and "Gray") */
+				had = TRUE;
+			}
+			g_ptr_array_add(keep, *p);
+		}
+		if (on && !had)
+			g_ptr_array_add(keep, (char *)tag_names[tag]);
+		g_ptr_array_add(keep, NULL);
+		char *value = tags_join((char **)keep->pdata);
+		masks[k] = tags_from_string(value);
+		GError *err = NULL;
+		gboolean ok = *value ? g_file_set_attribute_string(f, TAGS_ATTR, value, 0, NULL, &err) : remove_tags(f, &err);
+		if (ok)
+			entries_set_tags(f, masks[k]);
+		else if (!first) {
+			first = err;
+			first_name = file_display_name(f);
+			err = NULL;
+		}
+		g_clear_error(&err);
+		g_free(value);
+		g_ptr_array_free(keep, TRUE);
+		g_strfreev(names);
+	}
+	search_tags_changed(files, masks);
+	if (first) {
+		char *msg = g_strdup_printf(g_error_matches(first, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED) ? "Tags can’t be kept on “%s”."
+													  : "The tags of “%s” couldn’t be changed.",
+					    first_name);
+		show_error(parent, msg,
+			   g_error_matches(first, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED)
+				   ? "The disk it is on has no room for them: its kind of file system doesn’t keep extended attributes."
+				   : first->message);
+		g_free(msg);
+		g_error_free(first);
+		g_free(first_name);
+	}
+	g_free(masks);
+}
+
+void ops_tag_drop(GtkWindow *parent, GList *files, GFile *tag_place)
+{
+	ops_set_tag(parent, files, virtual_tag(tag_place), TRUE);
+}
+
+/* ---- Rotate Left ---- */
+
+int media_jpeg_orientation(const char *path, goffset *where, gboolean *big_endian);
+
+gboolean ops_can_rotate(Entry *e)
+{
+	if (!e || e->is_dir || e->is_link || !g_file_peek_path(e->file) || file_is_trash(e->file))
+		return FALSE;
+	if (!strcmp(e->type, "image/jpeg"))
+		return have_jpegtran;
+	return !strcmp(e->type, "image/png");
+}
+
+/* What jpegtran must do so the picture, as shown, turns left and needs no orientation
+ * any more: by the EXIF orientation it had (1 to 8). */
+static const char *const jpeg_turn[9][2] = {
+	{"-rotate", "270"}, {"-rotate", "270"}, {"-transpose", NULL}, {"-rotate", "90"}, {"-transverse", NULL},
+	{"-flip", "vertical"}, {NULL, NULL}, {"-flip", "horizontal"}, {"-rotate", "180"},
+};
+
+static gboolean run_jpegtran(const char *src, const char *dst, int orient, const char *edge, GError **err)
+{
+	const char *argv[12];
+	int n = 0;
+	argv[n++] = "jpegtran";
+	argv[n++] = "-copy";
+	argv[n++] = "all";
+	argv[n++] = edge;
+	if (jpeg_turn[orient][0]) {
+		argv[n++] = jpeg_turn[orient][0];
+		if (jpeg_turn[orient][1])
+			argv[n++] = jpeg_turn[orient][1];
+	}
+	argv[n++] = "-outfile";
+	argv[n++] = dst;
+	argv[n++] = src;
+	argv[n] = NULL;
+	char *errout = NULL;
+	int status = -1;
+	if (!g_spawn_sync(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL, NULL, NULL, NULL, &errout, &status, err))
+		return FALSE;
+	gboolean ok = g_spawn_check_wait_status(status, NULL);
+	if (!ok)
+		g_set_error(err, G_IO_ERROR, G_IO_ERROR_FAILED, "%s", errout && *errout ? g_strstrip(errout) : "jpegtran couldn’t turn it.");
+	g_free(errout);
+	return ok;
+}
+
+/* Writes a JPEG's EXIF orientation (which must be there already). */
+static gboolean set_orientation(const char *path, int value)
+{
+	goffset at = 0;
+	gboolean be = FALSE;
+	if (media_jpeg_orientation(path, &at, &be) < 1 || at <= 0)
+		return FALSE;
+	FILE *f = fopen(path, "r+b");
+	if (!f)
+		return FALSE;
+	unsigned char v[2] = {be ? 0 : (unsigned char)value, be ? (unsigned char)value : 0};
+	gboolean ok = fseeko(f, at, SEEK_SET) == 0 && fwrite(v, 1, 2, f) == 2;
+	return fclose(f) == 0 && ok;
+}
+
+/* The orientation that shows a picture turned left from how orientation o shows it. */
+static const int turned_left[9] = {8, 8, 5, 6, 7, 4, 1, 2, 3};
+
+static gboolean png_deep(const char *path)
+{
+	guint8 h[26] = {0};
+	FILE *f = fopen(path, "rb");
+	if (!f)
+		return FALSE;
+	size_t n = fread(h, 1, sizeof h, f);
+	fclose(f);
+	return n == sizeof h && !memcmp(h + 12, "IHDR", 4) && h[24] > 8;
+}
+
+static gboolean rotate_one(const char *path, const char *type, GError **err)
+{
+	struct stat st;
+	if (stat(path, &st) < 0) {
+		int e = errno;
+		g_set_error_literal(err, G_IO_ERROR, g_io_error_from_errno(e), g_strerror(e));
+		return FALSE;
+	}
+	char *dir = g_path_get_dirname(path), *base = g_path_get_basename(path);
+	char *tmpl = g_strdup_printf("%s/.%s.turning-XXXXXX", dir, base);
+	int fd = g_mkstemp_full(tmpl, O_RDWR | O_CLOEXEC, 0600);
+	gboolean ok = fd >= 0;
+	if (!ok) {
+		int e = errno;
+		g_set_error(err, G_IO_ERROR, g_io_error_from_errno(e), "A copy couldn’t be made beside it: %s", g_strerror(e));
+	} else
+		close(fd);
+	if (ok && !strcmp(type, "image/jpeg")) {
+		int o = CLAMP(media_jpeg_orientation(path, NULL, NULL), 0, 8);
+		if (run_jpegtran(path, tmpl, o, "-perfect", NULL)) {
+			if (o > 1)
+				set_orientation(tmpl, 1);   /* the copy kept the old one: it is upright now */
+		} else if (o >= 1) {
+			/* Its size isn't a whole number of blocks, so the blocks can't all be moved;
+			 * but it says which way up it goes, and that alone changes: nothing lost. */
+			GFile *from = g_file_new_for_path(path), *to = g_file_new_for_path(tmpl);
+			ok = g_file_copy(from, to, G_FILE_COPY_OVERWRITE, NULL, NULL, NULL, err) && set_orientation(tmpl, turned_left[o]);
+			g_object_unref(from);
+			g_object_unref(to);
+		} else
+			/* Neither: the part blocks at the edges go, as every lossless turn must. */
+			ok = run_jpegtran(path, tmpl, o, "-trim", err);
+	} else if (ok) {
+		if (png_deep(path)) {
+			g_set_error_literal(err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+					    "It has 16 bits a colour, and turning it here would lose half of them.");
+			ok = FALSE;
+		}
+		GdkPixbuf *pb = ok ? gdk_pixbuf_new_from_file(path, err) : NULL;
+		GdkPixbuf *r = pb ? gdk_pixbuf_rotate_simple(pb, GDK_PIXBUF_ROTATE_COUNTERCLOCKWISE) : NULL;
+		ok = r && gdk_pixbuf_save(r, tmpl, "png", err, NULL);
+		g_clear_object(&pb);
+		g_clear_object(&r);
+	}
+	if (ok) {
+		chmod(tmpl, st.st_mode & 07777);
+		GFile *from = g_file_new_for_path(tmpl), *to = g_file_new_for_path(path);
+		ok = g_file_move(from, to, G_FILE_COPY_OVERWRITE | G_FILE_COPY_NO_FALLBACK_FOR_MOVE, NULL, NULL, NULL, err);
+		/* A second turn within the same second must still look changed (previews go by
+		 * the time to the second). */
+		GFileInfo *i = ok ? g_file_query_info(to, G_FILE_ATTRIBUTE_TIME_MODIFIED, 0, NULL, NULL) : NULL;
+		if (i && (gint64)g_file_info_get_attribute_uint64(i, G_FILE_ATTRIBUTE_TIME_MODIFIED) <= (gint64)st.st_mtime)
+			g_file_set_attribute_uint64(to, G_FILE_ATTRIBUTE_TIME_MODIFIED, (guint64)st.st_mtime + 1, 0, NULL, NULL);
+		g_clear_object(&i);
+		g_object_unref(from);
+		g_object_unref(to);
+	}
+	if (!ok && fd >= 0)
+		g_remove(tmpl);   /* only the copy made here */
+	g_free(tmpl);
+	g_free(dir);
+	g_free(base);
+	return ok;
+}
+
+typedef struct {
+	GPtrArray *paths, *types;
+	GString *errors;
+	GtkWindow *parent;
+} Turn;
+
+static void turn_thread(GTask *t, gpointer src, gpointer data, GCancellable *c)
+{
+	(void)src;
+	(void)c;
+	Turn *j = data;
+	for (guint i = 0; i < j->paths->len; i++) {
+		GError *err = NULL;
+		if (!rotate_one(j->paths->pdata[i], j->types->pdata[i], &err)) {
+			char *name = g_filename_display_basename(j->paths->pdata[i]);
+			g_string_append_printf(j->errors, "%s%s: %s", j->errors->len ? "\n" : "", name, err ? err->message : "");
+			g_free(name);
+		}
+		g_clear_error(&err);
+	}
+	g_task_return_boolean(t, TRUE);
+}
+
+static void turn_done(GObject *src, GAsyncResult *res, gpointer p)
+{
+	(void)src;
+	(void)res;
+	Turn *j = p;
+	if (j->errors->len)
+		show_error(j->parent, "Some pictures couldn’t be turned.", j->errors->str);
+	if (j->parent)
+		g_object_remove_weak_pointer(G_OBJECT(j->parent), (gpointer *)&j->parent);
+	g_ptr_array_unref(j->paths);
+	g_ptr_array_unref(j->types);
+	g_string_free(j->errors, TRUE);
+	g_free(j);
+}
+
+/* Entries, as the views give them: only those that can be turned are. */
+void ops_rotate_left(GtkWindow *parent, GList *entries)
+{
+	Turn *j = g_new0(Turn, 1);
+	j->paths = g_ptr_array_new_with_free_func(g_free);
+	j->types = g_ptr_array_new();
+	j->errors = g_string_new(NULL);
+	for (GList *l = entries; l; l = l->next) {
+		Entry *e = l->data;
+		if (!ops_can_rotate(e))
+			continue;
+		g_ptr_array_add(j->paths, g_file_get_path(e->file));
+		g_ptr_array_add(j->types, (gpointer)e->type);
+	}
+	j->parent = parent;
+	if (parent)
+		g_object_add_weak_pointer(G_OBJECT(parent), (gpointer *)&j->parent);
+	GTask *t = g_task_new(NULL, NULL, turn_done, j);
+	g_task_set_task_data(t, j, NULL);
+	g_task_run_in_thread(t, turn_thread);
+	g_object_unref(t);
 }

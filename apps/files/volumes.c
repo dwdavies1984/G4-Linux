@@ -66,7 +66,7 @@ static void open_window(GMount *m)
 	for (GList *l = windows; l; l = l->next) {
 		Win *w = l->data;
 		if (w->location && g_file_equal(w->location, root)) {
-			gtk_window_present(GTK_WINDOW(w->window));
+			win_present(w);   /* its window, at that tab */
 			g_object_unref(root);
 			return;
 		}

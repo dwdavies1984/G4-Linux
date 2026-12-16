@@ -1,6 +1,12 @@
-/* The window: toolbar (back and forward, the four views, Quick View, the action menu,
- * search), the sidebar (Favourites and Locations), the views, the path bar and the status
- * line; and going places, choosing, opening and the keyboard.
+/* The window, as Catalina's Finder: the toolbar (back and forward, the four views,
+ * Group By, the action menu, Tags, search), the tab bar, the sidebar (Favourites with
+ * Recents, Locations, Tags), the views with the preview pane at their right, the path
+ * bar and the status line; and going places, choosing, opening, tabs and the keyboard.
+ *
+ * A window (a Frame) holds tabs. Each tab is a Win: its own toolbar, sidebar, views and
+ * history, one page of the window's stack, so all the code about one place stays as it
+ * was for a window; the tab bar under the active tab's toolbar is made again when tabs
+ * come, go or change their names. Merge All Windows moves other windows' pages in.
  */
 #include "files.h"
 #include <stdlib.h>
@@ -8,12 +14,31 @@
 
 #define CMD_MASK (GDK_CONTROL_MASK | GDK_MOD4_MASK | GDK_SUPER_MASK)
 
+/* A window: its tabs are Wins, each a page of its stack (see "Tabs"). */
+struct Frame {
+	GtkWidget *window, *stack;
+	GList *tabs;        /* Win, in the tab bar's order */
+	Win *active;
+};
+
 static GVolumeMonitor *vm;
 static GFileMonitor *trash_monitor;
 static gboolean trash_full;
 int first_window_size(int *w, int *h);
 
 static void sidebar_build(Win *w);
+static void win_set_title(Win *w, const char *title);
+static void frame_tabs_changed(Win *w);
+static void close_tab(Win *w);
+static void tab_free(Win *w);
+static void grouped_queue(Win *w);
+static void preview_place(Win *w);
+static GtkWidget *build_menu(Win *w, gboolean on_items);
+static void frames_merge(Win *w);
+static void tab_to_window(Win *w);
+static void next_tab(Win *w, int step);
+static void view_focus(Win *w);
+static GList *frames;
 static void sidebar_sync(Win *w);
 static void pathbar_update(Win *w);
 static void try_select_after(Win *w);
@@ -51,8 +76,20 @@ static void name_text_data(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeMode
 		g_object_set(r, "text", "", NULL);
 		return;
 	}
+	if (e->header) {   /* a group's title, with Group By */
+		g_object_set(r, "text", e->name, "foreground", "#1d1d1f", "style", PANGO_STYLE_NORMAL, "weight", PANGO_WEIGHT_BOLD, NULL);
+		return;
+	}
 	g_object_set(r, "text", e->name, "foreground", e->dummy || e->hidden ? "#8e8e93" : NULL,
-		     "style", e->dummy ? PANGO_STYLE_ITALIC : PANGO_STYLE_NORMAL, NULL);
+		     "style", e->dummy ? PANGO_STYLE_ITALIC : PANGO_STYLE_NORMAL, "weight", PANGO_WEIGHT_NORMAL, NULL);
+}
+
+static void dots_data(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m, GtkTreeIter *it, gpointer d)
+{
+	(void)c;
+	(void)d;
+	Entry *e = row_entry(m, it);
+	g_object_set(r, "pixbuf", e && !e->dummy ? tags_dots_pixbuf(e->tags) : NULL, NULL);
 }
 
 static void date_data(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m, GtkTreeIter *it, gpointer d)
@@ -196,6 +233,18 @@ gboolean list_button_press(GtkWidget *tvw, GdkEventButton *ev, Win *w)
 	gtk_tree_view_get_path_at_pos(tv, (int)ev->x, (int)ev->y, &p, NULL, NULL, NULL);
 	GtkTreeSelection *sel = gtk_tree_view_get_selection(tv);
 	gtk_widget_grab_focus(tvw);
+	if (ev->button == 2 && ev->type == GDK_BUTTON_PRESS) {
+		GtkTreeIter it;
+		GtkTreeModel *m = gtk_tree_view_get_model(tv);
+		Entry *e = p && gtk_tree_model_get_iter(m, &it, p) ? row_entry(m, &it) : NULL;
+		if (e && !e->dummy && e->is_dir) {
+			GList *l = g_list_prepend(NULL, e);
+			win_open_in_tab(w, l);
+			g_list_free(l);
+		}
+		gtk_tree_path_free(p);
+		return TRUE;
+	}
 	if (ev->button == 3 && ev->type == GDK_BUTTON_PRESS) {
 		if (p && !gtk_tree_selection_path_is_selected(sel, p)) {
 			gtk_tree_selection_unselect_all(sel);
@@ -309,7 +358,12 @@ static void on_row_activated(GtkTreeView *tv, GtkTreePath *p, GtkTreeViewColumn 
 		g_list_free(sel);
 		sel = g_list_prepend(NULL, e);
 	}
-	win_open(w, sel, FALSE);
+	GdkModifierType mods = 0;
+	gtk_get_current_event_state(&mods);
+	if (mods & CMD_MASK)
+		win_open_in_tab(w, sel);
+	else
+		win_open(w, sel, FALSE);
 	g_list_free(sel);
 }
 
@@ -492,14 +546,22 @@ void list_columns_add(Win *w, GtkTreeView *tv, gboolean expanders)
 {
 	GtkTreeViewColumn *c = gtk_tree_view_column_new();
 	gtk_tree_view_column_set_title(c, "Name");
+	/* Fixed widths: the first row may be a group's title, with no icon or tags to
+	 * measure them by. */
 	GtkCellRenderer *ri = gtk_cell_renderer_pixbuf_new();
 	g_object_set(ri, "xpad", 2, NULL);
+	gtk_cell_renderer_set_fixed_size(ri, 20, -1);
 	gtk_tree_view_column_pack_start(c, ri, FALSE);
 	gtk_tree_view_column_set_cell_data_func(c, ri, name_icon_data, NULL, NULL);
 	GtkCellRenderer *rt = gtk_cell_renderer_text_new();
 	g_object_set(rt, "ellipsize", PANGO_ELLIPSIZE_MIDDLE, NULL);
 	gtk_tree_view_column_pack_start(c, rt, TRUE);
 	gtk_tree_view_column_set_cell_data_func(c, rt, name_text_data, NULL, NULL);
+	GtkCellRenderer *rd = gtk_cell_renderer_pixbuf_new();
+	g_object_set(rd, "xpad", 2, "xalign", 0.0, NULL);
+	gtk_cell_renderer_set_fixed_size(rd, 40, -1);
+	gtk_tree_view_column_pack_start(c, rd, FALSE);
+	gtk_tree_view_column_set_cell_data_func(c, rd, dots_data, NULL, NULL);
 	g_object_set_data(G_OBJECT(rt), "tv", tv);
 	g_signal_connect(rt, "edited", G_CALLBACK(on_name_edited), w);
 	g_signal_connect(rt, "editing-canceled", G_CALLBACK(on_name_canceled), w);
@@ -554,6 +616,10 @@ GList *win_selected(Win *w)
 		return tree_selected(active_tree(w));
 	case VIEW_COLUMNS:
 		return columns_selected(w->columns);
+	case VIEW_GALLERY:
+		return gallery_selected(w->gallery);
+	case N_VIEWS:
+		break;
 	}
 	return NULL;
 }
@@ -590,6 +656,11 @@ void win_select_files(Win *w, GList *files, gboolean scroll)
 	case VIEW_COLUMNS:
 		columns_select(w->columns, files);
 		break;
+	case VIEW_GALLERY:
+		gallery_select(w->gallery, files, scroll);
+		break;
+	case N_VIEWS:
+		break;
 	}
 }
 
@@ -605,6 +676,11 @@ static void select_all(Win *w)
 		break;
 	case VIEW_COLUMNS:
 		columns_select_all(w->columns);
+		break;
+	case VIEW_GALLERY:
+		gallery_select_all(w->gallery);
+		break;
+	case N_VIEWS:
 		break;
 	}
 }
@@ -622,6 +698,8 @@ void win_rename(Win *w)
 		return;
 	if (w->mode == VIEW_ICONS)
 		grid_rename(w->grid);
+	else if (w->mode == VIEW_GALLERY)
+		win_rename_dialog(w, e);
 	else if (w->mode == VIEW_COLUMNS)
 		columns_rename(w->columns);
 	else {
@@ -647,7 +725,52 @@ static gboolean selection_changed_idle(gpointer p)
 	win_update_status(w);
 	pathbar_update(w);
 	quickview_update(w);
+	/* The preview pane: the window's, or Gallery's own (Columns' follows its columns). */
+	Preview *pane = w->mode == VIEW_GALLERY && w->gallery ? gallery_pane(w->gallery) : w->mode == VIEW_COLUMNS ? NULL : w->preview;
+	if (pane && w->show_preview[w->mode]) {
+		GList *sel = win_selected(w);
+		preview_show(pane, sel);
+		g_list_free(sel);
+	}
 	return G_SOURCE_REMOVE;
+}
+
+/* A rename box for the views that have no names to edit in place (Gallery). */
+static void on_rename_response(GtkDialog *d, int resp, gpointer p)
+{
+	GFile *f = p;
+	if (resp == GTK_RESPONSE_OK) {
+		GtkWidget *en = g_object_get_data(G_OBJECT(d), "entry");
+		const char *t = gtk_entry_get_text(GTK_ENTRY(en)), *old = g_object_get_data(G_OBJECT(d), "old");
+		if (*t && g_strcmp0(t, old))
+			ops_rename(gtk_window_get_transient_for(GTK_WINDOW(d)), f, t);
+	}
+	g_object_unref(f);
+	gtk_widget_destroy(GTK_WIDGET(d));
+}
+
+void win_rename_dialog(Win *w, Entry *e)
+{
+	GtkWidget *d = gtk_dialog_new_with_buttons("Rename", GTK_WINDOW(w->window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+						   "Cancel", GTK_RESPONSE_CANCEL, "Rename", GTK_RESPONSE_OK, NULL);
+	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
+	GtkWidget *box = gtk_dialog_get_content_area(GTK_DIALOG(d));
+	gtk_container_set_border_width(GTK_CONTAINER(box), 12);
+	gtk_box_set_spacing(GTK_BOX(box), 8);
+	char *q = g_strdup_printf("A new name for “%s”:", e->name);
+	gtk_box_pack_start(GTK_BOX(box), label_new(q, NULL, 0), FALSE, FALSE, 0);
+	g_free(q);
+	GtkWidget *en = gtk_entry_new();
+	gtk_entry_set_text(GTK_ENTRY(en), e->name);
+	gtk_entry_set_activates_default(GTK_ENTRY(en), TRUE);
+	gtk_entry_set_width_chars(GTK_ENTRY(en), 32);
+	gtk_box_pack_start(GTK_BOX(box), en, FALSE, FALSE, 0);
+	g_object_set_data(G_OBJECT(d), "entry", en);
+	g_object_set_data_full(G_OBJECT(d), "old", g_strdup(e->name), g_free);
+	g_signal_connect(d, "response", G_CALLBACK(on_rename_response), g_object_ref(e->file));
+	gtk_widget_show_all(d);
+	const char *dot = strrchr(e->name, '.');
+	gtk_editable_select_region(GTK_EDITABLE(en), 0, dot && dot != e->name ? (int)g_utf8_pointer_to_offset(e->name, dot) : -1);
 }
 
 void win_selection_changed(Win *w)
@@ -728,6 +851,8 @@ static void query_free(Win *w)
 	}
 	w->fs_cancel = g_cancellable_new();
 	w->have_free = FALSE;
+	if (file_is_virtual(w->location))
+		return;
 	g_file_query_filesystem_info_async(w->location, G_FILE_ATTRIBUTE_FILESYSTEM_FREE, G_PRIORITY_DEFAULT, w->fs_cancel, on_fs_info, w);
 }
 
@@ -753,8 +878,13 @@ static void set_views_model(Win *w)
 		g_object_ref(m);
 	w->model = m;
 	grid_set_model(w->grid, m);
-	gtk_tree_view_set_model(GTK_TREE_VIEW(w->list), m);
+	if (w->gallery)
+		gallery_set_model(w->gallery, m);
 	covers_set_model(w->covers, m);
+	if (w->group)
+		grouped_queue(w);   /* the List view gets its rows with the titles */
+	else
+		gtk_tree_view_set_model(GTK_TREE_VIEW(w->list), m);
 	if (w->mode == VIEW_COLUMNS)
 		columns_set_root(w->columns, m, w->location);
 	else
@@ -768,13 +898,13 @@ static void on_changed(Loader *l, gpointer p);
 
 static void start_load(Win *w)
 {
-	GtkTreeStore *store = store_new(w->sort, w->order);
+	GtkTreeStore *store = store_new(w->sort, w->order, w->group);
 	Loader *l = loader_new(w->location, store, NULL, w->show_hidden, on_loaded, on_changed, w);
 	g_object_unref(store);
 	if (w->nav_cancel)
 		g_cancellable_cancel(w->nav_cancel);
 	/* Until it is read, the old folder stays in view; the status line says Loading. */
-	g_object_set_data_full(G_OBJECT(w->window), "pending-loader", l, (GDestroyNotify)loader_free);
+	g_object_set_data_full(G_OBJECT(w->page), "pending-loader", l, (GDestroyNotify)loader_free);
 	win_update_status(w);
 	gtk_label_set_text(GTK_LABEL(w->status_label), "Loading…");
 }
@@ -782,9 +912,9 @@ static void start_load(Win *w)
 static void on_loaded(Loader *l, gpointer p)
 {
 	Win *w = p;
-	if (g_object_get_data(G_OBJECT(w->window), "pending-loader") != l)
+	if (g_object_get_data(G_OBJECT(w->page), "pending-loader") != l)
 		return;
-	g_object_steal_data(G_OBJECT(w->window), "pending-loader");
+	g_object_steal_data(G_OBJECT(w->page), "pending-loader");
 	if (l->error) {
 		char *name = file_display_name(l->dir);
 		char *msg = g_strdup_printf("The folder “%s” can’t be opened.", name);
@@ -800,7 +930,7 @@ static void on_loaded(Loader *l, gpointer p)
 				w->back = g_list_delete_link(w->back, w->back);
 			}
 			char *t = file_display_name(w->location);
-			gtk_window_set_title(GTK_WINDOW(w->window), t);
+			win_set_title(w, t);
 			g_free(t);
 			update_nav_buttons(w);
 			sidebar_sync(w);
@@ -828,8 +958,15 @@ static void on_loaded(Loader *l, gpointer p)
 	}
 	query_free(w);
 	try_select_after(w);
+	if (w->mode == VIEW_GALLERY && !w->select_after) {
+		GList *sel = win_selected(w);
+		if (!sel && w->gallery)
+			gallery_select(w->gallery, NULL, TRUE);   /* Gallery always shows one */
+		g_list_free(sel);
+	}
 	win_update_status(w);
 	pathbar_update(w);
+	win_selection_changed(w);
 	if (w->quickview_after) {
 		w->quickview_after = FALSE;
 		quickview_open(w);
@@ -857,7 +994,7 @@ static void set_location(Win *w, GFile *loc)
 		w->location = g_object_ref(loc);
 	}
 	char *t = file_display_name(loc);
-	gtk_window_set_title(GTK_WINDOW(w->window), t);
+	win_set_title(w, t);
 	g_free(t);
 	if (w->search_fold) {
 		g_clear_pointer(&w->search_fold, g_free);
@@ -873,7 +1010,7 @@ void win_go(Win *w, GFile *loc, gboolean history, GFile *select)
 {
 	if (!loc)
 		return;
-	GFileType t = g_file_is_native(loc) ? g_file_query_file_type(loc, 0, NULL) : G_FILE_TYPE_DIRECTORY;
+	GFileType t = g_file_is_native(loc) && !file_is_virtual(loc) ? g_file_query_file_type(loc, 0, NULL) : G_FILE_TYPE_DIRECTORY;
 	if (t != G_FILE_TYPE_DIRECTORY && t != G_FILE_TYPE_UNKNOWN) {
 		/* A file: open it, don't go into it. */
 		char *uri = g_file_get_uri(loc);
@@ -1007,7 +1144,7 @@ void win_after_op(GFile *dir, GList *created, gboolean rename)
 		w->select_after = NULL;
 		for (GList *c = created; c; c = c->next)
 			w->select_after = g_list_append(w->select_after, g_object_ref(c->data));
-		w->rename_after = rename && gtk_window_is_active(GTK_WINDOW(w->window));
+		w->rename_after = rename && gtk_window_is_active(GTK_WINDOW(w->window)) && win_is_shown(w);
 		if (w->mode == VIEW_COLUMNS)
 			columns_reload(w->columns);
 		else if (w->loader)
@@ -1131,6 +1268,125 @@ void win_open(Win *w, GList *entries, gboolean new_window)
 	g_list_free(copy);
 }
 
+/* Folders in new tabs (Cmd-double-click, a middle click, Open in New Tab); anything
+ * else opens as it would. */
+void win_open_in_tab(Win *w, GList *entries)
+{
+	GList *dirs = NULL, *rest = NULL;
+	for (GList *l = entries; l; l = l->next) {
+		Entry *e = l->data;
+		if (e->is_dir)
+			dirs = g_list_append(dirs, g_object_ref(e->file));
+		else
+			rest = g_list_append(rest, e);
+	}
+	if (rest)
+		win_open(w, rest, FALSE);
+	g_list_free(rest);
+	gboolean first = TRUE;
+	for (GList *l = dirs; l; l = l->next) {
+		win_new_tab(w, l->data, first);
+		first = FALSE;
+	}
+	g_list_free_full(dirs, g_object_unref);
+}
+
+/* ---- Group By and Sort By ---- */
+
+static void win_sort(Win *w, int sort);
+
+static void win_set_group(Win *w, int group)
+{
+	if (group == w->group)
+		return;
+	w->group = group;
+	if (w->store)
+		store_set_group(w->store, group);
+	grid_regroup(w->grid);
+	grouped_queue(w);
+}
+
+static void win_sort_by(Win *w, int sort)
+{
+	if (w->sort != sort)
+		win_sort(w, sort);
+	grid_regroup(w->grid);
+}
+
+static void on_group_item(GtkMenuItem *mi, Win *w)
+{
+	if (!gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(mi)))
+		return;
+	int v = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(mi), "value"));
+	if (g_object_get_data(G_OBJECT(mi), "sort"))
+		win_sort_by(w, v);
+	else
+		win_set_group(w, v);
+}
+
+static const char *group_names[N_GROUPS] = {"None", "Name", "Kind", "Date Modified", "Size", "Tags"};
+
+/* The Group By button's menu: how items are grouped, and how sorted within. */
+static GtkWidget *group_menu(Win *w)
+{
+	GtkWidget *menu = gtk_menu_new();
+	GtkWidget *t = gtk_menu_item_new_with_label("Group By");
+	gtk_widget_set_sensitive(t, FALSE);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), t);
+	GSList *grp = NULL;
+	for (int i = 0; i < N_GROUPS; i++) {
+		GtkWidget *mi = gtk_radio_menu_item_new_with_label(grp, group_names[i]);
+		grp = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(mi));
+		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(mi), w->group == i);
+		g_object_set_data(G_OBJECT(mi), "value", GINT_TO_POINTER(i));
+		g_signal_connect(mi, "activate", G_CALLBACK(on_group_item), w);
+		gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
+	}
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+	t = gtk_menu_item_new_with_label("Sort By");
+	gtk_widget_set_sensitive(t, FALSE);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), t);
+	static const int sorts[] = {SORT_NAME, SORT_KIND, SORT_DATE, SORT_SIZE};
+	static const char *sort_names[] = {"Name", "Kind", "Date Modified", "Size"};
+	GSList *sg = NULL;
+	for (int i = 0; i < 4; i++) {
+		GtkWidget *mi = gtk_radio_menu_item_new_with_label(sg, sort_names[i]);
+		sg = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(mi));
+		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(mi), w->sort == sorts[i]);
+		g_object_set_data(G_OBJECT(mi), "value", GINT_TO_POINTER(sorts[i]));
+		g_object_set_data(G_OBJECT(mi), "sort", GINT_TO_POINTER(1));
+		g_signal_connect(mi, "activate", G_CALLBACK(on_group_item), w);
+		gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
+	}
+	gtk_widget_show_all(menu);
+	return menu;
+}
+
+static void popup_below(Win *w, GtkWidget *menu, GtkWidget *b)
+{
+	gtk_menu_attach_to_widget(GTK_MENU(menu), w->window, NULL);
+	g_signal_connect(menu, "deactivate", G_CALLBACK(menu_destroy_later), NULL);
+	gtk_menu_popup_at_widget(GTK_MENU(menu), b, GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, NULL);
+}
+
+static void on_group_btn(GtkButton *b, Win *w)
+{
+	popup_below(w, group_menu(w), GTK_WIDGET(b));
+}
+
+/* The toolbar's Tags button: the chosen items' tags, in a popover. */
+static void on_tags_btn(GtkButton *b, Win *w)
+{
+	GList *files = win_selected_files(w);
+	gboolean local = files != NULL;
+	for (GList *l = files; l; l = l->next)
+		if (!g_file_peek_path(l->data) || file_is_trash(l->data))
+			local = FALSE;
+	if (local)
+		tags_popover(GTK_WIDGET(b), w, files);
+	g_list_free_full(files, g_object_unref);
+}
+
 /* ---- Actions: the menus and the keyboard share these ---- */
 
 static void open_with(GtkMenuItem *mi, Win *w)
@@ -1237,6 +1493,29 @@ static void win_do(Win *w, const char *a)
 		select_all(w);
 	} else if (!strcmp(a, "sidebar")) {
 		toggle_sidebar(w);
+	} else if (!strcmp(a, "preview")) {
+		w->show_preview[w->mode] = !w->show_preview[w->mode];
+		preview_place(w);
+	} else if (!strcmp(a, "new-tab")) {
+		GFile *home = g_file_new_for_path(g_get_home_dir());
+		win_new_tab(w, home, TRUE);
+		g_object_unref(home);
+	} else if (!strcmp(a, "open-tab")) {
+		GList *sel = win_selected(w);
+		win_open_in_tab(w, sel);
+		g_list_free(sel);
+	} else if (!strcmp(a, "close-tab")) {
+		close_tab(w);
+	} else if (!strcmp(a, "merge")) {
+		frames_merge(w);
+	} else if (!strcmp(a, "tab-window")) {
+		tab_to_window(w);
+	} else if (!strcmp(a, "rotate")) {
+		GList *sel = win_selected(w);
+		ops_rotate_left(gw, sel);
+		g_list_free(sel);
+	} else if (!strcmp(a, "tags")) {
+		on_tags_btn(GTK_BUTTON(w->tags_btn), w);
 	} else if (g_str_has_prefix(a, "view")) {
 		win_set_mode(w, (ViewMode)(a[4] - '0'));
 	}
@@ -1314,8 +1593,10 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 			gtk_menu_item_set_submenu(GTK_MENU_ITEM(ow), sub);
 			gtk_menu_shell_append(GTK_MENU_SHELL(menu), ow);
 		}
-		if (n == 1 && e->is_dir)
+		if (n == 1 && e->is_dir) {
+			menu_add(menu, w, "Open in New Tab", "open-tab", TRUE);
 			menu_add(menu, w, "Open in New Window", "open-window", TRUE);
+		}
 		menu_sep(menu);
 		if (in_trash)
 			menu_add(menu, w, "Put Back", "put-back", TRUE);
@@ -1328,10 +1609,24 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 		char *qv = n == 1 ? g_strdup_printf("Quick View “%s”", e->name) : g_strdup_printf("Quick View %d Items", n);
 		menu_add(menu, w, qv, "quickview", TRUE);
 		g_free(qv);
+		gboolean turn = !in_trash && n <= 100;
+		for (GList *l = sel; l && turn; l = l->next)
+			turn = ops_can_rotate(l->data);
+		if (turn)
+			menu_add(menu, w, "Rotate Left", "rotate", TRUE);
 		menu_sep(menu);
 		char *cp = n == 1 ? g_strdup_printf("Copy “%s”", e->name) : g_strdup_printf("Copy %d Items", n);
 		menu_add(menu, w, cp, "copy", TRUE);
 		g_free(cp);
+		gboolean taggable = !in_trash;
+		for (GList *l = sel; l && taggable; l = l->next)
+			taggable = g_file_peek_path(((Entry *)l->data)->file) != NULL;
+		if (taggable) {
+			/* Catalina's row of colours, then Tags… for the popover. */
+			menu_sep(menu);
+			gtk_menu_shell_append(GTK_MENU_SHELL(menu), tags_menu_item(w));
+			menu_add(menu, w, "Tags…", "tags", TRUE);
+		}
 		GMount *m = n == 1 ? mount_at(e->file) : NULL;
 		if (m) {
 			menu_sep(menu);
@@ -1339,15 +1634,20 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 			g_object_unref(m);
 		}
 	} else {
-		menu_add(menu, w, "New Folder", "new-folder", !in_trash);
-		menu_add(menu, w, "Get Info", "info", TRUE);
+		gboolean virt = file_is_virtual(dir);
+		menu_add(menu, w, "New Folder", "new-folder", !in_trash && !virt);
+		menu_add(menu, w, "New Tab", "new-tab", TRUE);
+		menu_add(menu, w, "Get Info", "info", !virt);
 		menu_sep(menu);
-		menu_add(menu, w, "Paste Items", "paste", !in_trash && ops_can_paste());
+		menu_add(menu, w, "Paste Items", "paste", !in_trash && !virt && ops_can_paste());
 		menu_sep(menu);
+		/* View, as Catalina's View menu: the four views, Cover Flow, the preview, the
+		 * sidebar, Group By. */
 		GtkWidget *sub = gtk_menu_new();
-		const char *names[] = {"as Icons", "as List", "as Columns", "as Covers"}, *acts[] = {"view0", "view1", "view2", "view3"};
+		const char *names[] = {"as Icons", "as List", "as Columns", "as Gallery", "as Cover Flow"};
+		const char *acts[] = {"view0", "view1", "view2", "view3", "view4"};
 		GSList *group = NULL;
-		for (int i = 0; i < 4; i++) {
+		for (int i = 0; i < N_VIEWS; i++) {
 			GtkWidget *mi = gtk_radio_menu_item_new_with_label(group, names[i]);
 			group = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(mi));
 			gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(mi), (int)w->mode == i);
@@ -1356,6 +1656,14 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 			gtk_menu_shell_append(GTK_MENU_SHELL(sub), mi);
 		}
 		gtk_menu_shell_append(GTK_MENU_SHELL(sub), gtk_separator_menu_item_new());
+		GtkWidget *gb = gtk_menu_item_new_with_label("Group By");
+		gtk_menu_item_set_submenu(GTK_MENU_ITEM(gb), group_menu(w));
+		gtk_menu_shell_append(GTK_MENU_SHELL(sub), gb);
+		GtkWidget *pv = gtk_menu_item_new_with_label(w->show_preview[w->mode] ? "Hide Preview" : "Show Preview");
+		g_object_set_data(G_OBJECT(pv), "action", (gpointer) "preview");
+		g_signal_connect(pv, "activate", G_CALLBACK(on_menu_item), w);
+		gtk_menu_shell_append(GTK_MENU_SHELL(sub), pv);
+		gtk_menu_shell_append(GTK_MENU_SHELL(sub), gtk_separator_menu_item_new());
 		GtkWidget *sbi = gtk_menu_item_new_with_label(gtk_widget_get_visible(w->side) ? "Hide Sidebar" : "Show Sidebar");
 		g_object_set_data(G_OBJECT(sbi), "action", (gpointer) "sidebar");
 		g_signal_connect(sbi, "activate", G_CALLBACK(on_menu_item), w);
@@ -1363,6 +1671,16 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 		GtkWidget *view = gtk_menu_item_new_with_label("View");
 		gtk_menu_item_set_submenu(GTK_MENU_ITEM(view), sub);
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), view);
+		if (g_list_length(frames) > 1 || g_list_length(w->frame->tabs) > 1) {
+			GtkWidget *wsub = gtk_menu_new();
+			if (g_list_length(frames) > 1)
+				menu_add(wsub, w, "Merge All Windows", "merge", TRUE);
+			if (g_list_length(w->frame->tabs) > 1)
+				menu_add(wsub, w, "Move Tab to New Window", "tab-window", TRUE);
+			GtkWidget *wi = gtk_menu_item_new_with_label("Window");
+			gtk_menu_item_set_submenu(GTK_MENU_ITEM(wi), wsub);
+			gtk_menu_shell_append(GTK_MENU_SHELL(menu), wi);
+		}
 		GtkWidget *hid = gtk_check_menu_item_new_with_label("Show Hidden Files");
 		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(hid), w->show_hidden);
 		g_object_set_data(G_OBJECT(hid), "action", (gpointer) "hidden");
@@ -1404,6 +1722,39 @@ static void on_action_button(GtkButton *b, Win *w)
 
 /* ---- Views ---- */
 
+/* Gallery and the preview pane are made when first wanted: a window opens sooner. */
+static void ensure_gallery(Win *w)
+{
+	if (w->gallery)
+		return;
+	w->gallery = gallery_new(w);
+	gtk_stack_add_named(GTK_STACK(w->stack), gallery_widget(w->gallery), "gallery");
+	gtk_widget_show_all(gallery_widget(w->gallery));
+	gallery_set_model(w->gallery, w->model);
+}
+
+static void ensure_pane(Win *w)
+{
+	if (w->preview)
+		return;
+	w->preview = preview_new(w, TRUE);
+	w->preview_box = preview_widget(w->preview);
+	gtk_widget_set_no_show_all(w->preview_box, TRUE);
+	gtk_box_pack_start(GTK_BOX(gtk_widget_get_parent(w->stack)), w->preview_box, FALSE, FALSE, 0);
+}
+
+static void view_focus(Win *w)
+{
+	switch (w->mode) {
+	case VIEW_ICONS: grid_focus(w->grid); break;
+	case VIEW_LIST: gtk_widget_grab_focus(w->list); break;
+	case VIEW_COVERS: gtk_widget_grab_focus(GTK_WIDGET(covers_list(w->covers))); break;
+	case VIEW_COLUMNS: columns_focus(w->columns); break;
+	case VIEW_GALLERY: gallery_focus(w->gallery); break;
+	case N_VIEWS: break;
+	}
+}
+
 void win_set_mode(Win *w, ViewMode mode)
 {
 	GList *sel = win_selected_files(w);
@@ -1423,9 +1774,11 @@ void win_set_mode(Win *w, ViewMode mode)
 		}
 	}
 	w->mode = mode;
-	static const char *names[] = {"icons", "list", "columns", "covers"};
+	if (mode == VIEW_GALLERY)
+		ensure_gallery(w);
+	static const char *names[] = {"icons", "list", "columns", "gallery", "covers"};
 	gtk_stack_set_visible_child_name(GTK_STACK(w->stack), names[mode]);
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < 4; i++) {   /* Cover Flow has no button: none is down */
 		g_signal_handlers_block_matched(w->view_btn[i], G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, w);
 		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w->view_btn[i]), i == (int)mode);
 		g_signal_handlers_unblock_matched(w->view_btn[i], G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, w);
@@ -1435,15 +1788,13 @@ void win_set_mode(Win *w, ViewMode mode)
 	else if (mode != VIEW_COLUMNS)
 		columns_set_root(w->columns, NULL, NULL);
 	gtk_widget_set_visible(w->size_scale, mode == VIEW_ICONS && scale_fits(w));
+	/* Catalina has no groups in Gallery or Cover Flow. */
+	gtk_widget_set_sensitive(w->group_btn, mode != VIEW_GALLERY && mode != VIEW_COVERS);
+	preview_place(w);
 	if (sel)
 		win_select_files(w, sel, TRUE);
 	g_list_free_full(sel, g_object_unref);
-	switch (mode) {
-	case VIEW_ICONS: grid_focus(w->grid); break;
-	case VIEW_LIST: gtk_widget_grab_focus(w->list); break;
-	case VIEW_COVERS: gtk_widget_grab_focus(GTK_WIDGET(covers_list(w->covers))); break;
-	case VIEW_COLUMNS: columns_focus(w->columns); break;
-	}
+	view_focus(w);
 	win_selection_changed(w);
 }
 
@@ -1481,12 +1832,7 @@ static void on_search(GtkSearchEntry *e, Win *w)
 static void on_search_stop(GtkSearchEntry *e, Win *w)
 {
 	gtk_entry_set_text(GTK_ENTRY(e), "");
-	switch (w->mode) {
-	case VIEW_ICONS: grid_focus(w->grid); break;
-	case VIEW_LIST: gtk_widget_grab_focus(w->list); break;
-	case VIEW_COVERS: gtk_widget_grab_focus(GTK_WIDGET(covers_list(w->covers))); break;
-	case VIEW_COLUMNS: columns_focus(w->columns); break;
-	}
+	view_focus(w);
 }
 
 /* ---- Keyboard ---- */
@@ -1548,15 +1894,30 @@ gboolean win_key(Win *w, GdkEventKey *e)
 		/* These work everywhere, even while typing in the search field. */
 		switch (k) {
 		case GDK_KEY_w:
-			gtk_widget_destroy(w->window);
+			close_tab(w);
 			return TRUE;
 		case GDK_KEY_q: {
-			GList *all = g_list_copy(windows);
+			GList *all = g_list_copy(frames);
 			for (GList *l = all; l; l = l->next)
-				gtk_widget_destroy(((Win *)l->data)->window);
+				gtk_widget_destroy(((Frame *)l->data)->window);
 			g_list_free(all);
 			return TRUE;
 		}
+		case GDK_KEY_t:
+			if (!shift) {
+				win_do(w, "new-tab");
+				return TRUE;
+			}
+			break;
+		case GDK_KEY_Tab:            /* Control-Tab, Control-Shift-Tab: the next tab, the last */
+		case GDK_KEY_ISO_Left_Tab:
+		case GDK_KEY_braceright:     /* Cmd-Shift-] and [ as well */
+		case GDK_KEY_braceleft:
+			if ((e->state & GDK_CONTROL_MASK) || k == GDK_KEY_braceright || k == GDK_KEY_braceleft) {
+				next_tab(w, shift && (k == GDK_KEY_ISO_Left_Tab || k == GDK_KEY_Tab) ? -1 : k == GDK_KEY_braceleft ? -1 : 1);
+				return TRUE;
+			}
+			break;
 		case GDK_KEY_n:
 			win_do(w, shift ? "new-folder" : "new-window");
 			return TRUE;
@@ -1564,7 +1925,12 @@ gboolean win_key(Win *w, GdkEventKey *e)
 			win_set_mode(w, (ViewMode)(k - GDK_KEY_1));
 			return TRUE;
 		case GDK_KEY_f:
-			open_search(w);
+			if (shift) {   /* Shift-Cmd-F: Recents, as Catalina's Go menu */
+				GFile *r = virtual_place(-1);
+				win_go(w, r, TRUE, NULL);
+				g_object_unref(r);
+			} else
+				open_search(w);
 			return TRUE;
 		case GDK_KEY_s:
 		case GDK_KEY_ssharp:   /* Option-S, where Option types characters */
@@ -1593,6 +1959,8 @@ gboolean win_key(Win *w, GdkEventKey *e)
 				go_path(w, g_file_test("/Applications", G_FILE_TEST_IS_DIR) ? "/Applications" : "/usr/share/applications");
 				return TRUE;
 			case GDK_KEY_c: go_path(w, "/"); return TRUE;
+			case GDK_KEY_p: win_do(w, "preview"); return TRUE;
+
 			case GDK_KEY_t: {
 				GFile *t = g_file_new_for_uri("trash:///");
 				win_go(w, t, TRUE, NULL);
@@ -1687,6 +2055,8 @@ gboolean win_key(Win *w, GdkEventKey *e)
 			return columns_key(w->columns, e);
 		if (w->mode == VIEW_COVERS)
 			return covers_key(w->covers, e);
+		if (w->mode == VIEW_GALLERY)
+			return gallery_key(w->gallery, e);
 		if (w->mode == VIEW_LIST) {
 			GtkTreePath *p = NULL;
 			gtk_tree_view_get_cursor(GTK_TREE_VIEW(w->list), &p, NULL);
@@ -1712,12 +2082,6 @@ gboolean win_key(Win *w, GdkEventKey *e)
 		return TRUE;
 	}
 	return FALSE;
-}
-
-static gboolean on_key(GtkWidget *wid, GdkEventKey *e, Win *w)
-{
-	(void)wid;
-	return win_key(w, e);
 }
 
 /* ---- Sidebar ---- */
@@ -1881,8 +2245,13 @@ static void sidebar_build(Win *w)
 		gtk_widget_destroy(k->data);
 	g_list_free(kids);
 
-	/* Favourites first, as Catalina's Finder: Programs, then the home folders */
-	const char *fav = "Favourites", *loc = "Locations";
+	/* Favourites first, as Catalina's Finder: Recents, Programs, then the home folders */
+	const char *fav = "Favourites", *loc = "Locations", *tagsec = "Tags";
+	GFile *rec = virtual_place(-1);
+	GIcon *ri = file_place_icon(rec, TRUE);
+	add_place(w, fav, "Recents", ri, "recents", rec, NULL, NULL);
+	g_object_unref(ri);
+	g_object_unref(rec);
 	if (g_file_test("/Applications", G_FILE_TEST_IS_DIR)) {
 		GIcon *ai = icon_for_names("folder-applications", "applications-other", "folder", NULL);
 		add_place_path(w, fav, "Applications", "/Applications", ai, "applications");
@@ -1943,6 +2312,17 @@ static void sidebar_build(Win *w)
 	add_place(w, loc, "Trash", ti, "trash", trash, NULL, NULL);
 	g_object_unref(ti);
 	g_object_unref(trash);
+
+	/* Tags: each colour, its items found under home (search.c) */
+	for (int i = 0; i < N_TAGS; i++) {
+		GFile *t = virtual_place(i);
+		GIcon *gi = file_place_icon(t, TRUE);
+		char glyph[8];
+		snprintf(glyph, sizeof glyph, "tag:%d", i);
+		add_place(w, tagsec, tag_names[i], gi, g_intern_string(glyph), t, NULL, NULL);
+		g_object_unref(gi);
+		g_object_unref(t);
+	}
 	sidebar_sync(w);
 }
 
@@ -2000,7 +2380,12 @@ static void on_place_activated(GtkListBox *lb, GtkListBoxRow *row, Win *w)
 		return;
 	}
 	if (p->file) {
-		if (w->mode == VIEW_COLUMNS || !w->location || !g_file_equal(p->file, w->location))
+		GdkModifierType mods = 0;
+		gtk_get_current_event_state(&mods);
+		if (mods & CMD_MASK) {   /* Cmd-click: in a new tab */
+			win_new_tab(w, p->file, TRUE);
+			sidebar_sync(w);
+		} else if (w->mode == VIEW_COLUMNS || !w->location || !g_file_equal(p->file, w->location))
 			win_go(w, p->file, TRUE, NULL);
 	}
 }
@@ -2008,6 +2393,11 @@ static void on_place_activated(GtkListBox *lb, GtkListBoxRow *row, Win *w)
 static void on_place_new_window(GtkMenuItem *mi, Win *w)
 {
 	win_new(g_object_get_data(G_OBJECT(mi), "file"), w->mode);
+}
+
+static void on_place_new_tab(GtkMenuItem *mi, Win *w)
+{
+	win_new_tab(w, g_object_get_data(G_OBJECT(mi), "file"), TRUE);
 }
 
 static void on_place_empty(GtkMenuItem *mi, Win *w)
@@ -2018,13 +2408,21 @@ static void on_place_empty(GtkMenuItem *mi, Win *w)
 
 static gboolean on_side_press(GtkWidget *lb, GdkEventButton *ev, Win *w)
 {
-	if (ev->button != 3 || ev->type != GDK_BUTTON_PRESS)
+	if ((ev->button != 3 && ev->button != 2) || ev->type != GDK_BUTTON_PRESS)
 		return FALSE;
 	GtkListBoxRow *row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(lb), (int)ev->y);
 	Place *p = row ? g_object_get_data(G_OBJECT(row), "place") : NULL;
 	if (!p || !p->file)
 		return FALSE;
+	if (ev->button == 2) {   /* a middle click: in a new tab */
+		win_new_tab(w, p->file, TRUE);
+		return TRUE;
+	}
 	GtkWidget *menu = gtk_menu_new();
+	GtkWidget *nt = gtk_menu_item_new_with_label("Open in New Tab");
+	g_signal_connect(nt, "activate", G_CALLBACK(on_place_new_tab), w);
+	g_object_set_data_full(G_OBJECT(nt), "file", g_object_ref(p->file), g_object_unref);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), nt);
 	GtkWidget *mi = gtk_menu_item_new_with_label("Open in New Window");
 	g_signal_connect(mi, "activate", G_CALLBACK(on_place_new_window), w);
 	g_object_set_data_full(G_OBJECT(mi), "file", g_object_ref(p->file), g_object_unref);
@@ -2053,7 +2451,10 @@ static GFile *side_drop_dest(GtkWidget *lb, int x, int y, gpointer data)
 	(void)data;
 	GtkListBoxRow *row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(lb), y);
 	Place *p = row ? g_object_get_data(G_OBJECT(row), "place") : NULL;
-	return p && p->file ? g_object_ref(p->file) : NULL;
+	/* Onto a tag tags them (ops.c); Recents takes nothing. */
+	if (!p || !p->file || (file_is_virtual(p->file) && virtual_tag(p->file) < 0))
+		return NULL;
+	return g_object_ref(p->file);
 }
 
 static void side_drop_hl(GtkWidget *lb, int x, int y, gboolean on, gpointer data)
@@ -2209,7 +2610,7 @@ static void pathbar_update(Win *w)
 	GList *chain = NULL;
 	for (GFile *f = g_object_ref(target); f;) {
 		chain = g_list_prepend(chain, f);
-		f = g_file_get_parent(f);
+		f = file_is_virtual(f) ? NULL : g_file_get_parent(f);
 	}
 	int n = g_list_length(chain);
 	for (GList *c = chain; c; c = c->next) {
@@ -2259,14 +2660,16 @@ static void pathbar_update(Win *w)
  * Catalina's Finder can. The toolbar sits in a scrolled window that never scrolls,
  * so it asks for no width of its own; when it is given less than it needs, it folds:
  * first the search field becomes a button (which opens the field again when clicked),
- * then Quick View, the action menu and the view buttons go, right to left, into a »
- * menu at the end. The sidebar hides itself below SIDE_HIDE_BELOW pixels and comes
+ * then Tags, the action menu, Group By and the view buttons go, right to left, into a
+ * » menu at the end. The sidebar hides itself below SIDE_HIDE_BELOW pixels and comes
  * back from SIDE_SHOW_FROM; View > Hide Sidebar (Option-Cmd-S) decides for it. The
- * path bar scrolls to show its last part, and the status line loses the icon size. */
+ * preview pane steps aside below PANE_HIDE_BELOW. The path bar scrolls to show its
+ * last part, and the status line loses the icon size. */
 
 #define WINDOW_MIN_W 320
 #define SIDE_HIDE_BELOW 560
 #define SIDE_SHOW_FROM 620
+#define PANE_HIDE_BELOW 600
 #define SCALE_HIDE_BELOW 470
 #define SEARCH_FULL 180
 #define SEARCH_OPEN 130
@@ -2276,8 +2679,8 @@ static void pathbar_update(Win *w)
 enum { SIDE_AUTO, SIDE_HIDDEN, SIDE_SHOWN };
 
 /* GTK measures a hidden widget as nothing: each item's width is noted while it shows.
- * The search and » buttons are made like Quick View's, so until they have shown they
- * are taken to be as wide as it. */
+ * The search and » buttons are made like the Tags button, so until they have shown
+ * they are taken to be as wide as it. */
 static int item_width(GtkWidget *wd, GtkWidget *like)
 {
 	if (gtk_widget_get_visible(wd)) {
@@ -2292,6 +2695,15 @@ static int item_width(GtkWidget *wd, GtkWidget *like)
 	return k ? k : 40;
 }
 
+static int total(int nav, const int *width, const gboolean *show, int entry_w, int more)
+{
+	int t = nav + TOOL_GAP + entry_w + (more ? TOOL_GAP + more : 0);
+	for (int i = 0; i < 4; i++)
+		if (show[i])
+			t += TOOL_GAP + width[i];
+	return t;
+}
+
 static gboolean search_wanted(Win *w)
 {
 	return w->search_open || *gtk_entry_get_text(GTK_ENTRY(w->search)) || gtk_widget_has_focus(w->search);
@@ -2302,35 +2714,35 @@ static void toolbar_fold_now(Win *w)
 	if (w->closing || w->tb_width <= 0)
 		return;
 	int avail = w->tb_width - TOOL_PAD;
-	int nav = item_width(w->tool_nav, NULL), views = item_width(w->tool_views, NULL), qv = item_width(w->tool_qv, NULL);
-	int act = item_width(w->tool_act, NULL), sbtn = item_width(w->search_btn, w->tool_qv), more = item_width(w->more_btn, w->tool_qv);
-	gboolean show_views = TRUE, show_qv = TRUE, show_act = TRUE, entry = TRUE;
+	/* Right to left, the order they fold in. */
+	GtkWidget *items[] = {w->tool_tags, w->tool_act, w->tool_group, w->tool_views};
+	int width[4];
+	gboolean show[4];
+	for (int i = 0; i < 4; i++) {
+		width[i] = item_width(items[i], NULL);
+		show[i] = TRUE;
+	}
+	int nav = item_width(w->tool_nav, NULL), sbtn = item_width(w->search_btn, w->tool_tags), more = item_width(w->more_btn, w->tool_tags);
+	gboolean entry = TRUE, folded = FALSE;
 	int entry_w = SEARCH_FULL;
-	gboolean open = search_wanted(w);
-#define TOOL_TOTAL()                                                                                                  \
-	(nav + (show_views ? TOOL_GAP + views : 0) + (show_qv ? TOOL_GAP + qv : 0) + (show_act ? TOOL_GAP + act : 0) + \
-	 TOOL_GAP + entry_w + (!(show_views && show_qv && show_act) ? TOOL_GAP + more : 0))
+#define TOOL_TOTAL() total(nav, width, show, entry_w, folded ? more : 0)
 	if (TOOL_TOTAL() > avail) {
-		if (open)
+		if (search_wanted(w))
 			entry_w = SEARCH_OPEN;
 		else {
 			entry = FALSE;
 			entry_w = sbtn;
 		}
 	}
-	if (TOOL_TOTAL() > avail)
-		show_qv = FALSE;
-	if (TOOL_TOTAL() > avail)
-		show_act = FALSE;
-	if (TOOL_TOTAL() > avail)
-		show_views = FALSE;
+	for (int i = 0; i < 4 && TOOL_TOTAL() > avail; i++) {
+		show[i] = FALSE;
+		folded = TRUE;
+	}
 	if (entry && TOOL_TOTAL() > avail)   /* an open search field gives way last, down to a little */
 		entry_w = MAX(70, entry_w - (TOOL_TOTAL() - avail));
 #undef TOOL_TOTAL
-	gboolean folded = !(show_views && show_qv && show_act);
-	gtk_widget_set_visible(w->tool_views, show_views);
-	gtk_widget_set_visible(w->tool_qv, show_qv);
-	gtk_widget_set_visible(w->tool_act, show_act);
+	for (int i = 0; i < 4; i++)
+		gtk_widget_set_visible(items[i], show[i]);
 	gtk_widget_set_visible(w->more_btn, folded);
 	gtk_widget_set_visible(w->search_btn, !entry);
 	if (entry)
@@ -2361,6 +2773,11 @@ static void on_toolbar_size(GtkWidget *sw, GdkRectangle *r, Win *w)
 	}
 }
 
+static gboolean pane_fits(Win *w)
+{
+	return w->page_width <= 0 || w->page_width >= PANE_HIDE_BELOW;
+}
+
 static void sidebar_apply(Win *w)
 {
 	int W = w->page_width;
@@ -2385,6 +2802,10 @@ static void sidebar_apply(Win *w)
 	gboolean scale = w->mode == VIEW_ICONS && W >= SCALE_HIDE_BELOW;
 	if (scale != gtk_widget_get_visible(w->size_scale))
 		gtk_widget_set_visible(w->size_scale, scale);
+	if (w->pane_fitted != pane_fits(w)) {
+		w->pane_fitted = pane_fits(w);
+		preview_place(w);
+	}
 }
 
 static gboolean scale_fits(Win *w)
@@ -2460,9 +2881,9 @@ static void on_more(GtkButton *b, Win *w)
 {
 	GtkWidget *menu = gtk_menu_new();
 	if (!gtk_widget_get_visible(w->tool_views)) {
-		const char *names[] = {"as Icons", "as List", "as Columns", "as Covers"};
+		const char *names[] = {"as Icons", "as List", "as Columns", "as Gallery", "as Cover Flow"};
 		GSList *group = NULL;
-		for (int i = 0; i < 4; i++) {
+		for (int i = 0; i < N_VIEWS; i++) {
 			GtkWidget *mi = gtk_radio_menu_item_new_with_label(group, names[i]);
 			group = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(mi));
 			gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(mi), (int)w->mode == i);
@@ -2472,8 +2893,12 @@ static void on_more(GtkButton *b, Win *w)
 		}
 		menu_sep(menu);
 	}
-	if (!gtk_widget_get_visible(w->tool_qv))
-		menu_add(menu, w, "Quick View", "quickview", TRUE);
+	if (!gtk_widget_get_visible(w->tool_group)) {
+		GtkWidget *mi = gtk_menu_item_new_with_label("Group By");
+		gtk_menu_item_set_submenu(GTK_MENU_ITEM(mi), group_menu(w));
+		gtk_widget_set_sensitive(mi, gtk_widget_get_sensitive(w->group_btn));
+		gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
+	}
 	if (!gtk_widget_get_visible(w->tool_act)) {
 		GList *sel = win_selected(w);
 		GtkWidget *sub = build_menu(w, sel != NULL);
@@ -2481,6 +2906,11 @@ static void on_more(GtkButton *b, Win *w)
 		GtkWidget *mi = gtk_menu_item_new_with_label("Action");
 		gtk_menu_item_set_submenu(GTK_MENU_ITEM(mi), sub);
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
+	}
+	if (!gtk_widget_get_visible(w->tool_tags)) {
+		GList *sel = win_selected(w);
+		menu_add(menu, w, "Tags…", "tags", sel != NULL);
+		g_list_free(sel);
 	}
 	menu_sep(menu);
 	GtkWidget *sb = gtk_menu_item_new_with_label(gtk_widget_get_visible(w->side) ? "Hide Sidebar" : "Show Sidebar");
@@ -2526,6 +2956,545 @@ static void on_pathbar_size(GtkWidget *sw, GdkRectangle *r, Win *w)
 	g_idle_add(pathbar_to_end, w);
 }
 
+/* ---- The preview pane: at the views' right in Icons, List and Cover Flow; Columns
+ * and Gallery have it in their own places ---- */
+
+static void preview_place(Win *w)
+{
+	gboolean fits = pane_fits(w);
+	gboolean side = (w->mode == VIEW_ICONS || w->mode == VIEW_LIST || w->mode == VIEW_COVERS) && w->show_preview[w->mode] && fits;
+	if (side)
+		ensure_pane(w);
+	if (w->preview_box)
+		gtk_widget_set_visible(w->preview_box, side);
+	columns_show_preview(w->columns, w->show_preview[VIEW_COLUMNS]);
+	if (w->gallery)
+		gallery_show_pane(w->gallery, w->show_preview[VIEW_GALLERY] && fits);
+	win_selection_changed(w);
+}
+
+/* ---- Group By in the List view ----
+ * GtkTreeView rows can't have titles between them, so while grouping the List view
+ * shows a list of its own: the store's rows in order with a title row before each
+ * group. It is made again (in an idle) when the store's rows change; meanwhile rows
+ * that go are taken out of it at once, and new ones put in, so it never points at an
+ * Entry that has been freed. grouped_map[i] is where the store's i-th row is in it. */
+
+static void heads_free(GPtrArray *heads)
+{
+	for (guint i = 0; heads && i < heads->len; i++) {
+		Entry *h = heads->pdata[i];
+		g_free(h->name);
+		g_free(h);
+	}
+	if (heads)
+		g_ptr_array_free(heads, TRUE);
+}
+
+static void grouped_unhook(Win *w)
+{
+	if (w->grouped_src) {
+		for (int i = 0; i < 4; i++)
+			g_signal_handler_disconnect(w->grouped_src, w->grouped_sig[i]);
+		g_clear_object(&w->grouped_src);
+	}
+}
+
+static gboolean grouped_iter(Win *w, int pos, GtkTreeIter *it)
+{
+	return w->grouped && gtk_tree_model_iter_nth_child(GTK_TREE_MODEL(w->grouped), it, NULL, pos);
+}
+
+static void on_src_inserted(GtkTreeModel *m, GtkTreePath *p, GtkTreeIter *it, Win *w)
+{
+	if (gtk_tree_path_get_depth(p) != 1 || !w->grouped_map)
+		return;
+	int i = gtk_tree_path_get_indices(p)[0], n = w->grouped_map->len;
+	int pos = i < n ? g_array_index(w->grouped_map, int, i)
+			: n ? g_array_index(w->grouped_map, int, n - 1) + 1 : gtk_tree_model_iter_n_children(GTK_TREE_MODEL(w->grouped), NULL);
+	gtk_list_store_insert_with_values(w->grouped, NULL, pos, COL_ENTRY, row_entry(m, it), -1);
+	g_array_insert_val(w->grouped_map, MIN(i, n), pos);
+	for (guint k = MIN(i, n) + 1; k < w->grouped_map->len; k++)
+		g_array_index(w->grouped_map, int, k)++;
+	grouped_queue(w);
+}
+
+static void on_src_deleted(GtkTreeModel *m, GtkTreePath *p, Win *w)
+{
+	(void)m;
+	if (gtk_tree_path_get_depth(p) != 1 || !w->grouped_map)
+		return;
+	int i = gtk_tree_path_get_indices(p)[0];
+	if (i >= (int)w->grouped_map->len)
+		return;
+	GtkTreeIter it;
+	if (grouped_iter(w, g_array_index(w->grouped_map, int, i), &it))
+		gtk_list_store_remove(w->grouped, &it);
+	g_array_remove_index(w->grouped_map, i);
+	for (guint k = i; k < w->grouped_map->len; k++)
+		g_array_index(w->grouped_map, int, k)--;
+	grouped_queue(w);
+}
+
+static void on_src_changed(GtkTreeModel *m, GtkTreePath *p, GtkTreeIter *it, Win *w)
+{
+	if (gtk_tree_path_get_depth(p) != 1 || !w->grouped_map)
+		return;
+	int i = gtk_tree_path_get_indices(p)[0];
+	GtkTreeIter git;
+	if (i < (int)w->grouped_map->len && grouped_iter(w, g_array_index(w->grouped_map, int, i), &git))
+		gtk_list_store_set(w->grouped, &git, COL_ENTRY, row_entry(m, it), -1);
+}
+
+static void on_src_reordered(GtkTreeModel *m, GtkTreePath *p, GtkTreeIter *it, gpointer o, Win *w)
+{
+	(void)m;
+	(void)it;
+	(void)o;
+	if (gtk_tree_path_get_depth(p) == 0)
+		grouped_queue(w);
+}
+
+static gboolean grouped_rebuild(gpointer data)
+{
+	Win *w = data;
+	if (w->grouped_id)
+		g_source_remove(w->grouped_id);
+	w->grouped_id = 0;
+	if (w->closing)
+		return G_SOURCE_REMOVE;
+	GtkTreeView *tv = GTK_TREE_VIEW(w->list);
+	GList *sel = w->mode == VIEW_LIST ? win_selected_files(w) : NULL;
+	double v = gtk_adjustment_get_value(gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(tv)));
+	GtkListStore *old = w->grouped;
+	GPtrArray *old_heads = w->group_heads;
+	GArray *old_map = w->grouped_map;
+	grouped_unhook(w);
+	w->grouped = NULL;
+	w->group_heads = NULL;
+	w->grouped_map = NULL;
+	if (!w->group || !w->model) {
+		gtk_tree_view_set_model(tv, w->model);
+	} else {
+		w->grouped = gtk_list_store_new(N_COLS, G_TYPE_POINTER);
+		w->group_heads = g_ptr_array_new();
+		w->grouped_map = g_array_new(FALSE, FALSE, sizeof(int));
+		GtkTreeIter it;
+		gboolean ok = gtk_tree_model_get_iter_first(w->model, &it);
+		int rank = 0, pos = 0;
+		while (ok) {
+			Entry *e = row_entry(w->model, &it);
+			if (e && !e->dummy) {
+				int r = group_rank(e, w->group);
+				if (!w->group_heads->len || r != rank) {
+					Entry *h = g_new0(Entry, 1);
+					h->dummy = h->header = 1;
+					h->name = g_strdup(group_title(e, w->group));
+					h->base = h->key = h->fold = (char *)"";
+					h->kind = h->type = "";
+					g_ptr_array_add(w->group_heads, h);
+					gtk_list_store_insert_with_values(w->grouped, NULL, -1, COL_ENTRY, h, -1);
+					pos++;
+					rank = r;
+				}
+			}
+			gtk_list_store_insert_with_values(w->grouped, NULL, -1, COL_ENTRY, e, -1);
+			g_array_append_val(w->grouped_map, pos);
+			pos++;
+			ok = gtk_tree_model_iter_next(w->model, &it);
+		}
+		gtk_tree_view_set_model(tv, GTK_TREE_MODEL(w->grouped));
+		w->grouped_src = g_object_ref(w->model);
+		w->grouped_sig[0] = g_signal_connect(w->model, "row-inserted", G_CALLBACK(on_src_inserted), w);
+		w->grouped_sig[1] = g_signal_connect(w->model, "row-deleted", G_CALLBACK(on_src_deleted), w);
+		w->grouped_sig[2] = g_signal_connect(w->model, "row-changed", G_CALLBACK(on_src_changed), w);
+		w->grouped_sig[3] = g_signal_connect(w->model, "rows-reordered", G_CALLBACK(on_src_reordered), w);
+	}
+	g_clear_object(&old);
+	heads_free(old_heads);
+	if (old_map)
+		g_array_unref(old_map);
+	if (sel)
+		tree_select(tv, sel, FALSE);
+	g_list_free_full(sel, g_object_unref);
+	gtk_adjustment_set_value(gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(tv)), v);
+	return G_SOURCE_REMOVE;
+}
+
+/* Made again soon; at once when the list may still show rows of a store that is going. */
+static void grouped_queue(Win *w)
+{
+	if (!w->group && !w->grouped)
+		return;
+	if (!w->grouped || w->grouped_src != w->model) {
+		grouped_rebuild(w);
+		return;
+	}
+	if (!w->grouped_id)
+		w->grouped_id = g_timeout_add(60, grouped_rebuild, w);
+}
+
+/* ---- Tabs ----
+ * A Frame is a window; its tabs are Wins, each a page of its stack. The tab bar shows
+ * under the active tab's toolbar when there are two or more. */
+
+static Win *tab_new(Frame *f, GFile *location, ViewMode mode, Win *like);
+
+gboolean win_is_shown(Win *w)
+{
+	return w->frame && w->frame->active == w;
+}
+
+static void win_set_title(Win *w, const char *title)
+{
+	if (g_strcmp0(w->title, title)) {
+		g_free(w->title);
+		w->title = g_strdup(title);
+		frame_tabs_changed(w);
+	}
+	if (win_is_shown(w))
+		gtk_window_set_title(GTK_WINDOW(w->window), title);
+}
+
+static void frame_switch(Frame *f, Win *w)
+{
+	if (!w || f->active == w)
+		return;
+	if (f->active)
+		quickview_close(f->active);
+	f->active = w;
+	gtk_stack_set_visible_child(GTK_STACK(f->stack), w->page);
+	g_object_set_data(G_OBJECT(f->window), "win", w);
+	gtk_window_set_title(GTK_WINDOW(f->window), w->title ? w->title : "Files");
+	frame_tabs_changed(w);
+	view_focus(w);
+}
+
+void win_present(Win *w)
+{
+	frame_switch(w->frame, w);
+	gtk_window_present(GTK_WINDOW(w->window));
+}
+
+static void next_tab(Win *w, int step)
+{
+	Frame *f = w->frame;
+	int n = g_list_length(f->tabs), i = g_list_index(f->tabs, w);
+	if (n > 1)
+		frame_switch(f, g_list_nth_data(f->tabs, (i + step + n) % n));
+}
+
+static void on_tab_clicked(GtkButton *b, Win *t)
+{
+	(void)b;
+	frame_switch(t->frame, t);
+}
+
+static void on_tab_close(GtkButton *b, Win *t)
+{
+	(void)b;
+	close_tab(t);
+}
+
+static void on_tab_new(GtkButton *b, Win *w)
+{
+	(void)b;
+	win_do(w, "new-tab");
+}
+
+static void on_tab_menu_item(GtkMenuItem *mi, Win *t)
+{
+	const char *a = g_object_get_data(G_OBJECT(mi), "action");
+	if (!strcmp(a, "close-others")) {
+		GList *all = g_list_copy(t->frame->tabs);
+		for (GList *l = all; l; l = l->next)
+			if (l->data != t)
+				close_tab(l->data);
+		g_list_free(all);
+	} else
+		win_do(t, a);
+}
+
+static gboolean on_tab_press(GtkWidget *b, GdkEventButton *ev, Win *t)
+{
+	if (ev->type != GDK_BUTTON_PRESS)
+		return FALSE;
+	if (ev->button == 2) {   /* a middle click closes it, as in a browser */
+		close_tab(t);
+		return TRUE;
+	}
+	if (ev->button != 3)
+		return FALSE;
+	GtkWidget *menu = gtk_menu_new();
+	const char *labels[] = {"Close Tab", "Close Other Tabs", "Move Tab to New Window", "Merge All Windows"};
+	const char *acts[] = {"close-tab", "close-others", "tab-window", "merge"};
+	for (int i = 0; i < 4; i++) {
+		if (i == 3 && g_list_length(frames) < 2)
+			continue;
+		GtkWidget *mi = gtk_menu_item_new_with_label(labels[i]);
+		g_object_set_data(G_OBJECT(mi), "action", (gpointer)acts[i]);
+		g_signal_connect(mi, "activate", G_CALLBACK(on_tab_menu_item), t);
+		gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
+	}
+	gtk_widget_show_all(menu);
+	gtk_menu_attach_to_widget(GTK_MENU(menu), b, NULL);
+	g_signal_connect(menu, "deactivate", G_CALLBACK(menu_destroy_later), NULL);
+	gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent *)ev);
+	return TRUE;
+}
+
+/* Files dragged onto a tab go to the folder it shows; held there, the tab comes forward. */
+static GFile *tab_drop_dest(GtkWidget *b, int x, int y, gpointer data)
+{
+	(void)b;
+	(void)x;
+	(void)y;
+	Win *t = g_list_find(windows, data) ? data : NULL;
+	return t && t->location ? g_object_ref(t->location) : NULL;
+}
+
+static gboolean tab_spring(gpointer data)
+{
+	GtkWidget *b = data;   /* the tab's button: it is made again when the tab comes forward */
+	Win *t = g_object_get_data(G_OBJECT(b), "tab");
+	g_object_set_data(G_OBJECT(b), "spring", NULL);
+	if (t && g_list_find(windows, t))
+		frame_switch(t->frame, t);
+	return G_SOURCE_REMOVE;
+}
+
+static void tab_drop_hl(GtkWidget *b, int x, int y, gboolean on, gpointer data)
+{
+	(void)x;
+	(void)y;
+	Win *t = data;
+	GtkStyleContext *sc = gtk_widget_get_style_context(b);
+	guint id = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(b), "spring"));
+	if (on) {
+		gtk_style_context_add_class(sc, "drop-row");
+		if (!id && g_list_find(windows, t) && !win_is_shown(t))
+			g_object_set_data(G_OBJECT(b), "spring", GUINT_TO_POINTER(g_timeout_add(700, tab_spring, b)));
+	} else {
+		gtk_style_context_remove_class(sc, "drop-row");
+		if (id)
+			g_source_remove(id);
+		g_object_set_data(G_OBJECT(b), "spring", NULL);
+	}
+}
+
+static void on_tab_destroy(GtkWidget *b, gpointer u)
+{
+	(void)u;
+	guint id = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(b), "spring"));
+	if (id)
+		g_source_remove(id);
+}
+
+/* The active tab's tab bar, made again: a tab a tab (each with ×), then +. */
+static void frame_tabs_changed(Win *w)
+{
+	Frame *f = w ? w->frame : NULL;
+	if (!f || !f->active || f->active->closing)
+		return;
+	Win *a = f->active;
+	int n = g_list_length(f->tabs);
+	if (!a->tabbar) {
+		if (n < 2)
+			return;
+		a->tabbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+		add_class(a->tabbar, "tabbar");
+		gtk_widget_set_no_show_all(a->tabbar, TRUE);
+		GtkWidget *holder = bar_holder(a->tabbar);
+		gtk_box_pack_start(GTK_BOX(a->page), holder, FALSE, FALSE, 0);
+		gtk_box_reorder_child(GTK_BOX(a->page), holder, 1);   /* under the toolbar */
+		gtk_widget_show_all(holder);
+	}
+	GList *kids = gtk_container_get_children(GTK_CONTAINER(a->tabbar));
+	for (GList *k = kids; k; k = k->next)
+		gtk_widget_destroy(k->data);
+	g_list_free(kids);
+	gtk_widget_set_visible(a->tabbar, n > 1);
+	if (n < 2)
+		return;
+	GtkWidget *tabs = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	gtk_box_set_homogeneous(GTK_BOX(tabs), TRUE);
+	for (GList *l = f->tabs; l; l = l->next) {
+		Win *t = l->data;
+		GtkWidget *b = gtk_button_new();
+		add_class(b, "tab");
+		if (t == a)
+			add_class(b, "current");
+		gtk_widget_set_focus_on_click(b, FALSE);
+		GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+		GtkWidget *x = gtk_button_new();
+		add_class(x, "close");
+		gtk_container_add(GTK_CONTAINER(x), label_new("×", NULL, .5));
+		gtk_widget_set_tooltip_text(x, "Close Tab (Cmd-W)");
+		gtk_widget_set_focus_on_click(x, FALSE);
+		g_signal_connect(x, "clicked", G_CALLBACK(on_tab_close), t);
+		gtk_box_pack_start(GTK_BOX(h), x, FALSE, FALSE, 0);
+		GtkWidget *lab = label_new(t->title ? t->title : "", NULL, .5);
+		gtk_label_set_ellipsize(GTK_LABEL(lab), PANGO_ELLIPSIZE_END);
+		gtk_label_set_width_chars(GTK_LABEL(lab), 1);
+		gtk_box_pack_start(GTK_BOX(h), lab, TRUE, TRUE, 0);
+		gtk_box_pack_start(GTK_BOX(h), gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0), FALSE, FALSE, 9);  /* balances the × */
+		gtk_container_add(GTK_CONTAINER(b), h);
+		g_signal_connect(b, "clicked", G_CALLBACK(on_tab_clicked), t);
+		g_signal_connect(b, "button-press-event", G_CALLBACK(on_tab_press), t);
+		g_signal_connect(b, "destroy", G_CALLBACK(on_tab_destroy), NULL);
+		g_object_set_data(G_OBJECT(b), "tab", t);
+		drop_setup(b, tab_drop_dest, tab_drop_hl, t);
+		gtk_box_pack_start(GTK_BOX(tabs), b, TRUE, TRUE, 0);
+	}
+	gtk_box_pack_start(GTK_BOX(a->tabbar), tabs, TRUE, TRUE, 0);
+	GtkWidget *plus = gtk_button_new();
+	add_class(plus, "new-tab");
+	gtk_container_add(GTK_CONTAINER(plus), label_new("+", NULL, .5));
+	gtk_widget_set_tooltip_text(plus, "New Tab (Cmd-T)");
+	gtk_widget_set_focus_on_click(plus, FALSE);
+	g_signal_connect(plus, "clicked", G_CALLBACK(on_tab_new), a);
+	gtk_box_pack_end(GTK_BOX(a->tabbar), plus, FALSE, FALSE, 4);
+	gtk_widget_show_all(tabs);   /* (the bar itself is not shown with its window) */
+	gtk_widget_show_all(plus);
+}
+
+static void close_tab(Win *w)
+{
+	Frame *f = w->frame;
+	if (g_list_length(f->tabs) <= 1) {
+		gtk_widget_destroy(f->window);
+		return;
+	}
+	GList *link = g_list_find(f->tabs, w);
+	Win *next = link->next ? link->next->data : link->prev->data;
+	f->tabs = g_list_remove(f->tabs, w);
+	gboolean was_active = f->active == w;
+	tab_free(w);
+	gtk_widget_destroy(w->page);
+	if (was_active) {
+		f->active = NULL;
+		frame_switch(f, next);
+	} else
+		frame_tabs_changed(f->active);
+}
+
+static void on_frame_destroy(GtkWidget *wid, Frame *f)
+{
+	(void)wid;
+	GList *all = f->tabs;
+	f->tabs = NULL;
+	f->active = NULL;
+	for (GList *l = all; l; l = l->next)
+		tab_free(l->data);
+	g_list_free(all);
+	frames = g_list_remove(frames, f);
+	/* The Frame stays allocated (a few bytes), as Wins do, for any late callback. */
+}
+
+static gboolean on_frame_key(GtkWidget *wid, GdkEventKey *e, Frame *f)
+{
+	(void)wid;
+	return f->active ? win_key(f->active, e) : FALSE;
+}
+
+static gboolean on_frame_focus(GtkWidget *wid, GdkEvent *e, Frame *f)
+{
+	(void)wid;
+	(void)e;
+	if (f->active)
+		gtk_widget_queue_draw(f->active->stack);
+	return FALSE;
+}
+
+
+/* --fps: when the window first shows, from the program's start. */
+static gboolean first_frame(GtkWidget *wd, cairo_t *cr, gpointer u)
+{
+	(void)cr;
+	(void)u;
+	if (debug_fps)
+		g_printerr("window: first frame %.1f ms after starting\n", (g_get_monotonic_time() - g4_t_start) / 1000.0);
+	g_signal_handlers_disconnect_by_func(wd, first_frame, u);
+	return FALSE;
+}
+
+static Frame *frame_new(void)
+{
+	Frame *f = g_new0(Frame, 1);
+	f->window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	add_class(f->window, "g4-files");
+	int ww = 880, wh = 540;
+	first_window_size(&ww, &wh);
+	gtk_window_set_default_size(GTK_WINDOW(f->window), ww, wh);
+	gtk_window_set_icon_name(GTK_WINDOW(f->window), "g4-files");
+	gtk_application_add_window(app, GTK_WINDOW(f->window));
+	g_signal_connect(f->window, "destroy", G_CALLBACK(on_frame_destroy), f);
+	g_signal_connect(f->window, "key-press-event", G_CALLBACK(on_frame_key), f);
+	g_signal_connect(f->window, "focus-in-event", G_CALLBACK(on_frame_focus), f);
+	g_signal_connect(f->window, "focus-out-event", G_CALLBACK(on_frame_focus), f);
+	g_signal_connect(f->window, "draw", G_CALLBACK(first_frame), NULL);
+	f->stack = gtk_stack_new();
+	gtk_stack_set_transition_type(GTK_STACK(f->stack), GTK_STACK_TRANSITION_TYPE_NONE);
+	gtk_container_add(GTK_CONTAINER(f->window), f->stack);
+	gtk_widget_show(f->stack);
+	frames = g_list_append(frames, f);
+	return f;
+}
+
+/* A tab moved into another window (Merge All Windows, Move Tab to New Window). */
+static void frame_adopt(Frame *to, Win *w)
+{
+	Frame *from = w->frame;
+	if (from == to)
+		return;
+	quickview_close(w);
+	g_object_ref(w->page);
+	gtk_container_remove(GTK_CONTAINER(from->stack), w->page);
+	from->tabs = g_list_remove(from->tabs, w);
+	if (from->active == w)
+		from->active = NULL;
+	gtk_container_add(GTK_CONTAINER(to->stack), w->page);
+	g_object_unref(w->page);
+	w->frame = to;
+	w->window = to->window;
+	to->tabs = g_list_append(to->tabs, w);
+	if (!from->tabs)
+		gtk_widget_destroy(from->window);
+	else if (!from->active)
+		frame_switch(from, from->tabs->data);
+	else
+		frame_tabs_changed(from->active);
+}
+
+static void frames_merge(Win *w)
+{
+	Frame *f = w->frame;
+	GList *all = g_list_copy(frames);
+	for (GList *l = all; l; l = l->next) {
+		Frame *o = l->data;
+		if (o == f)
+			continue;
+		GList *tabs = g_list_copy(o->tabs);
+		for (GList *t = tabs; t; t = t->next)
+			frame_adopt(f, t->data);
+		g_list_free(tabs);
+	}
+	g_list_free(all);
+	frame_tabs_changed(f->active);
+	gtk_window_present(GTK_WINDOW(f->window));
+}
+
+static void tab_to_window(Win *w)
+{
+	if (g_list_length(w->frame->tabs) < 2)
+		return;
+	Frame *f = frame_new();
+	frame_adopt(f, w);
+	frame_switch(f, w);
+	gtk_widget_show(f->window);
+	gtk_window_present(GTK_WINDOW(f->window));
+}
+
 /* ---- Making a window ---- */
 
 static GtkWidget *tool_button(const char *glyph, const char *tip, gboolean toggle)
@@ -2538,9 +3507,26 @@ static GtkWidget *tool_button(const char *glyph, const char *tip, gboolean toggl
 	return b;
 }
 
-static void on_destroy(GtkWidget *wid, Win *w)
+/* A tool button with a ▾ beside its picture: it opens a menu. */
+static GtkWidget *menu_button(const char *glyph, const char *tip)
 {
-	(void)wid;
+	GtkWidget *b = gtk_button_new();
+	GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+	gtk_box_pack_start(GTK_BOX(h), glyph_new(glyph, 16), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(h), glyph_new("arrow-down", 9), FALSE, FALSE, 0);
+	gtk_container_add(GTK_CONTAINER(b), h);
+	gtk_widget_set_tooltip_text(b, tip);
+	gtk_widget_set_focus_on_click(b, FALSE);
+	gtk_widget_set_valign(b, GTK_ALIGN_CENTER);
+	return b;
+}
+
+/* A tab is closing (or its window): what it holds is let go. Its widgets go with the
+ * page; nothing of theirs may call back here. */
+static void tab_free(Win *w)
+{
+	if (w->closing)
+		return;
 	w->closing = TRUE;
 	quickview_close(w);
 	windows = g_list_remove(windows, w);
@@ -2550,25 +3536,39 @@ static void on_destroy(GtkWidget *wid, Win *w)
 		g_source_remove(w->fold_id);
 	if (w->layout_id)
 		g_source_remove(w->layout_id);
-	w->fold_id = w->layout_id = 0;
+	if (w->grouped_id)
+		g_source_remove(w->grouped_id);
+	w->status_id = w->fold_id = w->layout_id = w->grouped_id = 0;
 	if (w->fs_cancel) {
 		g_cancellable_cancel(w->fs_cancel);
 		g_object_unref(w->fs_cancel);
+		w->fs_cancel = NULL;
 	}
-	g_object_set_data(G_OBJECT(w->window), "pending-loader", NULL);
+	g_object_set_data(G_OBJECT(w->page), "pending-loader", NULL);
 	grid_set_model(w->grid, NULL);
+	grouped_unhook(w);
 	gtk_tree_view_set_model(GTK_TREE_VIEW(w->list), NULL);
+	g_clear_object(&w->grouped);
+	heads_free(w->group_heads);
+	w->group_heads = NULL;
+	if (w->grouped_map)
+		g_array_unref(w->grouped_map);
+	w->grouped_map = NULL;
 	covers_set_model(w->covers, NULL);
 	covers_free(w->covers);
+	if (w->gallery)
+		gallery_free(w->gallery);
 	columns_set_root(w->columns, NULL, NULL);
 	grid_free(w->grid);
 	loader_free(w->loader);
+	w->loader = NULL;
 	g_clear_object(&w->model);
 	g_clear_object(&w->store);
 	g_clear_object(&w->location);
 	g_list_free_full(w->back, g_object_unref);
 	g_list_free_full(w->fwd, g_object_unref);
 	g_list_free_full(w->select_after, g_object_unref);
+	w->back = w->fwd = w->select_after = NULL;
 	g_free(w->search_fold);
 	g_free(w->typeahead);
 	if (w->list_defer_path)
@@ -2587,12 +3587,6 @@ static void on_fwd(GtkButton *b, Win *w)
 {
 	(void)b;
 	go_forward(w);
-}
-
-static void on_qv_btn(GtkButton *b, Win *w)
-{
-	(void)b;
-	quickview_toggle(w);
 }
 
 static guint size_id;
@@ -2620,38 +3614,32 @@ static void on_size_changed(GtkRange *r, Win *w)
 	size_id = g_timeout_add(120, apply_icon_size, w);
 }
 
-static gboolean on_focus_change(GtkWidget *wid, GdkEvent *e, Win *w)
+/* A tab: a page of the window's stack with its own toolbar, sidebar and views; like
+ * (if any) gives its settings (view, sorting, groups, hidden files, preview). */
+static Win *tab_new(Frame *f, GFile *location, ViewMode mode, Win *like)
 {
-	(void)wid;
-	(void)e;
-	if (w->mode == VIEW_ICONS)
-		gtk_widget_queue_draw(grid_widget(w->grid));
-	return FALSE;
-}
-
-Win *win_new(GFile *location, ViewMode mode)
-{
+	gint64 t0 = g_get_monotonic_time();
 	watch_devices();
 	Win *w = g_new0(Win, 1);
-	w->icon_size = 64;
-	w->sort = SORT_NAME;
-	w->order = GTK_SORT_ASCENDING;
+	w->frame = f;
+	w->window = f->window;
+	w->icon_size = like ? like->icon_size : 64;
+	w->sort = like ? like->sort : SORT_NAME;
+	w->order = like ? like->order : GTK_SORT_ASCENDING;
+	w->group = like ? like->group : GROUP_NONE;
+	w->show_hidden = like ? like->show_hidden : FALSE;
+	w->side_pref = like ? like->side_pref : SIDE_AUTO;
 	w->mode = mode;
-	w->window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	g_object_set_data(G_OBJECT(w->window), "win", w);
-	add_class(w->window, "g4-files");
-	int ww = 880, wh = 540;
-	first_window_size(&ww, &wh);
-	gtk_window_set_default_size(GTK_WINDOW(w->window), ww, wh);
-	gtk_window_set_icon_name(GTK_WINDOW(w->window), "g4-files");
-	gtk_application_add_window(app, GTK_WINDOW(w->window));
-	g_signal_connect(w->window, "destroy", G_CALLBACK(on_destroy), w);
-	g_signal_connect(w->window, "key-press-event", G_CALLBACK(on_key), w);
-	g_signal_connect(w->window, "focus-in-event", G_CALLBACK(on_focus_change), w);
-	g_signal_connect(w->window, "focus-out-event", G_CALLBACK(on_focus_change), w);
+	w->pane_fitted = TRUE;
+	if (like)
+		memcpy(w->show_preview, like->show_preview, sizeof w->show_preview);
+	else {
+		/* As Catalina: the preview shows in Columns and Gallery to begin with. */
+		w->show_preview[VIEW_COLUMNS] = w->show_preview[VIEW_GALLERY] = TRUE;
+	}
 
 	GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-	gtk_container_add(GTK_CONTAINER(w->window), v);
+	w->page = v;
 	g_signal_connect(v, "size-allocate", G_CALLBACK(on_page_size), w);
 	gtk_widget_set_size_request(v, WINDOW_MIN_W, -1);   /* a third of a 1024-pixel screen fits */
 
@@ -2674,8 +3662,8 @@ Win *win_new(GFile *location, ViewMode mode)
 	w->tool_nav = nav;
 	GtkWidget *views = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	add_class(views, "linked");
-	const char *glyphs[] = {"icons", "list", "columns", "covers"};
-	const char *tips[] = {"Icons (Cmd-1)", "List (Cmd-2)", "Columns (Cmd-3)", "Covers (Cmd-4)"};
+	const char *glyphs[] = {"icons", "list", "columns", "gallery"};
+	const char *tips[] = {"as Icons (Cmd-1)", "as List (Cmd-2)", "as Columns (Cmd-3)", "as Gallery (Cmd-4)"};
 	for (int i = 0; i < 4; i++) {
 		w->view_btn[i] = tool_button(glyphs[i], tips[i], TRUE);
 		g_object_set_data(G_OBJECT(w->view_btn[i]), "mode", GINT_TO_POINTER(i));
@@ -2684,21 +3672,18 @@ Win *win_new(GFile *location, ViewMode mode)
 	}
 	gtk_box_pack_start(GTK_BOX(tb), views, FALSE, FALSE, 0);
 	w->tool_views = views;
-	GtkWidget *qvb = tool_button("eye", "Quick View (Space)", FALSE);
-	g_signal_connect(qvb, "clicked", G_CALLBACK(on_qv_btn), w);
-	gtk_box_pack_start(GTK_BOX(tb), qvb, FALSE, FALSE, 0);
-	w->tool_qv = qvb;
-	GtkWidget *act = gtk_button_new();
-	GtkWidget *ah = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
-	gtk_box_pack_start(GTK_BOX(ah), glyph_new("gear", 16), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(ah), glyph_new("arrow-down", 9), FALSE, FALSE, 0);
-	gtk_container_add(GTK_CONTAINER(act), ah);
-	gtk_widget_set_tooltip_text(act, "Action");
-	gtk_widget_set_focus_on_click(act, FALSE);
-	gtk_widget_set_valign(act, GTK_ALIGN_CENTER);
+	w->group_btn = menu_button("group", "Group By");
+	g_signal_connect(w->group_btn, "clicked", G_CALLBACK(on_group_btn), w);
+	gtk_box_pack_start(GTK_BOX(tb), w->group_btn, FALSE, FALSE, 0);
+	w->tool_group = w->group_btn;
+	GtkWidget *act = menu_button("gear", "Action");
 	g_signal_connect(act, "clicked", G_CALLBACK(on_action_button), w);
 	gtk_box_pack_start(GTK_BOX(tb), act, FALSE, FALSE, 0);
 	w->tool_act = act;
+	w->tags_btn = tool_button("tag", "Tags", FALSE);
+	g_signal_connect(w->tags_btn, "clicked", G_CALLBACK(on_tags_btn), w);
+	gtk_box_pack_start(GTK_BOX(tb), w->tags_btn, FALSE, FALSE, 0);
+	w->tool_tags = w->tags_btn;
 	w->more_btn = tool_button("more", "More", FALSE);
 	gtk_widget_show(gtk_bin_get_child(GTK_BIN(w->more_btn)));
 	g_signal_connect(w->more_btn, "clicked", G_CALLBACK(on_more), w);
@@ -2719,6 +3704,8 @@ Win *win_new(GFile *location, ViewMode mode)
 	gtk_widget_set_no_show_all(w->search_btn, TRUE);
 	gtk_box_pack_end(GTK_BOX(tb), w->search_btn, FALSE, FALSE, 0);
 
+	/* (The tab bar, under the toolbar, is made when a second tab comes.) */
+
 	/* Sidebar | views */
 	GtkWidget *paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
 	gtk_box_pack_start(GTK_BOX(v), paned, TRUE, TRUE, 0);
@@ -2738,9 +3725,11 @@ Win *win_new(GFile *location, ViewMode mode)
 
 	GtkWidget *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_paned_pack2(GTK_PANED(paned), right, TRUE, FALSE);
+	GtkWidget *views_pane = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	gtk_box_pack_start(GTK_BOX(right), views_pane, TRUE, TRUE, 0);
 	w->stack = gtk_stack_new();
 	gtk_stack_set_transition_type(GTK_STACK(w->stack), GTK_STACK_TRANSITION_TYPE_NONE);
-	gtk_box_pack_start(GTK_BOX(right), w->stack, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(views_pane), w->stack, TRUE, TRUE, 0);
 
 	w->grid = grid_new(w);
 	gtk_stack_add_named(GTK_STACK(w->stack), grid_widget(w->grid), "icons");
@@ -2782,14 +3771,42 @@ Win *win_new(GFile *location, ViewMode mode)
 	gtk_box_pack_end(GTK_BOX(w->status), w->size_scale, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(v), w->status, FALSE, FALSE, 0);
 
+	/* Into the window, after the tab it was opened from. */
+	GList *at = like ? g_list_find(f->tabs, like) : NULL;
+	if (at)
+		f->tabs = g_list_insert_before(f->tabs, at->next, w);
+	else
+		f->tabs = g_list_append(f->tabs, w);
+	gtk_container_add(GTK_CONTAINER(f->stack), v);
 	windows = g_list_append(windows, w);
 	sidebar_build(w);
-	gtk_widget_show_all(w->window);
+	gtk_widget_show_all(v);
 	ViewMode m = w->mode;
 	w->mode = VIEW_ICONS;
 	win_set_mode(w, m);
 	win_go(w, location, FALSE, NULL);
 	update_nav_buttons(w);
-	gtk_window_present(GTK_WINDOW(w->window));
+	if (debug_fps)
+		g_printerr("tab: made in %.1f ms\n", (g_get_monotonic_time() - t0) / 1000.0);
+	return w;
+}
+
+Win *win_new(GFile *location, ViewMode mode)
+{
+	Frame *f = frame_new();
+	Win *w = tab_new(f, location, mode, NULL);
+	frame_switch(f, w);
+	gtk_widget_show(f->window);
+	gtk_window_present(GTK_WINDOW(f->window));
+	return w;
+}
+
+Win *win_new_tab(Win *from, GFile *location, gboolean show)
+{
+	Win *w = tab_new(from->frame, location, from->mode == VIEW_COVERS ? VIEW_ICONS : from->mode, from);
+	if (show)
+		frame_switch(from->frame, w);
+	else
+		frame_tabs_changed(from->frame->active);
 	return w;
 }

@@ -7,16 +7,19 @@
  */
 #include "files.h"
 #include <string.h>
+#include <time.h>
 
 Entry dummy_entry = {.dummy = 1, .name = "Loading…", .base = "", .key = "", .fold = "", .kind = "", .type = ""};
 
 /* For local folders the content type is guessed from the name only: reading every
- * file's first bytes to sniff it is too slow for a folder of thousands on a G4. */
-#define ATTRS_LOCAL                                                                                         \
+ * file's first bytes to sniff it is too slow for a folder of thousands on a G4. The
+ * tags are one getxattr each (GIO asks for just that attribute, not the whole list). */
+#define ATTRS_BASE                                                                                          \
 	"standard::name,standard::display-name,standard::type,standard::size,standard::is-hidden,"         \
 	"standard::is-backup,standard::is-symlink,standard::symlink-target,standard::fast-content-type," \
 	"time::modified,unix::mode,id::filesystem"
-#define ATTRS_REMOTE ATTRS_LOCAL ",standard::icon,standard::content-type,standard::target-uri,trash::orig-path,trash::deletion-date"
+#define ATTRS_LOCAL ATTRS_BASE "," TAGS_ATTR
+#define ATTRS_REMOTE ATTRS_BASE ",standard::icon,standard::content-type,standard::target-uri,trash::orig-path,trash::deletion-date"
 
 static GHashTable *loaders;
 static guint next_id = 1;
@@ -26,6 +29,11 @@ void thumbs_forget(Entry *e);
 Loader *loader_by_id(guint id)
 {
 	return loaders ? g_hash_table_lookup(loaders, GUINT_TO_POINTER(id)) : NULL;
+}
+
+const char *loader_attrs(gboolean remote)
+{
+	return remote ? ATTRS_REMOTE : ATTRS_LOCAL;
 }
 
 /* ---- Entries ---- */
@@ -165,6 +173,8 @@ Entry *entry_new(GFile *dir, GFileInfo *info)
 	else
 		e->kind = kind_for_type(type);
 	e->kind = g_intern_string(e->kind);
+	e->cat = (guint8)kind_category(type, e->is_dir, e->is_app);
+	e->tags = tags_of_info(info);
 
 	e->key = sort_key(e->name);
 	if (is_ascii(e->name))
@@ -231,7 +241,7 @@ static gboolean entry_differs(Entry *e, GFileInfo *info)
 		return TRUE;
 	guint32 m = g_file_info_get_attribute_uint32(info, G_FILE_ATTRIBUTE_UNIX_MODE);
 	guint32 om = g_file_info_get_attribute_uint32(e->info, G_FILE_ATTRIBUTE_UNIX_MODE);
-	return m != om;
+	return m != om || tags_of_info(info) != e->tags;
 }
 
 /* ---- Sorting ----
@@ -239,10 +249,148 @@ static gboolean entry_differs(Entry *e, GFileInfo *info)
  * every compared row through gtk_tree_model_get: entries are sorted in C and put in
  * their places directly. */
 
-static int entry_cmp(const Entry *a, const Entry *b, int sort, GtkSortType order)
+/* ---- Group By ----
+ * A section is a rank, worked out from the entry each time it is compared: cheap
+ * sums, except a date older than this year, which needs its year. */
+
+static gint64 day0, year0, month0[13];   /* local midnight today; the year's and its months' starts */
+static int this_year;
+
+static void group_clock(void)
+{
+	time_t now = time(NULL);
+	struct tm tm;
+	localtime_r(&now, &tm);
+	tm.tm_hour = tm.tm_min = tm.tm_sec = 0;
+	tm.tm_isdst = -1;
+	day0 = (gint64)mktime(&tm);
+	this_year = tm.tm_year + 1900;
+	for (int m = 0; m <= 12; m++) {
+		struct tm t = {0};
+		t.tm_year = m < 12 ? tm.tm_year : tm.tm_year + 1;
+		t.tm_mon = m % 12;
+		t.tm_mday = 1;
+		t.tm_isdst = -1;
+		month0[m] = (gint64)mktime(&t);
+	}
+	year0 = month0[0];
+}
+
+int group_rank(const Entry *e, int group)
+{
+	switch (group) {
+	case GROUP_NAME: {
+		char c = e->key ? e->key[0] : 0;
+		return c >= 'a' && c <= 'z' ? 1 + (c - 'a') : 0;
+	}
+	case GROUP_KIND:
+		return e->cat;
+	case GROUP_DATE: {
+		if (!day0)
+			group_clock();
+		gint64 t = e->mtime;
+		if (t >= day0)
+			return 0;
+		if (t >= day0 - 86400)
+			return 1;
+		if (t >= day0 - 7 * 86400)
+			return 2;
+		if (t >= day0 - 30 * 86400)
+			return 3;
+		if (t >= year0) {
+			int m = 11;
+			while (m > 0 && t < month0[m])
+				m--;
+			return 100 + (11 - m);   /* this year's later months first */
+		}
+		time_t tt = (time_t)t;
+		struct tm tm;
+		if (t <= 0 || !localtime_r(&tt, &tm))
+			return 9999;
+		return 1000 + MAX(0, this_year - (tm.tm_year + 1900));
+	}
+	case GROUP_SIZE:
+		if (e->is_dir)
+			return 7;
+		if (e->size <= 0)
+			return 5;
+		if (e->size < 100 * 1000)
+			return 4;
+		if (e->size < 1000 * 1000)
+			return 3;
+		if (e->size < 100 * 1000 * 1000)
+			return 2;
+		if (e->size < 1000 * 1000 * 1000)
+			return 1;
+		return 0;
+	case GROUP_TAGS:
+		for (int i = 0; i < N_TAGS; i++)
+			if (e->tags & (1 << i))
+				return i;
+		return e->tags & TAG_OTHER ? N_TAGS : N_TAGS + 1;
+	}
+	return 0;
+}
+
+const char *group_title(const Entry *e, int group)
+{
+	static const char *kinds[N_CATS] = {"Folders", "Applications", "Documents", "PDF Documents", "Text", "Pictures", "Music",
+					    "Videos", "Spreadsheets", "Presentations", "Archives", "Other"};
+	static const char *sizes[8] = {"More than 1 GB", "100 MB to 1 GB", "1 MB to 100 MB", "100 KB to 1 MB",
+				       "Less than 100 KB", "Zero bytes", "", "Folders"};
+	static const char *days[4] = {"Today", "Yesterday", "Previous 7 Days", "Previous 30 Days"};
+	int r = group_rank(e, group);
+	switch (group) {
+	case GROUP_NAME: {
+		static char letters[27][2];
+		if (r == 0)
+			return "#";
+		letters[r][0] = (char)('A' + r - 1);
+		return letters[r];
+	}
+	case GROUP_KIND:
+		return kinds[MIN(r, N_CATS - 1)];
+	case GROUP_SIZE:
+		return sizes[CLAMP(r, 0, 7)];
+	case GROUP_TAGS:
+		return r < N_TAGS ? tag_names[r] : r == N_TAGS ? "Other Tags" : "No Tags";
+	case GROUP_DATE:
+		if (r < 4)
+			return days[r];
+		if (r == 9999)
+			return "Long Ago";
+		if (r < 1000) {
+			/* The month's name, as the system's language has it. */
+			int m = 11 - (r - 100);
+			GDateTime *d = g_date_time_new_local(this_year, m + 1, 1, 0, 0, 0);
+			char *n = d ? g_date_time_format(d, "%B") : g_strdup("Earlier");
+			const char *t = g_intern_string(n);
+			g_free(n);
+			if (d)
+				g_date_time_unref(d);
+			return t;
+		}
+		char y[16];
+		snprintf(y, sizeof y, "%d", this_year - (r - 1000));
+		return g_intern_string(y);
+	}
+	return "";
+}
+
+/* ---- Sorting ----
+ * The rows are kept in order here rather than by GtkTreeSortable, whose sorting reads
+ * every compared row through gtk_tree_model_get: entries are sorted in C and put in
+ * their places directly. With Group By, the sections come first, each in its order. */
+
+static int entry_cmp(const Entry *a, const Entry *b, int sort, GtkSortType order, int group)
 {
 	if (a->dummy || b->dummy)
 		return (int)b->dummy - (int)a->dummy;
+	if (group) {
+		int ga = group_rank(a, group), gb = group_rank(b, group);
+		if (ga != gb)
+			return ga < gb ? -1 : 1;
+	}
 	int r = 0;
 	switch (sort) {
 	case SORT_DATE:
@@ -266,36 +414,41 @@ static int entry_cmp(const Entry *a, const Entry *b, int sort, GtkSortType order
 	return order == GTK_SORT_DESCENDING ? -r : r;
 }
 
-static void store_order(GtkTreeStore *s, int *sort, GtkSortType *order)
+static void store_order(GtkTreeStore *s, int *sort, GtkSortType *order, int *group)
 {
 	*sort = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(s), "g4-sort"));
 	*order = (GtkSortType)GPOINTER_TO_INT(g_object_get_data(G_OBJECT(s), "g4-order"));
+	*group = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(s), "g4-group"));
+	if (*group == GROUP_DATE)
+		group_clock();
 }
 
-static int sort_sort;
+static int sort_sort, sort_group;
 static GtkSortType sort_order;
 
 static int qcmp(const void *x, const void *y)
 {
-	return entry_cmp(*(Entry *const *)x, *(Entry *const *)y, sort_sort, sort_order);
+	return entry_cmp(*(Entry *const *)x, *(Entry *const *)y, sort_sort, sort_order, sort_group);
 }
 
-static void sort_entries(GPtrArray *a, int sort, GtkSortType order)
+static void sort_entries(GPtrArray *a, int sort, GtkSortType order, int group)
 {
 	sort_sort = sort;
 	sort_order = order;
+	sort_group = group;
 	qsort(a->pdata, a->len, sizeof(gpointer), qcmp);
 }
 
-GtkTreeStore *store_new(int sort, GtkSortType order)
+GtkTreeStore *store_new(int sort, GtkSortType order, int group)
 {
 	GtkTreeStore *s = gtk_tree_store_new(N_COLS, G_TYPE_POINTER);
 	g_object_set_data(G_OBJECT(s), "g4-sort", GINT_TO_POINTER(sort));
 	g_object_set_data(G_OBJECT(s), "g4-order", GINT_TO_POINTER(order));
+	g_object_set_data(G_OBJECT(s), "g4-group", GINT_TO_POINTER(group));
 	return s;
 }
 
-static void reorder_level(GtkTreeStore *s, GtkTreeIter *parent, int sort, GtkSortType order)
+static void reorder_level(GtkTreeStore *s, GtkTreeIter *parent, int sort, GtkSortType order, int group)
 {
 	GtkTreeModel *m = GTK_TREE_MODEL(s);
 	GtkTreeIter it;
@@ -310,9 +463,9 @@ static void reorder_level(GtkTreeStore *s, GtkTreeIter *parent, int sort, GtkSor
 		g_ptr_array_add(a, e);
 		g_hash_table_insert(pos, e, GINT_TO_POINTER(i++));
 		if (e && e->is_dir && gtk_tree_model_iter_has_child(m, &it))
-			reorder_level(s, &it, sort, order);
+			reorder_level(s, &it, sort, order, group);
 	} while (gtk_tree_model_iter_next(m, &it));
-	sort_entries(a, sort, order);
+	sort_entries(a, sort, order, group);
 	int *new_order = g_new(int, n);
 	for (int k = 0; k < n; k++)
 		new_order[k] = GPOINTER_TO_INT(g_hash_table_lookup(pos, a->pdata[k]));
@@ -326,21 +479,33 @@ void store_set_sort(GtkTreeStore *s, int sort, GtkSortType order)
 {
 	g_object_set_data(G_OBJECT(s), "g4-sort", GINT_TO_POINTER(sort));
 	g_object_set_data(G_OBJECT(s), "g4-order", GINT_TO_POINTER(order));
-	reorder_level(s, NULL, sort, order);
+	int so, gr;
+	GtkSortType o;
+	store_order(s, &so, &o, &gr);
+	reorder_level(s, NULL, sort, order, gr);
+}
+
+void store_set_group(GtkTreeStore *s, int group)
+{
+	g_object_set_data(G_OBJECT(s), "g4-group", GINT_TO_POINTER(group));
+	int so, gr;
+	GtkSortType o;
+	store_order(s, &so, &o, &gr);
+	reorder_level(s, NULL, so, o, gr);
 }
 
 /* A row whose entry changed (a new date, say) moves to its new place. */
 static void reposition(Loader *l, Entry *e, GtkTreeIter *parent)
 {
-	int sort;
+	int sort, group;
 	GtkSortType order;
-	store_order(l->store, &sort, &order);
+	store_order(l->store, &sort, &order, &group);
 	GtkTreeModel *m = GTK_TREE_MODEL(l->store);
 	GtkTreeIter it = e->iter, prev = e->iter;
 	gboolean bad = FALSE;
-	if (gtk_tree_model_iter_previous(m, &prev) && entry_cmp(row_entry(m, &prev), e, sort, order) > 0)
+	if (gtk_tree_model_iter_previous(m, &prev) && entry_cmp(row_entry(m, &prev), e, sort, order, group) > 0)
 		bad = TRUE;
-	if (gtk_tree_model_iter_next(m, &it) && entry_cmp(e, row_entry(m, &it), sort, order) > 0)
+	if (gtk_tree_model_iter_next(m, &it) && entry_cmp(e, row_entry(m, &it), sort, order, group) > 0)
 		bad = TRUE;
 	if (!bad)
 		return;
@@ -349,7 +514,7 @@ static void reposition(Loader *l, Entry *e, GtkTreeIter *parent)
 		return;
 	do {
 		Entry *o = row_entry(m, &k);
-		if (o != e && entry_cmp(e, o, sort, order) < 0) {
+		if (o != e && entry_cmp(e, o, sort, order, group) < 0) {
 			gtk_tree_store_move_before(l->store, &e->iter, &k);
 			return;
 		}
@@ -409,6 +574,28 @@ static void remove_dummies(Loader *l, GtkTreeIter *parent)
 	}
 }
 
+/* A search's items come from many folders: each is known by its path, which the
+ * search puts in its GFileInfo as "g4::path". */
+static const char *info_key(Loader *l, GFileInfo *info)
+{
+	return l->virt ? g_file_info_get_attribute_byte_string(info, "g4::path") : g_file_info_get_name(info);
+}
+
+static Entry *loader_entry(Loader *l, GFileInfo *info)
+{
+	if (!l->virt)
+		return entry_new(l->dir, info);
+	const char *path = info_key(l, info);
+	char *dir = g_path_get_dirname(path);
+	GFile *d = g_file_new_for_path(dir);
+	Entry *e = entry_new(d, info);
+	g_free(e->base);
+	e->base = g_strdup(path);
+	g_object_unref(d);
+	g_free(dir);
+	return e;
+}
+
 static void apply(Loader *l)
 {
 	GtkTreeIter pit, *parent = NULL;
@@ -421,10 +608,10 @@ static void apply(Loader *l)
 	GPtrArray *add = g_ptr_array_new();
 	for (guint i = 0; i < l->batch->len; i++) {
 		GFileInfo *info = l->batch->pdata[i];
-		const char *base = g_file_info_get_name(info);
+		const char *base = info_key(l, info);
 		if (!base || g_hash_table_contains(seen, base))
 			continue;
-		if (!l->hidden && (g_file_info_get_is_hidden(info) || g_file_info_get_is_backup(info)))
+		if (!l->virt && !l->hidden && (g_file_info_get_is_hidden(info) || g_file_info_get_is_backup(info)))
 			continue;
 		g_hash_table_add(seen, (char *)base);
 		Entry *e = g_hash_table_lookup(l->entries, base);
@@ -432,7 +619,7 @@ static void apply(Loader *l)
 			g_ptr_array_add(add, info);
 		} else if (entry_differs(e, info)) {
 			gboolean was_dir = e->is_dir;
-			Entry *n = entry_new(l->dir, info);
+			Entry *n = loader_entry(l, info);
 			if ((gboolean)n->is_dir != was_dir) {
 				entry_free(n);
 				remove_entry(l, e);
@@ -459,16 +646,16 @@ static void apply(Loader *l)
 
 	if (add->len) {
 		/* The new ones sorted, then merged into the rows in one pass. */
-		int sort;
+		int sort, group;
 		GtkSortType order;
-		store_order(l->store, &sort, &order);
+		store_order(l->store, &sort, &order, &group);
 		GPtrArray *ne = g_ptr_array_sized_new(add->len);
 		for (guint i = 0; i < add->len; i++) {
-			Entry *e = entry_new(l->dir, add->pdata[i]);
+			Entry *e = loader_entry(l, add->pdata[i]);
 			e->owner = l;
 			g_ptr_array_add(ne, e);
 		}
-		sort_entries(ne, sort, order);
+		sort_entries(ne, sort, order, group);
 		GtkTreeModel *m = GTK_TREE_MODEL(l->store);
 		GtkTreeIter cur;
 		gboolean more = gtk_tree_model_iter_children(m, &cur, parent);
@@ -476,7 +663,7 @@ static void apply(Loader *l)
 			Entry *e = ne->pdata[i];
 			while (more) {
 				Entry *o = row_entry(m, &cur);
-				if (o && !o->dummy && entry_cmp(o, e, sort, order) > 0)
+				if (o && !o->dummy && entry_cmp(o, e, sort, order, group) > 0)
 					break;
 				more = gtk_tree_model_iter_next(m, &cur);
 			}
@@ -585,8 +772,26 @@ static void start_read(Loader *l)
 	l->started = g_get_monotonic_time();
 	g_clear_object(&l->cancel);
 	l->cancel = g_cancellable_new();
+	if (l->virt) {
+		g_clear_pointer(&l->batch, g_ptr_array_unref);
+		search_start(l);   /* back through loader_search_done */
+		return;
+	}
 	g_file_enumerate_children_async(l->dir, l->remote ? ATTRS_REMOTE : ATTRS_LOCAL, G_FILE_QUERY_INFO_NONE,
 					G_PRIORITY_DEFAULT, l->cancel, on_enum, GUINT_TO_POINTER(l->id));
+}
+
+void loader_search_done(guint id, GPtrArray *infos, GError *err)
+{
+	Loader *l = loader_by_id(id);
+	if (!l) {
+		if (infos)
+			g_ptr_array_unref(infos);
+		g_clear_error(&err);
+		return;
+	}
+	l->batch = infos ? infos : g_ptr_array_new_with_free_func(g_object_unref);
+	read_done(l, err);
 }
 
 static gboolean refresh_now(gpointer p)
@@ -642,11 +847,13 @@ Loader *loader_new(GFile *dir, GtkTreeStore *store, GtkTreeIter *parent, gboolea
 	l->entries = g_hash_table_new(g_str_hash, g_str_equal);
 	l->kids = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, kid_free);
 	l->hidden = hidden;
-	l->remote = !g_file_is_native(dir);
+	l->virt = file_is_virtual(dir);
+	l->remote = !l->virt && !g_file_is_native(dir);
 	l->done = done;
 	l->changed = changed;
 	l->data = data;
-	l->monitor = g_file_monitor_directory(dir, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
+	if (!l->virt)
+		l->monitor = g_file_monitor_directory(dir, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
 	if (l->monitor) {
 		g_file_monitor_set_rate_limit(l->monitor, 400);
 		g_signal_connect(l->monitor, "changed", G_CALLBACK(on_monitor), l);
@@ -661,6 +868,8 @@ void loader_free(Loader *l)
 		return;
 	g_hash_table_remove(loaders, GUINT_TO_POINTER(l->id));
 	thumbs_alive(l->id, FALSE);
+	if (l->virt)
+		search_forget(l);
 	if (l->cancel) {
 		g_cancellable_cancel(l->cancel);
 		g_object_unref(l->cancel);
@@ -691,6 +900,10 @@ Entry *loader_find(Loader *l, GFile *file)
 {
 	if (!l || !file)
 		return NULL;
+	if (l->virt) {
+		const char *path = g_file_peek_path(file);
+		return path ? g_hash_table_lookup(l->entries, path) : NULL;
+	}
 	GFile *p = g_file_get_parent(file);
 	Entry *e = NULL;
 	if (p && g_file_equal(p, l->dir)) {
@@ -709,4 +922,26 @@ Entry *loader_find(Loader *l, GFile *file)
 	}
 	g_clear_object(&p);
 	return e;
+}
+
+/* Tags were changed (ops.c): every row showing the file shows them at once, before
+ * the folder is read again. */
+void entries_set_tags(GFile *file, guint8 tags)
+{
+	if (!loaders)
+		return;
+	GHashTableIter hi;
+	gpointer k, v;
+	g_hash_table_iter_init(&hi, loaders);
+	while (g_hash_table_iter_next(&hi, &k, &v)) {
+		Loader *l = v;
+		Entry *e = loader_find(l, file);
+		if (!e || e->tags == tags || !l->loaded)
+			continue;
+		e->tags = tags;
+		GtkTreeModel *m = GTK_TREE_MODEL(l->store);
+		GtkTreePath *p = gtk_tree_model_get_path(m, &e->iter);
+		gtk_tree_model_row_changed(m, p, &e->iter);
+		gtk_tree_path_free(p);
+	}
 }
