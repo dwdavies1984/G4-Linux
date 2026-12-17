@@ -24,6 +24,7 @@ chmod 700 $T/runtime
 export DISPLAY=$DPY HOME=$T/home XDG_CONFIG_HOME=$T/home/.config XDG_DATA_HOME=$T/home/.local/share
 export XDG_CACHE_HOME=$T/home/.cache XDG_RUNTIME_DIR=$T/runtime
 export XDG_DATA_DIRS=$T/share:$BR/usr/share:/usr/local/share:/usr/share
+export GTK_PATH=${G4AP_GTK_PATH-$T/gtkpath}   # (libg4-appearance, as the daemon names it in Gtk/Modules)
 export FONTCONFIG_FILE=$T/fonts.conf LANG=en_NZ.UTF-8 LC_ALL=en_NZ.UTF-8 NO_AT_BRIDGE=1 GTK_OVERLAY_SCROLLING=0 TZ=${TZ:-Pacific/Auckland}
 [ -f $T/bus ] && export DBUS_SESSION_BUS_ADDRESS="$(cat $T/bus)"
 [ -f $T/fonts.conf ] || cat > $T/fonts.conf <<CONF
@@ -35,7 +36,8 @@ ours() { [ -f $T/xvfb.pid ] && kill -0 "$(cat $T/xvfb.pid)" 2>/dev/null; }
 case "${1:-}" in
 build)
 	rm -rf $T/settings && mkdir -p $T/settings && cp -a $REPO/apps/settings/. $T/settings/ && cd $T/settings || exit 1
-	make -j8 CFLAGS="-O1 -g" g4-settings g4-settingsd > build.log 2>&1
+	make -j8 CFLAGS="-O1 -g" g4-settings g4-settingsd libg4-appearance.so > build.log 2>&1
+	mkdir -p $T/gtkpath/modules && cp libg4-appearance.so $T/gtkpath/modules/
 	echo "settings: make exit=$? warnings=$(grep -c -E 'warning|error' build.log)"; grep -E 'warning|error' build.log | head -20
 	gcc -O1 -o $T/vmshot $REPO/overlay/.shchk/files/vm/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
 	if [ ! -x $T/wm/g4-wm ]; then

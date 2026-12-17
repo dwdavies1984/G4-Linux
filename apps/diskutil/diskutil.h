@@ -83,6 +83,9 @@ typedef enum {
 	GLYPH_EJECT, GLYPH_INFO, GLYPH_NEW_IMAGE, GLYPH_OPEN_IMAGE, GLYPH_SIDEBAR, GLYPH_LOCK,
 } Glyph;
 void set_rgb(cairo_t *cr, guint32 c, double a);
+/* A colour of the theme's (g4_text, g4_content...: Light or Dark), or the fallback without one */
+guint32 theme_rgb(const char *name, guint32 fallback);
+void window_theme_changed(void);
 void rounded(cairo_t *cr, double x, double y, double w, double h, double r);
 void draw_glyph(cairo_t *cr, Glyph g, double x, double y, double s, guint32 colour);
 GtkWidget *glyph_new(Glyph g, int size);

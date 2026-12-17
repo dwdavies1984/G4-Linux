@@ -1148,6 +1148,26 @@ int first_window_size(int *w, int *h)
 	return TRUE;
 }
 
+/* The G4 theme's colour names (g4_text, g4_accent...), for when another GTK theme is in use: the theme's own
+ * colors-light.css at the lowest priority, so when G4 is the theme its colours (Light or Dark) always win. */
+static void g4_colour_fallback(void)
+{
+	for (const char *const *d = g_get_system_data_dirs(); *d; d++) {
+		char *f = g_build_filename(*d, "themes", "G4", "gtk-3.0", "colors-light.css", NULL);
+		gboolean have = g_file_test(f, G_FILE_TEST_EXISTS);
+		if (have) {
+			GtkCssProvider *p = gtk_css_provider_new();
+			if (gtk_css_provider_load_from_path(p, f, NULL))
+				gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(p),
+									  GTK_STYLE_PROVIDER_PRIORITY_FALLBACK);
+			g_object_unref(p);
+		}
+		g_free(f);
+		if (have)
+			return;
+	}
+}
+
 static void on_startup(GApplication *a, gpointer u)
 {
 	(void)a;
@@ -1155,12 +1175,14 @@ static void on_startup(GApplication *a, gpointer u)
 	g_set_application_name("Files");
 	/* Again now GTK is set up, in case it chose a class of its own from the name. */
 	gdk_set_program_class("Files");
+	g4_colour_fallback();
 	GtkCssProvider *css = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(css, CSS, -1, NULL);
 	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 	g_object_unref(css);
 	theme_colours_update();
 	g_signal_connect(gtk_settings_get_default(), "notify::gtk-theme-name", G_CALLBACK(on_theme_changed), NULL);
+	g_signal_connect(gtk_settings_get_default(), "notify::gtk-color-scheme", G_CALLBACK(on_theme_changed), NULL);   /* (a switch, by libg4-appearance) */
 	char *m = g_find_program_in_path("mutool");
 	have_mutool = m != NULL;
 	g_free(m);

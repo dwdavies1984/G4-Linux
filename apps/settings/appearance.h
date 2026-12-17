@@ -49,5 +49,8 @@ void sun_place(double *lat, double *lon, char **zone_name);
 /* The CSS of a theme for this choice: G4's colours (light or dark) and rules, from
  * the G4 theme in theme_dir (.../themes/G4/gtk-3.0), and the accent. */
 char *appearance_css(const Appearance *a, gboolean dark, const char *theme_dir);
+/* The colours alone (colors-light/dark.css and the accent), for libg4-appearance to lay over the theme at a
+ * switch, so no program reads its theme again (see appearance-module.c). */
+char *appearance_colours_css(const Appearance *a, gboolean dark, const char *theme_dir);
 /* The folder G4's theme is in (searching XDG_DATA_DIRS), or NULL. */
 char *g4_theme_dir(void);

@@ -321,11 +321,12 @@ static gboolean bar_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	double BW = W - 4;
 	gboolean outlined;
 	GArray *segs = segments(it, &outlined);
+	guint32 base = theme_rgb("g4_content", 0xffffff), edge = theme_rgb("g4_border", 0xb9b9be);   /* (Light or Dark) */
 	/* The track */
 	rounded(cr, x0 + .5, 1.5, BW - 1, H, 5);
-	set_rgb(cr, 0xffffff, 1);
+	set_rgb(cr, base, 1);
 	cairo_fill_preserve(cr);
-	set_rgb(cr, 0xb9b9be, 1);
+	set_rgb(cr, edge, 1);
 	cairo_set_line_width(cr, 1);
 	cairo_stroke(cr);
 	cairo_save(cr);
@@ -343,7 +344,7 @@ static gboolean bar_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 		cairo_fill(cr);
 		x += sw;
 		if (it->is_disk) {
-			set_rgb(cr, 0xffffff, 1);
+			set_rgb(cr, base, 1);
 			cairo_rectangle(cr, x, 2, 1.5, H - 1);
 			cairo_fill(cr);
 			x += 1.5;
@@ -356,13 +357,13 @@ static gboolean bar_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 		Seg *s = &g_array_index(segs, Seg, i);
 		double lx = x0 + (i % 3) * col, ly = y + (i / 3) * 46;
 		rounded(cr, lx + .5, ly + 3.5, 11, 11, 3);
-		set_rgb(cr, s->rgb, 1);
+		set_rgb(cr, s->outline ? base : s->rgb, 1);
 		cairo_fill_preserve(cr);
-		set_rgb(cr, s->outline ? 0xa9a9ae : s->rgb, 1);
+		set_rgb(cr, s->outline ? edge : s->rgb, 1);
 		cairo_set_line_width(cr, 1);
 		cairo_stroke(cr);
-		text_at(w, cr, s->name, lx + 20, ly, 13, 600, 0x1d1d1f, 0, col - 26);
-		text_at(w, cr, s->value, lx + 20, ly + 19, 13, 400, 0x6e6e73, 0, col - 26);
+		text_at(w, cr, s->name, lx + 20, ly, 13, 600, theme_rgb("g4_text", 0x1d1d1f), 0, col - 26);
+		text_at(w, cr, s->value, lx + 20, ly + 19, 13, 400, theme_rgb("g4_text_secondary", 0x6e6e73), 0, col - 26);
 	}
 	int rows = (int)(segs->len + 2) / 3;
 	int want = (int)(H + 16 + rows * 46 - 6);
@@ -526,6 +527,20 @@ static void select_key(const char *key)
 		gtk_tree_path_free(p);
 	} else
 		gtk_tree_selection_unselect_all(sel);
+}
+
+static void sidebar_fill(void);
+
+/* Light or Dark, or another accent: the sidebar's drawn icons again, and everything drawn redrawn */
+void window_theme_changed(void)
+{
+	if (!tree)
+		return;
+	g_clear_object(&eject_px);
+	eject_px = eject_pixbuf(theme_rgb("g4_text_secondary", 0x6e6e73));
+	sidebar_fill();
+	for (GList *l = gtk_window_list_toplevels(); l; l = g_list_delete_link(l, l))
+		gtk_widget_queue_draw(l->data);
 }
 
 static void sidebar_fill(void)
@@ -961,7 +976,7 @@ static GtkWidget *build_sidebar(void)
 	g_signal_connect(sel, "changed", G_CALLBACK(on_selection), NULL);
 	g_signal_connect(tree, "button-press-event", G_CALLBACK(on_tree_press), NULL);
 	g_signal_connect(tree, "row-activated", G_CALLBACK(on_row_activated), NULL);
-	eject_px = eject_pixbuf(0x6e6e73);
+	eject_px = eject_pixbuf(theme_rgb("g4_text_secondary", 0x6e6e73));
 	eject_px_sel = eject_pixbuf(0xffffff);
 	GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);

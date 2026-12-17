@@ -6,7 +6,8 @@ inherit gnome2-utils
 DESCRIPTION="G4 Linux's artwork, desktop session and system settings"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/branding"
-LICENSE="GPL-2 CC-BY-SA-4.0"
+# LGPL-2.1+: the theme's widgets.css, GTK's Adwaita widget rules (scripts/theme/trim-adwaita.py)
+LICENSE="GPL-2 CC-BY-SA-4.0 LGPL-2.1+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"

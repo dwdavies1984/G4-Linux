@@ -360,8 +360,26 @@ static gboolean xs_take(void)
 	return TRUE;
 }
 
-/* Write the Appearance theme (only when it changed), in the slot not in use. */
-static const char *appearance_theme(const Appearance *a, gboolean dark)
+/* libg4-appearance (appearance-module.c) installed? (or, for the tests, in $GTK_PATH/modules) With it, a switch
+ * keeps the theme's name and says the new colours in Gtk/ColorScheme: no program reads its theme again. */
+static gboolean have_module(void)
+{
+	static int have = -1;
+	if (have < 0) {
+		g_autofree char *p = g4_system_path(GTK_MODULE);
+		have = g_file_test(p, G_FILE_TEST_EXISTS);
+		const char *gp = g_getenv("GTK_PATH");
+		if (!have && gp) {
+			g_autofree char *q = g_build_filename(gp, "modules", "libg4-appearance.so", NULL);
+			have = g_file_test(q, G_FILE_TEST_EXISTS);
+		}
+	}
+	return have;
+}
+
+/* Write the Appearance theme (only when it changed): in the slot not in use, a new name, so that GTK reads it
+ * again; or, IN_PLACE (with libg4-appearance), in the same one, for programs started from now on. */
+static const char *appearance_theme(const Appearance *a, gboolean dark, gboolean in_place)
 {
 	static char name[32];
 	g_autofree char *dir = g4_theme_dir();
@@ -375,7 +393,7 @@ static const char *appearance_theme(const Appearance *a, gboolean dark)
 		if (g_file_test(have, G_FILE_TEST_EXISTS))
 			return name;
 	}
-	int slot = theme_slot == 1 ? 2 : 1;
+	int slot = in_place && theme_slot ? theme_slot : theme_slot == 1 ? 2 : 1;
 	g_autofree char *tdir = g_build_filename(g_get_user_data_dir(), "themes", NULL);
 	g_snprintf(name, sizeof name, "G4-Appearance-%d", slot);
 	g_autofree char *gdir = g_build_filename(tdir, name, "gtk-3.0", NULL);
@@ -410,7 +428,7 @@ static void apply_look(void)
 	g_autofree char *user = g_build_filename(g_get_user_config_dir(), "gtk-3.0", "settings.ini", NULL);
 	const char *files[] = {sys, user};
 	gboolean changed = FALSE;
-	g_autofree char *theme = NULL;
+	g_autofree char *theme = NULL, *modules = NULL;
 	for (int f = 0; f < 2; f++) {
 		g_key_file_free(k);
 		k = g_key_file_new();
@@ -438,6 +456,11 @@ static void apply_look(void)
 			g_free(theme);
 			theme = g_strdup(g_strstrip(tn));
 		}
+		g_autofree char *mo = g_key_file_get_string(k, "Settings", "gtk-modules", NULL);
+		if (mo) {
+			g_free(modules);
+			modules = g_strdup(g_strstrip(mo));
+		}
 	}
 	g_key_file_free(k);
 	/* Appearance is for G4's theme: someone who chose another keeps theirs. */
@@ -446,8 +469,19 @@ static void apply_look(void)
 	time_t now = time(NULL);
 	gboolean appear_dark = appearance_is_dark(&a, now);
 	auto_next = appearance_next_change(&a, now);
-	const char *name = !theme || !g_ascii_strcasecmp(theme, "G4") ? appearance_theme(&a, appear_dark) : theme;
+	gboolean g4 = !theme || !g_ascii_strcasecmp(theme, "G4"), fast = have_module();
+	const char *name = g4 ? appearance_theme(&a, appear_dark, fast) : theme;
 	changed |= xs_put("Net/ThemeName", name, 0, FALSE);
+	if (fast) {
+		/* every GTK 3 program loads libg4-appearance (and the person's own modules, after it), which lays
+		 * these colours over the theme when they change */
+		g_autofree char *dir = g4_theme_dir();
+		g_autofree char *cs = g4 && dir ? appearance_colours_css(&a, appear_dark, dir) : g_strdup("");
+		g_autofree char *mods = modules && *modules ? g_strconcat("g4-appearance:", modules, NULL)
+							    : g_strdup("g4-appearance");
+		changed |= xs_put("Gtk/ColorScheme", cs, 0, FALSE);
+		changed |= xs_put("Gtk/Modules", mods, 0, FALSE);
+	}
 	/* For what isn't GTK (g4-wm's frames, g4-shell's menu bar and Dock, the compositor):
 	 * the same choice on the root window, as "dark accent=#0a84ff", to watch for. */
 	const AccentColor *ac = &accents[a.accent];

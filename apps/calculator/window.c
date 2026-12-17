@@ -1164,6 +1164,26 @@ void calc_window_present(void)
 	gtk_window_present(W->win);
 }
 
+/* The G4 theme's colour names (g4_text, g4_accent...), for when another GTK theme is in use: the theme's own
+ * colors-light.css at the lowest priority, so when G4 is the theme its colours (Light or Dark) always win. */
+static void g4_colour_fallback(void)
+{
+	for (const char *const *d = g_get_system_data_dirs(); *d; d++) {
+		char *f = g_build_filename(*d, "themes", "G4", "gtk-3.0", "colors-light.css", NULL);
+		gboolean have = g_file_test(f, G_FILE_TEST_EXISTS);
+		if (have) {
+			GtkCssProvider *p = gtk_css_provider_new();
+			if (gtk_css_provider_load_from_path(p, f, NULL))
+				gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(p),
+									  GTK_STYLE_PROVIDER_PRIORITY_FALLBACK);
+			g_object_unref(p);
+		}
+		g_free(f);
+		if (have)
+			return;
+	}
+}
+
 /* ---- Look ---- */
 
 static const char CSS[] =
@@ -1200,9 +1220,9 @@ static const char CSS[] =
 	".g4calc .strip .linked button:first-child { border-radius: 5px 0 0 5px; }"
 	".g4calc .strip .linked button:last-child { border-radius: 0 5px 5px 0; border-right-width: 1px; }"
 	".g4calc .strip .dim { color: #8b8c8f; font-family: Inter; font-size: 11px; }"
-	"window.g4tape { background: #f5f5f7; }"
-	".g4tape textview, .g4tape textview text { background: #ffffff; color: #1d1d1f; font-family: Inter; font-size: 13px; }"
-	".g4tape .bottom { padding: 6px 8px; border-top: 1px solid #dcdce0; }"
+	"window.g4tape { background: @g4_window; }"
+	".g4tape textview, .g4tape textview text { background: @g4_content; color: @g4_text; font-family: Inter; font-size: 13px; }"
+	".g4tape .bottom { padding: 6px 8px; border-top: 1px solid @g4_separator; }"
 	".g4tape .bottom button { padding: 2px 10px; }";
 
 void calc_startup(void)
@@ -1218,6 +1238,7 @@ void calc_startup(void)
 	calc.places = settings.places;
 	calc.tape = tape_add;
 	tape_set_on_hide(tape_hidden);
+	g4_colour_fallback();
 	css = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(css, CSS, -1, NULL);
 	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),

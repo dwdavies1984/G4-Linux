@@ -233,18 +233,12 @@ static void hex(char out[8], unsigned rgb)
 	g_snprintf(out, 8, "#%06x", rgb & 0xffffff);
 }
 
-char *appearance_css(const Appearance *a, gboolean dark, const char *theme_dir)
+/* The accent's and highlight's lines, for both the theme and the colours alone. */
+static void accent_lines(GString *o, const Appearance *a, gboolean dark)
 {
 	const AccentColor *c = &accents[CLAMP(a->accent, 0, N_ACCENTS - 1)];
 	char acc[8], hl[8];
 	hex(acc, dark ? c->dark : c->light);
-	GString *o = g_string_new(NULL);
-	g_string_append_printf(o,
-			       "/* Made by g4-settingsd from ~/.config/g4linux/appearance (System Settings, General): %s, "
-			       "accent %s, highlight %s. Edits here are replaced. */\n",
-			       dark ? "Dark" : "Light", c->name, a->highlight < 0 ? "as the accent" : accents[a->highlight].name);
-	g_string_append_printf(o, "@import url(\"%s/colors-%s.css\");\n", theme_dir, dark ? "dark" : "light");
-	g_string_append_printf(o, "@import url(\"%s/base.css\");\n", theme_dir);
 	g_string_append_printf(o, "@define-color g4_accent %s;\n", acc);
 	if (a->highlight >= 0) {
 		const AccentColor *h = &accents[a->highlight];
@@ -252,5 +246,26 @@ char *appearance_css(const Appearance *a, gboolean dark, const char *theme_dir)
 		g_string_append_printf(o, "@define-color g4_highlight mix(%s, %s, %s);\n", hl, dark ? "#1e1e1e" : "#ffffff",
 				       dark ? "0.55" : "0.7");
 	}
+}
+
+char *appearance_colours_css(const Appearance *a, gboolean dark, const char *theme_dir)
+{
+	GString *o = g_string_new("/* g4-appearance: the colours alone, laid over the theme by libg4-appearance */\n");
+	g_string_append_printf(o, "@import url(\"%s/colors-%s.css\");\n", theme_dir, dark ? "dark" : "light");
+	accent_lines(o, a, dark);
+	return g_string_free(o, FALSE);
+}
+
+char *appearance_css(const Appearance *a, gboolean dark, const char *theme_dir)
+{
+	const AccentColor *c = &accents[CLAMP(a->accent, 0, N_ACCENTS - 1)];
+	GString *o = g_string_new(NULL);
+	g_string_append_printf(o,
+			       "/* Made by g4-settingsd from ~/.config/g4linux/appearance (System Settings, General): %s, "
+			       "accent %s, highlight %s. Edits here are replaced. */\n",
+			       dark ? "Dark" : "Light", c->name, a->highlight < 0 ? "as the accent" : accents[a->highlight].name);
+	g_string_append_printf(o, "@import url(\"%s/colors-%s.css\");\n", theme_dir, dark ? "dark" : "light");
+	g_string_append_printf(o, "@import url(\"%s/base.css\");\n", theme_dir);
+	accent_lines(o, a, dark);
 	return g_string_free(o, FALSE);
 }

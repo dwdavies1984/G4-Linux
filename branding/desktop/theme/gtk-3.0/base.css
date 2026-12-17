@@ -1,8 +1,10 @@
 /* G4 Linux's GTK 3 theme: the rules. The colours are names, set by colors-light.css or
  * colors-dark.css (and an accent from System Settings), so one set of rules draws Light
- * and Dark. It builds on GTK's own Adwaita. Colours are flat and shadows few: on the
- * PowerBook all of this is drawn by the processor. */
-@import url("resource:///org/gtk/libgtk/theme/Adwaita/gtk-contained.css");
+ * and Dark. It builds on GTK's own Adwaita: the widget rules G4 Linux uses, in widgets.css
+ * (scripts/theme/trim-adwaita.py), rather than all of Adwaita, which every program would
+ * read at start-up and at each switch. Colours are flat and shadows few: on the PowerBook
+ * all of this is drawn by the processor. */
+@import url("widgets.css");
 
 /* GTK's own names, for programs that ask for them */
 @define-color theme_bg_color @g4_window;
@@ -141,7 +143,8 @@ levelbar block.empty { background-color: @g4_trough; border-color: @g4_trough; }
 
 /* ---- Behind (a window not in front) and disabled: Adwaita's own colours for these
  * states are light, so each is said again here ---- */
-button:backdrop, combobox button:backdrop, spinbutton button:backdrop { background-color: @g4_control; color: @g4_text; border-color: @g4_border; }
+button:backdrop, combobox button:backdrop { background-color: @g4_control; color: @g4_text; border-color: @g4_border; }
+spinbutton button:backdrop { background-color: transparent; color: @g4_text; }   /* (flat, as in front) */
 button:checked:backdrop, button:active:backdrop { background-color: @g4_control_active; color: @g4_text; }
 button:disabled:backdrop, button:checked:disabled, button:checked:disabled:backdrop {
 	background-color: @g4_control_disabled; color: @g4_text_disabled; border-color: @g4_separator; }

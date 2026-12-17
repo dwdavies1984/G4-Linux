@@ -10,6 +10,22 @@ void set_rgb(cairo_t *cr, guint32 c, double a)
 	cairo_set_source_rgba(cr, ((c >> 16) & 255) / 255.0, ((c >> 8) & 255) / 255.0, (c & 255) / 255.0, a);
 }
 
+guint32 theme_rgb(const char *name, guint32 fallback)
+{
+	GtkWidgetPath *path = gtk_widget_path_new();
+	gtk_widget_path_append_type(path, GTK_TYPE_WINDOW);
+	GtkStyleContext *sc = gtk_style_context_new();
+	gtk_style_context_set_path(sc, path);
+	gtk_style_context_set_screen(sc, gdk_screen_get_default());
+	GdkRGBA c;
+	guint32 v = fallback;
+	if (gtk_style_context_lookup_color(sc, name, &c))
+		v = ((guint32)(c.red * 255 + .5) << 16) | ((guint32)(c.green * 255 + .5) << 8) | (guint32)(c.blue * 255 + .5);
+	g_object_unref(sc);
+	gtk_widget_path_unref(path);
+	return v;
+}
+
 void rounded(cairo_t *cr, double x, double y, double w, double h, double r)
 {
 	r = MIN(r, MIN(w, h) / 2);
@@ -509,7 +525,7 @@ GdkPixbuf *sidebar_icon(const Item *it, int size, gboolean selected)
 	cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size * scale, size * scale);
 	cairo_t *cr = cairo_create(s);
 	cairo_scale(cr, scale, scale);
-	draw_disk_outline(cr, it, 0, 0, size, selected ? 0xffffff : 0x6e6e73);
+	draw_disk_outline(cr, it, 0, 0, size, selected ? 0xffffff : theme_rgb("g4_text_secondary", 0x6e6e73));
 	cairo_destroy(cr);
 	GdkPixbuf *big = gdk_pixbuf_get_from_surface(s, 0, 0, size * scale, size * scale);
 	cairo_surface_destroy(s);

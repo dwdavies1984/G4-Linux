@@ -4,7 +4,9 @@
 # Screen, Users & Login, Wi-Fi, Date & Time and Software Update, each reading and
 # writing the settings files the desktop already uses. g4-settingsd applies at each
 # login what X forgets (g4-session starts it); what needs root goes through pkexec to
-# g4-settings-helper, whose polkit actions are one for each task.
+# g4-settings-helper, whose polkit actions are one for each task. libg4-appearance, a
+# GTK 3 module g4-settingsd names in Gtk/Modules, switches Light and Dark in every GTK
+# program without it reading its theme again.
 EAPI=8
 inherit toolchain-funcs xdg
 
@@ -42,10 +44,13 @@ pkg_nofetch() {
 }
 
 src_compile() {
-	emake CC="$(tc-getCC)" PKG_CONFIG="$(tc-getPKG_CONFIG)"
+	# (LIBDIR here too: g4-settingsd looks for libg4-appearance there)
+	emake CC="$(tc-getCC)" PKG_CONFIG="$(tc-getPKG_CONFIG)" PREFIX=/usr LIBEXECDIR=/usr/libexec \
+		LIBDIR="/usr/$(get_libdir)"
 }
 
 src_install() {
 	# (The polkit policy names the helper at /usr/libexec/g4-settings-helper.)
-	emake DESTDIR="${D}" PREFIX=/usr LIBEXECDIR=/usr/libexec install
+	# (libg4-appearance goes where GTK 3 looks for modules: /usr/lib*/gtk-3.0/modules.)
+	emake DESTDIR="${D}" PREFIX=/usr LIBEXECDIR=/usr/libexec LIBDIR="/usr/$(get_libdir)" install
 }

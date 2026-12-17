@@ -6,6 +6,8 @@
 
 PREFIX ?= /usr
 LIBEXECDIR ?= $(PREFIX)/libexec
+LIBDIR ?= $(PREFIX)/lib
+GTK_MODULE_DIR = $(LIBDIR)/gtk-3.0/modules
 DESTDIR ?=
 CC ?= cc
 PKG_CONFIG ?= pkg-config
@@ -13,7 +15,8 @@ CFLAGS ?= -O2 -pipe
 LDFLAGS ?=
 # Kept apart from CFLAGS, so a CFLAGS given on the command line keeps them.
 WARN = -std=gnu11 -Wall -Wextra
-DEFS = -DHELPER='"$(LIBEXECDIR)/g4-settings-helper"' -DSETTINGSD='"$(LIBEXECDIR)/g4-settingsd"'
+DEFS = -DHELPER='"$(LIBEXECDIR)/g4-settings-helper"' -DSETTINGSD='"$(LIBEXECDIR)/g4-settingsd"' \
+	-DGTK_MODULE='"$(GTK_MODULE_DIR)/libg4-appearance.so"'
 
 APP_PKGS = gtk+-3.0 alsa x11 xrandr xi xkbfile
 DAEMON_PKGS = glib-2.0 x11 xrandr xi xkbfile
@@ -27,7 +30,7 @@ APP_SRC = main.c ui.c util.c passwd.c pane-general.c pane-desktop.c pane-display
 APP_OBJ = $(APP_SRC:.c=.o)
 SHARED_OBJ = $(SHARED:.c=.o)
 
-all: g4-settings g4-settingsd g4-settings-helper
+all: g4-settings g4-settingsd g4-settings-helper libg4-appearance.so
 
 $(APP_OBJ) $(SHARED_OBJ) settingsd.o: %.o: %.c settings.h apply.h kv.h volume.h appearance.h Makefile
 	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) $(DEFS) $(APP_CFLAGS) -c -o $@ $<
@@ -37,6 +40,11 @@ g4-settings: $(APP_OBJ) $(SHARED_OBJ)
 
 g4-settingsd: settingsd.o $(SHARED_OBJ)
 	$(CC) $(WARN) $(CFLAGS) $(LDFLAGS) -o $@ settingsd.o $(SHARED_OBJ) $(DAEMON_LIBS)
+
+# The GTK 3 module every GTK program loads (Gtk/Modules): a Light/Dark switch without reading the theme again.
+libg4-appearance.so: appearance-module.c Makefile
+	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) -fPIC -shared $(LDFLAGS) -o $@ appearance-module.c \
+		$(shell $(PKG_CONFIG) --cflags --libs gtk+-3.0)
 
 # libc only: nothing more runs as root than must.
 g4-settings-helper: helper.c Makefile
@@ -56,12 +64,14 @@ install: all
 	install -m 755 g4-settings $(DESTDIR)$(PREFIX)/bin/g4-settings
 	install -m 755 g4-settingsd $(DESTDIR)$(LIBEXECDIR)/g4-settingsd
 	install -m 755 g4-settings-helper $(DESTDIR)$(LIBEXECDIR)/g4-settings-helper
+	install -d $(DESTDIR)$(GTK_MODULE_DIR)
+	install -m 755 libg4-appearance.so $(DESTDIR)$(GTK_MODULE_DIR)/libg4-appearance.so
 	install -m 644 g4-settings.desktop $(DESTDIR)$(PREFIX)/share/applications/g4-settings.desktop
 	install -m 644 org.g4linux.settings.policy $(DESTDIR)$(PREFIX)/share/polkit-1/actions/org.g4linux.settings.policy
 	install -d $(DESTDIR)/etc/cron.daily
 	install -m 755 g4-auto-update.cron $(DESTDIR)/etc/cron.daily/g4-auto-update
 
 clean:
-	rm -f g4-settings g4-settingsd g4-settings-helper g4-settings-helper-test *.o
+	rm -f g4-settings g4-settingsd g4-settings-helper g4-settings-helper-test libg4-appearance.so *.o
 
 .PHONY: all install clean test-helper
