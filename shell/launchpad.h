@@ -23,6 +23,14 @@
  * zoom is just copies; the wallpaper is blurred once (at a quarter size, which also
  * makes the blur wide), and scaled up as it opens. Nothing of it runs while it's away.
  *
+ * With the compositor, it doesn't draw its opening and closing at all: it's drawn once,
+ * as it will look, and g4-compositor fades and zooms the whole of it in and out
+ * (_NET_WM_WINDOW_OPACITY and _G4_WINDOW_ZOOM, set each frame), the blurred wallpaper
+ * over the desktop as Catalina's. Drawn here frame by frame, the 12-inch PowerBook
+ * opened it at under 4 frames a second: each frame the whole screen again, its page
+ * dots and the search field's curves drawn in software by X (134 ms a frame, and
+ * g4-shell 63). Without a compositor it appears at once.
+ *
  * Included by g4-shell.c after search.h.
  */
 
@@ -74,12 +82,15 @@ static struct {
 	LpEntry *folder;             /* an open folder */
 	int folder_scroll;
 	gboolean timing;             /* G4_SHELL_TIMING: say how long opening took */
+	gboolean faded;              /* the compositor fades and zooms it (opening, closing) */
+	gboolean drawn;              /* drawn once: the fade can begin */
+	gboolean closing;            /* fading out: then gone */
 	guint warm;                  /* the warm-up, while it runs */
 	guint warm_at;
 	int frames;
 } lp;
 
-enum { LP_OPENING = 1, LP_SLIDING };
+enum { LP_OPENING = 1, LP_SLIDING, LP_FADING_IN, LP_FADING_OUT };
 
 static void lp_save(void);
 static void lp_close(void);
@@ -656,6 +667,7 @@ static gboolean lp_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	}
 	double ease = 1 - pow(1 - lp.t, 3);
 	double alpha = lp.anim_kind == LP_OPENING ? ease : 1, zoom = lp.anim_kind == LP_OPENING ? 1.10 - .10 * ease : 1;
+	lp.drawn = TRUE;
 	double dx = lp.slide * SW;
 	/* (An open folder: the grid goes from behind it, as on the Mac.) */
 	if (!lp.folder) {
@@ -703,10 +715,46 @@ static gboolean lp_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 
 /* ------------------------------------------------------------- Animation -- */
 
+/* How the compositor is to draw it (opacity 0-1, size about the middle). */
+static void lp_look(double opacity, double zoom)
+{
+	GdkWindow *gw = lp.win ? gtk_widget_get_window(lp.win) : NULL;
+	if (!gw)
+		return;
+	unsigned long o = (unsigned long)(CLAMP(opacity, 0, 1) * 4294967295.0), z = (unsigned long)(zoom * 65536 + .5);
+	XChangeProperty(dpy, GDK_WINDOW_XID(gw), atom("_NET_WM_WINDOW_OPACITY"), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&o, 1);
+	XChangeProperty(dpy, GDK_WINDOW_XID(gw), atom("_G4_WINDOW_ZOOM"), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&z, 1);
+	XFlush(dpy);
+}
+
+static void lp_close_now(void);
+
 static gboolean lp_tick(gpointer u)
 {
 	(void)u;
 	double ms = (g_get_monotonic_time() - lp.anim_start) / 1000.0;
+	if (lp.anim_kind == LP_FADING_IN || lp.anim_kind == LP_FADING_OUT) {
+		/* The compositor's frames, each a little more (or less) of it: nothing drawn here. */
+		gboolean in = lp.anim_kind == LP_FADING_IN;
+		if (in && !lp.drawn) {
+			lp.anim_start = g_get_monotonic_time();   /* (from its first frame, not before) */
+			return G_SOURCE_CONTINUE;
+		}
+		double k = MIN(1, ms / (in ? 220.0 : 170.0)), e = in ? 1 - pow(1 - k, 3) : k * k;
+		if (in)
+			lp_look(e, 1.10 - .10 * e);
+		else
+			lp_look(1 - e, 1 + .07 * e);
+		if (k < 1)
+			return G_SOURCE_CONTINUE;
+		lp.anim = 0;
+		lp.anim_kind = 0;
+		if (lp.timing && in)
+			g_printerr("launchpad: faded in %.1f ms after it was asked for\n", (g_get_monotonic_time() - lp.asked_at) / 1000.0);
+		if (!in)
+			lp_close_now();
+		return G_SOURCE_REMOVE;
+	}
 	if (lp.anim_kind == LP_OPENING) {
 		lp.t = MIN(1, ms / 220.0);
 	} else if (lp.anim_kind == LP_SLIDING) {
@@ -838,7 +886,38 @@ static int lp_slot_at(double x, double y, gboolean icon_only)
 
 static void lp_end_drag(gboolean drop);
 
+/* Put away: faded out by the compositor, then gone; at once without one. */
 static void lp_close(void)
+{
+	if (!lp.win || lp.closing)
+		return;
+	if (!lp.faded) {
+		lp_close_now();
+		return;
+	}
+	if (lp.dragging)
+		lp_end_drag(FALSE);
+	if (lp.target_timer)
+		g_source_remove(lp.target_timer);
+	if (lp.edge_timer)
+		g_source_remove(lp.edge_timer);
+	lp.target_timer = lp.edge_timer = 0;
+	/* Clicks go through to what's under it as it fades, and the keyboard back. */
+	lp.closing = TRUE;
+	grab_release();
+	cairo_region_t *none = cairo_region_create();
+	gdk_window_input_shape_combine_region(gtk_widget_get_window(lp.win), none, 0, 0);
+	cairo_region_destroy(none);
+	dock_still = FALSE;
+	if (lp.anim)
+		g_source_remove(lp.anim);
+	lp.anim = 0;
+	lp.anim_kind = LP_FADING_OUT;
+	lp.anim_start = g_get_monotonic_time();
+	lp.anim = g_timeout_add(33, lp_tick, NULL);
+}
+
+static void lp_close_now(void)
 {
 	if (!lp.win)
 		return;
@@ -847,12 +926,16 @@ static void lp_close(void)
 	if (lp.anim)
 		g_source_remove(lp.anim);
 	lp.anim = 0;
+	lp.anim_kind = 0;
+	gboolean released = lp.closing;     /* (let go of as it began to fade) */
+	lp.closing = lp.faded = lp.drawn = FALSE;
 	if (lp.target_timer)
 		g_source_remove(lp.target_timer);
 	if (lp.edge_timer)
 		g_source_remove(lp.edge_timer);
 	lp.target_timer = lp.edge_timer = 0;
-	grab_release();
+	if (!released)
+		grab_release();
 	gtk_widget_destroy(lp.win);
 	lp.win = lp.entry = lp.fixed = lp.name_entry = NULL;
 	if (lp.shown && lp.shown != lp.top)
@@ -1089,6 +1172,8 @@ static void lp_end_drag(gboolean drop)
 static gboolean lp_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 {
 	(void)w; (void)u;
+	if (lp.closing)
+		return TRUE;
 	if (e->type != GDK_BUTTON_PRESS || e->button != 1)
 		return e->button == 3;
 	lp.pressed = TRUE;
@@ -1102,6 +1187,8 @@ static gboolean lp_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 static gboolean lp_motion(GtkWidget *w, GdkEventMotion *e, gpointer u)
 {
 	(void)w; (void)u;
+	if (lp.closing)
+		return TRUE;
 	lp.mx = e->x;
 	lp.my = e->y;
 	if (!lp.pressed)
@@ -1141,6 +1228,8 @@ static gboolean lp_motion(GtkWidget *w, GdkEventMotion *e, gpointer u)
 static gboolean lp_release(GtkWidget *w, GdkEventButton *e, gpointer u)
 {
 	(void)w; (void)u;
+	if (lp.closing)
+		return TRUE;
 	if (e->button != 1 || !lp.pressed)
 		return TRUE;
 	lp.pressed = FALSE;
@@ -1200,6 +1289,8 @@ static gboolean lp_release(GtkWidget *w, GdkEventButton *e, gpointer u)
 static gboolean lp_scroll(GtkWidget *w, GdkEventScroll *e, gpointer u)
 {
 	(void)w; (void)u;
+	if (lp.closing)
+		return TRUE;
 	static double acc;
 	static gint64 last;
 	gint64 now = g_get_monotonic_time();
@@ -1258,6 +1349,8 @@ static void lp_move_sel(int dc, int dr)
 static gboolean lp_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 {
 	(void)w; (void)u;
+	if (lp.closing)
+		return TRUE;
 	if (lp.name_entry && gtk_widget_has_focus(lp.name_entry)) {
 		if (e->keyval == GDK_KEY_Escape) {
 			gtk_widget_hide(lp.name_entry);
@@ -1343,6 +1436,8 @@ static void launchpad_open(void)
 		styled = TRUE;
 	}
 	lp.timing = g_getenv("G4_SHELL_TIMING") != NULL;
+	if (lp.win)
+		lp_close_now();          /* (still fading out: gone at once, and open again) */
 	pick_close();
 	if (sr.win)
 		sr_close();
@@ -1369,6 +1464,16 @@ static void launchpad_open(void)
 	gtk_style_context_add_class(gtk_widget_get_style_context(lp.entry), "g4-lp-empty");
 	gtk_fixed_put(GTK_FIXED(lp.fixed), lp.entry, (SW - 220) / 2, 16);
 	gtk_widget_realize(lp.win);
+	/* With the compositor: drawn once, faded and zoomed in by it (lp_look), and never set
+	 * aside as a full-screen game would be (that made closing redraw the whole desktop). */
+	lp.faded = gdk_screen_is_composited(gdk_screen_get_default()) && !g_getenv("G4_LAUNCHPAD_DRAWN");
+	lp.drawn = lp.closing = FALSE;
+	if (lp.faded) {
+		long never = 2;
+		XChangeProperty(dpy, GDK_WINDOW_XID(gtk_widget_get_window(lp.win)), atom("_NET_WM_BYPASS_COMPOSITOR"), XA_CARDINAL, 32,
+				PropModeReplace, (unsigned char *)&never, 1);
+		lp_look(0, 1.10);
+	}
 	gint64 t0 = g_get_monotonic_time();
 	lp_geometry();
 	lp_build();
@@ -1402,9 +1507,17 @@ static void launchpad_open(void)
 	gtk_widget_grab_focus(lp.entry);
 	lp.asked_at = asked;
 	lp.frames = 0;
-	lp.t = 0;
-	lp_animate(LP_OPENING);
-	lp.anim_start = asked;           /* (timed from the press: a slow start doesn't make it longer) */
+	if (lp.faded) {
+		lp.t = 1;
+		lp.anim_kind = LP_FADING_IN;
+		lp.anim_start = g_get_monotonic_time();
+		if (!lp.anim)
+			lp.anim = g_timeout_add(33, lp_tick, NULL);
+	} else {
+		lp.t = 0;
+		lp_animate(LP_OPENING);
+		lp.anim_start = asked;           /* (timed from the press: a slow start doesn't make it longer) */
+	}
 	if (lp.timing)
 		g_printerr("launchpad: ready to draw %.1f ms after it was asked for (%u programs and folders)\n",
 			   (g_get_monotonic_time() - asked) / 1000.0, lp.top->len);
@@ -1481,7 +1594,7 @@ static void launchpad_screen_changed(gboolean home_size)
 
 static void launchpad_toggle(void)
 {
-	if (lp.win)
+	if (lp.win && !lp.closing)
 		lp_close();
 	else
 		launchpad_open();
