@@ -7,6 +7,18 @@
  *   bilinear   the same, every icon BILINEAR
  *   cached     each icon kept on the X server at each size it's drawn (whole
  *              pixels), so a frame is only copies
+ *   modern     the Dock as it's drawn since the Modern look (kept icons): the glass
+ *              clipped to a bar with its top corners rounded (a path: X fills it on
+ *              the processor, as trapezoids), one divider, a round dot under every
+ *              third icon (arcs, the same)
+ *   +corners   the glass through a plain rectangle, its two rounded corners through
+ *              small masks kept on the X server
+ *   +dots      the dots one small picture kept on the X server
+ *   +both      both
+ *   +gtk       modern, drawn as GTK paints a window: into a new pixmap of the span,
+ *              copied to the window
+ *   both+gtk   both kept, as GTK paints;  both+own: both kept, into a back buffer of
+ *              the window's size kept from frame to frame, its span copied
  *
  * For each, a sweep of the pointer along 15 icons (37 pixels, magnifying to 75), 90
  * frames, each finished (XSync) before the next; the time a frame takes, on average
@@ -152,8 +164,130 @@ static cairo_surface_t *sized(cairo_surface_t *target, int i, int s)
 	return cache[i][s];
 }
 
+enum { MODERN = 3, M_CORNERS, M_DOTS, M_BOTH, M_GTK, M_BOTH_GTK, M_BOTH_OWN };
+static cairo_surface_t *own_back;      /* (M_BOTH_OWN: a back buffer kept, as big as the window) */
+static cairo_surface_t *corner_mask[2], *dot_pic;
+
+/* A top corner of radius r, as a mask (left: 0, right: 1), kept on the X server. */
+static cairo_surface_t *corner(cairo_surface_t *like, int right, int rad)
+{
+	if (corner_mask[right]) return corner_mask[right];
+	cairo_surface_t *m = cairo_surface_create_similar(like, CAIRO_CONTENT_ALPHA, rad, rad);
+	cairo_t *c = cairo_create(m);
+	cairo_set_operator(c, CAIRO_OPERATOR_SOURCE);
+	cairo_set_source_rgba(c, 0, 0, 0, 0);
+	cairo_paint(c);
+	cairo_set_source_rgba(c, 0, 0, 0, 1);
+	cairo_arc(c, right ? 0 : rad, rad, rad, 0, 2 * M_PI);
+	cairo_fill(c);
+	cairo_destroy(c);
+	return corner_mask[right] = m;
+}
+
+static cairo_surface_t *dot(cairo_surface_t *like)
+{
+	if (dot_pic) return dot_pic;
+	dot_pic = cairo_surface_create_similar(like, CAIRO_CONTENT_COLOR_ALPHA, 5, 5);
+	cairo_t *c = cairo_create(dot_pic);
+	cairo_arc(c, 2.5, 2.5, 1.6, 0, 2 * M_PI);
+	cairo_set_source_rgba(c, 0, 0, 0, .85);
+	cairo_fill(c);
+	cairo_destroy(c);
+	return dot_pic;
+}
+
+/* The Modern Dock's frame, on cr (bar coordinates), as the mode says. */
+static void modern(cairo_t *cr, cairo_surface_t *target, cairo_surface_t *glass, int bx, double l, double r, double *x, double *size, int mode)
+{
+	int dh = icon + 2 * PAD, rad = 7;
+	int keep_corners = mode == M_CORNERS || mode == M_BOTH, keep_dots = mode == M_DOTS || mode == M_BOTH;
+	if (!keep_corners) {
+		cairo_save(cr);
+		cairo_new_path(cr);
+		cairo_move_to(cr, l, dh);
+		cairo_line_to(cr, l, rad);
+		cairo_arc(cr, l + rad, rad, rad, M_PI, 1.5 * M_PI);
+		cairo_line_to(cr, r - rad, 0);
+		cairo_arc(cr, r - rad, rad, rad, 1.5 * M_PI, 2 * M_PI);
+		cairo_line_to(cr, r, dh);
+		cairo_close_path(cr);
+		cairo_clip(cr);
+		cairo_set_source_surface(cr, glass, -bx, 0);
+		cairo_paint(cr);
+		cairo_restore(cr);
+	} else {
+		int il = (int)floor(l), ir = (int)ceil(r);
+		cairo_save(cr);
+		cairo_rectangle(cr, il + rad, 0, ir - il - 2 * rad, dh);
+		cairo_rectangle(cr, il, rad, rad, dh - rad);
+		cairo_rectangle(cr, ir - rad, rad, rad, dh - rad);
+		cairo_clip(cr);
+		cairo_set_source_surface(cr, glass, -bx, 0);
+		cairo_paint(cr);
+		cairo_restore(cr);
+		cairo_set_source_surface(cr, glass, -bx, 0);
+		cairo_mask_surface(cr, corner(target, 0, rad), il, 0);
+		cairo_set_source_surface(cr, glass, -bx, 0);
+		cairo_mask_surface(cr, corner(target, 1, rad), ir - rad, 0);
+	}
+	cairo_set_source_rgba(cr, 0, 0, 0, .42);
+	cairo_rectangle(cr, x[N - 3] - 5.5, 6, 1, dh - 12);
+	cairo_fill(cr);
+	for (int i = 0; i < N; i++) {
+		double y = PAD - 1 + icon - size[i];
+		int sz = size[i] > icon + .5 ? icon + 2 * (int)lround((size[i] - icon) / 2) : (int)lround(size[i]);
+		cairo_set_source_surface(cr, sized(target, i, sz), round(x[i]), round(y + icon - sz + (size[i] - icon)));
+		cairo_paint(cr);
+		if (i % 3 == 0) {
+			double cx = x[i] + size[i] / 2;
+			if (keep_dots) {
+				cairo_set_source_surface(cr, dot(target), round(cx - 2.5), round(dh - 2.75 - 2.5));
+				cairo_paint(cr);
+			} else {
+				cairo_arc(cr, cx, dh - 2.75, 1.6, 0, 2 * M_PI);
+				cairo_set_source_rgba(cr, 0, 0, 0, .85);
+				cairo_fill(cr);
+			}
+		}
+	}
+}
+
 static void frame(cairo_surface_t *s, cairo_surface_t *glass, int W, int H, int bx, int head, double px, int mode)
 {
+	if (mode >= MODERN) {
+		double x[N], size[N];
+		geometry(px, x, size);
+		double l = x[0] - PAD - 2, r = x[N - 1] + size[N - 1] + PAD + 2;
+		int x0 = (int)floor(bx + l) - 2, x1 = (int)ceil(bx + r) + 2;
+		cairo_surface_t *into = s;
+		int gtk = mode == M_GTK || mode == M_BOTH_GTK, own = mode == M_BOTH_OWN;
+		if (gtk)       /* (GTK: a new pixmap of the span, then copied) */
+			into = cairo_surface_create_similar(s, CAIRO_CONTENT_COLOR_ALPHA, x1 - x0, H);
+		if (own) {
+			if (!own_back) own_back = cairo_surface_create_similar(s, CAIRO_CONTENT_COLOR_ALPHA, W, H);
+			into = own_back;
+		}
+		cairo_t *cr = cairo_create(into);
+		if (gtk) cairo_translate(cr, -x0, 0);
+		else { cairo_rectangle(cr, x0, 0, x1 - x0, H); cairo_clip(cr); }
+		cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+		cairo_paint(cr);
+		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+		cairo_translate(cr, bx, head);
+		modern(cr, s, glass, bx, l, r, x, size, mode == M_GTK ? MODERN : mode == M_BOTH_GTK || mode == M_BOTH_OWN ? M_BOTH : mode);
+		cairo_destroy(cr);
+		if (gtk || own) {
+			cairo_t *c = cairo_create(s);
+			cairo_set_operator(c, CAIRO_OPERATOR_SOURCE);
+			cairo_set_source_surface(c, into, gtk ? x0 : 0, 0);
+			cairo_rectangle(c, x0, 0, x1 - x0, H);
+			cairo_fill(c);
+			cairo_destroy(c);
+			if (gtk) cairo_surface_destroy(into);
+		}
+		(void)W;
+		return;
+	}
 	double x[N], size[N];
 	geometry(px, x, size);
 	int dh = icon + 2 * PAD;
@@ -231,8 +365,10 @@ int main(int argc, char **argv)
 	cairo_destroy(g);
 	make_icons();
 	printf("a Dock of %d icons, %d pixels magnifying to %d; its window %dx%d\n", N, icon, mag, W, H);
-	static const char *names[] = {"now (as g4-shell)", "every icon bilinear", "icons kept at their sizes"};
-	for (int mode = NOW; mode <= CACHED; mode++) {
+	static const char *names[] = {"classic, icons scaled", "classic, every icon bilinear", "classic, icons kept",
+				      "modern (as the Dock now)", "modern, corners kept", "modern, dots kept", "modern, both kept",
+				      "modern, as GTK paints it", "both kept, as GTK paints it", "both kept, its own back buffer"};
+	for (int mode = getenv("DOCKBENCH_ALL") ? NOW : MODERN; mode <= M_BOTH_OWN; mode++) {
 		/* Once through untimed (icons to the server, sizes made), then timed. */
 		for (int pass = 0; pass < 2; pass++) {
 			double most = 0, sum = 0, x0 = x_cpu(), t0 = now();

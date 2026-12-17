@@ -9,6 +9,8 @@
  *                            and MOD held too if given (ctrl, shift, alt, super)
  *   key KEYSYM [MOD]         press and release a key (names as XStringToKeysym: Escape,
  *                            Right, space, a...), with MOD held if given
+ *   keydown KEY / keyup KEY  press, release a key (a MOD name, or a keysym): held over
+ *                            the steps between (keydown ctrl keydown alt drag ... keyup alt keyup ctrl)
  *   activate CLASS           ask the window manager to bring the first window of that
  *                            class (WM_CLASS) to the front, from the Dock if minimised
  *   sleep MILLISECONDS
@@ -101,6 +103,11 @@ int main(int argc, char **argv)
 			}
 			XTestFakeButtonEvent(dpy, 1, False, 0);
 			if (mod) { XFlush(dpy); nap(0.05); XTestFakeKeyEvent(dpy, mod, False, 0); }
+		} else if ((!strcmp(s, "keydown") || !strcmp(s, "keyup")) && i + 1 < argc) {
+			KeyCode k = modifier(argv[i + 1]);
+			if (!k) k = XKeysymToKeycode(dpy, XStringToKeysym(argv[i + 1]));
+			if (k) XTestFakeKeyEvent(dpy, k, !strcmp(s, "keydown"), 0);
+			XFlush(dpy); i++;
 		} else if (!strcmp(s, "key") && i + 1 < argc) {
 			KeyCode k = XKeysymToKeycode(dpy, XStringToKeysym(argv[i + 1]));
 			KeyCode mod = i + 2 < argc ? modifier(argv[i + 2]) : 0;

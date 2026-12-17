@@ -139,6 +139,34 @@ static int scene_ok;
 static int subcopy;
 static PFNGLXCOPYSUBBUFFERMESAPROC copy_sub;
 static PFNGLXWAITFORMSCOMLPROC wait_msc;
+static PFNGLXGETSYNCVALUESOMLPROC get_sync;
+
+/* The screen's refresh stopping. After a game switched the 12-inch PowerBook's screen to
+ * 800x600 and back, the graphics chip raised no more refresh interrupts: each wait for a
+ * refresh ran out at 2 seconds, and everything on the screen moved at half a frame a
+ * second. A wait of a quarter of a second, or two of a tenth, and the refresh is taken
+ * as gone: frames are paced by the clock instead (thirty a second), and the refresh's
+ * count is looked at now and then, without waiting, until it moves again.
+ * (G4_FAKE_DEAD_VBLANK=1 makes every wait one that never comes, for the tests.) */
+static int refresh_dead, refresh_slow;
+static int64_t refresh_seen_msc;
+static double refresh_seen_at, refresh_paced_at;
+
+static Bool fake_wait_msc(Display *d, GLXDrawable w, int64_t target, int64_t div, int64_t rem, int64_t *ust, int64_t *msc, int64_t *sbc)
+{
+	(void)d; (void)w; (void)target; (void)div; (void)rem;
+	struct timespec ts = {2, 0};
+	nanosleep(&ts, NULL);
+	*ust = 0; *msc = 1000; *sbc = 0;
+	return True;
+}
+
+static Bool fake_get_sync(Display *d, GLXDrawable w, int64_t *ust, int64_t *msc, int64_t *sbc)
+{
+	(void)d; (void)w;
+	*ust = 0; *msc = 1000; *sbc = 0;
+	return True;
+}
 static float tint = 1;      /* the cube's shading of a face, drawn into it */
 static float face_alpha = 1; /* and how solid it is (the cube by hand is see-through) */
 static long copied_px;
@@ -1273,10 +1301,17 @@ static void draw_lid(int n, double rim, int top, double p, float alpha)
 	glDisable(GL_BLEND);
 }
 
+/* The cube can be turned: on, three workspaces or more (up to 16), and not already turning. */
+static int spin_possible(void)
+{
+	long n = prop_card(root, atom_num_desktops, 0);
+	return fx.cube && n >= 3 && n <= 16 && cur_desktop >= 0 && !cube.on;
+}
+
 static void spin_start(int x, int y)
 {
 	long n = prop_card(root, atom_num_desktops, 0);
-	if (!fx.cube || n < 3 || n > 16 || cur_desktop < 0 || cube.on) return;
+	if (!spin_possible()) return;
 	spin.on = spin.held = 1; spin.settled = 0; spin.n = (int)n; spin.base = cur_desktop;
 	spin.yaw = spin.pitch = 0; spin.lx = x; spin.ly = y; spin.t0 = now(); spin.demo = 0;
 	say("cube by hand, from workspace %ld of %ld", cur_desktop, n);
@@ -1532,8 +1567,10 @@ static void expo_layout(void)
  *     mission-control=F9 Control+Up
  *     application-windows=F10 Control+Down
  *     show-desktop=F11
+ *     cube-by-hand=Control+Option+drag
  * keys with spaces between, each its modifiers (Control, Option, Command, Shift) and an
- * X key name joined by "+", or none; one not there has this Mac's default. Read at start
+ * X key name joined by "+", or none; one not there has this Mac's default. (cube-by-hand
+ * is modifiers and "drag": grab_cube.) Read at start
  * and again when g4-shell sets _G4_SHORTCUTS on the root window (it has read them again),
  * or on SIGUSR1. Shift with one of them plays it slowly, as Mac OS X did. */
 #define KEYS_MOST 4
@@ -1584,12 +1621,85 @@ static int combo_parse(char *text, Combo *c)
 static int grab_failed;
 static int note_grab_error(Display *d, XErrorEvent *e) { (void)d; if (e->error_code == BadAccess) grab_failed = 1; return 0; }
 
+/* ---- The cube by hand ----
+ * Two ways. Control and a drag on the desktop's empty space: the root itself, or Files'
+ * desktop window away from its icons (its _G4_DESKTOP_ICONS: x, y, width, height of each,
+ * in the screen's pixels, read as it's pressed); a Control-click on an icon goes on to
+ * Files, which adds it to the selection. And "cube-by-hand" in the shortcuts (Control-
+ * Option-drag unless changed), anywhere, over any window, and never passed on: g4-wm's
+ * Option-drag (moving a window) is Option alone, so the two don't meet. Both are taken on
+ * the root, with Caps Lock and Num Lock too, and held (GrabModeSync) until it's seen
+ * where: what isn't the cube's goes on as it was (ReplayPointer). */
+static unsigned int cube_mods = ControlMask | Mod1Mask;      /* (0: none) */
+static Atom atom_desktop_icons;
+
+/* "Control+Option+drag": its modifiers; 0 for none, -1 if it isn't one. */
+static long drag_parse(const char *text)
+{
+	char t[128];
+	snprintf(t, sizeof t, "%s", text);
+	if (!strcasecmp(t, "none")) return 0;
+	unsigned int mods = 0;
+	char *key = t;
+	for (char *plus; (plus = strchr(key, '+'));) {
+		*plus = 0;
+		if (!strcasecmp(key, "Control")) mods |= ControlMask;
+		else if (!strcasecmp(key, "Option")) mods |= Mod1Mask;
+		else if (!strcasecmp(key, "Command")) mods |= Mod4Mask;
+		else if (!strcasecmp(key, "Shift")) mods |= ShiftMask;
+		else return -1;
+		key = plus + 1;
+	}
+	return strcasecmp(key, "drag") || !mods ? -1 : (long)mods;
+}
+
+static void grab_cube(void)
+{
+	unsigned int locks[] = {0, LockMask, Mod2Mask, LockMask | Mod2Mask};
+	XUngrabButton(dpy, Button1, AnyModifier, root);
+	grab_failed = 0;
+	XErrorHandler old = XSetErrorHandler(note_grab_error);
+	for (unsigned int i = 0; i < sizeof locks / sizeof *locks; i++) {
+		XGrabButton(dpy, Button1, ControlMask | locks[i], root, False, ButtonPressMask | ButtonReleaseMask | Button1MotionMask,
+			    GrabModeSync, GrabModeAsync, None, None);
+		if (cube_mods && cube_mods != ControlMask)
+			XGrabButton(dpy, Button1, cube_mods | locks[i], root, False, ButtonPressMask | ButtonReleaseMask | Button1MotionMask,
+				    GrabModeSync, GrabModeAsync, None, None);
+	}
+	XSync(dpy, False);
+	XSetErrorHandler(old);
+	if (grab_failed) say("shortcuts: cube-by-hand: another program has that click");
+}
+
+/* A press at x, y (the screen's) over sub, the top-level window there: the desktop's empty
+ * space? */
+static int on_empty_desktop(Window sub, int x, int y)
+{
+	if (sub == None) return 1;
+	Win *w = find(sub);
+	if (!w) return 0;
+	Window d = w->is_desk ? w->client : None;
+	if (!d && prop_card(sub, atom_type, None) == (long)atom_type_desktop) d = sub;
+	if (!d) return 0;
+	Atom type = None; int fmt = 0; unsigned long n = 0, after; unsigned char *data = NULL;
+	int empty = 1;
+	if (XGetWindowProperty(dpy, d, atom_desktop_icons, 0, 4 * 4096, False, XA_CARDINAL, &type, &fmt, &n, &after, &data) == Success &&
+	    data && fmt == 32) {
+		long *v = (long *)data;
+		for (unsigned long i = 0; i + 3 < n && empty; i += 4)
+			if (x >= v[i] && y >= v[i + 1] && x < v[i] + v[i + 2] && y < v[i + 1] + v[i + 3]) empty = 0;
+	}
+	if (data) XFree(data);
+	return empty;
+}
+
 /* Read them, and take them (letting go of the ones before). */
 static void read_keys(void)
 {
 	static const char *names[3] = {"mission-control", "application-windows", "show-desktop"};
 	char path[512], line[256], value[3][256] = {"", "", ""};
 	int have[3] = {0, 0, 0};
+	char cube_value[128] = "";
 	const char *home = getenv("HOME");
 	snprintf(path, sizeof path, "%s/.config/g4linux/shortcuts", home ? home : "");
 	FILE *f = fopen(path, "r");
@@ -1604,6 +1714,10 @@ static void read_keys(void)
 				have[i] = 1;
 			}
 		}
+		if (!strncmp(l, "cube-by-hand=", 13)) {
+			snprintf(cube_value, sizeof cube_value, "%s", l + 13);
+			cube_value[strcspn(cube_value, " \t\r\n")] = 0;
+		}
 	}
 	if (f) fclose(f);
 	XUngrabKey(dpy, AnyKey, AnyModifier, root);
@@ -1612,7 +1726,7 @@ static void read_keys(void)
 	for (int i = 0; i < 3; i++) {
 		char text[256];
 		snprintf(said + strlen(said), sizeof said - strlen(said), "%s%s=", i ? ", " : "", names[i]);
-		snprintf(text, sizeof text, "%s", have[i] ? value[i] : keys_default(i));
+		snprintf(text, sizeof text, "%.255s", have[i] ? value[i] : keys_default(i));
 		nkeys_for[i] = 0;
 		for (char *k = strtok(text, " ,\t"); k && nkeys_for[i] < KEYS_MOST; k = strtok(NULL, " ,\t")) {
 			if (!strcasecmp(k, "none")) continue;
@@ -1636,7 +1750,12 @@ static void read_keys(void)
 		}
 		if (!nkeys_for[i]) snprintf(said + strlen(said), sizeof said - strlen(said), "none");
 	}
-	say("shortcuts%s: %s", keyboard_light() ? " (a lit keyboard)" : "", said);
+	long cm = drag_parse(*cube_value ? cube_value : "Control+Option+drag");
+	if (cm < 0) { say("shortcuts: cube-by-hand: \"%s\" isn't a drag (Control+Option+drag, say)", cube_value); cm = ControlMask | Mod1Mask; }
+	cube_mods = (unsigned int)cm;
+	grab_cube();
+	say("shortcuts%s: %s, cube-by-hand=%s", keyboard_light() ? " (a lit keyboard)" : "", said,
+	    *cube_value && drag_parse(cube_value) >= 0 ? cube_value : "Control+Option+drag");
 }
 
 /* Which of them this key is: EX_ALL, EX_APP, EX_DESKTOP, or 0. */
@@ -2583,14 +2702,45 @@ static void paint(void)
 		 * effect, the Dock), every other refresh: thirty a second, steady. The GeForce
 		 * FX can't hold sixty, and a frame that misses a refresh makes the motion
 		 * uneven; after a pause, at the next refresh at once. */
-		if (wait_msc) {
+		if (wait_msc && !refresh_dead) {
 			static int64_t shown;
 			int64_t ust, msc, sbc;
 			int busy = shown && t - last_shown_at < 0.1;
+			double w0 = now();
 			if (busy) wait_msc(dpy, overlay, shown + 2, 0, 0, &ust, &msc, &sbc);
 			else wait_msc(dpy, overlay, 0, 1, 0, &ust, &msc, &sbc);
+			double waited = now() - w0;
+			refresh_slow = waited > 0.1 ? refresh_slow + 1 : 0;
+			if (waited > 0.25 || refresh_slow >= 2) {
+				refresh_dead = 1;
+				refresh_slow = 0;
+				refresh_seen_msc = msc;
+				refresh_seen_at = now();
+				say("the screen's refresh stopped coming (a wait of %.0f ms): frames paced by the clock until it's back", waited * 1e3);
+			}
 			shown = msc;
-			last_shown_at = now();
+			last_shown_at = refresh_paced_at = now();
+		} else if (wait_msc && refresh_dead) {
+			/* By the clock: a thirtieth of a second after the last, while they come one
+			 * after another. And the refresh's count looked at (not waited for): moving
+			 * again, it's waited for again from the next frame. */
+			double due = refresh_paced_at + 1.0 / 30, n0 = now();
+			if (t - last_shown_at < 0.1 && due > n0) {
+				struct timespec ts = {0, (long)((due - n0) * 1e9)};
+				nanosleep(&ts, NULL);
+			}
+			last_shown_at = refresh_paced_at = now();
+			if (get_sync && refresh_paced_at - refresh_seen_at > 1.0) {
+				int64_t ust, msc, sbc;
+				if (get_sync(dpy, overlay, &ust, &msc, &sbc)) {
+					if (msc - refresh_seen_msc >= 30) {
+						refresh_dead = 0;
+						say("the screen's refresh is back: frames at the refresh again");
+					}
+					refresh_seen_msc = msc;
+				}
+				refresh_seen_at = refresh_paced_at;
+			}
 		}
 		if (!all && nbox > 1) {
 			for (int b = 0; b < nbox; b++) {
@@ -2599,7 +2749,7 @@ static void paint(void)
 				if (qx1 > qx0 && qy1 > qy0) copy_sub(dpy, overlay, qx0, sh - qy1, qx1 - qx0, qy1 - qy0);
 			}
 		} else if (x1 > x0 && y1 > y0) copy_sub(dpy, overlay, x0, sh - y1, x1 - x0, y1 - y0);
-		if (!wait_msc) glFinish();    /* (no refresh to wait for: don't run ahead of the GPU) */
+		if (!wait_msc || refresh_dead) glFinish();    /* (no refresh to wait for: don't run ahead of the GPU) */
 	} else {
 		glXSwapBuffers(dpy, overlay);
 	}
@@ -3275,6 +3425,12 @@ int main(int argc, char **argv)
 		copy_sub = (PFNGLXCOPYSUBBUFFERMESAPROC)glXGetProcAddress((const GLubyte *)"glXCopySubBufferMESA");
 		if (glx && strstr(glx, "GLX_OML_sync_control"))
 			wait_msc = (PFNGLXWAITFORMSCOMLPROC)glXGetProcAddress((const GLubyte *)"glXWaitForMscOML");
+		if (glx && strstr(glx, "GLX_OML_sync_control"))
+			get_sync = (PFNGLXGETSYNCVALUESOMLPROC)glXGetProcAddress((const GLubyte *)"glXGetSyncValuesOML");
+		if (getenv("G4_FAKE_DEAD_VBLANK") && atoi(getenv("G4_FAKE_DEAD_VBLANK"))) {
+			wait_msc = fake_wait_msc;      /* (the tests: a refresh that never comes) */
+			get_sync = fake_get_sync;
+		}
 		subcopy = glx && strstr(glx, "GLX_MESA_copy_sub_buffer") && copy_sub && !(no && !atoi(no));
 	}
 	{
@@ -3334,17 +3490,10 @@ int main(int argc, char **argv)
 	/* The overview's keys (F9-F11, Control-Up and Down, or the person's: read_keys). */
 	atom_shortcuts = XInternAtom(dpy, "_G4_SHORTCUTS", False);
 	atom_overview = XInternAtom(dpy, "_G4_OVERVIEW", False);
+	atom_desktop_icons = XInternAtom(dpy, "_G4_DESKTOP_ICONS", False);
 	read_keys();
 	XSelectInput(dpy, root, SubstructureNotifyMask | ExposureMask | StructureNotifyMask | PropertyChangeMask);
-	/* Control and a click: the cube by hand, if it's on the desktop. Taken on the root
-	 * (with Caps Lock and Num Lock too) and held until it's seen where: a click on a
-	 * window is passed on to it as it was (ReplayPointer). */
-	{
-		unsigned int mods[] = {ControlMask, ControlMask | LockMask, ControlMask | Mod2Mask, ControlMask | LockMask | Mod2Mask};
-		for (unsigned int i = 0; i < sizeof mods / sizeof *mods; i++)
-			XGrabButton(dpy, Button1, mods[i], root, False, ButtonPressMask | ButtonReleaseMask | Button1MotionMask,
-				    GrabModeSync, GrabModeAsync, None, None);
-	}
+	/* (The cube by hand's clicks are taken with the keys: read_keys, grab_cube.) */
 	Window r, parent, *kids = NULL;
 	unsigned int nk = 0;
 	if (XQueryTree(dpy, root, &r, &parent, &kids, &nk)) {
@@ -3497,13 +3646,24 @@ int main(int argc, char **argv)
 			case ButtonPress:
 				if (expo.on && sp.on && !expo.closing && e.xbutton.button == Button1) { sp_press(e.xbutton.x_root, e.xbutton.y_root); break; }
 				if (expo.on) { expo_click(e.xbutton.x_root, e.xbutton.y_root); break; }
-				/* Over the desktop itself (no window): hold on, and turn the cube. */
-				if (e.xbutton.subwindow == None && e.xbutton.button == Button1 && !spin.on) {
-					XAllowEvents(dpy, AsyncPointer, e.xbutton.time);
-					spin_start(e.xbutton.x_root, e.xbutton.y_root);
-				} else {
-					XAllowEvents(dpy, ReplayPointer, e.xbutton.time);
+				/* The cube by hand (grab_cube): Control on the desktop's empty space, or
+				 * cube-by-hand anywhere. Anything else goes on as it was. (With the cube
+				 * off or too few workspaces, nothing would happen: the click goes on too.) */
+				if (e.xbutton.button == Button1) {
+					unsigned int st = e.xbutton.state & (ShiftMask | ControlMask | Mod1Mask | Mod4Mask);
+					int anywhere = cube_mods && st == cube_mods;
+					if (!spin.on && spin_possible() &&
+					    (anywhere || (st == ControlMask && on_empty_desktop(e.xbutton.subwindow, e.xbutton.x_root, e.xbutton.y_root)))) {
+						XAllowEvents(dpy, AsyncPointer, e.xbutton.time);
+						spin_start(e.xbutton.x_root, e.xbutton.y_root);
+						break;
+					}
+					if (anywhere && spin.on) {       /* (still settling from the last: not passed on either) */
+						XAllowEvents(dpy, AsyncPointer, e.xbutton.time);
+						break;
+					}
 				}
+				XAllowEvents(dpy, ReplayPointer, e.xbutton.time);
 				break;
 			case MotionNotify:
 				while (XCheckTypedEvent(dpy, MotionNotify, &e)) {}

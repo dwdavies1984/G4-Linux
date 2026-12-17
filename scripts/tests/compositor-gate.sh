@@ -3,8 +3,10 @@
 # screen, unlocking and the saver show (compositor-lock.sh); what's on the screen is
 # each window's own picture (compositor-truth.sh), as the build stands and with frames
 # paced as on the GeForce FX; Activity Monitor stays right through tabs, resizing,
-# minimising and desktops (compositor-activity.sh); and the overview's keys
-# (compositor-keys.sh). Exits 0 only if all pass.
+# minimising and desktops (compositor-activity.sh); the overview's keys
+# (compositor-keys.sh); and the cube by hand, Control on the desktop and Control-Option
+# anywhere (compositor-cube.sh). Frames keep coming with a refresh that never does
+# (G4_FAKE_DEAD_VBLANK=1). Exits 0 only if all pass.
 #   scripts/tests/compositor-gate.sh [COMPOSITOR.c]
 cd "$(dirname "$0")/../.."
 SRC=${1:-shell/g4-compositor.c}
@@ -18,8 +20,10 @@ run scripts/tests/compositor-screensize.sh "$SRC"
 run scripts/tests/compositor-truth.sh "$SRC" G4_PACE=33
 run scripts/tests/compositor-truth.sh "$SRC" G4_PACE=150
 run scripts/tests/compositor-truth.sh "$SRC" G4_PACE=33 EFFECTS=1
+run scripts/tests/compositor-truth.sh "$SRC" G4_FAKE_DEAD_VBLANK=1
 run scripts/tests/compositor-activity.sh "$SRC"
 run scripts/tests/compositor-activity.sh "$SRC" G4_PACE=33
 run scripts/tests/compositor-keys.sh "$SRC"
+run scripts/tests/compositor-cube.sh "$SRC"
 [ $fail = 0 ] && echo "GATE: passed" || echo "GATE: FAILED"
 exit $fail

@@ -73,13 +73,24 @@ printf 'screen-saver=0\nsaver=drift\nrequire-password=0\ndisplay-sleep=0\n' > $T
 # the lock screen is): locking must end that at once.
 bypass=0; for a in "$@"; do [ "$a" = BYPASS=1 ] && bypass=1; done
 if [ $bypass = 1 ]; then
-	xterm -class BypassGame -geometry 60x18+300+200 -e top -d 0.3 & PIDS+=($!); sleep 2
-	game=$(xdotool search --class BypassGame | head -1)
+	# (Waited for: with the machine busy, xterm took more than the 2 s once.)
+	xterm -class BypassGame -geometry 60x18+300+200 -e top -d 0.3 & PIDS+=($!)
+	game=; for k in $(seq 1 30); do game=$(xdotool search --class BypassGame | head -1); [ -n "$game" ] && break; sleep 0.5; done
+	sleep 1
 	xprop -id $game -f _NET_WM_BYPASS_COMPOSITOR 32c -set _NET_WM_BYPASS_COMPOSITOR 1
 	xdotool windowactivate --sync $game; sleep 1.5
 	grep -q "draws straight to the screen" $T/comp.log && echo "   (a game in front, drawing straight to the screen)" || { echo "   WRONG: the game wasn't drawing straight to the screen"; fail=1; }
 	import -window root $T/desktop.png      # (the desktop as it is now, with the game)
 fi
+# (The picture to compare with must be the desktop. Once, with the machine busy, the saver
+# had started again before it was taken (it was all one colour), and every check after it
+# compared with the saver. Moved off, and taken again.)
+for k in 1 2 3; do
+	[ "$(identify -format %k $T/desktop.png 2>/dev/null)" -gt 1 ] 2>/dev/null && break
+	echo "   (the desktop's picture was all one colour: the saver? taken again)"
+	xdotool mousemove 1000 20; sleep 0.3; xdotool mousemove 1000 10; sleep 2
+	import -window root $T/desktop.png
+done
 $T/lock/g4-lock --now >>$T/lock.log 2>&1; sleep 2.5
 st=$($T/lock/g4-lock --status 2>/dev/null); [ "$st" = locked ] && echo "   ok: g4-lock says locked" || { echo "   WRONG: g4-lock says '$st'"; fail=1; }
 check "the lock screen, 2.5 s after" not $(same) lock-2s
