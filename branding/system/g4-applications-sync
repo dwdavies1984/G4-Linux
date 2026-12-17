@@ -44,6 +44,7 @@ for d in "$SRC"/*.desktop; do
 	p=$(prog "$(key Exec "$d")"); [ -n "$p" ] || continue
 	case $p in                                                       # engines or duplicates of G4 Linux's own apps
 	mpv|mupdf|mupdf-gl|vlc|audacious|geany|galculator|netsurf-gtk3|xarchiver|htop) continue ;;
+	g4-settings) sub="" ;;                                           # System Settings sits in Applications, as on the Mac
 	esac
 	echo "$have" | grep -qxF "$p" && continue                        # G4 Linux's own opens it
 	name=$(key Name "$d" | tr '/' '-'); [ -n "$name" ] || continue
