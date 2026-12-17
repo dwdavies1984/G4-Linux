@@ -1457,6 +1457,139 @@ static void expo_layout(void)
 	}
 }
 
+/* ---- The overview's keys ----
+ * Mission Control (All Windows), the front program's windows and the desktop: F9, F10
+ * and F11 (as on Panther and Tiger), and Control-Up and Control-Down (Catalina's). On
+ * the 15- and 17-inch aluminium PowerBooks (PowerBook5,1 to 5,9) F9 and F10 dim and
+ * brighten the keyboard's light, so there it's Control-Up, Control-Down and F11.
+ * ~/.config/g4linux/shortcuts, which System Settings > Keyboard > Shortcuts writes (and
+ * g4-shell reads too: shortcuts.h has the format), changes them:
+ *     mission-control=F9 Control+Up
+ *     application-windows=F10 Control+Down
+ *     show-desktop=F11
+ * keys with spaces between, each its modifiers (Control, Option, Command, Shift) and an
+ * X key name joined by "+", or none; one not there has this Mac's default. Read at start
+ * and again when g4-shell sets _G4_SHORTCUTS on the root window (it has read them again),
+ * or on SIGUSR1. Shift with one of them plays it slowly, as Mac OS X did. */
+#define KEYS_MOST 4
+typedef struct { KeySym sym; unsigned int mods; } Combo;
+static Combo keys_for[3][KEYS_MOST];      /* EX_ALL, EX_APP, EX_DESKTOP (less one) */
+static int nkeys_for[3];
+static Atom atom_shortcuts;
+
+/* The 15- and 17-inch aluminium PowerBooks, whose F8-F10 are the keyboard's light. */
+static int keyboard_light(void)
+{
+	char model[64] = "";
+	const char *m = getenv("G4_SHELL_MODEL");          /* (the tests: another G4's keyboard) */
+	if (!m) {
+		FILE *f = fopen("/proc/device-tree/model", "r");
+		if (f) { size_t n = fread(model, 1, sizeof model - 1, f); model[n] = 0; fclose(f); }
+		m = model;
+	}
+	return !strncmp(m, "PowerBook5,", 11);
+}
+
+static const char *keys_default(int i)
+{
+	int lit = keyboard_light();
+	return i == 0 ? (lit ? "Control+Up" : "F9 Control+Up") : i == 1 ? (lit ? "Control+Down" : "F10 Control+Down") : "F11";
+}
+
+/* "Option+Command+l": its key (lower case, as the key's own) and modifiers. */
+static int combo_parse(char *text, Combo *c)
+{
+	c->mods = 0;
+	char *key = text;
+	for (char *plus; (plus = strchr(key, '+')) && plus[1];) {
+		*plus = 0;
+		if (!strcasecmp(key, "Control")) c->mods |= ControlMask;
+		else if (!strcasecmp(key, "Option")) c->mods |= Mod1Mask;
+		else if (!strcasecmp(key, "Command")) c->mods |= Mod4Mask;
+		else if (!strcasecmp(key, "Shift")) c->mods |= ShiftMask;
+		else return 0;
+		key = plus + 1;
+	}
+	KeySym lower, upper;
+	XConvertCase(XStringToKeysym(key), &lower, &upper);
+	c->sym = lower;
+	return c->sym != NoSymbol;
+}
+
+static int grab_failed;
+static int note_grab_error(Display *d, XErrorEvent *e) { (void)d; if (e->error_code == BadAccess) grab_failed = 1; return 0; }
+
+/* Read them, and take them (letting go of the ones before). */
+static void read_keys(void)
+{
+	static const char *names[3] = {"mission-control", "application-windows", "show-desktop"};
+	char path[512], line[256], value[3][256] = {"", "", ""};
+	int have[3] = {0, 0, 0};
+	const char *home = getenv("HOME");
+	snprintf(path, sizeof path, "%s/.config/g4linux/shortcuts", home ? home : "");
+	FILE *f = fopen(path, "r");
+	while (f && fgets(line, sizeof line, f)) {
+		char *l = line;
+		while (*l == ' ' || *l == '\t') l++;
+		for (int i = 0; i < 3; i++) {
+			size_t n = strlen(names[i]);
+			if (!strncmp(l, names[i], n) && l[n] == '=') {
+				snprintf(value[i], sizeof value[i], "%s", l + n + 1);
+				value[i][strcspn(value[i], "\r\n")] = 0;
+				have[i] = 1;
+			}
+		}
+	}
+	if (f) fclose(f);
+	XUngrabKey(dpy, AnyKey, AnyModifier, root);
+	unsigned int locks[] = {0, LockMask, Mod2Mask, LockMask | Mod2Mask};
+	char said[512] = "";
+	for (int i = 0; i < 3; i++) {
+		char text[256];
+		snprintf(said + strlen(said), sizeof said - strlen(said), "%s%s=", i ? ", " : "", names[i]);
+		snprintf(text, sizeof text, "%s", have[i] ? value[i] : keys_default(i));
+		nkeys_for[i] = 0;
+		for (char *k = strtok(text, " ,\t"); k && nkeys_for[i] < KEYS_MOST; k = strtok(NULL, " ,\t")) {
+			if (!strcasecmp(k, "none")) continue;
+			char one[64];
+			snprintf(one, sizeof one, "%s", k);
+			Combo c;
+			if (!combo_parse(one, &c)) { say("shortcuts: %s: \"%s\" isn't a key", names[i], k); continue; }
+			KeyCode code = XKeysymToKeycode(dpy, c.sym);
+			if (!code) continue;
+			keys_for[i][nkeys_for[i]++] = c;
+			/* With Caps and Num Lock, and (for playing it slowly) with Shift too. */
+			grab_failed = 0;
+			XErrorHandler old = XSetErrorHandler(note_grab_error);
+			for (int s = 0; s < ((c.mods & ShiftMask) ? 1 : 2); s++)
+				for (unsigned int m = 0; m < sizeof locks / sizeof *locks; m++)
+					XGrabKey(dpy, code, c.mods | locks[m] | (s ? ShiftMask : 0), root, False, GrabModeAsync, GrabModeAsync);
+			XSync(dpy, False);
+			XSetErrorHandler(old);
+			if (grab_failed) say("shortcuts: %s: %s is another program's", names[i], k);
+			snprintf(said + strlen(said), sizeof said - strlen(said), "%s%s", nkeys_for[i] > 1 ? " " : "", k);
+		}
+		if (!nkeys_for[i]) snprintf(said + strlen(said), sizeof said - strlen(said), "none");
+	}
+	say("shortcuts%s: %s", keyboard_light() ? " (a lit keyboard)" : "", said);
+}
+
+/* Which of them this key is: EX_ALL, EX_APP, EX_DESKTOP, or 0. */
+static int key_mode(XKeyEvent *e)
+{
+	KeySym k = XLookupKeysym(e, 0), lower, upper;
+	XConvertCase(k, &lower, &upper);
+	unsigned int state = e->state & (ControlMask | Mod1Mask | Mod4Mask | ShiftMask);
+	for (int i = 0; i < 3; i++)
+		for (int j = 0; j < nkeys_for[i]; j++) {
+			Combo *c = &keys_for[i][j];
+			/* (Shift beyond its own is for playing it slowly.) */
+			if (c->sym == lower && (state == c->mods || ((state & ~ShiftMask) == c->mods && !(c->mods & ShiftMask))))
+				return i + 1;
+		}
+	return 0;
+}
+
 static void expo_start(int mode, int shift)
 {
 	if (expo.on || cube.on || spin.on) return;
@@ -2782,15 +2915,9 @@ int main(int argc, char **argv)
 	atom_utf8 = XInternAtom(dpy, "UTF8_STRING", False);
 	atom_appearance = XInternAtom(dpy, "_G4_APPEARANCE", False);
 	atom_active = XInternAtom(dpy, "_NET_ACTIVE_WINDOW", False);
-	/* F9, F10, F11: the windows laid out (with Shift: slowly). With Caps and Num Lock too. */
-	{
-		KeySym keys[] = {XK_F9, XK_F10, XK_F11};
-		unsigned int mods[] = {0, LockMask, Mod2Mask, LockMask | Mod2Mask,
-				       ShiftMask, ShiftMask | LockMask, ShiftMask | Mod2Mask, ShiftMask | LockMask | Mod2Mask};
-		for (unsigned int k = 0; k < 3; k++)
-			for (unsigned int m = 0; m < sizeof mods / sizeof *mods; m++)
-				XGrabKey(dpy, XKeysymToKeycode(dpy, keys[k]), mods[m], root, False, GrabModeAsync, GrabModeAsync);
-	}
+	/* The overview's keys (F9-F11, Control-Up and Down, or the person's: read_keys). */
+	atom_shortcuts = XInternAtom(dpy, "_G4_SHORTCUTS", False);
+	read_keys();
 	XSelectInput(dpy, root, SubstructureNotifyMask | ExposureMask | StructureNotifyMask | PropertyChangeMask);
 	/* Control and a click: the cube by hand, if it's on the desktop. Taken on the root
 	 * (with Caps Lock and Num Lock too) and held until it's seen where: a click on a
@@ -2814,7 +2941,7 @@ int main(int argc, char **argv)
 	int fd = ConnectionNumber(dpy);
 	double last = now();
 	for (;;) {
-		if (reread) { reread = 0; read_effects(); }
+		if (reread) { reread = 0; read_effects(); read_keys(); }
 		if (demo_spin) {
 			demo_spin = 0;
 			if (!spin.on) { spin_start(sw / 2, sh / 2); spin.demo = spin.on; }
@@ -2867,6 +2994,7 @@ int main(int argc, char **argv)
 				if (e.xproperty.window == root) {
 					if (e.xproperty.atom == atom_rootpmap || e.xproperty.atom == atom_esetroot) wallpaper();
 					else if (e.xproperty.atom == atom_cur_desktop) desktop_changed();
+					else if (e.xproperty.atom == atom_shortcuts) read_keys();   /* (g4-shell has read them again) */
 					else if (sp.on && e.xproperty.atom == atom_num_desktops) {
 						/* One more or one fewer (the Spaces bar's +, or its x): laid out again. */
 						int was = sp.n;
@@ -2900,9 +3028,10 @@ int main(int argc, char **argv)
 				break;
 			case KeyPress: {
 				KeySym k = XLookupKeysym(&e.xkey, 0);
-				if (k == XK_F9 || k == XK_F10 || k == XK_F11) {
+				int km = key_mode(&e.xkey);
+				if (km) {
 					if (expo.on) expo_close();
-					else expo_start(k == XK_F9 ? EX_ALL : k == XK_F10 ? EX_APP : EX_DESKTOP, e.xkey.state & ShiftMask);
+					else expo_start(km, (e.xkey.state & ShiftMask) != 0);
 				} else if (expo.on && k == XK_Escape) {
 					expo.pick = NULL; expo_close();
 				} else if (expo.on && (k == XK_Return || k == XK_KP_Enter)) {
