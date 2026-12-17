@@ -3067,13 +3067,21 @@ static void moved(Win *w)
  * and no effect playing. The effects come back as soon as that ends. */
 static int bypass;
 
+/* The X server's own windows: its screen saver's above all (the overlay too), mapped
+ * whenever the screen goes to sleep (DPMS off). Its IDs are its own client's, below any
+ * program's (0x40000 even with 2048 clients allowed). Not a full-screen game: setting
+ * the desktop aside for it, every time the display slept, made X draw every window
+ * itself for a moment after it woke, and a screenshot then (Command-Shift-3 as the key
+ * woke it) caught them half drawn. */
+static int x_servers_own(Window id) { return id < 0x40000; }
+
 static Win *fills_screen(void)
 {
 	if (cube.on || spin.on || expo.on) return NULL;
 	Win *top = NULL;
 	for (Win *w = wins; w; w = w->next) {
 		if (w->anim || w->wob) return NULL;
-		if (w->input_only || !w->mapped) continue;
+		if (w->input_only || !w->mapped || x_servers_own(w->id)) continue;
 		if (w->x <= 0 && w->y <= 0 && w->x + w->w + 2 * w->bw >= sw && w->y + w->h + 2 * w->bw >= sh &&
 		    !w->argb && !w->nshape && (w->managed || (w->override && !w->client)))
 			top = w;          /* a program's window, or a game's own full-screen one */
