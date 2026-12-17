@@ -108,6 +108,14 @@ int main(int argc, char **argv)
 			if (mod) XTestFakeKeyEvent(dpy, mod, True, 0);
 			if (k) { XTestFakeKeyEvent(dpy, k, True, 0); XTestFakeKeyEvent(dpy, k, False, 0); }
 			if (mod) XTestFakeKeyEvent(dpy, mod, False, 0);
+		} else if (!strcmp(s, "desktop") && i + 1 < argc) {
+			/* To desktop N (from 0), as a pager asks the window manager. */
+			XEvent e = {.xclient = {.type = ClientMessage, .window = DefaultRootWindow(dpy), .format = 32,
+						.message_type = XInternAtom(dpy, "_NET_CURRENT_DESKTOP", False)}};
+			e.xclient.data.l[0] = atol(argv[++i]);
+			e.xclient.data.l[1] = CurrentTime;
+			XSendEvent(dpy, DefaultRootWindow(dpy), False, SubstructureRedirectMask | SubstructureNotifyMask, &e);
+			XFlush(dpy);
 		} else if (!strcmp(s, "size") && i + 1 < argc) {
 			/* The window's size, as "W H" (to put it back after resize). */
 			Window w = find_class(DefaultRootWindow(dpy), argv[++i], 0);

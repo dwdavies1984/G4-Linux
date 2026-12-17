@@ -2735,6 +2735,56 @@ static void settle_first(double t)
 	}
 }
 
+/* Effects first. While a window opens, closes, goes to the Dock or comes back (a fifth
+ * of a second or so), another window's large drawing waits until it has played: drawing
+ * it too made the effect's frames miss the refresh (Activity Monitor redrawing its whole
+ * window every two seconds took a window closing on the 12-inch PowerBook from 30
+ * frames a second to 20). Its picture is attached as ever; only drawing its place on the
+ * screen waits, a fraction of a second. Small drawing (a cursor, a clock's hand) goes
+ * on at once. */
+#define DEFER_LEAST (128 * 128)       /* pixels: smaller drawing isn't put off */
+#define DEFER_MOST 8                  /* places kept apart (the menu bar and the Dock, say) */
+static int deferred[DEFER_MOST][4], ndeferred;
+
+static int effect_playing(void)
+{
+	for (Win *w = wins; w; w = w->next)
+		if (w->anim == A_OPEN || w->anim == A_CLOSE || w->anim == A_MIN || w->anim == A_RESTORE) return 1;
+	return 0;
+}
+
+/* Screen damage from a window's drawing: now, or after the effect playing. */
+static void damage_drawn(Win *w, int x, int y, int width, int height)
+{
+	if (!w->anim && (long)width * height >= DEFER_LEAST && effect_playing()) {
+		/* Kept as it is (they're drawn after as separate boxes, not one round them all,
+		 * which the menu bar and the Dock made the whole screen); past DEFER_MOST, the
+		 * last one takes it in. */
+		if (ndeferred < DEFER_MOST) {
+			int *d = deferred[ndeferred++];
+			d[0] = x; d[1] = y; d[2] = x + width; d[3] = y + height;
+		} else {
+			int *d = deferred[DEFER_MOST - 1];
+			if (x < d[0]) d[0] = x;
+			if (y < d[1]) d[1] = y;
+			if (x + width > d[2]) d[2] = x + width;
+			if (y + height > d[3]) d[3] = y + height;
+		}
+		return;
+	}
+	damage_rect(x, y, width, height);
+}
+
+/* The effects have played: what waited, drawn now. */
+static void release_deferred(void)
+{
+	if (!ndeferred || effect_playing()) return;
+	for (int k = 0; k < ndeferred; k++)
+		damage_rect(deferred[k][0], deferred[k][1], deferred[k][2] - deferred[k][0], deferred[k][3] - deferred[k][1]);
+	memset(deferred, 0, sizeof deferred);
+	ndeferred = 0;
+}
+
 static void settle_hidden(double t)
 {
 	for (Win *w = wins; w; w = w->next) {
@@ -3247,7 +3297,7 @@ int main(int argc, char **argv)
 						XDamageSubtract(dpy, d->damage, None, parts);
 						XFixesUnionRegion(dpy, dw->pending, dw->pending, parts);
 						dw->dmg = 1;
-						damage_rect(dw->x + d->area.x, dw->y + d->area.y, d->area.width, d->area.height);
+						damage_drawn(dw, dw->x + d->area.x, dw->y + d->area.y, d->area.width, d->area.height);
 					} else {
 						XDamageSubtract(dpy, d->damage, None, None);
 					}
@@ -3257,6 +3307,7 @@ int main(int argc, char **argv)
 		}
 		double t = now();
 		settle_hidden(t);
+		release_deferred();
 		settle_first(t);
 
 		/* The jelly: springs stepped in small steps, whatever the frame rate. */

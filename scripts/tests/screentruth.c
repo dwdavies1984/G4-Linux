@@ -76,6 +76,10 @@ static int find_shown(const char *cls, Window *out)
 	return found;
 }
 
+/* (A window can go between being listed and being read: an X error, not a reason to stop.) */
+static int x_errors;
+static int on_x_error(Display *d, XErrorEvent *e) { (void)d; (void)e; x_errors++; return 0; }
+
 static double now(void)
 {
 	struct timespec t;
@@ -184,6 +188,7 @@ int main(int argc, char **argv)
 	double secs = atof(argv[1]);
 	if (!(dpy = XOpenDisplay(NULL))) { fprintf(stderr, "no display\n"); return 2; }
 	root = DefaultRootWindow(dpy);
+	XSetErrorHandler(on_x_error);
 	if (getenv("SCREENTRUTH_WAIT_MS")) wait_ms = atoi(getenv("SCREENTRUTH_WAIT_MS"));
 	Window wins[MAXW];
 	int n = find_shown(argv[2], wins);

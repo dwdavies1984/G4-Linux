@@ -10,6 +10,7 @@
 #   scripts/tests/compositor-truth.sh [COMPOSITOR.c] [VAR=value...]      (in the forge VM)
 #   e.g. scripts/tests/compositor-truth.sh shell/g4-compositor.c G4_BOXES=1 G4_PACE=150
 #   TARGET=activity: Activity Monitor too (in the VM it hardly changes).  SHADOWS=0: off.
+#   EFFECTS=1: a small window opening and closing all the while.
 #
 # Exits 0 if the screen was right every time, 1 if not, 2 if the scene didn't start, 3 if
 # hardly anything changed (nothing tested). With the separate-boxes change of 17 December
@@ -52,7 +53,14 @@ for k in $(seq 1 20); do xwininfo -root -tree | grep -qi '"TruthTop"' && break; 
 sleep 3
 kill -0 $C 2>/dev/null || { echo "the compositor stopped:"; tail -3 $T/comp.log; exit 2; }
 # (Reading the screen a frame's pacing and more after the window: G4_PACE + 200 ms.)
-wait=150; for a in "$@"; do case $a in G4_PACE=*) wait=$(( ${a#G4_PACE=} + 200 ));; esac; done
+wait=150; effects=0
+for a in "$@"; do case $a in G4_PACE=*) wait=$(( ${a#G4_PACE=} + 200 ));; EFFECTS=1) effects=1;; esac; done
+# EFFECTS=1: a small window opening and closing all the while (its effects playing, when
+# others' drawing waits: it must still come).
+if [ $effects = 1 ]; then
+	( while :; do xterm -class TruthFx -geometry 20x4+700+300 -e sleep 0.5; sleep 0.2; done ) & PIDS+=($!)
+	wait=$((wait + 150)); SECONDS_=${SECONDS_:-24}      # (a frame's pacing, an effect's length and more)
+fi
 SCREENTRUTH_WAIT_MS=$wait $T/screentruth ${SECONDS_:-14} all; ok=$?
 kill -0 $C 2>/dev/null || { echo "the compositor stopped while it was read:"; tail -3 $T/comp.log; exit 2; }
 [ $ok = 2 ] && echo "no windows to read"
