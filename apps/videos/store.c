@@ -186,7 +186,7 @@ static char *settings_file(void)
 
 void vset_load(void)
 {
-	vset = (VSettings){OUT_AUTO, 100, 880, 600};
+	vset = (VSettings){OUT_AUTO, 100, 880, 600, NULL};
 	g_autofree char *f = settings_file();
 	g_autoptr(GKeyFile) k = g_key_file_new();
 	if (!g_key_file_load_from_file(k, f, G_KEY_FILE_NONE, NULL))
@@ -198,6 +198,7 @@ void vset_load(void)
 			vset.output = i;
 	if (g_key_file_has_key(k, "Videos", "volume", NULL))
 		vset.volume = CLAMP(g_key_file_get_double(k, "Videos", "volume", NULL), 0, 100);
+	vset.recent = g_key_file_get_string_list(k, "Videos", "recent-locations", NULL, NULL);
 	int w = g_key_file_get_integer(k, "Videos", "library-width", NULL), h = g_key_file_get_integer(k, "Videos", "library-height", NULL);
 	if (w >= 400 && h >= 300) {
 		vset.lib_w = w;
@@ -216,6 +217,8 @@ void vset_save(void)
 	g_key_file_set_double(k, "Videos", "volume", floor(vset.volume + .5));
 	g_key_file_set_integer(k, "Videos", "library-width", vset.lib_w);
 	g_key_file_set_integer(k, "Videos", "library-height", vset.lib_h);
+	if (vset.recent && *vset.recent)
+		g_key_file_set_string_list(k, "Videos", "recent-locations", (const char *const *)vset.recent, g_strv_length(vset.recent));
 	g_key_file_save_to_file(k, f, NULL);
 }
 
@@ -247,6 +250,24 @@ gboolean is_video_name(const char *name)
 	static const char *const ends[] = {"mp4", "m4v", "mov", "mkv", "webm", "avi", "mpg", "mpeg", "vob", "ogv", "wmv",
 					   "flv", "3gp", "ts", "mts", "m2ts", "divx", "dv", NULL};
 	return ends_with_any(name, ends);
+}
+
+gboolean is_playlist_name(const char *name)
+{
+	static const char *const ends[] = {"m3u", "m3u8", "pls", NULL};
+	return ends_with_any(name, ends);
+}
+
+/* An address to stream from (http, https, rtsp...), not a file. */
+gboolean is_url(const char *path)
+{
+	const char *c = strstr(path, "://");
+	if (!c || c == path || g_str_has_prefix(path, "file://") || g_str_has_prefix(path, "cdda://"))
+		return FALSE;
+	for (const char *p = path; p < c; p++)
+		if (!g_ascii_isalnum(*p) && *p != '+' && *p != '-' && *p != '.')
+			return FALSE;
+	return TRUE;
 }
 
 gboolean is_audio_name(const char *name)

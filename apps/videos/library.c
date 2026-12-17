@@ -16,7 +16,7 @@
 typedef struct {
 	char *path, *name;
 	gint64 mtime, size;
-	gboolean recording, dvd;
+	gboolean recording, dvd, cd;
 } Item;
 
 static GtkWidget *win, *stack, *now_box, *lib_box, *search, *tabs[2], *menu_gl;
@@ -108,7 +108,19 @@ static void scan(void)
 			g_dir_close(d);
 	}
 	g_ptr_array_sort(items, newest_first);
-	/* A DVD in the drive (mounted, with VIDEO_TS): first of all. */
+	/* What's in the drive, mounted or not: a DVD, an audio CD; first of all. */
+	g_autoptr(GPtrArray) discs = disc_list();
+	for (guint k = discs->len; k > 0; k--) {
+		Disc *dc = discs->pdata[k - 1];
+		Item *d = g_new0(Item, 1);
+		d->path = dc->kind == DISC_CD ? g_strconcat("cdda://", dc->dev, NULL) : g_strdup(dc->dev);
+		d->name = g_strdelimit(g_strdup(dc->label), "_", ' ');
+		d->mtime = g_get_real_time() / G_USEC_PER_SEC;
+		d->dvd = TRUE;
+		d->cd = dc->kind == DISC_CD;
+		g_ptr_array_insert(items, 0, d);
+	}
+	/* And a DVD's folder mounted from elsewhere (a disc image, say). */
 	g_autofree char *mounts = NULL;
 	if (g_file_get_contents("/proc/self/mounts", &mounts, NULL, NULL)) {
 		g_auto(GStrv) lines = g_strsplit(mounts, "\n", -1);
@@ -116,8 +128,12 @@ static void scan(void)
 			g_auto(GStrv) f = g_strsplit(lines[i], " ", 3);
 			if (g_strv_length(f) < 2)
 				continue;
+			gboolean drive = FALSE;
+			for (guint k = 0; k < discs->len; k++)
+				drive |= !strcmp(((Disc *)discs->pdata[k])->dev, f[0]);
 			g_autofree char *mp = g_strcompress(f[1]);
-			if ((g_str_has_prefix(mp, "/media/") || g_str_has_prefix(mp, "/run/media/") || g_str_has_prefix(mp, "/mnt/")) && is_dvd(mp)) {
+			if (!drive && (g_str_has_prefix(mp, "/media/") || g_str_has_prefix(mp, "/run/media/") || g_str_has_prefix(mp, "/mnt/")) &&
+			    is_dvd(mp)) {
 				Item *d = g_new0(Item, 1);
 				d->path = g_strdup(mp);
 				d->name = g_path_get_basename(mp);
@@ -136,7 +152,7 @@ typedef struct {
 	char *path;
 	gint64 mtime;
 	int w, h;
-	gboolean progress, dvd;
+	gboolean progress, dvd, cd;
 } Card;
 
 static void card_free(gpointer data, GClosure *cl)
@@ -188,7 +204,8 @@ static gboolean draw_card(GtkWidget *w, cairo_t *cr, Card *c)
 		cairo_set_source(cr, g);
 		cairo_paint(cr);
 		cairo_pattern_destroy(g);
-		const char *icon = c->dvd ? "media-optical-dvd-symbolic" : v && v->audio_only ? "audio-x-generic-symbolic" : "video-x-generic-symbolic";
+		const char *icon = c->cd ? "media-optical-cd-audio-symbolic" : c->dvd ? "media-optical-dvd-symbolic"
+				   : v && v->audio_only ? "audio-x-generic-symbolic" : "video-x-generic-symbolic";
 		GtkIconInfo *ii = gtk_icon_theme_lookup_icon(gtk_icon_theme_get_default(), icon, 32, GTK_ICON_LOOKUP_FORCE_SYMBOLIC);
 		GdkRGBA white = {1, 1, 1, .55};
 		GdkPixbuf *ic = ii ? gtk_icon_info_load_symbolic(ii, &white, NULL, NULL, NULL, NULL, NULL) : NULL;
@@ -268,6 +285,7 @@ static GtkWidget *card(const Item *i, int w, gboolean progress)
 	c->mtime = i->mtime;
 	c->progress = progress;
 	c->dvd = i->dvd;
+	c->cd = i->cd;
 	g_signal_connect_data(pic, "draw", G_CALLBACK(draw_card), c, card_free, 0);
 	g_object_set_data(G_OBJECT(pic), "path", c->path);
 	gtk_container_add(GTK_CONTAINER(ev), pic);
@@ -283,7 +301,7 @@ static GtkWidget *card(const Item *i, int w, gboolean progress)
 	gtk_widget_set_margin_start(t, 4);
 	gtk_box_pack_start(GTK_BOX(box), t, FALSE, FALSE, 0);
 	Video *v = store_get(i->path);
-	g_autofree char *when = i->dvd ? g_strdup("DVD") : when_words(i->mtime);
+	g_autofree char *when = i->cd ? g_strdup("In the drive") : i->dvd ? g_strdup("DVD") : when_words(i->mtime);
 	g_autofree char *left = progress && v && v->duration > 0 ? time_words(v->duration - v->position, FALSE) : NULL;
 	g_autofree char *sub = left ? g_strdup_printf("%s left", left) : g_strdup(when);
 	GtkWidget *s = gtk_label_new(sub);
@@ -459,6 +477,9 @@ void open_file_dialog(GtkWindow *parent)
 	gtk_file_filter_set_name(f, "Videos and sound");
 	gtk_file_filter_add_mime_type(f, "video/*");
 	gtk_file_filter_add_mime_type(f, "audio/*");
+	gtk_file_filter_add_pattern(f, "*.m3u");
+	gtk_file_filter_add_pattern(f, "*.m3u8");
+	gtk_file_filter_add_pattern(f, "*.pls");
 	gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(fc), f);
 	const char *vids = g_get_user_special_dir(G_USER_DIRECTORY_VIDEOS);
 	if (vids)
@@ -468,6 +489,72 @@ void open_file_dialog(GtkWindow *parent)
 		for (GSList *l = files; l; l = l->next)
 			player_open(l->data);
 		g_slist_free_full(files, g_free);
+	}
+	g_object_unref(fc);
+}
+
+/* Open Location (QuickTime's): an address to stream (a radio station, a video on a
+ * server), the last few kept to choose again. */
+void open_location_dialog(GtkWindow *parent)
+{
+	GtkWidget *d = gtk_dialog_new_with_buttons("Open Location", parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+						   "Cancel", GTK_RESPONSE_CANCEL, "Open", GTK_RESPONSE_ACCEPT, NULL);
+	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_ACCEPT);
+	GtkWidget *box = gtk_dialog_get_content_area(GTK_DIALOG(d));
+	gtk_container_set_border_width(GTK_CONTAINER(box), 14);
+	gtk_box_set_spacing(GTK_BOX(box), 8);
+	GtkWidget *l = gtk_label_new("Enter the address of a video or a radio station:");
+	gtk_label_set_xalign(GTK_LABEL(l), 0);
+	gtk_box_pack_start(GTK_BOX(box), l, FALSE, FALSE, 0);
+	GtkWidget *combo = gtk_combo_box_text_new_with_entry();
+	for (int i = 0; vset.recent && vset.recent[i]; i++)
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), vset.recent[i]);
+	GtkWidget *entry = gtk_bin_get_child(GTK_BIN(combo));
+	gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "https://");
+	gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
+	gtk_entry_set_width_chars(GTK_ENTRY(entry), 46);
+	/* (an address on the clipboard: offered) */
+	g_autofree char *clip = gtk_clipboard_wait_for_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
+	if (clip && is_url(g_strstrip(clip)) && !strchr(clip, '\n'))
+		gtk_entry_set_text(GTK_ENTRY(entry), clip);
+	gtk_box_pack_start(GTK_BOX(box), combo, FALSE, FALSE, 0);
+	gtk_widget_show_all(d);
+	if (gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_ACCEPT) {
+		g_autofree char *url = g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(entry))));
+		if (*url && !strstr(url, "://")) {
+			char *with = g_strconcat("https://", url, NULL);
+			g_free(url);
+			url = with;
+		}
+		if (is_url(url)) {
+			/* (kept: the newest first, ten at most) */
+			GPtrArray *keep = g_ptr_array_new();
+			g_ptr_array_add(keep, g_strdup(url));
+			for (int i = 0; vset.recent && vset.recent[i] && keep->len < 10; i++)
+				if (strcmp(vset.recent[i], url))
+					g_ptr_array_add(keep, g_strdup(vset.recent[i]));
+			g_ptr_array_add(keep, NULL);
+			g_strfreev(vset.recent);
+			vset.recent = (char **)g_ptr_array_free(keep, FALSE);
+			vset_save();
+			player_open(url);
+		}
+	}
+	gtk_widget_destroy(d);
+}
+
+/* A folder's videos, one after another (a playlist). */
+void open_folder_dialog(GtkWindow *parent)
+{
+	GtkFileChooserNative *fc = gtk_file_chooser_native_new("Play a Folder", parent, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
+							       "Play", "Cancel");
+	const char *vids = g_get_user_special_dir(G_USER_DIRECTORY_VIDEOS);
+	if (vids)
+		gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(fc), vids);
+	if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(fc)) == GTK_RESPONSE_ACCEPT) {
+		g_autofree char *f = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(fc));
+		if (f)
+			player_open(f);
 	}
 	g_object_unref(fc);
 }
@@ -496,6 +583,18 @@ static void m_open(GtkMenuItem *m, gpointer u)
 {
 	(void)m; (void)u;
 	open_file_dialog(GTK_WINDOW(win));
+}
+
+static void m_location(GtkMenuItem *m, gpointer u)
+{
+	(void)m; (void)u;
+	open_location_dialog(GTK_WINDOW(win));
+}
+
+static void m_folder(GtkMenuItem *m, gpointer u)
+{
+	(void)m; (void)u;
+	open_folder_dialog(GTK_WINDOW(win));
 }
 
 static void m_record(GtkMenuItem *m, gpointer u)
@@ -527,6 +626,8 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 		return FALSE;
 	if (e->keyval == GDK_KEY_o)
 		open_file_dialog(GTK_WINDOW(win));
+	else if (e->keyval == GDK_KEY_l)
+		open_location_dialog(GTK_WINDOW(win));
 	else if (e->keyval == GDK_KEY_f)
 		gtk_widget_grab_focus(search);
 	else if (e->keyval == GDK_KEY_w || e->keyval == GDK_KEY_q)
@@ -640,6 +741,12 @@ void library_show(void)
 	GtkWidget *menu = gtk_menu_new();
 	GtkWidget *mi = gtk_menu_item_new_with_label("Open File…");
 	g_signal_connect(mi, "activate", G_CALLBACK(m_open), NULL);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
+	mi = gtk_menu_item_new_with_label("Open Location…");
+	g_signal_connect(mi, "activate", G_CALLBACK(m_location), NULL);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
+	mi = gtk_menu_item_new_with_label("Open Folder…");
+	g_signal_connect(mi, "activate", G_CALLBACK(m_folder), NULL);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
 	mi = gtk_menu_item_new_with_label("New Screen Recording");
 	g_signal_connect(mi, "activate", G_CALLBACK(m_record), NULL);

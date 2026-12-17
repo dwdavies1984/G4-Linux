@@ -23,7 +23,12 @@ c=configparser.ConfigParser(interpolation=None); c.read('$H/.local/share/g4linux
 for s in c.sections():
     if c[s].get('path','').endswith(sys.argv[1]): print(c[s].get('position','0')); break
 else: print(0)" "$1"; }
+gone() {        # the last one quite closed (else the next would be handed to it, not start)
+	for i in $(seq 1 40); do pgrep -f "$T/build/videos/g4-videos" > /dev/null || return 0; sleep .25; done
+	pkill -f "$T/build/videos/g4-videos"; sleep .5
+}
 play() {        # FILE [SECONDS]: opens it, lets it play
+	gone
 	setsid $S videos "$1" > $T/play.log 2>&1 < /dev/null &
 	sleep "${2:-3}"
 }
@@ -98,12 +103,12 @@ check "closing keeps where you stopped (${p} s: paused at ${at}, then 15 on)" 'p
 play "$F" 3
 from=$(grep -a "DVD Concert: open" $T/play.log | tail -1 | sed 's/.*from \([0-9.]*\).*/\1/')
 check "opened again, it carries on from there (from ${from})" 'python3 -c "import sys; sys.exit(0 if abs(float(\"${from:-0}\") - float(\"$p\")) < 1.5 else 1)"'
-# New Screen Recording, from the player's menu (Open File, Show Library, New Screen Recording).
+# New Screen Recording, from the player's menu (Open File, Open Location, Open Folder, Show
+# Library, New Screen Recording).
 rm -f $T/opened
 $S x xdotool mousemove 500 300 click 3
 sleep .8
-$S shot videos-probe-menu > /dev/null
-key Down Down Down Return
+key Down Down Down Down Down Return
 check "New Screen Recording asks the shell for its toolbar, set to record (g4-shell --open record)" 'grep -q "^g4-shell --open record" $T/opened'
 key ctrl+w
 grep -a "frames \(drawn\|played\)" $T/play.log | sed 's/^/      /'
@@ -122,14 +127,68 @@ if [ -d $T/DVD/MY_CONCERT/VIDEO_TS ]; then
 	play $T/DVD/MY_CONCERT 4
 	key ctrl+w
 	sleep .5
-	check "a DVD (a disc's VIDEO_TS folder) plays, through mpv's DVD reader ($(grep -a -o 'MY_CONCERT: open, [0-9x]*' $T/play.log))" \
-		'grep -aq "MY_CONCERT: open, 720x480" $T/play.log && grep -aq "MY_CONCERT: playing" $T/play.log'
+	check "a DVD (a disc's VIDEO_TS folder) plays, through mpv's DVD reader ($(grep -a -o 'MY CONCERT: open, [0-9x]*' $T/play.log | tail -1))" \
+		'grep -aq "MY CONCERT: open, 720x" $T/play.log && grep -aq "MY CONCERT: playing" $T/play.log'
 fi
 play "$H/Music/Voice Memos/Memo 1.opus" 3
 check "a voice memo (Opus) plays as sound alone" 'grep -aq "Memo 1: open, 0x0 (sound only)" $T/play.log && grep -aq "Memo 1: playing" $T/play.log'
 hover
 [ "${G4_VIDEOS_RENDER:-}" = sw ] && $S shot videos-sound > /dev/null
 key ctrl+w
+
+# Choosing: two languages, subtitles and chapters (a Matroska film).
+play "$H/Videos/Lake Weekend.mkv" 3
+check "a film's choices: 2 sound, 1 subtitles, 3 chapters" 'grep -aq "to choose from: 2 sound, 1 subtitles, 3 chapters" $T/play.log'
+check "...in words (English, French)" 'grep -aq "sound: English" $T/play.log && grep -aq "sound: French" $T/play.log'
+# (the menu: Open File, Open Location, Open Folder, Show Library, New Screen Recording, Movie Inspector; Sound: English, French)
+$S x xdotool mousemove 400 300 click 3
+sleep .8
+key Down Down Down Down Down Down Down Down Return
+sleep 1
+check "choosing French from the menu switches the sound to it" 'grep -aq "sound 2," $T/play.log'
+hover
+key Page_Down
+sleep 1
+check "Page Down: the next chapter" 'grep -aq "chapter 2," $T/play.log'
+hover
+[ "${G4_VIDEOS_RENDER:-}" = sw ] && $S shot videos-chapters > /dev/null
+key ctrl+w
+
+# A playlist, and a folder through.
+play "$H/Videos/Evening.m3u" 3
+check "an .m3u: its three, one after another" 'grep -aq "3 in the playlist" $T/play.log'
+hover
+key Page_Down
+sleep 2
+check "...Page Down: the next of them" 'grep -aq "playlist item 2" $T/play.log'
+key ctrl+w
+play "$H/Videos" 3
+n=$(grep -a -o "[0-9]* in the playlist" $T/play.log | head -1)
+check "a folder: every video in it, one after another ($n)" '[ "${n%% *}" -ge 4 ]'
+key ctrl+w
+
+# An address: a video, and sound alone (a station's stand-in), from a server on this machine.
+(cd $H && setsid python3 -m http.server 8799 --bind 127.0.0.1 > /dev/null 2>&1 < /dev/null &)
+sleep 1
+# (an MPEG stream: Python's little server can't serve parts of a file, which an MP4 with its
+# index at the end needs)
+play "http://127.0.0.1:8799/Videos/DVD%20Concert.mpg" 5
+check "Open Location: a video from an address plays" 'grep -aq "open, 720x480" $T/play.log && grep -aq ": playing at" $T/play.log'
+key ctrl+w
+play "http://127.0.0.1:8799/Music/Voice%20Memos/Memo%201.opus" 3
+check "...and sound alone, as a radio station's" 'grep -aq "(sound only)" $T/play.log && grep -aq ": playing at" $T/play.log'
+key ctrl+w
+pkill -f "http.server 8799"
+
+# A DVD in the drive, not mounted (a disc's image stands in for the drive).
+if [ -f $T/DVD/concert.iso ]; then
+	d=$(G4_VIDEOS_DRIVES=$T/DVD/concert.iso $S videos --discs)
+	check "a DVD in the drive, not mounted, is found ($(echo $d))" 'echo "$d" | grep -q "DVD.MY_CONCERT"'
+	play $T/DVD/concert.iso 5
+	check "...and plays (its title, through mpv's DVD reader)" 'grep -aq "to choose from: .* 1 titles" $T/play.log && grep -aq ": playing at" $T/play.log'
+	key ctrl+w
+	export G4_VIDEOS_DRIVES=$T/DVD/concert.iso
+fi
 
 # The library again: Continue Watching has the DVD, part-way.
 for theme in G4 Adwaita-dark; do

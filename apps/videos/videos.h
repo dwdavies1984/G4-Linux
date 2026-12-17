@@ -51,9 +51,48 @@ const char *engine_renderer(Engine *e);      /* "XVideo", "X11", "OpenGL" or "so
 char *engine_stats(Engine *e);               /* frames shown, dropped... */
 const char *engine_title(Engine *e);         /* the file's own title, if it says one */
 
+/* What's offered to choose among: audio and subtitle tracks, chapters, a DVD's titles,
+ * the playlist. */
+typedef struct {
+	gint64 id;             /* tracks: mpv's id; the others: the index */
+	char *label;
+	gboolean selected;
+} Choice;
+void choice_free(Choice *c);
+GPtrArray *engine_tracks(Engine *e, const char *type);   /* "audio" or "sub" */
+void engine_set_track(Engine *e, const char *type, gint64 id);   /* 0: none */
+void engine_add_subtitle(Engine *e, const char *file);
+GPtrArray *engine_chapters(Engine *e);
+void engine_set_chapter(Engine *e, int i);
+void engine_step_chapter(Engine *e, int d);
+GPtrArray *engine_titles(Engine *e);         /* a DVD's titles */
+void engine_set_title(Engine *e, int i);
+GPtrArray *engine_playlist(Engine *e);
+int engine_playlist_count(Engine *e);
+void engine_playlist_go(Engine *e, int i);
+void engine_playlist_step(Engine *e, int d);
+const char *engine_playing_path(Engine *e);  /* the playlist's current file */
+char *engine_chosen_words(Engine *e);        /* (the tests') */
+gboolean is_url(const char *path);
+gboolean is_playlist_name(const char *name);
+
+/* ---- Discs in the drive (disc.c) ---- */
+
+enum { DISC_NONE, DISC_DVD, DISC_CD };
+typedef struct {
+	char *dev;
+	int kind;
+	char *label;
+} Disc;
+GPtrArray *disc_list(void);                  /* Disc: what the drives hold */
+void disc_free(Disc *d);
+char *disc_title(const char *dev);
+
 /* ---- Players (player.c) ---- */
 
-void player_open(const char *path);
+void player_open(const char *path);         /* a file, folder, playlist, DVD, cdda://DEVICE or URL */
+void open_location_dialog(GtkWindow *parent);
+void open_folder_dialog(GtkWindow *parent);
 int players_open(void);
 
 /* ---- The library (library.c) ---- */
@@ -110,6 +149,7 @@ typedef struct {
 	int output;            /* OUT_... */
 	double volume;
 	int lib_w, lib_h;
+	char **recent;         /* Open Location's last few addresses */
 } VSettings;
 extern VSettings vset;
 void vset_load(void);

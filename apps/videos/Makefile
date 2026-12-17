@@ -12,7 +12,7 @@ PKGS = gtk+-3.0 mpv x11
 override CFLAGS += -std=gnu11 -Wall -Wextra -DG_LOG_DOMAIN=\"g4-videos\" $(shell $(PKG_CONFIG) --cflags $(PKGS))
 LDLIBS += $(shell $(PKG_CONFIG) --libs $(PKGS)) -ldl -lm
 
-SRC = main.c engine.c player.c library.c thumbs.c store.c
+SRC = main.c engine.c player.c library.c thumbs.c store.c disc.c
 OBJ = $(SRC:.c=.o)
 
 all: g4-videos

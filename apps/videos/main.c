@@ -5,6 +5,8 @@
  *   g4-videos FILE...                each in a player window
  *   g4-videos --thumbnail IN OUT N   (thumbs.c's helper) a frame of IN, N pixels, to OUT
  *   g4-videos --self-test            check the times' words, where-you-stopped, names
+ *   g4-videos --discs                what the drives hold (a DVD, an audio CD), as the
+ *                                    library sees it
  *
  * G4_VIDEOS_TIMING=1 says how long it took to show or start playing, which renderer it
  * chose, and, as each player closes, how its frames went.
@@ -98,9 +100,11 @@ static void on_open(GApplication *a, GFile **files, int n, const char *hint, gpo
 {
 	(void)a; (void)hint; (void)u;
 	for (int i = 0; i < n; i++) {
+		/* (a file's path; an address, a cdda:// disc, as it's written) */
 		g_autofree char *path = g_file_get_path(files[i]);
-		if (path)
-			player_open(path);
+		g_autofree char *uri = path ? NULL : g_file_get_uri(files[i]);
+		if (path || uri)
+			player_open(path ? path : uri);
 	}
 }
 
@@ -115,6 +119,17 @@ int main(int argc, char **argv)
 	}
 	if (argc == 2 && !strcmp(argv[1], "--self-test"))
 		return self_test();
+	if (argc == 2 && !strcmp(argv[1], "--discs")) {
+		/* (what the drives hold, as the library sees it) */
+		g_autoptr(GPtrArray) d = disc_list();
+		for (guint i = 0; i < d->len; i++) {
+			Disc *x = d->pdata[i];
+			printf("%s\t%s\t%s\n", x->dev, x->kind == DISC_DVD ? "DVD" : "audio CD", x->label);
+		}
+		if (!d->len)
+			printf("no disc\n");
+		return 0;
+	}
 	if (argc == 2 && (!strcmp(argv[1], "--version") || !strcmp(argv[1], "-v"))) {
 		printf("Videos %s (g4-videos), for G4 Linux\n", VIDEOS_VERSION);
 		return 0;

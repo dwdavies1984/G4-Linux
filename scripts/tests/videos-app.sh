@@ -75,7 +75,18 @@ data)
 	if command -v dvdauthor > /dev/null; then
 		export VIDEO_FORMAT=NTSC; mkdir -p "$T/DVD"
 		dvdauthor -o "$T/DVD/MY_CONCERT" -t "$V/DVD Concert.mpg" > /dev/null 2>&1 && dvdauthor -o "$T/DVD/MY_CONCERT" -T > /dev/null 2>&1
+		# ...and as a disc's image, for the drive's stand-in (G4_VIDEOS_DRIVES).
+		command -v genisoimage > /dev/null && genisoimage -quiet -dvd-video -V MY_CONCERT -o "$T/DVD/concert.iso" "$T/DVD/MY_CONCERT" 2> /dev/null
 	fi
+	# Two languages, subtitles and chapters (Matroska), as a film's.
+	printf '1\n00:00:01,000 --> 00:00:06,000\nKia ora, welcome.\n\n2\n00:00:07,000 --> 00:00:12,000\nThis is a test of subtitles.\n' > $T/subs.srt
+	printf ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=8000\ntitle=Arrival\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=8000\nEND=16000\ntitle=The Lake\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=16000\nEND=24000\ntitle=Home Again\n' > $T/chapters.txt
+	make_one -f lavfi -i "testsrc2=size=640x360:rate=25" -f lavfi -i "sine=f=300:sample_rate=48000" -f lavfi -i "sine=f=600:sample_rate=48000" \
+		-i $T/subs.srt -i $T/chapters.txt -map 0:v -map 1:a -map 2:a -map 3:s -map_metadata 4 -map_chapters 4 -t 24 \
+		-c:v libx264 -pix_fmt yuv420p -c:a aac -c:s srt -metadata:s:a:0 language=eng -metadata:s:a:1 language=fre \
+		-metadata:s:s:0 language=eng "$V/Lake Weekend.mkv"
+	# A playlist of three, by their names beside it.
+	printf '#EXTM3U\nOld Camcorder.avi\nHoliday in Nelson.mp4\nDVD Concert.mpg\n' > "$V/Evening.m3u"
 	touch -d "-3 days" "$V/Old Camcorder.avi"; touch -d "-9 days" "$V/Family/Wedding Highlights.mkv"; touch -d "-90 days" "$V/Holiday in Nelson.mp4"
 	find $H/Videos $H/Desktop $H/Music $T/DVD -type f -printf '%s\t%P\n' 2> /dev/null | sort -k2 ;;
 start)

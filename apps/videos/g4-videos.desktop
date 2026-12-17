@@ -9,7 +9,7 @@ Terminal=false
 StartupNotify=true
 StartupWMClass=Videos
 Categories=GTK;AudioVideo;Video;Player;
-MimeType=video/mp4;video/x-matroska;video/webm;video/mpeg;video/x-msvideo;video/quicktime;video/ogg;video/x-ms-wmv;video/x-flv;video/3gpp;video/mp2t;video/dv;video/x-m4v;
+MimeType=video/mp4;video/x-matroska;video/webm;video/mpeg;video/x-msvideo;video/quicktime;video/ogg;video/x-ms-wmv;video/x-flv;video/3gpp;video/mp2t;video/dv;video/x-m4v;audio/x-mpegurl;audio/x-scpls;application/vnd.apple.mpegurl;x-content/video-dvd;x-content/audio-cdda;
 Keywords=video;movie;player;quicktime;dvd;mp4;screen recording;
 Actions=record;
 

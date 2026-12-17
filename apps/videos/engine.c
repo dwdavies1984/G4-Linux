@@ -187,6 +187,13 @@ static void read_state(Engine *e)
 		e->volume = d;
 	if (mpv_get_property(e->mpv, "mute", MPV_FORMAT_FLAG, &flag) >= 0)
 		e->muted = flag;
+	/* (a stream's title changes: a radio station's song) */
+	char *t = mpv_get_property_string(e->mpv, "media-title");
+	if (t && g_strcmp0(t, e->title)) {
+		g_free(e->title);
+		e->title = g_strdup(t);
+	}
+	mpv_free(t);
 }
 
 static void read_size(Engine *e)
@@ -219,6 +226,16 @@ static gboolean on_wake(gpointer p)
 			mpv_free(t);
 			read_state(e);
 			read_size(e);
+			if (g_getenv("G4_VIDEOS_TEST")) {
+				g_autoptr(GPtrArray) a = engine_tracks(e, "audio"), s = engine_tracks(e, "sub"), c = engine_chapters(e),
+						     t = engine_titles(e), l = engine_playlist(e);
+				g_printerr("g4-videos: to choose from: %u sound, %u subtitles, %u chapters, %u titles, %u in the playlist\n",
+					   a->len, s->len, c->len, t->len, l->len);
+				for (guint i = 0; i < a->len; i++)
+					g_printerr("g4-videos:   sound: %s%s\n", ((Choice *)a->pdata[i])->label, ((Choice *)a->pdata[i])->selected ? " (chosen)" : "");
+				for (guint i = 0; i < s->len; i++)
+					g_printerr("g4-videos:   subtitles: %s%s\n", ((Choice *)s->pdata[i])->label, ((Choice *)s->pdata[i])->selected ? " (chosen)" : "");
+			}
 			if (e->calls.ready)
 				e->calls.ready(e->u, e->vw, e->vh, e->audio_only);
 			break;
@@ -288,6 +305,9 @@ gboolean is_dvd(const char *path)
 {
 	if (g_str_has_prefix(path, "/dev/"))
 		return TRUE;
+	/* (a disc's image) */
+	if (g_str_has_suffix(path, ".iso") || g_str_has_suffix(path, ".ISO"))
+		return TRUE;
 	g_autofree char *base = g_path_get_basename(path);
 	if (!g_ascii_strcasecmp(base, "VIDEO_TS") && g_file_test(path, G_FILE_TEST_IS_DIR))
 		return TRUE;
@@ -295,15 +315,58 @@ gboolean is_dvd(const char *path)
 	return g_file_test(ts, G_FILE_TEST_IS_DIR);
 }
 
+/* (names sorted as people do: "Episode 2" before "Episode 10") */
+static int by_name(gconstpointer a, gconstpointer b)
+{
+	g_autofree char *x = g_utf8_collate_key_for_filename(*(char *const *)a, -1);
+	g_autofree char *y = g_utf8_collate_key_for_filename(*(char *const *)b, -1);
+	return strcmp(x, y);
+}
+
+/* What it is decides how mpv's asked for it:
+ *   cdda://DEVICE   an audio CD: its tracks are the chapters
+ *   a DVD           its longest title (mpv's DVD reader, libdvdnav; libdvdcss for
+ *                   scrambled ones). mpv shows no DVD menus: the titles and chapters are
+ *                   offered instead.
+ *   a folder        every video in it, by name, as a playlist
+ *   an address      streamed (http, https, rtsp...: a radio station, say)
+ *   a file          (an .m3u or .pls is a playlist: mpv reads it) */
 static void load(Engine *e)
 {
-	if (is_dvd(e->path)) {
-		mpv_set_option_string(e->mpv, "dvd-device", e->path);
+	const char *path = e->path;
+	if (g_str_has_prefix(path, "cdda://")) {
+		if (path[7])
+			mpv_set_option_string(e->mpv, "cdrom-device", path + 7);
+		const char *cmd[] = {"loadfile", "cdda://", NULL};
+		mpv_command_async(e->mpv, 0, cmd);
+		return;
+	}
+	if (!is_url(path) && is_dvd(path)) {
+		mpv_set_option_string(e->mpv, "dvd-device", path);
 		const char *cmd[] = {"loadfile", "dvd://", NULL};
 		mpv_command_async(e->mpv, 0, cmd);
 		return;
 	}
-	const char *cmd[] = {"loadfile", e->path, NULL};
+	if (!is_url(path) && g_file_test(path, G_FILE_TEST_IS_DIR)) {
+		GPtrArray *files = g_ptr_array_new_with_free_func(g_free);
+		GDir *d = g_dir_open(path, 0, NULL);
+		const char *n;
+		while (d && (n = g_dir_read_name(d)))
+			if (n[0] != '.' && (is_video_name(n) || is_audio_name(n)))
+				g_ptr_array_add(files, g_build_filename(path, n, NULL));
+		if (d)
+			g_dir_close(d);
+		g_ptr_array_sort(files, by_name);
+		for (guint i = 0; i < files->len; i++) {
+			const char *cmd[] = {"loadfile", files->pdata[i], i ? "append" : "replace", NULL};
+			mpv_command_async(e->mpv, 0, cmd);
+		}
+		if (!files->len && e->calls.failed)
+			e->calls.failed(e->u, "There are no videos in this folder.");
+		g_ptr_array_unref(files);
+		return;
+	}
+	const char *cmd[] = {"loadfile", path, NULL};
 	mpv_command_async(e->mpv, 0, cmd);
 }
 
@@ -582,6 +645,12 @@ Engine *engine_new(const char *path, double start, const EngineCalls *calls, gpo
 	mpv_observe_property(m, 0, "duration", MPV_FORMAT_DOUBLE);
 	mpv_observe_property(m, 0, "volume", MPV_FORMAT_DOUBLE);
 	mpv_observe_property(m, 0, "mute", MPV_FORMAT_FLAG);
+	mpv_observe_property(m, 0, "media-title", MPV_FORMAT_STRING);
+	mpv_observe_property(m, 0, "playlist-pos", MPV_FORMAT_INT64);
+	mpv_observe_property(m, 0, "playlist-count", MPV_FORMAT_INT64);
+	mpv_observe_property(m, 0, "chapter", MPV_FORMAT_INT64);
+	mpv_observe_property(m, 0, "aid", MPV_FORMAT_STRING);
+	mpv_observe_property(m, 0, "sid", MPV_FORMAT_STRING);
 	mpv_set_wakeup_callback(m, wakeup, e);
 	if (e->embed) {
 		e->widget = gtk_drawing_area_new();
@@ -750,4 +819,260 @@ char *engine_stats(Engine *e)
 				    e->frames ? e->render_us / 1000.0 / e->frames : 0, e->render_max / 1000.0, vo_drop, dec_drop);
 	mpv_free(codec);
 	return s;
+}
+
+/* ---- Choices: tracks, chapters, titles, the playlist ---- */
+
+void choice_free(Choice *c)
+{
+	if (c) {
+		g_free(c->label);
+		g_free(c);
+	}
+}
+
+static const char *node_str(mpv_node *map, const char *key)
+{
+	for (int i = 0; map->format == MPV_FORMAT_NODE_MAP && i < map->u.list->num; i++)
+		if (!strcmp(map->u.list->keys[i], key) && map->u.list->values[i].format == MPV_FORMAT_STRING)
+			return map->u.list->values[i].u.string;
+	return NULL;
+}
+
+static gint64 node_int(mpv_node *map, const char *key, gint64 none)
+{
+	for (int i = 0; map->format == MPV_FORMAT_NODE_MAP && i < map->u.list->num; i++)
+		if (!strcmp(map->u.list->keys[i], key)) {
+			mpv_node *v = &map->u.list->values[i];
+			if (v->format == MPV_FORMAT_INT64)
+				return v->u.int64;
+			if (v->format == MPV_FORMAT_FLAG)
+				return v->u.flag;
+			if (v->format == MPV_FORMAT_DOUBLE)
+				return (gint64)v->u.double_;
+		}
+	return none;
+}
+
+static double node_double(mpv_node *map, const char *key)
+{
+	for (int i = 0; map->format == MPV_FORMAT_NODE_MAP && i < map->u.list->num; i++)
+		if (!strcmp(map->u.list->keys[i], key)) {
+			mpv_node *v = &map->u.list->values[i];
+			return v->format == MPV_FORMAT_DOUBLE ? v->u.double_ : v->format == MPV_FORMAT_INT64 ? (double)v->u.int64 : 0;
+		}
+	return 0;
+}
+
+static Choice *choice(gint64 id, char *label, gboolean selected)
+{
+	Choice *c = g_new0(Choice, 1);
+	c->id = id;
+	c->label = label;
+	c->selected = selected;
+	return c;
+}
+
+/* Languages as people say them (DVDs and files give ISO 639 codes). */
+static const char *language(const char *code)
+{
+	static const char *const names[][2] = {
+		{"en", "English"}, {"eng", "English"}, {"mi", "Māori"}, {"mri", "Māori"}, {"mao", "Māori"}, {"fr", "French"},
+		{"fre", "French"}, {"fra", "French"}, {"de", "German"}, {"ger", "German"}, {"deu", "German"}, {"es", "Spanish"},
+		{"spa", "Spanish"}, {"it", "Italian"}, {"ita", "Italian"}, {"nl", "Dutch"}, {"dut", "Dutch"}, {"nld", "Dutch"},
+		{"pt", "Portuguese"}, {"por", "Portuguese"}, {"sv", "Swedish"}, {"swe", "Swedish"}, {"da", "Danish"},
+		{"dan", "Danish"}, {"no", "Norwegian"}, {"nor", "Norwegian"}, {"fi", "Finnish"}, {"fin", "Finnish"},
+		{"pl", "Polish"}, {"pol", "Polish"}, {"ru", "Russian"}, {"rus", "Russian"}, {"ja", "Japanese"},
+		{"jpn", "Japanese"}, {"zh", "Chinese"}, {"chi", "Chinese"}, {"zho", "Chinese"}, {"ko", "Korean"},
+		{"kor", "Korean"}, {"el", "Greek"}, {"gre", "Greek"}, {"he", "Hebrew"}, {"heb", "Hebrew"}, {"ar", "Arabic"},
+		{"ara", "Arabic"}, {"hi", "Hindi"}, {"hin", "Hindi"}, {"tr", "Turkish"}, {"tur", "Turkish"}, {"cs", "Czech"},
+		{"cze", "Czech"}, {"hu", "Hungarian"}, {"hun", "Hungarian"}, {"is", "Icelandic"}, {"ice", "Icelandic"},
+	};
+	for (guint i = 0; code && i < G_N_ELEMENTS(names); i++)
+		if (!g_ascii_strcasecmp(code, names[i][0]))
+			return names[i][1];
+	return code;
+}
+
+GPtrArray *engine_tracks(Engine *e, const char *type)
+{
+	GPtrArray *a = g_ptr_array_new_with_free_func((GDestroyNotify)choice_free);
+	mpv_node n;
+	if (!e->mpv || mpv_get_property(e->mpv, "track-list", MPV_FORMAT_NODE, &n) < 0)
+		return a;
+	int number = 0;
+	for (int i = 0; n.format == MPV_FORMAT_NODE_ARRAY && i < n.u.list->num; i++) {
+		mpv_node *t = &n.u.list->values[i];
+		if (g_strcmp0(node_str(t, "type"), type))
+			continue;
+		number++;
+		const char *title = node_str(t, "title"), *lang = language(node_str(t, "lang")), *codec = node_str(t, "codec");
+		gint64 ch = node_int(t, "demux-channel-count", 0);
+		GString *l = g_string_new(title && *title ? title : lang ? lang : "");
+		if (!l->len)
+			g_string_printf(l, "%s %d", !strcmp(type, "sub") ? "Subtitles" : "Track", number);
+		if (lang && title && *title && !strstr(title, lang))
+			g_string_append_printf(l, " (%s)", lang);
+		if (!strcmp(type, "audio") && codec) {
+			g_autofree char *up = g_ascii_strup(codec, -1);
+			g_string_append_printf(l, " — %s%s", !strcmp(up, "AC3") ? "Dolby Digital" : !strcmp(up, "DTS") ? "DTS" : up,
+					       ch == 6 ? " 5.1" : ch == 2 ? " stereo" : ch == 1 ? " mono" : "");
+		}
+		if (node_int(t, "external", 0))
+			g_string_append(l, " (file)");
+		g_ptr_array_add(a, choice(node_int(t, "id", 0), g_string_free(l, FALSE), node_int(t, "selected", 0)));
+	}
+	mpv_free_node_contents(&n);
+	return a;
+}
+
+void engine_set_track(Engine *e, const char *type, gint64 id)
+{
+	const char *prop = !strcmp(type, "audio") ? "aid" : !strcmp(type, "sub") ? "sid" : "vid";
+	if (id > 0)
+		mpv_set_property_async(e->mpv, 0, prop, MPV_FORMAT_INT64, &id);
+	else {
+		const char *no = "no";
+		mpv_set_property_async(e->mpv, 0, prop, MPV_FORMAT_STRING, &no);
+	}
+}
+
+void engine_add_subtitle(Engine *e, const char *file)
+{
+	const char *cmd[] = {"sub-add", file, "select", NULL};
+	mpv_command_async(e->mpv, 0, cmd);
+}
+
+GPtrArray *engine_chapters(Engine *e)
+{
+	GPtrArray *a = g_ptr_array_new_with_free_func((GDestroyNotify)choice_free);
+	mpv_node n;
+	gint64 cur = -1;
+	if (!e->mpv || mpv_get_property(e->mpv, "chapter-list", MPV_FORMAT_NODE, &n) < 0)
+		return a;
+	mpv_get_property(e->mpv, "chapter", MPV_FORMAT_INT64, &cur);
+	gboolean cd = g_str_has_prefix(e->path, "cdda://");
+	for (int i = 0; n.format == MPV_FORMAT_NODE_ARRAY && i < n.u.list->num; i++) {
+		mpv_node *c = &n.u.list->values[i];
+		const char *t = node_str(c, "title");
+		g_autofree char *at = time_words(node_double(c, "time"), FALSE);
+		/* (an audio CD's tracks; a DVD's chapters are "Chapter 1"...) */
+		char *label = t && *t && !g_str_has_prefix(t, "Chapter ") && !g_str_has_prefix(t, "Track ")
+				      ? g_strdup_printf("%s   %s", t, at)
+				      : g_strdup_printf("%s %d   %s", cd ? "Track" : "Chapter", i + 1, at);
+		g_ptr_array_add(a, choice(i, label, i == cur));
+	}
+	mpv_free_node_contents(&n);
+	return a;
+}
+
+void engine_set_chapter(Engine *e, int i)
+{
+	gint64 c = i;
+	mpv_set_property_async(e->mpv, 0, "chapter", MPV_FORMAT_INT64, &c);
+}
+
+void engine_step_chapter(Engine *e, int d)
+{
+	g_autofree char *s = g_strdup_printf("%d", d);
+	const char *cmd[] = {"add", "chapter", s, NULL};
+	mpv_command_async(e->mpv, 0, cmd);
+}
+
+/* A DVD's titles: mpv gives them as its "editions" ("title: 3 (00:59:05.600)"). */
+GPtrArray *engine_titles(Engine *e)
+{
+	GPtrArray *a = g_ptr_array_new_with_free_func((GDestroyNotify)choice_free);
+	mpv_node n;
+	gint64 cur = -1;
+	if (!e->mpv || mpv_get_property(e->mpv, "edition-list", MPV_FORMAT_NODE, &n) < 0)
+		return a;
+	mpv_get_property(e->mpv, "current-edition", MPV_FORMAT_INT64, &cur);
+	for (int i = 0; n.format == MPV_FORMAT_NODE_ARRAY && i < n.u.list->num; i++) {
+		mpv_node *t = &n.u.list->values[i];
+		gint64 id = node_int(t, "id", i);
+		const char *title = node_str(t, "title");
+		int num = 0, h = 0, m = 0, sec = 0;
+		char *label;
+		if (title && sscanf(title, "title: %d (%d:%d:%d", &num, &h, &m, &sec) == 4)
+			label = h ? g_strdup_printf("Title %d   %d:%02d:%02d", num, h, m, sec) : g_strdup_printf("Title %d   %d:%02d", num, m, sec);
+		else
+			label = title && *title ? g_strdup(title) : g_strdup_printf("Title %d", (int)id + 1);
+		g_ptr_array_add(a, choice(id, label, id == cur || node_int(t, "selected", 0)));
+	}
+	mpv_free_node_contents(&n);
+	return a;
+}
+
+void engine_set_title(Engine *e, int i)
+{
+	gint64 t = i;
+	mpv_set_property_async(e->mpv, 0, "edition", MPV_FORMAT_INT64, &t);
+}
+
+GPtrArray *engine_playlist(Engine *e)
+{
+	GPtrArray *a = g_ptr_array_new_with_free_func((GDestroyNotify)choice_free);
+	mpv_node n;
+	if (!e->mpv || mpv_get_property(e->mpv, "playlist", MPV_FORMAT_NODE, &n) < 0)
+		return a;
+	for (int i = 0; n.format == MPV_FORMAT_NODE_ARRAY && i < n.u.list->num; i++) {
+		mpv_node *it = &n.u.list->values[i];
+		const char *t = node_str(it, "title"), *f = node_str(it, "filename");
+		char *label;
+		if (t && *t)
+			label = g_strdup(t);
+		else {
+			g_autofree char *base = f ? g_path_get_basename(f) : g_strdup("?");
+			const char *dot = strrchr(base, '.');
+			label = dot && dot != base && !is_url(f) ? g_strndup(base, (gsize)(dot - base)) : g_strdup(f && is_url(f) ? f : base);
+		}
+		g_ptr_array_add(a, choice(i, label, node_int(it, "current", 0)));
+	}
+	mpv_free_node_contents(&n);
+	return a;
+}
+
+int engine_playlist_count(Engine *e)
+{
+	gint64 n = 0;
+	if (e->mpv)
+		mpv_get_property(e->mpv, "playlist-count", MPV_FORMAT_INT64, &n);
+	return (int)n;
+}
+
+void engine_playlist_go(Engine *e, int i)
+{
+	gint64 p = i;
+	mpv_set_property_async(e->mpv, 0, "playlist-pos", MPV_FORMAT_INT64, &p);
+}
+
+void engine_playlist_step(Engine *e, int d)
+{
+	const char *cmd[] = {d < 0 ? "playlist-prev" : "playlist-next", NULL};
+	mpv_command_async(e->mpv, 0, cmd);
+}
+
+/* (for the tests: what's chosen now, in words) */
+char *engine_chosen_words(Engine *e)
+{
+	char *a = mpv_get_property_string(e->mpv, "aid"), *sb = mpv_get_property_string(e->mpv, "sid");
+	gint64 ch = -1, pos = -1;
+	mpv_get_property(e->mpv, "chapter", MPV_FORMAT_INT64, &ch);
+	mpv_get_property(e->mpv, "playlist-pos", MPV_FORMAT_INT64, &pos);
+	char *w = g_strdup_printf("sound %s, subtitles %s, chapter %d, playlist item %d, \"%s\"", a ? a : "-", sb ? sb : "-",
+				  (int)ch + 1, (int)pos + 1, e->title ? e->title : "");
+	mpv_free(a);
+	mpv_free(sb);
+	return w;
+}
+
+const char *engine_playing_path(Engine *e)
+{
+	static char *last;
+	char *p = e->mpv ? mpv_get_property_string(e->mpv, "path") : NULL;
+	g_free(last);
+	last = g_strdup(p);
+	mpv_free(p);
+	return last;
 }
