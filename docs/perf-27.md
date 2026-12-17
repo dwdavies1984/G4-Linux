@@ -116,3 +116,180 @@ The table's 88 compositor wake-ups a second were its --debug build, which the ef
 6.45% follows whoever draws: at 09:49 the Dock redrew 4 times a second (g4-shell: 176 X requests a second), at 09:57 a
 g4-shell build sent 62 ConfigureWindow a second, and at 10:16, with only an Activity Monitor open (2 s updates), X was
 at 4.30% and 5.4 wake-ups a second. `scripts/perf/xactivity` names the client and the kind of request.
+
+## Effects: frame rates (18 December, 02:50–04:10)
+
+Measured on the same 12" PowerBook (GeForce FX Go5200, 1024x768, refresh 60 Hz) with the compositor's per-frame trace
+(`--debug` and `/var/tmp/dock-test/trace`; drawing times include waiting for the graphics chip) by
+`out/savers/fxmeasure.sh`, with his display woken first and nobody else measuring or playing video. Target: 30 frames a
+second, steady (docs/plan-27.md). **Rate** is the compositor's own count for the effect's run of frames; **late** is
+frames more than 41.7 ms after the one before (a refresh pair missed). Per frame: the compositor's drawing, and the
+processor X and the program used since the frame before. Before: compositor -12 or -14 with the g4-shell then installed (the
+Dock as committed on 18 December); after: compositor -15, and Launchpad as in `out/savers/launchpad-fade.patch`.
+
+| Effect | Before | After | Late (after) | Per frame (after) | Result | Where the time goes / owner |
+|---|---|---|---|---|---|---|
+| Window opening (a window that draws at once) | **no fade played** | 32.1 fps | 0 of 10 | drawing 11 ms, X 3 ms | pass | Fixed: a new frame already mapped when the compositor read it was taken as shown before, and never faded in or waited for its program to draw (compositor -15). |
+| Window opening (Terminal starting) | no fade | 17.2 fps | 5 of 6 | drawing 29 ms, X 19 ms, binding 3 ms | under | The program starting: X and xterm busy drawing its first frames while it fades in. Owner: the program (start-up, docs above). |
+| Window closing | 30.4 fps | – | 1 of 8 | drawing 8 ms | pass | |
+| Genie into the Dock | 31.1 fps | – | 0 of 17 | drawing 7 ms | pass | |
+| Genie out of the Dock | 30.6 fps | – | 1 of 15 | drawing 8 ms | pass | |
+| All Windows, in and out, with the Spaces bar | 29.9 fps | – | 1 of 75 | drawing 17 ms | pass | The first frame in waits 178 ms for the backdrop and the Spaces bar's pictures (made once). |
+| The cube by keys (Control-Right) | 23.3–23.7 fps | 27.4 fps | 1 of 11 | drawing 26 ms, X 33 ms | close | Each side drew Files' whole desktop window, a blended pass of the screen, for its icons: now just the icons (compositor -15). |
+| The cube by keys, back to a desktop of large windows | 19.7–19.8 fps | 19.3 fps | 2 of 7 | drawing 40 ms, X 55 ms | under | X: g4-wm unmaps the windows of other desktops and maps them again on the way back, so X and every program draw them anew mid-turn (X 55 ms a frame). Owner: g4-wm (hide them without unmapping). |
+| The cube by hand (Control-Option-drag) | 17.8–18.7 fps | 29.2 fps | 1 of 39 | drawing 26 ms, X 11 ms | pass | See-through while held drew every side and both lids, blended (52 ms a frame): now solid, the sides facing the eye only (compositor -15; G4_SPIN_SEE=1 for see-through, 23.6 fps). |
+| Wobbly window moving | 28.1 fps | – | 1 of 14 | drawing 21 ms, X 38 ms | close | X moving the window (ConfigureWindow and exposures) each step. Owner: g4-wm / X. |
+| Launchpad opening | 3.8–3.9 fps | 23–25 ms a frame through the fade (after an 80 ms start) | – | drawing 1 ms, shell 4 ms, X 9 ms | pass | g4-shell drew the whole screen each frame, its page dots and the search field's curves in software on the X server (X 134 ms, shell 47–63 ms a frame). Now drawn once and faded and zoomed by the compositor (_NET_WM_WINDOW_OPACITY, _G4_WINDOW_ZOOM), with what's under it kept as one texture (compositor -15, launchpad.h). |
+| Launchpad closing | at once (no motion) | 29.1–32.2 fps | 1 of 7 | drawing 14 ms | pass | As opening, fading out. |
+| Dock magnification (a sweep along it) | 29.9 fps | – | 4 of 118 | drawing 7 ms, X 10 ms, shell 5 ms | pass | The Dock as committed on 18 December (half the shell's time of before). |
+| Notification banner sliding in | 32.2 fps | – | 0 of 8 | drawing 3 ms, shell 12 ms | pass | |
+| The lock screen | – | – | – | – | n/a | No fade, by design: black at once, never the desktop. The dim before the display sleeps is g4-lock's gamma ramp, not compositor frames. Not run on his Mac: undoing a lock needs his password. |
+
+Also found and fixed on the way (compositor -14, committed): while the display slept, X's own screen-saver window was
+taken for a full-screen game and the desktop set aside, so on waking X and every program redrew every window, and a
+Command-Shift-3 pressed as the key woke the display caught them black. Screenshots taken remotely while the display
+sleeps show X's screen-saver window (the root's background) whatever the compositor does: wake it first
+(`xset dpms force on; sleep 1`).
+
+Still under the target, with owners: the cube back to a desktop of large windows (g4-wm: windows of other desktops
+unmapped), a program's window fading in while it starts (the program's start-up), wobbly moves at 28 (X).
+
+## The PowerBook at idle, and today's new apps (18 December, 01:52–03:00)
+
+On Dylan's PowerBook through help session G4-RPG2-476P, with every app installed from HEAD on 17 December. At
+01:52 the Mac had been up 10 hours, with Help open and nothing else; its display was asleep (DPMS) and it was
+unlocked. Measured with scripts/perf's tools, and `idle.sh` and `threads2.sh` (in `overlay/.shchk/utils/perf`):
+processor time and wake-ups (voluntary and involuntary switches, every thread) from /proc, over 60 s, and X requests
+and drawing by client over 20 s (`xactivity`).
+
+**Read with care.** Another builder's tests came and went through the night. From about 21:30 to 21:50 and again
+at 01:55, a DVD played in Videos for 30 s at a time. From 01:52 to 02:08, a Dock test moved the pointer and
+restarted the compositor and the shell. The table below was taken in a quiet minute (01:52), but g4-shell had been
+restarted 15 s before, so its row is its start-up, not its idle.
+
+### Every process over 60 s with nothing happening (01:52, the display asleep)
+
+| Process | Processor | Wake-ups/s | Whose | Notes |
+|---|---|---|---|---|
+| g4-shell | 4.27% | 8.6 | shell | restarted 15 s before by another builder: start-up (Launchpad and icon warm-up), not idle. In the VM, the tree's g4-shell settled at 0.43 wake-ups/s and 2 ticks a minute |
+| X | 0.27% | 7.6 | – | answering the lock's and the compositor's questions below |
+| pbbuttonsd | 0.22% | 13.1 | system (app-laptop/pbbuttonsd) | polls the PMU and keys about 13 times a second |
+| b43 interrupt thread | 0.15% | 24.7 | kernel | Wi-Fi, with the help session's traffic |
+| g4-power | 0.12% | 1.2 | shell (g4-power) | by design: Energy Saver's "Automatic" looks at the load every second; it also rewrites /run/g4linux/power every second |
+| g4-help | 0.10% | 1.8 | help | looked at the session's files every second: fixed, see below |
+| g4-compositor | 0.05% | 5.2 | effects | asks the X server for DPMS 1.1 times a second, and a property 0.5 times |
+| g4-lock | 0.05% | 4.6 | lock | asks the X server for the idle time (MIT-SCREEN-SAVER, 2.5 a second) while the display sleeps |
+| dbus-daemon, udisksd, polkitd, kernel threads | ≤ 0.05% | ≤ 0.5 each | – | – |
+
+No window drew while nothing happened (Damage: 0.1 a second each for the menu bar, Dock, Files' desktop and Help,
+all while xactivity itself ran).
+
+**The 819×460 window drawing continuously at 21:35** was Videos playing the DVD in the drive (`g4-videos
+/dev/sr0`). The window was mpv's (xv) inside Videos' "TGIS2_D1", with sound running and 25 frames a second; it was
+another builder's test. While it played: g4-videos about 46%, X 9% (467 wake-ups/s: XVideo and Present 25 a second),
+the compositor 2.9% (157/s). That's expected for a film, not a fault.
+
+### Help sessions: the agent and the window
+
+| What | Before | After | Where |
+|---|---|---|---|
+| g4-help-agent while a session is on | 6.33%, 55 wake-ups/s (a new HTTPS connection, with its TLS handshake, for every poll every 2 s; it woke 4 times a second to look for Stop) | **0.85%, 15.2 wake-ups/s** over 120 s that held four commands, a file copy and a note (one connection kept open; asleep until the next poll or a signal) | the PowerBook, 02:08–02:10 |
+| the same, polling only | 0.42%, 6.6 wake-ups/s | **0.05%, 0.9 wake-ups/s** | the VM, a test session (TEST forge VM), 60 s each |
+| Stop pressed: the agent gone | up to 0.25 s | 0.6 s with the website told (woken at once by the signal) | the VM |
+| The Help window with no session | 1 wake-up a second (it looked at the files every second) | **0 in 30 s** (the session's folder watched with inotify; a 30 s timer only while a session is on) | the VM |
+| The Help window, a session waiting | about 1/s | 0.27/s (the agent now writes its state when it says something new, or every 30 s, not at every poll) | the VM |
+
+The new agent went onto the PowerBook at 02:08 without ending the session. The old agent was stopped as at a
+shutdown ("paused"), the new one resumed it, and it was checked to poll within 30 s; if it hadn't, the old one would
+have come back by itself (`swap.sh`, tried both ways in the VM first). The new Help window is at
+/var/tmp/perf/help/final2-g4-help on the Mac, not yet installed: the swap is as before (rename into /usr/bin, then
+reopen the window; the agent carries on).
+
+### Today's new apps (02:31–02:53; measure.sh, warm, median of three, the display kept awake)
+
+All 13 were installed from HEAD on 17 December. measure.sh started each one with G4_NO_LINGER, kept its window open
+only for the measurement, and posted a Note first. Nothing else was running: no video, no other builder's tests.
+"Late idle" is a second pass (`lateidle.sh`): each app left 90 s, then its processor and wake-ups over 60 s. measure.sh's
+idle minute starts 2 s after the window is drawn, so it includes what an app does after it starts; the late pass
+shows what the app keeps doing.
+
+| Program | Warm start (mapped / drawn) | PSS | Idle, first minute | Idle, late (90–150 s) | Over budget |
+|---|---|---|---|---|---|
+| Mail | 1.19 / 2.20 s | 33.4 MB | 0.37%, 1.2/s | 0.07%, 1.0/s | start; doesn't quit when its window closes (still running 15 s later, three times out of three) |
+| Calendar | 1.35 / 2.16 s | 17.7 MB | 0.60%, 1.0/s | **0.58%, 2.6/s** | start, idle |
+| Contacts | 1.02 / 1.34 s | 14.8 MB | 0.00% | – | – |
+| Photos | 1.03 / 1.43 s | 15.9 MB | 0.00% | – | – |
+| Books | 0.84 / 1.40 s | 13.9 MB | 0.00% | – | – |
+| Dictionary | 0.86 / 1.35 s | 18.8 MB | 0.12%, 0.5/s | 0.00% | – (its first minute only) |
+| Font Book | 1.05 / 1.78 s | 16.6 MB | 0.00% | – | – |
+| Archive Utility | 2.09 / 2.09 s | 17.5 MB | 0.00% | – | start (the window maps late) |
+| Disk Utility | 1.17 / 1.93 s | 21.4 MB | 1.12%, 2.3/s | **1.17%, 4.3/s** | idle |
+| System Settings | 1.37 / 2.26 s | 15.6 MB | 0.13%, 0.6/s | 0.00%, 0.05/s | start |
+| Console | 1.09 / 1.62 s | 15.4 MB | 0.22%, 0.4/s | 0.00% | – (its first minute only) |
+| Reminders | 1.03 / 1.43 s | 15.9 MB | 0.00% | – | – |
+| Videos | 1.17 / 1.50 s | 23.9 MB | 0.00% | – | – |
+
+None is near 40 MB; the largest is Mail at 33 MB. Every app's start includes GTK's theme CSS, 0.4–0.9 s of it on a
+G4 (the theme's trim will take some of that off all of them). Full table and timings:
+`out/perf/powerbook-27new.md` and `out/perf/powerbook-27new.log`.
+
+### Over budget, ranked (start over 2 s warm, idle over 0.1%, PSS over 40 MB)
+
+1. **Disk Utility, idle 1.17%, 4.3 wake-ups/s (11× the budget).**
+   - Every 5 s it laid the details out again and redrew them: every label set, a style class changed, and the icon
+     and usage bar redrawn, whether or not anything had changed.
+   - **Patch:** `out/perf/patches/diskutil-usage-tick.patch`. It refreshes only when the shown used/free figures
+     change. VM: 1.80 → 0.20 wake-ups/s, 6 → 0 ticks a minute. PowerBook (late idle): **1.17% → 0.00%, 4.3 → 0.25 wake-ups/s**.
+   - Owner: Disk Utility's builder.
+2. **Calendar, idle 0.58%, 2.6 wake-ups/s.**
+   - The week grid set its scroll bar's range at every drawing. In the VM, at some window sizes, this became a
+     redraw loop (121 wake-ups/s, 11% of the processor).
+   - Separately, it redrew the whole grid every 30 s for the red "now" line, whatever was shown. That takes about a
+     sixth of a second on a G4.
+   - **Patch:** `out/perf/patches/calendar-redraw.patch`.
+     - The scroll range is set only when it changes.
+     - The tick comes once a minute, on the minute.
+     - The grid is redrawn only when the now line is on the screen.
+   - VM, with the PowerBook's Calendar settings: 121 → 0.08 wake-ups/s. On the PowerBook the loop didn't occur,
+     and the patched copy still used 0.97% (5.1/s). Started with `NO_AT_BRIDGE=1`, it used **0.03%, 0.07/s**: the
+     rest is GTK's accessibility bridge (see below).
+   - What's left, while the now line is in view, is a full redraw a minute. The owner could cache the grid and draw
+     only the line.
+   - Owner: Calendar and Contacts' builder.
+3. **System Settings, start 2.26 s.** It's first drawn at 1.3–1.6 s and keeps drawing until 2.0–2.3 s, so its first
+   pane fills in over 0.7 s after it appears. Owner: Settings' builder.
+4. **Mail, start 2.20 s, and it doesn't quit.**
+   - Its window maps at 1.2 s but is first drawn at 2.0–2.7 s: 0.8–1.0 s for its first frame.
+   - It is still running 15 s after its window closes, likely waiting on its IMAP sync threads. That held true all
+     three times.
+   - Owner: Mail's builder.
+5. **Calendar, start 2.16 s** (2.29 s mapped once, at 4.14 s). It loads the store before showing; see 2. Owner:
+   Calendar's builder.
+6. **Archive Utility, start 2.09 s.** Its window maps late (1.85–2.09 s), with drawing done 0.1 s after. The work
+   happens before the window is shown. Owner: Archive Utility's builder.
+
+Over budget for their first minute only (work after starting, then nothing): Dictionary (0.12%), Console (0.22%),
+System Settings (0.13%), Mail (0.37%). That's not a fault, though Console and Mail could start that work after their
+first frame.
+
+### The desktop's always-running parts (at idle, 01:52; for their owners)
+
+| Part | Idle | What wakes it | Owner | Cheap fix? |
+|---|---|---|---|---|
+| pbbuttonsd | 0.22%, 13/s | polls the PMU and keys about 13 times a second | system (app-laptop/pbbuttonsd) | look at its poll interval in /etc/pbbuttonsd.cnf; otherwise a patch |
+| g4-lock | 0.05%, 0.8–4.6/s | asks the X server for the idle time: every 5 s, every 1 s with the display asleep, 10/s while dimming | lock | XScreenSaverSelectInput or XInput2 raw events while asleep; watch its settings file instead of rereading them every 5 s |
+| g4-compositor | 0.05%, 5/s | asks for DPMS 1.1 times a second, a property 0.5 times | effects | follow DPMS by event (it changes only when g4-lock or X switches it) |
+| g4-power | 0.12%, 1.2–2/s | its 1 s loop (by design, for "Automatic") | shell (g4-power) | write /run/g4linux/power only when it changes; in "Highest" and "Reduced", sleep longer |
+| g4-shell | 4/s on the Mac; 0.43/s in the VM | the Mac has a battery, Wi-Fi, a help session and Dylan's menu bar settings, where the VM has none | shell | measure again on the Mac when quiet |
+| g4-wm | 1.5–2.2/s | not found yet | wm | – |
+
+### GTK's accessibility bridge (all our GTK apps; for the session's owner)
+
+Every GTK app on the PowerBook connects to the accessibility bus (`at-spi2-registryd` runs), and the bridge
+(at-spi2-atk) passes on changes as the app makes them.
+- Calendar left alone used 0.97% and 5.1 wake-ups/s with the bridge, and 0.03% and 0.07/s without it (`NO_AT_BRIDGE=1`).
+- Everything else measured was already near 0 at idle, so the bridge costs most where an app keeps changing.
+- It also costs every app's start a connection to that bus.
+- G4 Linux has no screen reader set up. The session could start apps with `NO_AT_BRIDGE=1` (as it does
+  `GTK_OVERLAY_SCROLLING=0`), and leave it out once someone turns accessibility on.
+- I haven't changed any system file. Owner: the session's (with Settings' Accessibility, if it has one).
