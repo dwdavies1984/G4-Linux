@@ -13,6 +13,7 @@ typedef struct {
 	char *shown;
 	char *query;             /* what the list is of */
 	gboolean quiet;          /* (the list being filled, or the field set, here) */
+	gboolean missing;        /* no words installed: shown how to get them */
 } Win;
 
 static GList *wins;
@@ -319,6 +320,46 @@ static GtkWidget *chevron_button(int right)
 	return b;
 }
 
+/* No words installed (an App Store add-on, g4linux/dictionary-data): a button to their
+ * page there; the window looks again each time it comes back to the front. */
+static void on_get_words(GtkButton *b, gpointer u)
+{
+	(void)b; (void)u;
+	char *argv[] = {"g4-store", "--page", "app:g4linux/dictionary-data", NULL};
+	g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
+}
+
+static void no_words(Win *w)
+{
+	GtkTextView *tv = GTK_TEXT_VIEW(w->text);
+	entry_message(tv, "No dictionary",
+		      "The dictionary\xe2\x80\x99s words are a free download from the App Store.", text_size);
+	GtkTextBuffer *buf = gtk_text_view_get_buffer(tv);
+	GtkTextIter end;
+	gtk_text_buffer_get_end_iter(buf, &end);
+	gtk_text_buffer_insert(buf, &end, "\n\n", -1);
+	gtk_text_buffer_get_end_iter(buf, &end);
+	GtkWidget *b = gtk_button_new_with_label("Download the dictionary\xe2\x80\xa6");
+	g_signal_connect(b, "clicked", G_CALLBACK(on_get_words), NULL);
+	gtk_text_view_add_child_at_anchor(tv, b, gtk_text_buffer_create_child_anchor(buf, &end));
+	gtk_widget_show(b);
+	w->missing = TRUE;
+}
+
+static gboolean on_focus_in(GtkWidget *wid, GdkEvent *e, Win *w)
+{
+	(void)wid; (void)e;
+	if (w->missing) {
+		wn_forget();
+		if (wn_open()) {
+			w->missing = FALSE;
+			search_for(w, "", NULL, FALSE);
+			gtk_widget_grab_focus(w->search);
+		}
+	}
+	return FALSE;
+}
+
 GtkWidget *dictionary_window(const char *word)
 {
 	Win *w = g_new0(Win, 1);
@@ -331,6 +372,7 @@ GtkWidget *dictionary_window(const char *word)
 	title(w, -1);
 	g_signal_connect(w->win, "destroy", G_CALLBACK(on_destroy), w);
 	g_signal_connect(w->win, "key-press-event", G_CALLBACK(on_key), w);
+	g_signal_connect(w->win, "focus-in-event", G_CALLBACK(on_focus_in), w);
 	GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_add(GTK_CONTAINER(w->win), v);
 
@@ -424,8 +466,7 @@ GtkWidget *dictionary_window(const char *word)
 	gtk_widget_show_all(w->win);
 	update_buttons(w);
 	if (!wn_open())
-		entry_message(GTK_TEXT_VIEW(w->text), "No dictionary",
-			      "The dictionary\xe2\x80\x99s words aren\xe2\x80\x99t installed. They come with the g4linux/dictionary package.", text_size);
+		no_words(w);
 	else if (word && *word) {
 		set_field(w, word);
 		search_for(w, word, word, TRUE);

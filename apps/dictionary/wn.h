@@ -31,6 +31,7 @@ typedef struct {
 } WnEntry;
 
 gboolean wn_open(void);                 /* finds the database (FALSE: none installed) */
+void wn_forget(void);                   /* none found: look again at the next wn_open() */
 const char *wn_where(void);             /* its folder */
 /* The words that begin with prefix, in dictionary order (as shown: spaces, not "_"),
  * at most max of them; *found: how many there are (to 5000). */

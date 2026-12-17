@@ -2,8 +2,8 @@
 # word's meaning on the command line, for Search).
 #   make                build them
 #   make install        install them (DESTDIR and PREFIX honoured)
-#   (The words themselves come with g4linux/dictionary-data: WordNet's database and
-#   the CMU Pronouncing Dictionary, in /usr/share/g4linux/dictionary.)
+#   (The words themselves come with g4linux/dictionary-data, an App Store add-on:
+#   WordNet's database and the CMU Pronouncing Dictionary, in /usr/share/g4linux/dictionary.)
 
 PREFIX ?= /usr
 DESTDIR ?=

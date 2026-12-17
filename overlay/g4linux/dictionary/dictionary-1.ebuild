@@ -6,6 +6,8 @@
 # program, its meaning in a small panel by the pointer. And g4-define, a word's meaning
 # on the command line, which Search (Command-Space) shows. The words are WordNet's and
 # CMU's (g4linux/dictionary-data), read where they lie: nothing loaded, nothing running.
+# The words are an App Store add-on, not on the disc: without them Dictionary offers a
+# button to their page there.
 EAPI=8
 inherit toolchain-funcs xdg
 
@@ -22,7 +24,6 @@ DEPEND="
 	dev-libs/glib:2
 "
 RDEPEND="${DEPEND}
-	g4linux/dictionary-data
 	media-fonts/inter
 "
 BDEPEND="virtual/pkgconfig"

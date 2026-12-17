@@ -92,6 +92,13 @@ gboolean wn_open(void)
 	return state > 0;
 }
 
+/* (The words are an App Store add-on: installed since the last look, they're found.) */
+void wn_forget(void)
+{
+	if (state < 0 && !where)
+		state = 0;
+}
+
 const char *wn_where(void)
 {
 	return where;
