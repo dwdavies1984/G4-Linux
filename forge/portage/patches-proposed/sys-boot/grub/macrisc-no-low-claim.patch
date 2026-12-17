@@ -1,0 +1,29 @@
+On a Mac, GRUB claims nothing below 1.5 MiB (as on QEMU's firmware).
+
+Open Firmware on iBooks and PowerBooks with BootROM 4.8.7f1 (the 2004 iBook G4,
+PowerBook6,5, among others) leaves a stale translation in the MMU for the page at
+0x100000. GRUB takes its heap from /memory's available list, lowest first: on a Mac
+that starts just above the exception vectors and runs up to GRUB's own image at
+0x200000, so the page at 1 MiB ends up holding the code of the modules GRUB loads,
+and running it stops the Mac: "Invalid memory access at %SRR0: 00100b04" (a G4 Linux
+CD on an iBook G4 14"), "Decrementer exception", or GRUB's "unrecognized number"
+(Void Linux's FAQ). Typing "dev /memory@0 100000 1000 do-unmap" at the Open
+Firmware prompt first works around it.
+
+GRUB already avoids the memory below 1.5 MiB where firmware has trouble with it
+(GRUB_IEEE1275_FLAG_NO_PRE1_5M_CLAIM, for QEMU): set it on Macs too. A Mac has
+memory enough above it, and nothing else of GRUB's or Linux's is placed there.
+
+--- a/grub-core/kern/ieee1275/cmain.c
++++ b/grub-core/kern/ieee1275/cmain.c
+@@ -120,6 +120,10 @@
+ 	      grub_ieee1275_set_flag (GRUB_IEEE1275_FLAG_NO_OFNET_SUFFIX);
+ 	      grub_ieee1275_set_flag (GRUB_IEEE1275_FLAG_VIRT_TO_REAL_BROKEN);
+ 	      grub_ieee1275_set_flag (GRUB_IEEE1275_FLAG_CURSORONOFF_ANSI_BROKEN);
++	      /* BootROM 4.8.7f1 leaves a stale MMU translation at 0x100000:
++		 code or data of GRUB's there faults ("Invalid memory access",
++		 "Decrementer exception").  Keep GRUB's heap above 1.5 MiB.  */
++	      grub_ieee1275_set_flag (GRUB_IEEE1275_FLAG_NO_PRE1_5M_CLAIM);
+ 	      break;
+ 	    }
+ 	}
