@@ -185,6 +185,7 @@ static const ScChoice sc_mission_lit[] = {{"Control-Up Arrow", "Control+Up"}, {"
 static const ScChoice sc_app[] = {{"F10 and Control-Down Arrow", "F10 Control+Down"}, {"Control-Down Arrow", "Control+Down"}, {"None", "none"}, {NULL, NULL}};
 static const ScChoice sc_app_lit[] = {{"Control-Down Arrow", "Control+Down"}, {"None", "none"}, {NULL, NULL}};
 static const ScChoice sc_desktop[] = {{"F11", "F11"}, {"None", "none"}, {NULL, NULL}};
+static const ScChoice sc_look_up[] = {{"Control-Command-D", "Control+Command+d"}, {"None", "none"}, {NULL, NULL}};
 
 /* A lit keyboard (F8-F10 its light): PowerBook5,1-5,9. */
 static gboolean keyboard_light(void)
@@ -265,6 +266,7 @@ GtkWidget *input_build(void)
 	shortcut_row(g, "Mission Control", "mission-control", lit ? sc_mission_lit : sc_mission);
 	shortcut_row(g, "Application windows", "application-windows", lit ? sc_app_lit : sc_app);
 	shortcut_row(g, "Show Desktop", "show-desktop", sc_desktop);
+	shortcut_row(g, "Look Up in Dictionary", "look-up", sc_look_up);
 	row_note(page, lit ? "F1 to F7 and F12 are the keyboard's own (brightness, sound, Num Lock, mirroring, eject), "
 			     "and F8 to F10 light the keyboard."
 			   : "F1 to F7 and F12 are the keyboard's own: brightness, sound, Num Lock, mirroring and eject.");

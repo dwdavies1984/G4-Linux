@@ -1146,85 +1146,230 @@ static void stack_menu(Item *it, GtkWidget *menu)
 	g_object_set_data_full(G_OBJECT(m), "stack", g_strdup(it->name), g_free);
 }
 
-/* ---- Folders dragged onto the Dock ---- */
+/* ---- Dragged onto the Dock ----
+ *
+ * As the Mac's: while something is dragged over the Dock it magnifies along the pointer
+ * (dock_follow, the same kept icon sizes as for the pointer), and the icon under it
+ * darkens (drop_hi) if it will take what's dragged:
+ *   the Trash     files go into it, a disk dropped there is ejected;
+ *   a folder      the files go into it: moved on the same disk, copied from another, as
+ *                 Finder does (gio move or copy, so the Dock never waits for it);
+ *   a program     one that opens every one of them (its launcher's MimeType): dropped,
+ *                 it opens them.
+ * Others don't, and take nothing. A folder dragged between the folders on the right
+ * stays in the Dock (a gap-marker shows where). What's dragged is asked for once, as the
+ * drag first comes over the Dock, to know what it is. */
 
 static int drop_at = -1;             /* where a dragged folder would go, among the items; -1 none */
+enum { DROP_NONE, DROP_TRASH, DROP_FOLDER, DROP_APP, DROP_KEEP };
 
-/* Where along the Dock a drop at bar position bx goes, if it's the right-hand end. */
+static struct {
+	GdkDragContext *ctx;             /* the drag these are for */
+	char **uris, **types;            /* what's dragged; its content types */
+	gboolean asked, any_dir;
+	int x;                           /* the pointer at the last drag-motion (an answer's own x is 0) */
+} dg;
+
+static GHashTable *drop_apps;        /* program -> its launcher (GDesktopAppInfo), or none */
+static gint64 drop_apps_at;
+
+/* Where along the Dock a drop at bar position bx goes, if it's the right-hand end
+ * (by the icons as they're drawn, magnified or not). */
 static int drop_index(double bx)
 {
-	guint first = right_start();
-	if (first >= items->len)
+	guint first = right_start(), n = items->len;
+	if (first >= n)
 		return -1;
+	double x[n], size[n], l, r;
+	dock_geometry(x, size, &l, &r);
 	/* From the middle of the last icon before the rule, to the Trash (not on it: that's
 	 * for putting things in it). */
-	Item *f = items->pdata[first];
-	if (bx < f->x - 9 - ICON / 2.0)
+	if (bx < x[first] - 9 - size[first] / 2.0)
 		return -1;
 	guint at = first;
-	for (guint i = first; i < items->len; i++) {
+	for (guint i = first; i < n; i++) {
 		Item *it = items->pdata[i];
 		if (it->trash) {
-			if (bx >= it->x + ICON / 4.0)
+			if (bx >= x[i] + size[i] / 4.0)
 				return -1;
 			break;
 		}
-		if (bx > it->x + ICON / 2.0)
+		if (bx > x[i] + size[i] / 2.0)
 			at = i + 1;
 	}
 	return at;
 }
 
-/* Over the Trash: what's dropped there goes into it, and a disk is ejected (the Mac's). */
-static gboolean trash_at(int x)
+/* A program's launcher, from its command: every launcher read once (and again a minute
+ * later, for programs installed since), the drag's first time over a program. */
+static GDesktopAppInfo *drop_app_for(Item *it)
+{
+	if (!it->cmd)
+		return NULL;
+	gint64 now = g_get_monotonic_time();
+	if (!drop_apps || now - drop_apps_at > 60 * G_USEC_PER_SEC) {
+		if (drop_apps)
+			g_hash_table_destroy(drop_apps);
+		drop_apps = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_object_unref);
+		drop_apps_at = now;
+		GList *all = g_app_info_get_all();
+		for (GList *l = all; l; l = l->next) {
+			if (!G_IS_DESKTOP_APP_INFO(l->data) || !g_desktop_app_info_get_string(l->data, "MimeType"))
+				continue;
+			g_autofree char *prog = program_of(g_app_info_get_commandline(l->data));
+			if (prog && !g_hash_table_contains(drop_apps, prog))
+				g_hash_table_insert(drop_apps, g_steal_pointer(&prog), g_object_ref(l->data));
+		}
+		g_list_free_full(all, g_object_unref);
+	}
+	g_autofree char *prog = program_of(it->cmd);
+	return prog ? g_hash_table_lookup(drop_apps, prog) : NULL;
+}
+
+/* Does the program open every one of what's dragged? */
+static gboolean drop_app_takes(GDesktopAppInfo *info)
+{
+	if (!info || !dg.types || !*dg.types)
+		return FALSE;
+	g_autofree char *mt = g_desktop_app_info_get_string(info, "MimeType");
+	g_auto(GStrv) can = g_strsplit(mt ? mt : "", ";", -1);
+	for (char **t = dg.types; *t; t++) {
+		gboolean ok = FALSE;
+		for (char **c = can; *c && !ok; c++)
+			ok = **c && g_content_type_is_a(*t, *c);
+		if (!ok)
+			return FALSE;
+	}
+	return TRUE;
+}
+
+/* What a drop at x would do, on which item. */
+static int drop_kind(int x, int *on)
 {
 	int i = item_at(x);
-	return i >= 0 && ((Item *)items->pdata[i])->trash;
+	*on = i;
+	Item *it = i >= 0 ? items->pdata[i] : NULL;
+	if (it && it->trash)
+		return dg.uris ? DROP_TRASH : DROP_NONE;
+	if (it && dg.uris) {
+		/* On an icon: into it. (But a folder dragged to the right-hand end goes between
+		 * the icons there from their edges: into one only from its middle.) */
+		guint n = items->len;
+		double xs[n], size[n], l, r, bx = x - dock_bx;
+		dock_geometry(xs, size, &l, &r);
+		gboolean between = dg.any_dir && (guint)i >= right_start();
+		gboolean middle = !between || (bx > xs[i] + size[i] * .15 && bx < xs[i] + size[i] * .85);
+		if (middle && it->stack)
+			return DROP_FOLDER;
+		if (middle && !it->stack && drop_app_takes(drop_app_for(it)))
+			return DROP_APP;
+	}
+	*on = -1;
+	return dg.any_dir && drop_index(x - dock_bx) >= 0 ? DROP_KEEP : DROP_NONE;
+}
+
+/* On the same disk as the folder (a move), or not (a copy)? */
+static gboolean drop_same_disk(const char *folder)
+{
+	g_autofree char *first = dg.uris && *dg.uris ? g_filename_from_uri(dg.uris[0], NULL, NULL) : NULL;
+	GStatBuf a, b;
+	return first && g_stat(first, &a) == 0 && g_stat(folder, &b) == 0 && a.st_dev == b.st_dev;
+}
+
+/* Shown as it would be: the icon darkened, or the gap-marker; and the drag told. */
+static void drop_show(GdkDragContext *c, int x, guint t)
+{
+	int on, kind = drop_kind(x, &on);
+	int at = kind == DROP_KEEP ? drop_index(x - dock_bx) : -1;
+	if (on != drop_hi || at != drop_at) {
+		drop_hi = on;
+		drop_at = at;
+		gtk_widget_queue_draw(dock);
+		if (hardware_test) {
+			static const char *const say[] = {"nothing", "the Trash", "into a folder", "opened with it", "kept in the Dock"};
+			g_printerr("dock: a drop would be %s%s%s\n", say[kind], on >= 0 ? ": " : "",
+				   on >= 0 ? ((Item *)items->pdata[on])->name : "");
+		}
+	}
+	GdkDragAction can = gdk_drag_context_get_actions(c), act = 0;
+	if (kind == DROP_TRASH)
+		act = can & GDK_ACTION_MOVE ? GDK_ACTION_MOVE : GDK_ACTION_COPY;
+	else if (kind == DROP_FOLDER)
+		act = can & GDK_ACTION_MOVE && drop_same_disk(((Item *)items->pdata[on])->stack->path) ? GDK_ACTION_MOVE
+												     : GDK_ACTION_COPY;
+	else if (kind == DROP_APP)
+		act = GDK_ACTION_COPY;
+	else if (kind == DROP_KEEP)
+		act = GDK_ACTION_LINK;
+	gdk_drag_status(c, act, t);
+}
+
+static void drop_forget(void)
+{
+	g_clear_pointer(&dg.uris, g_strfreev);
+	g_clear_pointer(&dg.types, g_strfreev);
+	dg.asked = dg.any_dir = FALSE;
+	dg.ctx = NULL;
 }
 
 static gboolean on_dock_drag_motion(GtkWidget *w, GdkDragContext *c, int x, int y, guint t, gpointer u)
 {
-	(void)w; (void)y; (void)u;
-	if (trash_at(x)) {
-		if (drop_at != -1) {
-			drop_at = -1;
-			gtk_widget_queue_draw(dock);
-		}
-		gdk_drag_status(c, gdk_drag_context_get_actions(c) & GDK_ACTION_MOVE ? GDK_ACTION_MOVE : GDK_ACTION_COPY, t);
+	(void)y; (void)u;
+	if (dg.ctx != c) {
+		drop_forget();
+		dg.ctx = c;
+	}
+	dock_follow(x);
+	dg.x = x;
+	if (!dg.asked) {
+		/* What is it? Asked once: the answer comes to on_dock_drag_data. */
+		dg.asked = TRUE;
+		gtk_drag_get_data(w, c, gdk_atom_intern_static_string("text/uri-list"), t);
+		gdk_drag_status(c, 0, t);
 		return TRUE;
 	}
-	int at = drop_index(x - dock_bx);
-	if (at != drop_at) {
-		drop_at = at;
-		gtk_widget_queue_draw(dock);
-	}
-	gdk_drag_status(c, at >= 0 ? GDK_ACTION_LINK : 0, t);
+	drop_show(c, x, t);
 	return TRUE;
 }
 
 static void on_dock_drag_leave(GtkWidget *w, GdkDragContext *c, guint t, gpointer u)
 {
+	/* (Before a drop too: what's dragged is kept for it, until another drag.) */
 	(void)w; (void)c; (void)t; (void)u;
-	drop_at = -1;
+	if (hardware_test)
+		g_printerr("dock: the drag left\n");
+	drop_at = drop_hi = -1;
+	dock_unfollow();
 	gtk_widget_queue_draw(dock);
 }
+
+static gboolean drop_do(GdkDragContext *c, int x, guint t);
 
 static gboolean on_dock_drag_drop(GtkWidget *w, GdkDragContext *c, int x, int y, guint t, gpointer u)
 {
 	(void)y; (void)u;
-	if (!trash_at(x) && drop_index(x - dock_bx) < 0)
-		return FALSE;
-	gtk_drag_get_data(w, c, gdk_atom_intern_static_string("text/uri-list"), t);
-	return TRUE;
+	if (hardware_test)
+		g_printerr("dock: dropped at %d (%s)\n", x, dg.ctx == c && dg.uris ? "known" : "asking");
+	if (dg.ctx != c || !dg.uris) {
+		/* Not known yet (dropped at once): asked now, done when it comes. */
+		drop_forget();
+		dg.ctx = c;
+		dg.asked = TRUE;
+		dg.x = -1;
+		g_object_set_data(G_OBJECT(c), "g4-dropping", GINT_TO_POINTER(x + 1));
+		gtk_drag_get_data(w, c, gdk_atom_intern_static_string("text/uri-list"), t);
+		return TRUE;
+	}
+	return drop_do(c, x, t);
 }
 
-static void on_dock_drag_data(GtkWidget *w, GdkDragContext *c, int x, int y, GtkSelectionData *d, guint info, guint t, gpointer u)
+static gboolean drop_do(GdkDragContext *c, int x, guint t)
 {
-	(void)w; (void)y; (void)info; (void)u;
-	if (trash_at(x)) {
-		gboolean done = FALSE;
-		g_auto(GStrv) dropped = gtk_selection_data_get_uris(d);
-		for (char **uri = dropped; uri && *uri; uri++) {
+	int on, kind = drop_kind(x, &on);
+	Item *it = on >= 0 ? items->pdata[on] : NULL;
+	gboolean done = FALSE;
+	if (kind == DROP_TRASH) {
+		for (char **uri = dg.uris; uri && *uri; uri++) {
 			g_autoptr(GFile) f = g_file_new_for_uri(*uri);
 			g_autoptr(GMount) m = g_file_find_enclosing_mount(f, NULL, NULL);
 			g_autoptr(GFile) root = m ? g_mount_get_root(m) : NULL;
@@ -1237,23 +1382,75 @@ static void on_dock_drag_data(GtkWidget *w, GdkDragContext *c, int x, int y, Gtk
 			} else
 				done |= g_file_trash(f, NULL, NULL);
 		}
-		gtk_drag_finish(c, done, FALSE, t);   /* (moved here: the program it came from deletes nothing) */
 		update_trash();
-		return;
-	}
-	int at = drop_index(x - dock_bx);
-	drop_at = -1;
-	gboolean added = FALSE;
-	g_auto(GStrv) uris = gtk_selection_data_get_uris(d);
-	for (char **uri = uris; at >= 0 && uri && *uri; uri++) {
-		g_autofree char *path = g_filename_from_uri(*uri, NULL, NULL);
-		if (path && g_file_test(path, G_FILE_TEST_IS_DIR)) {
-			stack_add(path, at++);
-			added = TRUE;
+	} else if (kind == DROP_FOLDER) {
+		/* gio move/copy URI... FOLDER, left to run: the Dock doesn't wait for it. */
+		g_autoptr(GPtrArray) argv = g_ptr_array_new();
+		g_ptr_array_add(argv, "gio");
+		g_ptr_array_add(argv, drop_same_disk(it->stack->path) ? "move" : "copy");
+		g_ptr_array_add(argv, "--");
+		for (char **uri = dg.uris; *uri; uri++)
+			g_ptr_array_add(argv, *uri);
+		g_ptr_array_add(argv, it->stack->path);
+		g_ptr_array_add(argv, NULL);
+		done = g_spawn_async(NULL, (char **)argv->pdata, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL, NULL,
+				     NULL, NULL, NULL);
+	} else if (kind == DROP_APP) {
+		GList *l = NULL;
+		for (char **uri = dg.uris; *uri; uri++)
+			l = g_list_append(l, *uri);
+		done = g_app_info_launch_uris(G_APP_INFO(drop_app_for(it)), l, NULL, NULL);
+		g_list_free(l);
+		if (done && !it->wins->len) {
+			it->hop = 54;                   /* (its launch hop, as launch()'s) */
+			g_timeout_add(33, hop, NULL);
+		}
+	} else if (kind == DROP_KEEP) {
+		int at = drop_index(x - dock_bx);
+		for (char **uri = dg.uris; at >= 0 && *uri; uri++) {
+			g_autofree char *path = g_filename_from_uri(*uri, NULL, NULL);
+			if (path && g_file_test(path, G_FILE_TEST_IS_DIR)) {
+				stack_add(path, at++);
+				done = TRUE;
+			}
 		}
 	}
-	gtk_drag_finish(c, added, FALSE, t);
+	if (hardware_test)
+		g_printerr("dock: dropped (%d) on %s: %s\n", kind, it && it->name ? it->name : "nothing", done ? "done" : "not done");
+	/* (Moved by us, if moved: the program it came from deletes nothing.) */
+	gtk_drag_finish(c, done, FALSE, t);
+	drop_forget();
+	drop_at = drop_hi = -1;
 	gtk_widget_queue_draw(dock);
+	return done;
+}
+
+static void on_dock_drag_data(GtkWidget *w, GdkDragContext *c, int x, int y, GtkSelectionData *d, guint info, guint t, gpointer u)
+{
+	(void)w; (void)x; (void)y; (void)info; (void)u;   /* (x and y: only a drop's are given) */
+	if (c != dg.ctx)
+		return;
+	g_clear_pointer(&dg.uris, g_strfreev);
+	g_clear_pointer(&dg.types, g_strfreev);
+	dg.uris = gtk_selection_data_get_uris(d);
+	if (!dg.uris)
+		dg.uris = g_new0(char *, 1);
+	/* Their kinds, from their names (no reading them): a folder's is inode/directory. */
+	guint n = g_strv_length(dg.uris);
+	dg.types = g_new0(char *, MIN(n, 64) + 1);
+	for (guint i = 0; i < n && i < 64; i++) {
+		g_autofree char *path = g_filename_from_uri(dg.uris[i], NULL, NULL);
+		g_autofree char *name = g_path_get_basename(path ? path : dg.uris[i]);
+		gboolean dir = path && g_file_test(path, G_FILE_TEST_IS_DIR);
+		dg.any_dir |= dir;
+		dg.types[i] = dir ? g_strdup("inode/directory") : g_content_type_guess(name, NULL, 0, NULL);
+	}
+	int dropping = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(c), "g4-dropping"));
+	if (dropping) {
+		drop_do(c, dropping - 1, t);
+		return;
+	}
+	drop_show(c, dg.x, t);           /* (where the pointer is: GTK gives x only for a drop) */
 }
 
 static void stacks_accept_drops(void)

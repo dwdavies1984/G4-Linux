@@ -9,7 +9,7 @@
  *   g4-shell --wallpaper FILE change the wallpaper of the one that is running
  *   g4-shell --about          show "About This PowerBook"
  *   g4-shell --open WINDOW    open update, about, wallpaper, activity, search, screenshot,
- *                             launchpad or wifi in the one that is running; or have it read
+ *                             record, launchpad or wifi in the one that is running; or have it read
  *                             again what System Settings changed: dock (the Dock's size),
  *                             clock (the clock's options, the time zone), menubar (the menu
  *                             bar's battery and processor items), shortcuts (the keys) or
@@ -24,6 +24,7 @@
 #define _GNU_SOURCE
 #include <sys/wait.h>
 #include <gtk/gtk.h>
+#include <gio/gdesktopappinfo.h>
 #include <gdk/gdkx.h>
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
@@ -64,7 +65,8 @@ static int SW, SH;            /* the screen */
 static int icon_px = 37, mag_px = 75;
 static int dock_bx, dock_head;         /* the room either side and above the bar, for magnifying */
 static double dock_px = -1, dock_last = -1, mag_amount; /* the pointer along the bar (and where it last was); how far magnified (0..1) */
-static gboolean dock_still;   /* no magnifying (Launchpad's up, with a hole for the bar only) */
+static gboolean dock_still;
+static int drop_hi = -1;                  /* the icon a drag would drop on: darkened (stacks.h) */   /* no magnifying (Launchpad's up, with a hole for the bar only) */
 static Display *dpy;
 static Window root;
 static gboolean hardware_test; /* G4_SHELL_TEST: sample battery, Wi-Fi and volume */
@@ -164,6 +166,33 @@ static void tell(Window w, const char *what, long a, long b, long c)
 }
 static void activate(Window w) { tell(w, "_NET_ACTIVE_WINDOW", 2, gtk_get_current_event_time(), 0); }
 static void close_window(Window w) { tell(w, "_NET_CLOSE_WINDOW", gtk_get_current_event_time(), 2, 0); }
+
+/* A UTF-8 property of a window, or NULL. */
+static char *utf8_prop(Window w, const char *name)
+{
+	Atom type;
+	int format;
+	unsigned long n, left;
+	unsigned char *data = NULL;
+	char *t = NULL;
+	gdk_x11_display_error_trap_push(gdk_display_get_default());
+	if (XGetWindowProperty(dpy, w, atom(name), 0, 256, False, atom("UTF8_STRING"), &type, &format, &n, &left, &data) == Success
+	    && data && n)
+		t = g_strndup((char *)data, n);
+	if (data)
+		XFree(data);
+	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
+	return t;
+}
+
+/* The session bus (the one GLib shares: the badges' too). */
+static GDBusConnection *session_bus(void)
+{
+	static GDBusConnection *c;
+	if (!c)
+		c = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+	return c;
+}
 static void minimise(Window w)
 {
 	gdk_x11_display_error_trap_push(gdk_display_get_default());
@@ -296,6 +325,8 @@ typedef struct {
 	gboolean pinned, trash;
 	cairo_surface_t *icon;
 	GArray *wins;           /* Window */
+	char *bus, *path;       /* a GTK program's place on the session bus, while it runs (item_note_bus) */
+	guint watch;
 	int x;                  /* its left edge in the Dock */
 	int hop;                /* frames left of its launch hop */
 	Stack *stack;           /* a folder's, on the Dock's right */
@@ -412,9 +443,19 @@ static void known_free(Known *k)
 	g_free(k);
 }
 
+/* The Applications folder, as the Mac's: G4 Linux's own launchers, and one for each
+ * program installed (g4-applications-sync keeps it), system tools in Utilities.
+ * (G4_APPLICATIONS: another, for the tests.) */
+static const char *applications_dir(void)
+{
+	const char *d = g_getenv("G4_APPLICATIONS");
+	return d && *d ? d : "/Applications";
+}
+
 static void each_launcher(void (*fn)(const char *path, GKeyFile *k))
 {
-	const char *dirs[] = {"/Applications", "/Applications/Utilities"};
+	g_autofree char *util = g_build_filename(applications_dir(), "Utilities", NULL);
+	const char *dirs[] = {applications_dir(), util};
 	for (guint d = 0; d < G_N_ELEMENTS(dirs); d++) {
 		GDir *dir = g_dir_open(dirs[d], 0, NULL);
 		const char *n;
@@ -536,8 +577,10 @@ static Item *item_new(const char *name, const char *cmd, char **match, cairo_sur
 	return it;
 }
 
+static void item_forget_bus(Item *it);
 static void item_free(Item *it)
 {
+	item_forget_bus(it);
 	g_free(it->name);
 	g_free(it->cmd);
 	g_strfreev(it->match);
@@ -547,6 +590,9 @@ static void item_free(Item *it)
 	stack_free(it->stack);
 	g_free(it);
 }
+
+/* Running: a window open, or a GTK program still on the bus without one (item_note_bus). */
+static gboolean item_running(Item *it) { return it->wins->len || it->bus; }
 
 static gboolean item_matches(Item *it, const char *s)
 {
@@ -1097,6 +1143,10 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 		if (kept) {
 			cairo_set_source_surface(cr, kept, round(x[i] + (size[i] - px) / 2), round(y + size[i] - px));
 			cairo_paint(cr);
+			if ((int)i == drop_hi) {        /* it will take what's dragged over it (stacks.h) */
+				cairo_set_source_rgba(cr, 0, 0, 0, .35);
+				cairo_mask_surface(cr, kept, round(x[i] + (size[i] - px) / 2), round(y + size[i] - px));
+			}
 		} else if (it->icon) {
 			double k = size[i] / ICON_SRC;
 			cairo_save(cr);
@@ -1105,14 +1155,14 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 			cairo_set_source_surface(cr, it->icon, 0, 0);
 			cairo_pattern_set_filter(cairo_get_source(cr), size[i] > ICON + 0.5 ? CAIRO_FILTER_BILINEAR : CAIRO_FILTER_GOOD);
 			cairo_paint(cr);
-			if ((int)i == pressed) {
+			if ((int)i == pressed || (int)i == drop_hi) {
 				cairo_set_source_rgba(cr, 0, 0, 0, .35);
 				cairo_mask_surface(cr, it->icon, 0, 0);
 			}
 			cairo_restore(cr);
 		}
 		badge_draw(cr, it, x[i], y, size[i]);   /* a program's count, as Mail's unread (badges.h) */
-		if (it->wins->len && dock_classic) {
+		if (item_running(it) && dock_classic) {
 			/* A small triangle under an open program, pointing up at it. */
 			double cx = x[i] + size[i] / 2.;
 			cairo_move_to(cr, cx - 3.5, DOCK_H - 1.5);
@@ -1121,7 +1171,7 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 			cairo_close_path(cr);
 			cairo_set_source_rgba(cr, 1, 1, 1, .85);
 			cairo_fill(cr);
-		} else if (it->wins->len) {
+		} else if (item_running(it)) {
 			cairo_arc(cr, x[i] + size[i] / 2., DOCK_H - 2.75, 1.6, 0, 2 * G_PI);   /* Catalina's: small, black, low */
 			cairo_set_source_rgba(cr, 0, 0, 0, .85);
 			cairo_fill(cr);
@@ -1201,6 +1251,13 @@ static void click_item(Item *it)
 		stack_open(it);
 		return;
 	}
+	if (!it->wins->len && it->bus && session_bus()) {
+		/* Running with no window (it stays a while after its last): a new one from it,
+		 * at once, rather than through its command, a second start that hands over. */
+		g_dbus_connection_call(session_bus(), it->bus, it->path, "org.gtk.Application", "Activate",
+				       g_variant_new("(a{sv})", NULL), NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
+		return;
+	}
 	if (!it->wins->len) {
 		launch(it);
 		return;
@@ -1254,15 +1311,19 @@ static gboolean motion_step(gpointer u)
 	return FALSE;
 }
 
-static gboolean on_dock_motion(GtkWidget *w, GdkEventMotion *e, gpointer u)
+/* The pointer, or something dragged, at x over the Dock: the icons magnified about it
+ * (the same kept sizes either way), its name over the one under it. */
+static void dock_follow(double ex)
 {
-	(void)w; (void)u;
-	int i = item_at(e->x);
+	gboolean magnify = mag_px > ICON && !dock_still;
+	if (magnify)
+		dock_px = dock_last = ex - dock_bx;   /* (first: what's under it is then as it's drawn) */
+	int i = item_at(ex);
 	gboolean changed = i != hover;
 	hover = i;
-	if (mag_px > ICON && !dock_still) {
-		/* Only over the bar's own height does it magnify (not the room above). */
-		dock_px = dock_last = e->x - dock_bx;
+	if (changed && hardware_test)          /* (the tests: what's under the pointer, as drawn) */
+		g_printerr("dock: over %s\n", i >= 0 && ((Item *)items->pdata[i])->name ? ((Item *)items->pdata[i])->name : "nothing");
+	if (magnify) {
 		if (!mag_timer && mag_amount < 1) mag_timer = g_timeout_add(33, mag_step, NULL);
 		if (!mag_timer && !motion_timer) {
 			double since = g_get_monotonic_time() / 1e6 - redrawn_at;
@@ -1274,12 +1335,18 @@ static gboolean on_dock_motion(GtkWidget *w, GdkEventMotion *e, gpointer u)
 	} else if (changed) {
 		show_tag(i);
 	}
-	return FALSE;
 }
-static gboolean on_dock_leave(GtkWidget *w, GdkEventCrossing *e, gpointer u)
+
+static gboolean on_dock_motion(GtkWidget *w, GdkEventMotion *e, gpointer u)
 {
 	(void)w; (void)u;
-	if (e->detail == GDK_NOTIFY_INFERIOR) return FALSE;
+	dock_follow(e->x);
+	return FALSE;
+}
+
+/* Gone from the Dock (the pointer, or a drag that left or was dropped). */
+static void dock_unfollow(void)
+{
 	hover = -1;
 	show_tag(-1);
 	if (mag_px > ICON && dock_px >= 0) {
@@ -1287,6 +1354,13 @@ static gboolean on_dock_leave(GtkWidget *w, GdkEventCrossing *e, gpointer u)
 		dock_px = -1;
 		if (!mag_timer) mag_timer = g_timeout_add(33, mag_step, NULL);
 	}
+}
+
+static gboolean on_dock_leave(GtkWidget *w, GdkEventCrossing *e, gpointer u)
+{
+	(void)w; (void)u;
+	if (e->detail == GDK_NOTIFY_INFERIOR) return FALSE;
+	dock_unfollow();
 	return FALSE;
 }
 
@@ -1294,13 +1368,73 @@ static GtkWidget *menu_add(GtkWidget *menu, const char *label, GCallback cb, gpo
 static GtkWidget *menu_line(GtkWidget *menu);
 static void style_menu(GtkWidget *menu);
 
+/* A GTK program says where it is on the session bus (_GTK_UNIQUE_BUS_NAME and
+ * _GTK_APPLICATION_OBJECT_PATH on its windows). Remembered while it runs, the Dock can
+ * quit it properly, by its own Quit (app.quit), and keep its dot while it runs with no
+ * window, as a Mac's programs do: G4 Linux's Calculator, Notes, Stickies and Text stay
+ * five minutes after their last window closes. The dot goes when it leaves the bus. */
+static void update_windows(void);
+static void item_forget_bus(Item *it)
+{
+	if (it->watch)
+		g_bus_unwatch_name(it->watch);
+	it->watch = 0;
+	g_clear_pointer(&it->bus, g_free);
+	g_clear_pointer(&it->path, g_free);
+}
+
+static void item_bus_vanished(GDBusConnection *c, const char *name, gpointer u)
+{
+	(void)c; (void)name;
+	item_forget_bus(u);
+	update_windows();       /* (one not kept in the Dock goes from it now) */
+	if (dock)
+		gtk_widget_queue_draw(dock);
+}
+
+static void item_note_bus(Item *it, Window w)
+{
+	g_autofree char *bus = utf8_prop(w, "_GTK_UNIQUE_BUS_NAME"), *path = utf8_prop(w, "_GTK_APPLICATION_OBJECT_PATH");
+	if (!bus || !path || !g_strcmp0(bus, it->bus) || !session_bus())
+		return;
+	item_forget_bus(it);
+	it->bus = g_steal_pointer(&bus);
+	it->path = g_steal_pointer(&path);
+	it->watch = g_bus_watch_name_on_connection(session_bus(), it->bus, G_BUS_NAME_WATCHER_FLAGS_NONE, NULL,
+						   item_bus_vanished, it, NULL);
+}
+
+/* Its own Quit refused (no app.quit): its windows closed, as before. */
+static void item_quit_done(GObject *c, GAsyncResult *r, gpointer wins)
+{
+	g_autoptr(GError) e = NULL;
+	g_autoptr(GVariant) v = g_dbus_connection_call_finish(G_DBUS_CONNECTION(c), r, &e);
+	for (guint i = 0; !v && i < ((GArray *)wins)->len; i++)
+		close_window(g_array_index((GArray *)wins, Window, i));
+	g_array_unref(wins);
+}
+
+/* Quit a program: a GTK program by its own Quit, which ends it (closing its windows
+ * may leave it running a while); any other by closing its windows. */
+static void item_quit(Item *it)
+{
+	if (it->bus && session_bus()) {
+		GArray *wins = g_array_copy(it->wins);
+		g_dbus_connection_call(session_bus(), it->bus, it->path, "org.gtk.Actions", "Activate",
+				       g_variant_new("(sava{sv})", "quit", NULL, NULL), NULL, G_DBUS_CALL_FLAGS_NONE, 5000, NULL,
+				       item_quit_done, wins);
+		return;
+	}
+	for (guint i = 0; i < it->wins->len; i++)
+		close_window(g_array_index(it->wins, Window, i));
+}
+
 static void on_activate_window(GtkMenuItem *m, gpointer w) { (void)m; activate(GPOINTER_TO_SIZE(w)); }
 static void on_new_window(GtkMenuItem *m, Item *it) { (void)m; launch(it); }
 static void on_quit_item(GtkMenuItem *m, Item *it)
 {
 	(void)m;
-	for (guint i = 0; i < it->wins->len; i++)
-		close_window(g_array_index(it->wins, Window, i));
+	item_quit(it);
 }
 static void on_empty_trash(GtkMenuItem *m, gpointer u) { (void)m; (void)u; run("gio trash --empty"); }
 
@@ -1333,7 +1467,7 @@ static void item_menu(Item *it, GdkEventButton *e)
 		stack_menu(it, menu);
 	if (it->cmd)
 		menu_add(menu, it->wins->len ? "New Window" : "Open", G_CALLBACK(on_new_window), it);
-	if (it->wins->len)
+	if (item_running(it))
 		menu_add(menu, "Quit", G_CALLBACK(on_quit_item), it);
 	style_menu(menu);
 	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
@@ -3143,6 +3277,89 @@ static void add_store_apps(GKeyFile *k)
 	}
 }
 
+/* The Applications folder's launchers (or its Utilities'), by name: read again only
+ * when the folder has changed (a program installed or removed). */
+typedef struct { char *name, *path, *prog; } AppLauncher;
+static GPtrArray *app_lists[2];
+static gint64 app_lists_mtime[2];
+
+static void app_launcher_free(gpointer p)
+{
+	AppLauncher *a = p;
+	g_free(a->name);
+	g_free(a->path);
+	g_free(a->prog);
+	g_free(a);
+}
+
+static gint app_launcher_order(gconstpointer pa, gconstpointer pb)
+{
+	const AppLauncher *a = *(AppLauncher *const *)pa, *b = *(AppLauncher *const *)pb;
+	g_autofree char *x = g_utf8_casefold(a->name, -1), *y = g_utf8_casefold(b->name, -1);
+	return g_utf8_collate(x, y);
+}
+
+static GPtrArray *app_folder(int utilities)
+{
+	g_autofree char *dir = utilities ? g_build_filename(applications_dir(), "Utilities", NULL) : g_strdup(applications_dir());
+	GStatBuf st;
+	gint64 mtime = g_stat(dir, &st) == 0 ? (gint64)st.st_mtime : -1;
+	if (app_lists[utilities] && mtime == app_lists_mtime[utilities])
+		return app_lists[utilities];
+	if (app_lists[utilities])
+		g_ptr_array_unref(app_lists[utilities]);
+	GPtrArray *list = app_lists[utilities] = g_ptr_array_new_with_free_func(app_launcher_free);
+	app_lists_mtime[utilities] = mtime;
+	g_autoptr(GDir) d = g_dir_open(dir, 0, NULL);
+	const char *n;
+	while (d && (n = g_dir_read_name(d))) {
+		if (!g_str_has_suffix(n, ".desktop"))
+			continue;
+		g_autofree char *path = g_build_filename(dir, n, NULL);
+		g_autoptr(GKeyFile) k = g_key_file_new();
+		const char *g = "Desktop Entry";
+		if (!g_key_file_load_from_file(k, path, G_KEY_FILE_NONE, NULL) || g_key_file_get_boolean(k, g, "NoDisplay", NULL) ||
+		    g_key_file_get_boolean(k, g, "Hidden", NULL))
+			continue;
+		g_autofree char *name = g_key_file_get_locale_string(k, g, "Name", NULL, NULL);
+		g_autofree char *exec = g_key_file_get_string(k, g, "Exec", NULL);
+		if (!name || !exec)
+			continue;
+		AppLauncher *a = g_new0(AppLauncher, 1);
+		a->name = g_steal_pointer(&name);
+		a->path = g_steal_pointer(&path);
+		a->prog = program_of(exec);
+		g_ptr_array_add(list, a);
+	}
+	g_ptr_array_sort(list, app_launcher_order);
+	return list;
+}
+
+static void on_launcher(GtkMenuItem *m, gpointer u)
+{
+	(void)u;
+	const char *path = g_object_get_data(G_OBJECT(m), "path");
+	g_autoptr(GDesktopAppInfo) info = path ? g_desktop_app_info_new_from_filename(path) : NULL;
+	if (info)
+		g_app_info_launch(G_APP_INFO(info), NULL, NULL, NULL);
+}
+
+static void add_launchers(GtkWidget *menu, GPtrArray *list, GHashTable *seen)
+{
+	for (guint i = 0; i < list->len; i++) {
+		AppLauncher *a = list->pdata[i];
+		GtkWidget *m = menu_add(menu, a->name, G_CALLBACK(on_launcher), NULL);
+		g_object_set_data_full(G_OBJECT(m), "path", g_strdup(a->path), g_free);
+		g_hash_table_add(seen, g_strdup(a->name));
+		if (a->prog)
+			g_hash_table_add(seen, g_strdup(a->prog));
+	}
+}
+
+/* The Programs menu, as the Mac's Applications folder: Launchpad, then every program
+ * there by name and Utilities' in a submenu, so what's installed shows up at once.
+ * Then menu.conf's shelves (and what packages and the App Store added to it) for G4
+ * Linux's own programs that aren't in the folder. Without the folder, menu.conf's. */
 static void fill_programs(GtkWidget *menu, gpointer u)
 {
 	(void)u;
@@ -3156,8 +3373,19 @@ static void fill_programs(GtkWidget *menu, gpointer u)
 	/* Launchpad first: every program, as a grid (launchpad.h). */
 	menu_add(menu, "Launchpad", G_CALLBACK(on_run), "g4-shell --open launchpad");
 	menu_line(menu);
-	/* The submenus in their order, System last (a shelf new to the menu, Games
-	 * say, would otherwise come after it). */
+	g_autoptr(GHashTable) seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+	GPtrArray *apps = app_folder(0), *utils = app_folder(1);
+	add_launchers(menu, apps, seen);
+	if (utils->len) {
+		GtkWidget *sub = gtk_menu_new();
+		add_launchers(sub, utils, seen);
+		style_menu(sub);
+		gtk_menu_item_set_submenu(GTK_MENU_ITEM(menu_add(menu, "Utilities", NULL, NULL)), sub);
+	}
+	if (apps->len || utils->len)
+		menu_line(menu);
+	/* The shelves in their order, System last (a shelf new to the menu, Games say,
+	 * would otherwise come after it); each without what the folder has. */
 	g_auto(GStrv) all = g_key_file_get_groups(k, NULL);
 	g_autoptr(GPtrArray) order = g_ptr_array_new();
 	for (char **g = all; g && *g; g++)
@@ -3168,17 +3396,28 @@ static void fill_programs(GtkWidget *menu, gpointer u)
 	g_ptr_array_add(order, NULL);
 	for (char **g = (char **)order->pdata; *g; g++) {
 		GtkWidget *into = menu;
-		if (g_strcmp0(*g, "Programs")) {
+		if (g_strcmp0(*g, "Programs"))
 			into = gtk_menu_new();
-			gtk_menu_item_set_submenu(GTK_MENU_ITEM(menu_add(menu, *g, NULL, NULL)), into);
-		}
+		int added = 0;
 		g_auto(GStrv) keys = g_key_file_get_keys(k, *g, NULL, NULL);
-		for (char **n = keys; n && *n; n++)
-			menu_add(into, *n, G_CALLBACK(on_run), g_key_file_get_string(k, *g, *n, NULL));
-		if (into == menu)
-			menu_line(menu);
-		else
+		for (char **n = keys; n && *n; n++) {
+			char *cmd = g_key_file_get_string(k, *g, *n, NULL);
+			g_autofree char *prog = program_of(cmd), *bare = plain_name(*n);
+			if (g_hash_table_contains(seen, bare) || (prog && g_hash_table_contains(seen, prog))) {
+				g_free(cmd);
+				continue;               /* (in the Applications folder) */
+			}
+			menu_add(into, *n, G_CALLBACK(on_run), cmd);
+			added++;
+		}
+		if (into == menu) {
+			if (added)
+				menu_line(menu);
+		} else if (added) {
 			style_menu(into);
+			gtk_menu_item_set_submenu(GTK_MENU_ITEM(menu_add(menu, *g, NULL, NULL)), into);
+		} else
+			g_object_ref_sink(into), g_object_unref(into);
 	}
 	style_menu(menu);
 	gtk_widget_show_all(menu);
@@ -3203,7 +3442,7 @@ static GtkWidget *go_menu(void)
 {
 	GtkWidget *menu = gtk_menu_new();
 	const char *home = g_get_home_dir();
-	menu_add(menu, "Applications", G_CALLBACK(on_go), "/Applications");
+	menu_add(menu, "Applications", G_CALLBACK(on_go), (gpointer)applications_dir());
 	menu_add(menu, "Home", G_CALLBACK(on_go), (gpointer)home);
 	menu_line(menu);
 	struct { const char *name; GUserDirectory d; } at[] = {
@@ -3260,14 +3499,62 @@ static void on_app_quit(GtkMenuItem *m, gpointer u)
 {
 	(void)u;
 	Item *it = chosen_item(m);
-	for (guint i = 0; it && i < it->wins->len; i++)
-		close_window(g_array_index(it->wins, Window, i));
+	if (it)
+		item_quit(it);
 }
 static GtkWidget *app_add(GtkWidget *menu, const char *label, GCallback cb, const char *app)
 {
 	GtkWidget *m = menu_add(menu, label, cb, NULL);
 	g_object_set_data_full(G_OBJECT(m), "app", g_strdup(app), g_free);
 	return m;
+}
+
+/* The program's .desktop file, by its windows' class (StartupWMClass, else its name).
+ * Found once for each class (every launcher is read to find it: too slow on a G4 to do
+ * each time the menu opens), then kept, found or not. */
+static GHashTable *app_infos;
+static void app_info_unref(gpointer p) { if (p) g_object_unref(p); }
+
+static GDesktopAppInfo *app_info_find(const char *rname, const char *class);
+static GDesktopAppInfo *app_info_for(Window w)
+{
+	g_autofree char *rname = NULL, *class = NULL;
+	window_class(w, &rname, &class);
+	if (!class && !rname)
+		return NULL;
+	if (!app_infos)
+		app_infos = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, app_info_unref);
+	g_autofree char *key = g_strconcat(class ? class : "", "\n", rname ? rname : "", NULL);
+	gpointer found;
+	if (!g_hash_table_lookup_extended(app_infos, key, NULL, &found)) {
+		found = app_info_find(rname, class);
+		g_hash_table_insert(app_infos, g_strdup(key), found);
+	}
+	return found ? g_object_ref(found) : NULL;
+}
+
+static GDesktopAppInfo *app_info_find(const char *rname, const char *class)
+{
+	GList *all = g_app_info_get_all();
+	GDesktopAppInfo *found = NULL;
+	for (GList *l = all; l && !found; l = l->next) {
+		if (!G_IS_DESKTOP_APP_INFO(l->data))
+			continue;
+		GDesktopAppInfo *d = l->data;
+		const char *wm = g_desktop_app_info_get_startup_wm_class(d);
+		if (wm && ((class && !g_ascii_strcasecmp(wm, class)) || (rname && !g_ascii_strcasecmp(wm, rname))))
+			found = g_object_ref(d);
+	}
+	g_list_free_full(all, g_object_unref);
+	return found;
+}
+
+static void on_app_prefs(GtkMenuItem *m, gpointer u)
+{
+	(void)u;
+	GDesktopAppInfo *d = g_object_get_data(G_OBJECT(m), "info");
+	if (d)
+		g_desktop_app_info_launch_action(d, "preferences", NULL);
 }
 
 static void on_app_menu(GtkWidget *menu, gpointer u)
@@ -3284,6 +3571,19 @@ static void on_app_menu(GtkWidget *menu, gpointer u)
 			app_add(menu, "New Window", G_CALLBACK(on_app_new), it->name);
 			menu_line(menu);
 		}
+		/* Preferences…, when the program's .desktop file offers them ([Desktop Action
+		 * preferences]: Files, Mail…), as the Mac's application menu has. */
+		GDesktopAppInfo *info = last_active ? app_info_for(last_active) : NULL;
+		gboolean prefs = FALSE;
+		const char *const *acts = info ? g_desktop_app_info_list_actions(info) : NULL;
+		for (int i = 0; acts && acts[i]; i++)
+			prefs |= !strcmp(acts[i], "preferences");
+		if (prefs) {
+			GtkWidget *pm = menu_add(menu, "Preferences…", G_CALLBACK(on_app_prefs), NULL);
+			g_object_set_data_full(G_OBJECT(pm), "info", g_object_ref(info), g_object_unref);
+			menu_line(menu);
+		}
+		g_clear_object(&info);
 		app_add(menu, hide, G_CALLBACK(on_app_hide), it->name);
 		app_add(menu, "Hide Others", G_CALLBACK(on_app_hide_others), it->name);
 		menu_add(menu, "Show All", G_CALLBACK(on_app_show_all), NULL);
@@ -4260,13 +4560,14 @@ static void update_windows(void)
 			g_ptr_array_insert(items, (int)right_start(), it);
 		}
 		g_array_append_val(it->wins, v[i]);
+		item_note_bus(it, v[i]);
 		it->hop = MIN(it->hop, 13);     /* (its window is up: this hop is the last) */
 	}
 	if (v)
 		XFree(v);
 	for (guint i = items->len; i-- > 0;) {
 		Item *it = items->pdata[i];
-		if (!it->pinned && !it->wins->len)
+		if (!it->pinned && !item_running(it))
 			g_ptr_array_remove_index(items, i);
 	}
 	layout_dock();
@@ -4364,6 +4665,8 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 				search_toggle();
 			else if (!g_strcmp0(what, "screenshot"))
 				tb_open();
+			else if (!g_strcmp0(what, "record"))
+				tb_open_recording();      /* (Videos' New Screen Recording) */
 			else if (!g_strcmp0(what, "launchpad"))
 				launchpad_toggle();
 			else if (!g_strcmp0(what, "wifi"))

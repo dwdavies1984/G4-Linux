@@ -198,7 +198,7 @@ static void grab_combo(KeySym sym, unsigned int mods)
 }
 
 static void shortcuts_grab(void);                              /* (shortcuts.h) */
-static gboolean shortcut_launchpad(KeySym sym, unsigned int mods);
+static gboolean shortcut_run(KeySym sym, unsigned int mods, gboolean run_it);
 
 static void grab_desktop_keys(void)
 {
@@ -211,7 +211,7 @@ static void grab_desktop_keys(void)
 	}
 	grab_combo(XK_space, Mod4Mask);
 	grab_combo(XK_Escape, Mod4Mask | ControlMask);
-	shortcuts_grab();                         /* Launchpad's, if it has one (shortcuts.h) */
+	shortcuts_grab();                         /* Launchpad's and Look Up's (shortcuts.h) */
 	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
 }
 
@@ -2969,6 +2969,19 @@ static void tb_open(void)
 	tb_set_mode(tb.mode);
 }
 
+/* g4-shell --open record (Videos' New Screen Recording, as QuickTime Player's): the
+ * toolbar with a recording chosen, the last one used or the whole screen. Not while
+ * one is going on (its stop button is in the menu bar). */
+static void tb_open_recording(void)
+{
+	if (rec.on)
+		return;
+	if (!tb.win)
+		tb_open();
+	if (tb.win && tb.mode != TB_REC_SCREEN && tb.mode != TB_REC_PORTION)
+		tb_set_mode(TB_REC_SCREEN);
+}
+
 /* ----------------------------------------------------------- The keys -- */
 
 static void pick_region_later(gpointer clip) { pick_open(PICK_REGION, GPOINTER_TO_INT(clip), NULL, FALSE); }
@@ -3001,7 +3014,7 @@ static gboolean desktop_key(XKeyEvent *k)
 	unsigned int mods = k->state & (ShiftMask | ControlMask | Mod1Mask | Mod4Mask);
 	gboolean ours = ((mods & ~ControlMask) == (Mod4Mask | ShiftMask) && (sym == XK_3 || sym == XK_4 || sym == XK_5)) ||
 			(sym == XK_space && mods == Mod4Mask) || (sym == XK_Escape && mods == (Mod4Mask | ControlMask)) ||
-			shortcut_launchpad(sym, mods);
+			shortcut_run(sym, mods, FALSE);
 	if (ours && desktop_repeat(k))
 		return TRUE;             /* held: the same press, repeated */
 	gboolean ctrl = (mods & ControlMask) != 0;
@@ -3029,10 +3042,8 @@ static gboolean desktop_key(XKeyEvent *k)
 		search_toggle();
 		return TRUE;
 	}
-	if (shortcut_launchpad(sym, mods)) {
-		launchpad_toggle();
+	if (shortcut_run(sym, mods, TRUE))
 		return TRUE;
-	}
 	if (sym == XK_Escape && mods == (Mod4Mask | ControlMask)) {
 		rec_stop();
 		return TRUE;

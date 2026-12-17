@@ -37,10 +37,10 @@
 #define SR_DEPTH 8               /* how deep under home the files are looked for */
 #define SR_MAX_ENTRIES 150000    /* names kept, at most (about 8 MB) */
 
-enum { R_TOP, R_PROGRAM, R_PANE, R_CALC, R_CONVERT, R_FOLDER, R_FILE, R_WEB, R_KINDS };
+enum { R_TOP, R_PROGRAM, R_PANE, R_CALC, R_CONVERT, R_FOLDER, R_FILE, R_WEB, R_DEFINE, R_KINDS };
 static const char *sr_heads[] = {"Top Hit", "Programs", "System Settings", "Calculator", "Conversion",
-				 "Folders", "Documents", "Web"};
-static const int sr_most[] = {1, 6, 4, 1, 1, 5, 10, 1};
+				 "Folders", "Documents", "Web", "Definition"};
+static const int sr_most[] = {1, 6, 4, 1, 1, 5, 10, 1, 1};
 
 typedef struct {
 	int kind;                /* what it is (R_PROGRAM...); a top hit keeps its own kind */
@@ -936,6 +936,15 @@ static struct {
 	char *preview_for;
 } sr;
 
+/* A word's meaning, from g4-define (see def_ask, further on). */
+static struct {
+	char *q;                         /* the text the answer is for */
+	char *word, *ipa, **meanings;    /* "PART<tab>DEFINITION"; NULL word: not found */
+	char *asking;                    /* the text being asked about */
+	guint timer;
+	gboolean none;                   /* no Dictionary here (g4-define missing, or exit 3) */
+} def;
+
 static void sr_close(void);
 
 static cairo_surface_t *sr_icon(const char *name, GIcon *gicon, int size)
@@ -1205,6 +1214,38 @@ static void sr_draw_preview(GtkWidget *w, cairo_t *cr, Hit *h, double x0, double
 		sr_show(cr, l, x0 + 20, y + 120, 0, 0, 0, .4);
 		return;
 	}
+	if (h->kind == R_DEFINE) {
+		/* The word, how it's said, and each meaning under its part of speech. */
+		g_auto(GStrv) lines = g_strsplit(h->detail ? h->detail : "", "\n", -1);
+		PangoLayout *l = sr_text(w, h->cmd, "Inter SemiBold 22", (int)width - 40);
+		int lw, lh;
+		pango_layout_get_pixel_size(l, &lw, &lh);   /* (before it's shown: sr_show lets it go) */
+		sr_show(cr, l, x0 + 22, y - 6, .11, .11, .12, 1);
+		y += lh - 2;
+		if (lines[0] && *lines[0]) {
+			l = sr_text(w, lines[0], "Inter 12", (int)width - 40);
+			sr_show(cr, l, x0 + 22, y, 0, 0, 0, .5);
+			y += 24;
+		}
+		for (int i = 1; lines[0] && lines[i] && y < SR_LIST_H - 40; i++) {
+			g_auto(GStrv) pd = g_strsplit(lines[i], "\t", 2);
+			if (!pd[0] || !pd[1])
+				continue;
+			l = sr_text(w, pd[0], "Inter Italic 11", (int)width - 40);
+			sr_show(cr, l, x0 + 22, y, 0, 0, 0, .5);
+			y += 16;
+			l = sr_text(w, pd[1], "Inter 12", (int)width - 44);
+			pango_layout_set_height(l, -3);   /* (three lines at most) */
+			pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
+			pango_layout_get_pixel_size(l, &lw, &lh);
+			sr_show(cr, l, x0 + 22, y, .11, .11, .12, 1);
+			y += lh + 10;
+		}
+		l = sr_text(w, "Press Return to look it up in Dictionary.", "Inter 11", (int)width - 40);
+		pango_layout_set_alignment(l, PANGO_ALIGN_CENTER);
+		sr_show(cr, l, x0 + 20, SR_LIST_H - 26, 0, 0, 0, .4);
+		return;
+	}
 	/* A picture, its name, what it is, and when. */
 	if (sr.preview && h->kind == R_FILE) {
 		double pw = cairo_image_surface_get_width(sr.preview), ph = cairo_image_surface_get_height(sr.preview);
@@ -1385,6 +1426,18 @@ static void sr_build(void)
 				g_ptr_array_add(groups[R_FILE], hit_copy(sr.files->files->pdata[i]));
 		}
 		sr_add(groups[R_WEB], R_WEB, trimmed, NULL, trimmed, NULL, 0);
+		/* The meaning, if it has come for this text: the first in the list, all in the preview. */
+		if (def.word && def.meanings && def.meanings[0] && !g_strcmp0(def.q, trimmed)) {
+			const char *first = strchr(def.meanings[0], '\t');
+			Hit *h = g_new0(Hit, 1);
+			h->kind = R_DEFINE;
+			h->name = g_strdup_printf("%s — %s", def.word, first ? first + 1 : def.meanings[0]);
+			h->cmd = g_strdup(def.word);
+			h->icon = g_strdup("g4-dictionary");
+			g_autofree char *all = g_strjoinv("\n", def.meanings);
+			h->detail = g_strdup_printf("%s\n%s", def.ipa ? def.ipa : "", all);
+			g_ptr_array_add(groups[R_DEFINE], h);
+		}
 		/* The top hit: a sum, else the best program or pane if it starts with the text. */
 		Hit *top = NULL;
 		int from = -1;
@@ -1408,7 +1461,7 @@ static void sr_build(void)
 		g_array_unref(sr.rows);
 	sr.hits = g_ptr_array_new_with_free_func(hit_free);
 	sr.rows = g_array_new(FALSE, FALSE, sizeof(int));
-	int order[] = {R_TOP, R_CALC, R_CONVERT, R_PROGRAM, R_PANE, R_FOLDER, R_FILE, R_WEB};
+	int order[] = {R_TOP, R_CALC, R_CONVERT, R_PROGRAM, R_PANE, R_DEFINE, R_FOLDER, R_FILE, R_WEB};
 	for (guint g = 0; g < G_N_ELEMENTS(order); g++) {
 		GPtrArray *a = groups[order[g]];
 		if (!a->len)
@@ -1445,6 +1498,8 @@ static void sr_resize(void)
 	gtk_widget_queue_draw(sr.win);
 }
 
+static void sr_rebuild(void);
+
 static void fq_done(GObject *s, GAsyncResult *r, gpointer u)
 {
 	(void)s; (void)u;
@@ -1454,10 +1509,16 @@ static void fq_done(GObject *s, GAsyncResult *r, gpointer u)
 	if (sr.files)
 		fq_free(sr.files);
 	sr.files = f;
-	/* Keep the chosen row on the same thing if it's still there. */
+	sr_rebuild();
+}
+
+/* More has come for the same text (files, a meaning): the list again, the chosen row on
+ * the same thing if it's still there (only if it was chosen: otherwise the first, as it
+ * is for new text). */
+static void sr_rebuild(void)
+{
 	Hit *was = sr.sel >= 0 && sr.sel < (int)sr.rows->len && g_array_index(sr.rows, int, sr.sel) >= 0
 		? sr.hits->pdata[g_array_index(sr.rows, int, sr.sel)] : NULL;
-	/* (Only if it was chosen: otherwise the first, as it is for new text.) */
 	g_autofree char *was_name = was && sr.moved ? g_strdup(was->name) : NULL;
 	int was_kind = was ? was->kind : -1;
 	sr_build();
@@ -1469,8 +1530,116 @@ static void fq_done(GObject *s, GAsyncResult *r, gpointer u)
 			break;
 		}
 	}
+	sr_resize();
 	sr_keep_in_view();
 	gtk_widget_queue_draw(sr.list);
+}
+
+/* ---- A word's meaning (g4-define, the Dictionary's: run in the background) ----
+ *
+ * Asked for a moment after the typing stops, only for one to three words of letters,
+ * hyphens and apostrophes (two letters or more), and only where the Dictionary is: its
+ * answer is "HEADWORD<tab>IPA" then "PART<tab>DEFINITION" lines. Kept with the text it
+ * was for; the list shows the first meaning, the preview them all. */
+
+
+static gboolean def_wanted(const char *q)
+{
+	int words = 0, letters = 0;
+	gboolean in_word = FALSE;
+	for (const char *p = q; *p; p = g_utf8_next_char(p)) {
+		gunichar c = g_utf8_get_char(p);
+		if (c == ' ') {
+			in_word = FALSE;
+			continue;
+		}
+		if (!g_unichar_isalpha(c) && c != '-' && c != '\'' && c != 0x2019)
+			return FALSE;
+		letters++;
+		if (!in_word)
+			words++;
+		in_word = TRUE;
+	}
+	return words >= 1 && words <= 3 && letters >= 2;
+}
+
+static void def_done(GObject *o, GAsyncResult *r, gpointer u)
+{
+	g_autofree char *q = u, *out = NULL;
+	GSubprocess *p = G_SUBPROCESS(o);
+	gboolean ok = g_subprocess_communicate_utf8_finish(p, r, &out, NULL, NULL);
+	int status = ok && g_subprocess_get_if_exited(p) ? g_subprocess_get_exit_status(p) : -1;
+	g_object_unref(p);
+	if (status == 3)
+		def.none = TRUE;             /* (no dictionary installed: not asked again) */
+	if (g_strcmp0(def.asking, q))
+		return;                      /* (something newer is being asked) */
+	g_clear_pointer(&def.asking, g_free);
+	g_free(def.q);
+	g_clear_pointer(&def.word, g_free);
+	g_clear_pointer(&def.ipa, g_free);
+	g_clear_pointer(&def.meanings, g_strfreev);
+	def.q = g_strdup(q);
+	if (status == 0 && out) {
+		g_auto(GStrv) lines = g_strsplit(g_strchomp(out), "\n", -1);
+		g_auto(GStrv) head = lines[0] ? g_strsplit(lines[0], "\t", 2) : NULL;
+		if (head && head[0] && *head[0] && lines[1]) {
+			def.word = g_strdup(head[0]);
+			def.ipa = g_strdup(head[1] ? head[1] : "");
+			def.meanings = g_strdupv(lines + 1);
+		}
+	}
+	g_autofree char *now = sr.win ? g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(sr.entry)))) : NULL;
+	if (def.word && now && !strcmp(now, q))
+		sr_rebuild();
+}
+
+static gboolean def_ask(gpointer u)
+{
+	(void)u;
+	def.timer = 0;
+	if (!sr.win)
+		return G_SOURCE_REMOVE;
+	g_autofree char *q = g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(sr.entry))));
+	if (!g_strcmp0(q, def.q) || !g_strcmp0(q, def.asking))
+		return G_SOURCE_REMOVE;
+	g_auto(GStrv) words = g_strsplit(q, " ", -1);
+	g_autoptr(GPtrArray) argv = g_ptr_array_new();
+	g_ptr_array_add(argv, "g4-define");
+	g_ptr_array_add(argv, "--max");
+	g_ptr_array_add(argv, "6");
+	for (char **w = words; *w; w++)
+		if (**w)
+			g_ptr_array_add(argv, *w);
+	g_ptr_array_add(argv, NULL);
+	GSubprocess *p = g_subprocess_newv((const char *const *)argv->pdata, G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE, NULL);
+	if (!p) {
+		def.none = TRUE;
+		return G_SOURCE_REMOVE;
+	}
+	g_free(def.asking);
+	def.asking = g_strdup(q);
+	g_subprocess_communicate_utf8_async(p, NULL, NULL, def_done, g_strdup(q));
+	return G_SOURCE_REMOVE;
+}
+
+/* The text changed: a meaning asked for a moment after the typing stops, if it's a word. */
+static void def_changed(const char *q)
+{
+	if (def.timer)
+		g_source_remove(def.timer);
+	def.timer = 0;
+	if (def.none || !def_wanted(q))
+		return;
+	static int have = -1;
+	if (have < 0) {
+		g_autofree char *path = g_find_program_in_path("g4-define");
+		have = path != NULL;
+	}
+	if (have)
+		def.timer = g_timeout_add(150, def_ask, NULL);
+	else
+		def.none = TRUE;
 }
 
 static void fq_task_data_free(gpointer p)
@@ -1522,6 +1691,8 @@ static void sr_changed(GtkEditable *e, gpointer u)
 		g_source_remove(sr.files_timer);
 	/* Files a moment after the typing stops (a G4 has better things to do between keys). */
 	sr.files_timer = g_timeout_add(110, sr_find_files, NULL);
+	g_autofree char *q = g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(sr.entry))));
+	def_changed(q);
 }
 
 /* ---- Opening ---- */
@@ -1566,6 +1737,12 @@ static void sr_open(Hit *h, gboolean reveal)
 			g_autofree char *cmd = g_strdup_printf("exec g4-files %s", q);
 			run(cmd);
 		}
+		break;
+	}
+	case R_DEFINE: {
+		g_autofree char *q = g_shell_quote(h->cmd);
+		g_autofree char *cmd = g_strdup_printf("exec g4-dictionary %s", q);
+		run(cmd);
 		break;
 	}
 	case R_WEB: {

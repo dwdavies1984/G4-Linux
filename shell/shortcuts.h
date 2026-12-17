@@ -5,6 +5,7 @@
  * here for Launchpad's key, and by g4-compositor for the overview's, which it takes:
  *
  *   launchpad=F8
+ *   look-up=Control+Command+d     (Look Up: g4-dictionary --look-up, the word chosen anywhere)
  *   mission-control=F9 Control+Up
  *   application-windows=F10 Control+Down
  *   show-desktop=F11
@@ -24,6 +25,7 @@
  *   - On every other G4 (the 12-inch PowerBook, the iBooks, the Titanium PowerBooks, the
  *     Mac mini) F9, F10 and F11 are the overview (as on Panther and Tiger), Control-Up
  *     and Control-Down work too, and F8 is Launchpad.
+ *   - Look Up is Control-Command-D everywhere (the Mac's).
  *
  * Asked to read them again (g4-shell --open shortcuts), g4-shell takes its keys again and
  * sets _G4_SHORTCUTS on the root window (the file's time), for g4-compositor to do the same.
@@ -33,8 +35,20 @@
 
 typedef struct { KeySym sym; unsigned int mods; } Combo;
 
-static Combo sc_launchpad[SC_MOST];
-static int sc_launchpad_n;
+/* g4-shell's own: Launchpad, and Look Up in the Dictionary. */
+static void look_up(void) { run("exec g4-dictionary --look-up"); }
+
+typedef struct {
+	const char *action;
+	void (*act)(void);
+	Combo keys[SC_MOST];
+	int n;
+} Shortcut;
+
+static Shortcut shortcuts[] = {
+	{"launchpad", launchpad_toggle, {{0, 0}}, 0},
+	{"look-up", look_up, {{0, 0}}, 0},
+};
 
 /* A lit keyboard, with F8-F10 for its light: the aluminium 15- and 17-inch PowerBooks. */
 static gboolean keyboard_light(void)
@@ -55,6 +69,8 @@ static const char *shortcut_default(const char *action)
 		return lit ? "Control+Down" : "F10 Control+Down";
 	if (!strcmp(action, "show-desktop"))
 		return "F11";
+	if (!strcmp(action, "look-up"))
+		return "Control+Command+d";
 	return "none";
 }
 
@@ -100,30 +116,45 @@ static int shortcut_keys(const char *action, Combo *out, int most)
 
 static void shortcuts_grab(void)
 {
-	sc_launchpad_n = shortcut_keys("launchpad", sc_launchpad, SC_MOST);
-	for (int i = 0; i < sc_launchpad_n; i++)
-		grab_combo(sc_launchpad[i].sym, sc_launchpad[i].mods);
+	for (guint a = 0; a < G_N_ELEMENTS(shortcuts); a++) {
+		Shortcut *sc = &shortcuts[a];
+		sc->n = shortcut_keys(sc->action, sc->keys, SC_MOST);
+		for (int i = 0; i < sc->n; i++)
+			grab_combo(sc->keys[i].sym, sc->keys[i].mods);
+	}
 }
 
-static gboolean shortcut_launchpad(KeySym sym, unsigned int mods)
+/* Is it one of ours? Then what it does. */
+static Shortcut *shortcut_for(KeySym sym, unsigned int mods)
 {
-	for (int i = 0; i < sc_launchpad_n; i++)
-		if (sc_launchpad[i].sym == sym && sc_launchpad[i].mods == mods)
-			return TRUE;
-	return FALSE;
+	for (guint a = 0; a < G_N_ELEMENTS(shortcuts); a++)
+		for (int i = 0; i < shortcuts[a].n; i++)
+			if (shortcuts[a].keys[i].sym == sym && shortcuts[a].keys[i].mods == mods)
+				return &shortcuts[a];
+	return NULL;
 }
 
-/* System Settings changed them: Launchpad's key let go and taken again (ours all, so one
- * that was also another of ours is ours again), and g4-compositor told. */
+/* (capture.h's desktop_key) one of ours? Done, if asked to. */
+static gboolean shortcut_run(KeySym sym, unsigned int mods, gboolean run_it)
+{
+	Shortcut *sc = shortcut_for(sym, mods);
+	if (sc && run_it)
+		sc->act();
+	return sc != NULL;
+}
+
+/* System Settings changed them: our keys let go and taken again (ours all, so one that
+ * was also another of ours is ours again), and g4-compositor told. */
 static void shortcuts_changed(void)
 {
 	unsigned int locks[] = {0, LockMask, numlock_mask, LockMask | numlock_mask};
 	gdk_x11_display_error_trap_push(gdk_display_get_default());
-	for (int i = 0; i < sc_launchpad_n; i++) {
-		KeyCode k = XKeysymToKeycode(dpy, sc_launchpad[i].sym);
-		for (int l = 0; k && l < 4; l++)
-			XUngrabKey(dpy, k, sc_launchpad[i].mods | locks[l], root);
-	}
+	for (guint a = 0; a < G_N_ELEMENTS(shortcuts); a++)
+		for (int i = 0; i < shortcuts[a].n; i++) {
+			KeyCode k = XKeysymToKeycode(dpy, shortcuts[a].keys[i].sym);
+			for (int l = 0; k && l < 4; l++)
+				XUngrabKey(dpy, k, shortcuts[a].keys[i].mods | locks[l], root);
+		}
 	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
 	grab_desktop_keys();
 	g_autofree char *f = settings_file("shortcuts");
