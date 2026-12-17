@@ -88,20 +88,20 @@ static const char NOTE_XML[] =
 
 static const char *NOTE_CSS =
 	".g4-note { background: transparent; }"
-	".g4-note .g4-note-app { color: #6e6e73; font-family: Inter; font-size: 11px; font-weight: 500; }"
-	".g4-note .g4-note-title { color: #1d1d1f; font-family: Inter; font-size: 13px; font-weight: 600; }"
-	".g4-note .g4-note-body { color: #3a3a3f; font-family: Inter; font-size: 12px; }"
+	".g4-note .g4-note-app { color: @g4_text_secondary; font-family: Inter; font-size: 11px; font-weight: 500; }"
+	".g4-note .g4-note-title { color: @g4_text; font-family: Inter; font-size: 13px; font-weight: 600; }"
+	".g4-note .g4-note-body { color: mix(@g4_text, @g4_text_secondary, 0.36); font-family: Inter; font-size: 12px; }"
 	".g4-note button { min-height: 18px; padding: 2px 12px; font-family: Inter; font-size: 12px; }"
 	".g4-note progressbar { margin-top: 6px; }"
 	".g4-note progressbar trough { min-height: 4px; border-radius: 2px; background: rgba(0,0,0,.12); border: none; }"
-	".g4-note progressbar progress { min-height: 4px; border-radius: 2px; background: #0a78f0; border: none; }"
+	".g4-note progressbar progress { min-height: 4px; border-radius: 2px; background: @g4_accent; border: none; }"
 	".g4-notes { padding: 4px 0; }"
-	".g4-notes .g4-note-head { font-family: Inter; font-size: 13px; font-weight: 600; color: #1d1d1f; padding: 6px 14px; }"
-	".g4-notes .g4-note-item { padding: 7px 14px; border-top: 1px solid #e3e3e6; }"
-	".g4-notes .g4-note-app { color: #6e6e73; font-size: 11px; }"
-	".g4-notes .g4-note-title { color: #1d1d1f; font-size: 13px; font-weight: 600; }"
-	".g4-notes .g4-note-body { color: #3a3a3f; font-size: 12px; }"
-	".g4-notes .g4-note-none { color: #8e8e93; font-size: 13px; padding: 18px 14px; }"
+	".g4-notes .g4-note-head { font-family: Inter; font-size: 13px; font-weight: 600; color: @g4_text; padding: 6px 14px; }"
+	".g4-notes .g4-note-item { padding: 7px 14px; border-top: 1px solid mix(@g4_separator, @g4_content, 0.2); }"
+	".g4-notes .g4-note-app { color: @g4_text_secondary; font-size: 11px; }"
+	".g4-notes .g4-note-title { color: @g4_text; font-size: 13px; font-weight: 600; }"
+	".g4-notes .g4-note-body { color: mix(@g4_text, @g4_text_secondary, 0.36); font-size: 12px; }"
+	".g4-notes .g4-note-none { color: mix(@g4_text_secondary, @g4_text_tertiary, 0.58); font-size: 13px; padding: 18px 14px; }"
 	".g4-notes button { min-height: 16px; padding: 1px 9px; font-size: 12px; }";
 
 /* ---- Making what programs send safe ---- */
@@ -431,9 +431,9 @@ static gboolean note_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	cairo_paint(cr);
 	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 	rounded(cr, .5, .5, W - 1, H - 1, 12);
-	cairo_set_source_rgba(cr, .965, .965, .973, glass ? .90 : 1);
+	set_look(cr, 0xf6f6f8, 0x2c2c2e, glass ? .90 : 1);
 	cairo_fill_preserve(cr);
-	cairo_set_source_rgba(cr, 0, 0, 0, glass ? .12 : .17);
+	cairo_set_source_rgba(cr, 0, 0, 0, look_dark ? .5 : glass ? .12 : .17);
 	cairo_set_line_width(cr, 1);
 	cairo_stroke(cr);
 	return FALSE;
@@ -933,7 +933,7 @@ static gboolean note_draw_icon(GtkWidget *w, cairo_t *cr, gpointer u)
 	}
 	if (note_unread) {
 		cairo_arc(cr, x + 18, y - 1.5, 2.6, 0, 2 * G_PI);
-		cairo_set_source_rgb(cr, .04, .47, .94);
+		set_accent(cr, 1);
 		cairo_fill(cr);
 	}
 	return FALSE;

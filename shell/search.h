@@ -1014,7 +1014,7 @@ static void sr_globe(cairo_t *cr, double cx, double cy, double r, double alpha)
 {
 	cairo_new_path(cr);         /* (not joined to whatever was drawn before it) */
 	cairo_set_line_width(cr, MAX(1, r / 9));
-	cairo_set_source_rgba(cr, .04, .47, .94, alpha);
+	set_accent(cr, alpha);
 	cairo_arc(cr, cx, cy, r, 0, 2 * G_PI);
 	cairo_stroke(cr);
 	cairo_save(cr);
@@ -1131,6 +1131,10 @@ static PangoLayout *sr_text(GtkWidget *w, const char *text, const char *font, in
 
 static void sr_show(cairo_t *cr, PangoLayout *l, double x, double y, double r, double g, double b, double a)
 {
+	if (look_dark && r < .5 && fabs(r - g) < .05 && fabs(g - b) < .05) {   /* (a dark grey's words: light in Dark) */
+		r = g = .93 - r * .3;
+		b = r + .01;
+	}
 	cairo_set_source_rgba(cr, r, g, b, a);
 	cairo_move_to(cr, x, y);
 	pango_cairo_show_layout(cr, l);
@@ -1303,11 +1307,11 @@ static gboolean sr_list_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	(void)u;
 	int W = gtk_widget_get_allocated_width(w);
 	/* A hairline between the field and the results, and between the list and the preview. */
-	cairo_set_source_rgba(cr, 0, 0, 0, .10);
+	set_look(cr, 0x000000, 0xffffff, .10);
 	cairo_rectangle(cr, 0, 0, W, 1);
 	cairo_rectangle(cr, SR_LIST_W, 1, 1, SR_LIST_H);
 	cairo_fill(cr);
-	cairo_set_source_rgba(cr, 1, 1, 1, .35);
+	set_look(cr, 0xffffff, 0x000000, look_dark ? .20 : .35);
 	cairo_rectangle(cr, SR_LIST_W + 1, 1, W - SR_LIST_W - 1, SR_LIST_H);
 	cairo_fill(cr);
 	double y = 6;
@@ -1325,7 +1329,7 @@ static gboolean sr_list_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 		gboolean on = i == sr.sel;
 		if (on) {
 			cairo_rectangle(cr, 0, y, SR_LIST_W, SR_ROW);
-			cairo_set_source_rgb(cr, .04, .47, .94);
+			set_accent(cr, 1);
 			cairo_fill(cr);
 		}
 		sr_draw_icon(cr, h, 14, y + 3, 16);
@@ -1910,7 +1914,7 @@ static gboolean sr_win_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 		cairo_set_source_surface(cr, sr.glass, 0, 0);
 		cairo_paint_with_alpha(cr, see ? .9 : 1);
 	}
-	cairo_set_source_rgba(cr, .965, .965, .97, see ? .74 : .80);
+	set_look(cr, 0xf6f6f7, 0x282829, see ? .74 : .80);
 	cairo_paint(cr);
 	cairo_restore(cr);
 	cairo_new_path(cr);

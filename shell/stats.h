@@ -228,9 +228,9 @@ static gboolean draw_graph(GtkWidget *w, cairo_t *cr, gpointer data)
 {
 	double W = gtk_widget_get_allocated_width(w), H = gtk_widget_get_allocated_height(w);
 	rounded(cr, .5, .5, W - 1, H - 1, 5);
-	cairo_set_source_rgb(cr, 1, 1, 1);
+	set_look(cr, 0xffffff, 0x1e1e1f, 1);
 	cairo_fill_preserve(cr);
-	cairo_set_source_rgb(cr, .85, .85, .87);
+	set_look(cr, 0xd9d9de, 0x3d3d40, 1);
 	cairo_set_line_width(cr, 1);
 	cairo_stroke(cr);
 	cairo_save(cr);
@@ -240,7 +240,7 @@ static gboolean draw_graph(GtkWidget *w, cairo_t *cr, gpointer data)
 		cairo_move_to(cr, 0, round(H * i / 4) + .5);
 		cairo_line_to(cr, W, round(H * i / 4) + .5);
 	}
-	cairo_set_source_rgb(cr, .94, .94, .95);
+	set_look(cr, 0xf0f0f2, 0x2a2a2c, 1);
 	cairo_stroke(cr);
 	Stats *now = stats_now();
 	switch (GPOINTER_TO_INT(data)) {

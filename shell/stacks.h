@@ -501,9 +501,9 @@ static void pill(cairo_t *cr, double x, double y, double w, double h, gboolean h
 	cairo_fill(cr);
 	rounded(cr, x, y, w, h, h / 2);
 	if (hot)
-		cairo_set_source_rgb(cr, .04, .47, .94);
+		set_accent(cr, 1);
 	else
-		cairo_set_source_rgba(cr, .93, .93, .94, .96);
+		set_look(cr, 0xededf0, 0x2c2c2e, look_dark ? .92 : .96);
 	cairo_fill(cr);
 }
 
@@ -526,7 +526,7 @@ static void fan_draw(cairo_t *cr)
 		if (hot)
 			cairo_set_source_rgb(cr, 1, 1, 1);
 		else
-			cairo_set_source_rgb(cr, .11, .11, .12);
+			set_look(cr, 0x1c1c1f, 0xe5e5e7, 1);
 		pango_cairo_show_layout(cr, l);
 		g_object_unref(l);
 		if (i < sp.n) {
@@ -543,14 +543,14 @@ static void fan_draw(cairo_t *cr)
 			cairo_fill(cr);
 			cairo_arc(cr, 0, 0, s / 2, 0, 2 * G_PI);
 			if (hot)
-				cairo_set_source_rgb(cr, .04, .47, .94);
+				set_accent(cr, 1);
 			else
-				cairo_set_source_rgba(cr, .93, .93, .94, .96);
+				set_look(cr, 0xededf0, 0x2c2c2e, look_dark ? .92 : .96);
 			cairo_fill(cr);
 			if (hot)
 				cairo_set_source_rgb(cr, 1, 1, 1);
 			else
-				cairo_set_source_rgb(cr, .25, .25, .27);
+				set_look(cr, 0x404045, 0xe5e5e7, 1);
 			/* An arrow rising from the lower left and curving forward, to the right. */
 			cairo_set_line_width(cr, 2.4);
 			cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
@@ -605,7 +605,7 @@ static void grid_shape_path(cairo_t *cr)
 static void grid_draw(cairo_t *cr)
 {
 	grid_shape_path(cr);
-	cairo_set_source_rgba(cr, .965, .965, .97, sp_glass() ? .93 : 1);
+	set_look(cr, 0xf6f6f7, 0x2b2b2e, sp_glass() ? .93 : 1);
 	cairo_fill_preserve(cr);
 	cairo_set_source_rgba(cr, 0, 0, 0, .25);
 	cairo_set_line_width(cr, 1);
@@ -616,11 +616,11 @@ static void grid_draw(cairo_t *cr)
 	int lw, lh;
 	pango_layout_get_pixel_size(l, &lw, &lh);
 	cairo_move_to(cr, (sp.w - lw) / 2.0, (GRID_HEAD - lh) / 2.0 + 1);
-	cairo_set_source_rgb(cr, .11, .11, .12);
+	set_look(cr, 0x1c1c1f, 0xe5e5e7, 1);
 	pango_cairo_show_layout(cr, l);
 	g_object_unref(l);
 	cairo_rectangle(cr, 14, GRID_HEAD - 1, sp.w - 28, 1);
-	cairo_set_source_rgba(cr, 0, 0, 0, .08);
+	set_look(cr, 0x000000, 0xffffff, .08);
 	cairo_fill(cr);
 	int body = sp.h - GRID_ARROW - GRID_HEAD - GRID_FOOT;
 	cairo_save(cr);
@@ -634,14 +634,14 @@ static void grid_draw(cairo_t *cr)
 		StackEnt *e = sp.s->ents->pdata[i];
 		if (sp.hover == i) {
 			rounded(cr, x + 3, y + 3, GRID_CELL_W - 6, GRID_CELL_H - 6, 8);
-			cairo_set_source_rgba(cr, 0, 0, 0, sp.down == i ? .16 : .08);
+			set_look(cr, 0x000000, 0xffffff, sp.down == i ? .16 : .08);
 			cairo_fill(cr);
 		}
 		ent_draw(cr, e, x + (GRID_CELL_W - 52) / 2.0, y + 7, 52, TRUE);
 		PangoLayout *t = sp_text(e->name, "Inter 9", GRID_CELL_W - 10, PANGO_ELLIPSIZE_MIDDLE);
 		pango_layout_get_pixel_size(t, &lw, &lh);
 		cairo_move_to(cr, x + (GRID_CELL_W - lw) / 2.0, y + 64);
-		cairo_set_source_rgb(cr, .11, .11, .12);
+		set_look(cr, 0x1c1c1f, 0xe5e5e7, 1);
 		pango_cairo_show_layout(cr, t);
 		g_object_unref(t);
 	}
@@ -657,12 +657,12 @@ static void grid_draw(cairo_t *cr)
 	/* The foot: Open in Files. */
 	double fy = sp.h - GRID_ARROW - GRID_FOOT;
 	cairo_rectangle(cr, 14, fy, sp.w - 28, 1);
-	cairo_set_source_rgba(cr, 0, 0, 0, .08);
+	set_look(cr, 0x000000, 0xffffff, .08);
 	cairo_fill(cr);
 	l = sp_text("Open in Files  ›", "Inter Medium 10", 0, PANGO_ELLIPSIZE_NONE);
 	pango_layout_get_pixel_size(l, &lw, &lh);
 	cairo_move_to(cr, 18, fy + (GRID_FOOT - lh) / 2.0);
-	cairo_set_source_rgba(cr, .04, .47, .94, sp.hover == -2 ? 1 : .85);
+	set_accent(cr, sp.hover == -2 ? 1 : .85);
 	pango_cairo_show_layout(cr, l);
 	g_object_unref(l);
 }

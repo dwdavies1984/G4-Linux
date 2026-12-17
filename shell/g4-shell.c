@@ -57,6 +57,7 @@
  * rounded, lighter one. */
 static gboolean dock_classic = FALSE;   /* Catalina's Dock (Modern) by default; Classic in System Settings */
 static int dock_shade = 20;   /* the glass, 0 (light, frosted white) to 100 (dark, smoky): Shade= in dock-style */
+static gboolean dock_shade_chosen;   /* (Shade= set: else Dark starts the glass smoky) */
 #define RADIUS (dock_classic ? 6 : 7)   /* Catalina: the top corners only */
 
 static int SW, SH;            /* the screen */
@@ -93,6 +94,58 @@ static unsigned long *prop(Window w, const char *name, unsigned long *n)
 	}
 	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
 	return (unsigned long *)data;
+}
+
+/* ---- Light or Dark, and the accent ----
+ * g4-settingsd sets _G4_APPEARANCE on the root window ("dark accent=#0a84ff mode=auto") when the look
+ * changes, and only then: the root's property changes come here already (on_root_event), so reading it
+ * costs nothing. What GTK draws (menus, pop-ups, the theme's colour names in CSS) follows by itself; what the
+ * shell draws itself (the bar's and the Dock's glass, Stacks, Search, notifications) reads this. */
+static gboolean look_dark;
+static double accent_rgb[3] = {.04, .47, .94};   /* G4 Linux's blue, until told otherwise */
+
+/* TRUE if it changed */
+static gboolean read_look(void)
+{
+	Atom type;
+	int format;
+	unsigned long n = 0, left;
+	unsigned char *data = NULL;
+	gboolean dark = FALSE;
+	double acc[3] = {.04, .47, .94};
+	gdk_x11_display_error_trap_push(gdk_display_get_default());
+	if (XGetWindowProperty(dpy, root, atom("_G4_APPEARANCE"), 0, 64, False, AnyPropertyType, &type, &format, &n,
+			       &left, &data) == Success && data && format == 8) {
+		g_autofree char *look = g_strndup((const char *)data, n);
+		dark = g_str_has_prefix(look, "dark");
+		const char *a = strstr(look, "accent=#");
+		unsigned int c;
+		if (a && sscanf(a + 8, "%6x", &c) == 1) {
+			acc[0] = (c >> 16 & 255) / 255.0;
+			acc[1] = (c >> 8 & 255) / 255.0;
+			acc[2] = (c & 255) / 255.0;
+		}
+	}
+	if (data)
+		XFree(data);
+	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
+	gboolean changed = dark != look_dark || memcmp(acc, accent_rgb, sizeof acc);
+	look_dark = dark;
+	memcpy(accent_rgb, acc, sizeof acc);
+	return changed;
+}
+
+/* the accent, at alpha A */
+static void set_accent(cairo_t *cr, double a)
+{
+	cairo_set_source_rgba(cr, accent_rgb[0], accent_rgb[1], accent_rgb[2], a);
+}
+
+/* LIGHT or DARK (0xrrggbb, as the look is), at alpha A */
+static void set_look(cairo_t *cr, guint32 light, guint32 dark, double a)
+{
+	guint32 c = look_dark ? dark : light;
+	cairo_set_source_rgba(cr, (c >> 16 & 255) / 255.0, (c >> 8 & 255) / 255.0, (c & 255) / 255.0, a);
 }
 
 static gboolean has_atom(Window w, const char *name, const char *value)
@@ -661,8 +714,9 @@ static void paint_dock_glass(void)
 	cairo_t *cr = cairo_create(dock_glass);
 	cairo_set_source_surface(cr, f, 0, 0);
 	cairo_paint(cr);
-	/* The glass's shade, as chosen: dark smoke at one end, white frost at the other. */
-	double dark = dock_shade / 100.0;
+	/* The glass's shade, as chosen: dark smoke at one end, white frost at the other. (In Dark, where no shade
+	 * was chosen, smoky, as Catalina's Dock is.) */
+	double dark = (look_dark && !dock_shade_chosen ? 85 : dock_shade) / 100.0;
 	if (dark > .5) {
 		cairo_set_source_rgba(cr, 0.05, 0.06, 0.09, (dark - .5) * 2 * (dock_light < .35 ? .62 : .78));
 		cairo_paint(cr);
@@ -1124,14 +1178,14 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 		if (i > 0 && it->x - ((Item *)items->pdata[i - 1])->x > ICON + GAP) {
 			double rx = x[i] - (it->x - ((Item *)items->pdata[i - 1])->x - ICON) / 2;
 			if (dock_classic) {
-				cairo_set_source_rgba(cr, 0, 0, 0, .18);
+				set_look(cr, 0x000000, 0xffffff, look_dark ? .16 : .18);
 				cairo_rectangle(cr, rx - 1, 12, 1, DOCK_H - 24);
 				cairo_fill(cr);
-				cairo_set_source_rgba(cr, 1, 1, 1, .25);
+				set_look(cr, 0xffffff, 0x000000, look_dark ? .30 : .25);
 				cairo_rectangle(cr, rx, 12, 1, DOCK_H - 24);
 				cairo_fill(cr);
-			} else {   /* Catalina's: one thin dark line, most of the Dock's height */
-				cairo_set_source_rgba(cr, 0, 0, 0, .42);
+			} else {   /* Catalina's: one thin line, most of the Dock's height (dark; light in Dark) */
+				set_look(cr, 0x000000, 0xffffff, look_dark ? .30 : .42);
 				cairo_rectangle(cr, rx - .5, 6, 1, DOCK_H - 12);
 				cairo_fill(cr);
 			}
@@ -1173,7 +1227,7 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 			cairo_fill(cr);
 		} else if (item_running(it)) {
 			cairo_arc(cr, x[i] + size[i] / 2., DOCK_H - 2.75, 1.6, 0, 2 * G_PI);   /* Catalina's: small, black, low */
-			cairo_set_source_rgba(cr, 0, 0, 0, .85);
+			set_look(cr, 0x000000, 0xffffff, look_dark ? .75 : .85);   /* (light in Dark, as Catalina's) */
 			cairo_fill(cr);
 		}
 	}
@@ -1830,7 +1884,7 @@ static GtkWidget *thumbnail(const char *file)
 	cairo_t *cr = cairo_create(c);
 	rounded(cr, 0, 0, THUMB_W, THUMB_H, 7);
 	cairo_clip(cr);
-	cairo_set_source_rgb(cr, .8, .8, .82);
+	set_look(cr, 0xccccd1, 0x3d3d40, 1);
 	cairo_paint(cr);
 	if (p) {
 		gdk_cairo_set_source_pixbuf(cr, p, (THUMB_W - gdk_pixbuf_get_width(p)) / 2, (THUMB_H - gdk_pixbuf_get_height(p)) / 2);
@@ -2943,6 +2997,7 @@ static void load_dock_style(void)
 		GError *e = NULL;
 		int shade = g_key_file_get_integer(k, "Dock", "Shade", &e);
 		if (!e) dock_shade = CLAMP(shade, 0, 100);
+		dock_shade_chosen = !e;
 		g_clear_error(&e);
 	}
 }
@@ -4351,10 +4406,10 @@ static void paint_bar_glass(void)
 	if (bar_glass)
 		cairo_surface_destroy(bar_glass);
 	bar_glass = frost(0, 0, SW, BAR, 12, &light);
-	bar_dark = light < .52;
+	bar_dark = look_dark || light < .52;   /* (in Dark always, as Catalina's menu bar) */
 	cairo_t *cr = cairo_create(bar_glass);
-	if (bar_dark)
-		cairo_set_source_rgba(cr, .04, .04, .07, .34);
+	if (bar_dark)   /* (darker over a light wallpaper, so the white words stay clear) */
+		cairo_set_source_rgba(cr, .04, .04, .07, light < .52 ? .34 : .55);
 	else
 		cairo_set_source_rgba(cr, 1, 1, 1, .42);
 	cairo_paint(cr);
@@ -4625,6 +4680,19 @@ static char *take_root_string(Atom a)
 	return s;
 }
 
+/* Light or Dark, or the accent, changed (System Settings, or Auto at sunset or sunrise): what the shell
+ * draws itself, again. (Its GTK parts have followed already.) */
+static void look_changed(void)
+{
+	if (!read_look())
+		return;
+	paint_bar_glass();
+	if (dock_w)
+		paint_dock_glass();
+	for (GList *l = gtk_window_list_toplevels(); l; l = g_list_delete_link(l, l))
+		gtk_widget_queue_draw(l->data);
+}
+
 static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 {
 	(void)e; (void)u;
@@ -4642,7 +4710,9 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 		desktop_key_up(&ev->xkey);       /* (so a held key's repeats aren't taken as presses) */
 
 	if (ev->type == PropertyNotify && ev->xproperty.state == PropertyNewValue) {
-		if (ev->xproperty.atom == atom("_G4_WALLPAPER")) {
+		if (ev->xproperty.atom == atom("_G4_APPEARANCE"))
+			look_changed();
+		else if (ev->xproperty.atom == atom("_G4_WALLPAPER")) {
 			g_autofree char *file = take_root_string(ev->xproperty.atom);
 			if (file && g_file_test(file, G_FILE_TEST_IS_REGULAR))
 				set_wallpaper(file, TRUE);
@@ -4788,6 +4858,27 @@ static void make_dock(void)
 
 }
 
+/* The G4 theme's colour names (g4_text, g4_accent...), for when another GTK theme is in use: the theme's own
+ * colors-light.css at the lowest priority, so when G4 is the theme its colours (Light or Dark) always win. */
+static void g4_colour_fallback(void)
+{
+	for (const char *const *d = g_get_system_data_dirs(); *d; d++) {
+		char *f = g_build_filename(*d, "themes", "G4", "gtk-3.0", "colors-light.css", NULL);
+		gboolean have = g_file_test(f, G_FILE_TEST_EXISTS);
+		if (have) {
+			GtkCssProvider *p = gtk_css_provider_new();
+			if (gtk_css_provider_load_from_path(p, f, NULL))
+				gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(p),
+									  GTK_STYLE_PROVIDER_PRIORITY_FALLBACK);
+			g_object_unref(p);
+		}
+		g_free(f);
+		if (have)
+			return;
+	}
+}
+
+/* (in the theme's colour names, g4_*, so Light and Dark and the accent follow; the bar's words follow its glass) */
 static const char *CSS =
 	"* { -gtk-icon-shadow: none; }"
 	".g4-bar menubar { background: transparent; border: none; box-shadow: none; padding: 0; margin: 0; }"
@@ -4799,37 +4890,37 @@ static const char *CSS =
 	".g4-bar .g4-app { font-weight: 700; }"
 	".g4-bar menubar.g4-right > menuitem { padding: 0 8px; }"
 	".g4-bar menubar.g4-right > menuitem.g4-clock { padding-right: 7px; }"   /* (the last letter's own space) */
-	"menu { background: #f6f6f8; border: 1px solid #c2c2c7; border-radius: 7px; padding: 5px; margin: 0; }"
-	"menu menuitem { color: #1d1d1f; font-family: Inter; font-size: 13px; font-weight: 400; padding: 3px 11px;"
+	"menu { background: @g4_menu; border: 1px solid @g4_menu_border; border-radius: 7px; padding: 5px; margin: 0; }"
+	"menu menuitem { color: @g4_text; font-family: Inter; font-size: 13px; font-weight: 400; padding: 3px 11px;"
 	"  min-height: 17px; border-radius: 5px; text-shadow: none; }"
-	"menu menuitem:hover { background: #0a78f0; color: #fff; }"
-	"menu menuitem:disabled { color: #a9a9ae; }"
-	"menu separator { background: #dcdce0; min-height: 1px; margin: 5px 11px; }"
+	"menu menuitem:hover { background: @g4_accent; color: #fff; }"
+	"menu menuitem:disabled { color: @g4_text_disabled; }"
+	"menu separator { background: @g4_separator; min-height: 1px; margin: 5px 11px; }"
 	"menu menuitem check, menu menuitem radio { color: inherit; background: none; border: none; box-shadow: none; min-width: 13px; min-height: 13px; margin-right: 5px; }"
-	".g4-pop { background: #f6f6f8; border: 1px solid #c2c2c7; border-radius: 9px; }"
-	".g4-pop calendar { background: #f6f6f8; color: #1d1d1f; border: none; font-family: Inter; font-size: 13px; padding: 8px; }"
+	".g4-pop { background: @g4_menu; border: 1px solid @g4_menu_border; border-radius: 9px; }"
+	".g4-pop calendar { background: @g4_menu; color: @g4_text; border: none; font-family: Inter; font-size: 13px; padding: 8px; }"
 	".g4-pop calendar.header { border: none; font-weight: 600; background: none; }"
-	".g4-pop calendar:selected { background: #0a78f0; color: #fff; border-radius: 6px; }"
-	".g4-pop label { color: #1d1d1f; font-family: Inter; font-size: 13px; }"
+	".g4-pop calendar:selected { background: @g4_accent; color: #fff; border-radius: 6px; }"
+	".g4-pop label { color: @g4_text; font-family: Inter; font-size: 13px; }"
 	".g4-pop .g4-app { font-weight: 600; }"
-	".g4-pop .g4-stat { color: #3a3a3f; font-size: 12px; }"
-	".g4-about { background: #f6f6f8; color: #1d1d1f; font-family: Inter; }"
-	".g4-about .g4-key { color: #77777d; }"
+	".g4-pop .g4-stat { color: @g4_text_secondary; font-size: 12px; }"
+	".g4-about { background: @g4_window; color: @g4_text; font-family: Inter; }"
+	".g4-about .g4-key { color: @g4_text_secondary; }"
 	".g4-about .g4-update-title { font-size: 15px; font-weight: 600; }"
-	".g4-walls scrolledwindow, .g4-walls viewport, .g4-walls flowbox { background: #ffffff; border: none; }"
+	".g4-walls scrolledwindow, .g4-walls viewport, .g4-walls flowbox { background: @g4_content; border: none; }"
 	".g4-walls flowbox { padding: 8px; }"
 	".g4-walls flowboxchild { padding: 6px 7px 5px; border-radius: 9px; }"
-	".g4-walls .g4-foot { padding: 9px 14px; border-top: 1px solid #dcdce0; background: #f5f5f7; }"
-	".g4-walls .g4-foot label { font-family: Inter; font-size: 13px; color: #3a3a3e; }"
-	".g4-walls flowboxchild label { font-family: Inter; font-size: 13px; color: #1d1d1f; }"
-	".g4-walls flowboxchild:hover { background: #ececef; }"
-	".g4-walls flowboxchild:selected { background: #0a78f0; }"
+	".g4-walls .g4-foot { padding: 9px 14px; border-top: 1px solid @g4_separator; background: @g4_window; }"
+	".g4-walls .g4-foot label { font-family: Inter; font-size: 13px; color: @g4_text_secondary; }"
+	".g4-walls flowboxchild label { font-family: Inter; font-size: 13px; color: @g4_text; }"
+	".g4-walls flowboxchild:hover { background: @g4_hover; }"
+	".g4-walls flowboxchild:selected { background: @g4_accent; }"
 	".g4-walls flowboxchild:selected label { color: #fff; }"
 	/* Search's field: big, light, on the window's own glass. */
 	".g4-search entry { background: transparent; border: none; box-shadow: none; outline: none; padding: 0;"
-	"  min-height: 0; font-family: Inter; font-size: 22px; font-weight: 300; color: #1d1d1f; caret-color: #1d1d1f; }"
-	".g4-search entry image { color: #8e8e93; }"
-	".g4-search entry selection { background: #b3d7ff; color: #1d1d1f; }";
+	"  min-height: 0; font-family: Inter; font-size: 22px; font-weight: 300; color: @g4_text; caret-color: @g4_text; }"
+	".g4-search entry image { color: @g4_text_secondary; }"
+	".g4-search entry selection { background: @g4_highlight; color: @g4_text; }";
 
 /* SIGHUP: start again in place (the same process, so the session doesn't count it as
  * a crash), reading icons, fonts and settings afresh: what the Mac Look sends after
@@ -4905,9 +4996,11 @@ int main(int argc, char **argv)
 	GdkScreen *screen = gdk_screen_get_default();
 	dpy = GDK_DISPLAY_XDISPLAY(gdk_display_get_default());
 	root = DefaultRootWindow(dpy);
+	read_look();                          /* (Light or Dark, before anything is drawn) */
 	SW = gdk_window_get_width(gdk_screen_get_root_window(screen));
 	SH = gdk_window_get_height(gdk_screen_get_root_window(screen));
 
+	g4_colour_fallback();
 	GtkCssProvider *css = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(css, CSS, -1, NULL);
 	gtk_style_context_add_provider_for_screen(screen, GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
