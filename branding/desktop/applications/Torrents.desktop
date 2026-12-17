@@ -1,7 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Torrents
-Comment=Download with BitTorrent
-Exec=g4-run apps transmission-gtk %U
-Icon=g4-torrents
-Terminal=false
