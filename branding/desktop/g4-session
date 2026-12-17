@@ -50,22 +50,14 @@ command -v g4-stickies >/dev/null && g4-stickies --login > /dev/null 2>&1 &
 ) &
 lock=$!
 
-# VLC's picture through XVideo, and no deinterlacing (G4 Linux's defaults since
-# 2026.12.1), in accounts whose own settings were made before.
-vlcrc="$HOME/.config/vlc/vlcrc"
-if [ -f "$vlcrc" ] && ! grep -q '^vout=' "$vlcrc"; then
-	grep -q '^\[core\]' "$vlcrc" || printf '\n[core]\n' >> "$vlcrc"
-	sed -i '/^\[core\]/a vout=xcb_xv,xcb_x11\ndeinterlace=0' "$vlcrc"
-fi
-
 # Text a touch fuller, as the Mac draws it (FreeType's stem darkening).
 export FREETYPE_PROPERTIES="autofitter:no-stem-darkening=0 cff:no-stem-darkening=0"
 
 # GTK draws everything on the CPU here: no animations, no smooth scrolling.
 export GTK_OVERLAY_SCROLLING=0
+# No accessibility bus unless it's wanted: connecting to it costs every GTK program
+# about 1% of a G4's processor and 5 wake-ups a second at rest.
 export NO_AT_BRIDGE=1
-# Qt programs (VLC, qBittorrent) take GTK's colours, fonts and file dialogs.
-export QT_QPA_PLATFORMTHEME=gtk3
 
 # The password prompt for administrators' tasks (Software Update, the App Store);
 # started again if it stops, unless it keeps failing at once.
