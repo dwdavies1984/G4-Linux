@@ -1,0 +1,24 @@
+#!/bin/sh
+# g4-console-read FILE | kernel: a log only root may read, for Console (g4-console), which
+# runs this through pkexec (org.g4linux.console: an administrator's password, kept for
+# a few minutes). Its last 20000 lines, then each new one, until Console closes.
+# Only /var/log's files, and the kernel's messages.
+set -u
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+case "${1:-}" in
+kernel)
+	exec dmesg --follow --nopager ;;
+/var/log/*)
+	;;
+*)
+	echo "g4-console-read: only /var/log's logs, or kernel" >&2
+	exit 2 ;;
+esac
+f=$(realpath -e -- "$1") || exit 1
+case "$f" in
+/var/log/*) ;;
+*) echo "g4-console-read: $1 isn't in /var/log" >&2; exit 2 ;;
+esac
+[ -f "$f" ] || exit 1
+# (--pid: gone when Console is, the parent pkexec became)
+exec tail -n 20000 -F --pid="$PPID" -- "$f"

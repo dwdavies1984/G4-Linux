@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- Console reads a log only root may (the login window's, the system's): an
+     administrator's password, kept for a few minutes, as the Mac asks for one. -->
+<policyconfig>
+  <vendor>G4 Linux</vendor>
+  <vendor_url>https://g4linux.com</vendor_url>
+  <action id="org.g4linux.console">
+    <description>Read the system's logs</description>
+    <message>Console needs an administrator's password to read this log.</message>
+    <icon_name>utilities-system-monitor</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4linux/g4-console-read</annotate>
+  </action>
+</policyconfig>

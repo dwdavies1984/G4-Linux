@@ -295,6 +295,15 @@ ICONS["fontbook"] = tile("#f3f4f7", "#c9ced8",
     '<linearGradient id="fgold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6dc8e"/><stop offset="1" stop-color="#c9963c"/></linearGradient>',
     rim=.9)
 
+# ---- Console: a dark screen of log lines, a warning in yellow ----
+scr = '<rect x="24" y="30" width="80" height="62" rx="7"/>'
+lines = "".join(f'<path d="M33 {47 + i * 9}h{w}" />' for i, w in enumerate([38, 50, 26, 44]))
+ICONS["console"] = tile("#f3f4f7", "#c9ced8",
+    shadowed(scr, 2.6, .3) + '<g fill="#2b2d31">' + scr + '</g>'
+    + '<text x="33" y="42" font-family="DejaVu Sans Mono, monospace" font-weight="bold" font-size="9" fill="#ffd60a">WARNING:</text>'
+    + '<g stroke="#e6e8ec" stroke-width="3" stroke-linecap="round" opacity=".85">' + lines + '</g>',
+    rim=.9)
+
 for name, svg in ICONS.items():
     with open(os.path.join(HERE, name + ".svg"), "w") as f:
         f.write(svg)

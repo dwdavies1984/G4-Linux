@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Console
+GenericName=Log Viewer
+Comment=Read the logs of your desktop, the system and the kernel, as they're written
+Exec=g4-console
+Icon=g4-console
+Terminal=false
+StartupNotify=true
+StartupWMClass=Console
+Categories=GTK;System;Monitor;
+Keywords=log;logs;syslog;dmesg;kernel;messages;errors;
