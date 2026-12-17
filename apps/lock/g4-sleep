@@ -1,0 +1,69 @@
+#!/bin/sh
+# g4-sleep: the Mac to sleep (suspend to RAM), every person's lock screen up first.
+# Run as root: by pbbuttonsd's event script when the lid closes, and by elogind (its
+# system-sleep hook) before the Apple menu's Sleep.
+#
+#   g4-sleep can      exit 0 if this Mac can sleep
+#   g4-sleep lock     every person's lock screen up (unless they never need a
+#                     password), waiting until it is: what's done before any sleep
+#   g4-sleep [WHY]    lock, then sleep; exit 1 if this Mac can't sleep
+#
+# It can when the kernel offers the PMU's sleep ("deep" in /sys/power/mem_sleep: a
+# display driver has said it can wake the Mac; for now, nouveau.pmac_sleep=1) and
+# /etc/g4linux/power.conf doesn't say SLEEP=no. With only s2idle on offer it never
+# sleeps: a G4 stops half way and hangs.
+CONF=/etc/g4linux/power.conf
+G4LOCK=${G4_LOCK_BIN:-/usr/bin/g4-lock}     # (another, for tests)
+
+can() {
+	grep -qw deep /sys/power/mem_sleep 2>/dev/null && ! grep -qsx 'SLEEP=no' $CONF
+}
+
+# Each running lock screen's note that it's locked ($XDG_RUNTIME_DIR/g4-lock/locked$DISPLAY,
+# or under ~/.cache/g4linux), one a line.
+notes() {
+	for p in $(pgrep -x g4-lock); do
+		[ "$(stat -c %u /proc/$p 2>/dev/null)" = 0 ] && continue
+		env=$(tr '\0' '\n' < /proc/$p/environ 2>/dev/null) || continue
+		rt=$(printf '%s\n' "$env" | sed -n 's/^XDG_RUNTIME_DIR=//p' | head -n 1)
+		home=$(printf '%s\n' "$env" | sed -n 's/^HOME=//p' | head -n 1)
+		disp=$(printf '%s\n' "$env" | sed -n 's/^DISPLAY=//p' | head -n 1 | tr / _)
+		[ -n "$disp" ] || continue
+		dir=${rt:+$rt/g4-lock}
+		printf '%s/locked%s\n' "${dir:-$home/.cache/g4linux/g4-lock}" "$disp"
+	done
+}
+
+# Every lock screen up, then on: at most five seconds (someone who never needs a
+# password has none to wait for).
+lock() {
+	$G4LOCK --sleep || return 0        # (no one's lock screen running)
+	n=0
+	while [ $n -lt 50 ]; do
+		all=yes
+		for f in $(notes); do [ -e "$f" ] || all=no; done
+		[ $all = yes ] && return 0
+		sleep 0.1
+		n=$((n + 1))
+	done
+	logger -t g4-sleep "a lock screen wasn't up after 5 s: sleeping all the same"
+}
+
+case "${1:-}" in
+can) can; exit ;;
+lock) lock; exit 0 ;;
+esac
+can || exit 1
+# One at a time (the lid and the menu together).
+exec 9> /run/g4-sleep.lock
+flock -n 9 || exit 0
+logger -t g4-sleep "going to sleep (${1:-asked})"
+lock
+sync
+echo deep > /sys/power/mem_sleep
+if echo mem > /sys/power/state; then
+	logger -t g4-sleep "awake"
+else
+	logger -t g4-sleep "the Mac didn't sleep"
+	exit 1
+fi

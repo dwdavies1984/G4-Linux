@@ -42,7 +42,10 @@ install: all
 		$(DESTDIR)/etc/pam.d $(DESTDIR)$(PREFIX)/share/g4linux
 	install -m 755 g4-lock $(DESTDIR)$(PREFIX)/bin/g4-lock
 	install -m 755 g4-lock-ui g4-lock-auth $(DESTDIR)$(LIBEXECDIR)/
-	install -m 755 pbbuttonsd-event $(DESTDIR)$(LIBEXECDIR)/pbbuttonsd-event
+	install -m 755 pbbuttonsd-event g4-sleep $(DESTDIR)$(LIBEXECDIR)/
+	install -d $(DESTDIR)$(PREFIX)/lib/elogind/system-sleep $(DESTDIR)/etc/elogind/logind.conf.d
+	install -m 755 elogind-system-sleep $(DESTDIR)$(PREFIX)/lib/elogind/system-sleep/g4-lock
+	install -m 644 logind-g4linux.conf $(DESTDIR)/etc/elogind/logind.conf.d/20-g4linux-lid.conf
 	install -m 755 savers/drift $(DESTDIR)$(SAVERDIR)/drift
 	install -m 644 savers/drift.saver $(DESTDIR)$(SAVERDIR)/drift.saver
 	install -m 644 g4-lock.pam $(DESTDIR)/etc/pam.d/g4-lock

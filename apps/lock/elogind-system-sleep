@@ -1,0 +1,8 @@
+#!/bin/sh
+# elogind runs this before and after it puts the Mac to sleep (the Apple menu's Sleep,
+# `loginctl suspend`): every person's lock screen up first. Installed as
+# /usr/lib/elogind/system-sleep/g4-lock.
+case "$1" in
+	pre) /usr/libexec/g4-lock/g4-sleep lock ;;
+esac
+exit 0

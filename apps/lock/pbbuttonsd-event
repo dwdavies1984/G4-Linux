@@ -1,16 +1,24 @@
 #!/bin/sh
-# pbbuttonsd's event script for the lock screen (g4-lock). pbbuttonsd runs the scripts
-# in /etc/power/event.d at each power event, with the event, the power source and an
-# argument; this is linked there as /etc/power/event.d/g4-lock.
+# pbbuttonsd's event script for the lock screen (g4-lock) and sleep. pbbuttonsd runs
+# the scripts in /etc/power/event.d at each power event, with the event, the power
+# source and an argument; this is linked there as /etc/power/event.d/g4-lock.
 #
-#   cover-close   the lid has closed (pbbuttonsd blanks the screen): every person's
-#                 lock screen locks, if they asked for that (lock-on-lid=yes)
-#   suspend       the Mac is going to sleep: it locks first, unless the password is
-#                 never needed (sleep isn't used yet: it hangs G4s)
+#   cover-close   the lid has closed (pbbuttonsd blanks the screen). If this Mac can
+#                 sleep (g4-sleep can: the kernel offers the PMU's sleep), every lock
+#                 screen goes up, then it sleeps, in the background, so pbbuttonsd
+#                 carries on (it turns the screen on again when the lid opens). If it
+#                 can't, every person's lock screen locks, if they asked for that
+#                 (lock-on-lid=yes), as before.
+#   suspend       pbbuttonsd is putting the Mac to sleep: every lock screen up first
 #
 # g4-lock, run as root, signals each person's locker; it decides by their settings.
 case "$1" in
-	cover-close) exec /usr/bin/g4-lock --lid ;;
-	suspend) /usr/bin/g4-lock --sleep && sleep 1 ;;
+	cover-close)
+		if /usr/libexec/g4-lock/g4-sleep can; then
+			setsid /usr/libexec/g4-lock/g4-sleep lid < /dev/null > /dev/null 2>&1 &
+			exit 0
+		fi
+		exec /usr/bin/g4-lock --lid ;;
+	suspend) /usr/libexec/g4-lock/g4-sleep lock ;;
 esac
 exit 0
