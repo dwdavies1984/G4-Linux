@@ -2,7 +2,8 @@
  * reads, again and again, the screen where a window is (the root window's contents:
  * with Composite, only the compositor draws there, so this is what's on the screen)
  * and the window's own picture (its frame, from X), and compares them inside the frame
- * (clear of its rounded corners), leaving out what other windows above it cover. A
+ * (clear of its rounded corners), leaving out what other windows above it cover and,
+ * in a see-through (32-bit) window such as the Dock, what isn't opaque. A
  * difference counts only when the window's picture was the same before and after the
  * screen was read (so a redraw caught half-way isn't one). Between reading the window
  * and the screen it waits SCREENTRUTH_WAIT_MS (150): longer than the compositor takes
@@ -13,7 +14,8 @@
  *
  * Prints each wrong reading (which window, how many pixels, where) and the counts;
  * exits 1 if any was wrong, and 3 if the pictures changed fewer than three times in
- * all (then nothing much was tested). Made for the black-then-grey Activity Monitor
+ * all (then nothing much was tested; SCREENTRUTH_MIN_CHANGES sets how many, 0 for a
+ * check just after something was done to a window). Made for the black-then-grey Activity Monitor
  * of g4-compositor-4 (17 December): it runs on the PowerBook itself (no ImageMagick
  * there) and in the VM (scripts/tests/compositor-truth.sh). */
 #define _GNU_SOURCE
@@ -143,6 +145,9 @@ static void check(Window frame, int slot, double t)
 				for (int x = 0; x < w; x++) {
 					if (skip[y * w + x]) continue;
 					unsigned long a1 = XGetPixel(w1, x, y), b1 = XGetPixel(s, x, y);
+					/* (A see-through window, as the Dock: only where it's opaque; elsewhere
+					 * the screen rightly shows what's behind it.) */
+					if (a.depth == 32 && ((a1 >> 24) & 255) != 255) continue;
 					int dr = abs((int)((a1 >> 16) & 255) - (int)((b1 >> 16) & 255));
 					int dg = abs((int)((a1 >> 8) & 255) - (int)((b1 >> 8) & 255));
 					int db = abs((int)(a1 & 255) - (int)(b1 & 255));
@@ -191,5 +196,6 @@ int main(int argc, char **argv)
 	}
 	printf("%s (%d window%s): read %d times (%d more while redrawing), the pictures changed %d times; the screen wrong %d times\n",
 	       argv[2], n, n == 1 ? "" : "s", checked, moving, changes, wrong);
-	return wrong ? 1 : checked && changes >= 3 ? 0 : 3;     /* (3: they hardly changed: nothing tested) */
+	int least = getenv("SCREENTRUTH_MIN_CHANGES") ? atoi(getenv("SCREENTRUTH_MIN_CHANGES")) : 3;
+	return wrong ? 1 : checked && changes >= least ? 0 : 3;     /* (3: they hardly changed: nothing tested) */
 }

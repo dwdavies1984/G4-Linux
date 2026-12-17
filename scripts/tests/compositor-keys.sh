@@ -1,6 +1,7 @@
 #!/bin/bash
 # The overview's keys (in the forge VM): this Mac's defaults by its keyboard, the person's
-# own from ~/.config/g4linux/shortcuts, and read again when g4-shell sets _G4_SHORTCUTS.
+# own from ~/.config/g4linux/shortcuts, read again when g4-shell sets _G4_SHORTCUTS; and
+# Hot Corners asking through _G4_OVERVIEW.
 #   scripts/tests/compositor-keys.sh [COMPOSITOR.c]
 cd "$(dirname "$0")/../.."
 SRC=${1:-shell/g4-compositor.c}
@@ -49,4 +50,15 @@ printf 'mission-control=F9\n' > $T/home/.config/g4linux/shortcuts
 xprop -root -f _G4_SHORTCUTS 32c -set _G4_SHORTCUTS $(date +%s); sleep 0.8
 grep "shortcuts" $T/comp.log | tail -1 | sed 's/^g4-compositor: /   /'
 try F9 1; try super+alt+m -; try F11 3
+echo "5. Hot Corners: _G4_OVERVIEW on the root window (all, app, desktop), then gone"
+corner() {   # value, want
+	n=$(grep -c "overview" $T/comp.log)
+	xprop -root -f _G4_OVERVIEW 8s -set _G4_OVERVIEW "$1"; sleep 0.9
+	got=$(grep "overview [0-9]" $T/comp.log | sed -n "$((n + 1))p" | sed 's/.*overview \([0-9]\).*/\1/'); got=${got:--}
+	left=$(xprop -root _G4_OVERVIEW 2>&1 | grep -c "not found")
+	[ "$got" != - ] && { xprop -root -f _G4_OVERVIEW 8s -set _G4_OVERVIEW "$1"; sleep 0.9; }   # (asked again: it closes)
+	[ "$got" = "$2" ] && [ "$left" = 1 ] && echo "   ok: $1 -> $got, and the property gone" ||
+		{ echo "   WRONG: $1 -> $got (want $2), property gone: $left"; fail=1; }
+}
+corner all 1; corner app 2; corner desktop 3
 exit $fail

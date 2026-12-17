@@ -158,6 +158,10 @@ static struct {
 	double t0, let_go, yaw_at, pitch_at, yaw_to;  /* started; let go, and from where to where it settles */
 } spin = {.expect = -1};
 static int box[4], ring[3][4], ring_n;   /* this frame's damage, and the frames' before it: x0 y0 x1 y1 */
+/* The overview's still backdrop, kept (see draw_expo): the desktop (the wallpaper, Files'
+ * icons) and the Spaces bar, each drawn once into a texture and good until they change. */
+static GLuint bd_desk, bd_bar;
+static int bd_desk_ok, bd_bar_ok, bd_w, bd_h, bd_bh;
 /* This frame's damage as up to four boxes too, for region copies: a window opening and
  * its new icon in the Dock far below needn't be one box the size of the screen (such
  * frames took the GeForce FX 30-60 ms). Boxes close together are merged. */
@@ -666,6 +670,7 @@ static void wallpaper(void)
 		root_full = 1;
 	}
 	if (data) XFree(data);
+	bd_desk_ok = bd_bar_ok = 0;
 	full_damage = dirty = 1;
 }
 
@@ -1475,7 +1480,7 @@ static void expo_layout(void)
 typedef struct { KeySym sym; unsigned int mods; } Combo;
 static Combo keys_for[3][KEYS_MOST];      /* EX_ALL, EX_APP, EX_DESKTOP (less one) */
 static int nkeys_for[3];
-static Atom atom_shortcuts;
+static Atom atom_shortcuts, atom_overview;
 
 /* The 15- and 17-inch aluminium PowerBooks, whose F8-F10 are the keyboard's light. */
 static int keyboard_light(void)
@@ -1673,6 +1678,23 @@ static void expo_end(void)
 	full_damage = dirty = 1;
 }
 
+/* Asked for through _G4_OVERVIEW on the root window ("all", "app" or "desktop"), as
+ * g4-shell's Hot Corners do (hotcorners.h): as if its key were pressed, then the
+ * property goes (taken and deleted at once, so the same corner again is asked again). */
+static void overview_asked(void)
+{
+	Atom type; int fmt; unsigned long n = 0, after; unsigned char *data = NULL;
+	if (XGetWindowProperty(dpy, root, atom_overview, 0, 16, True, AnyPropertyType, &type, &fmt, &n, &after, &data) != Success || !data)
+		return;
+	char what[17];
+	snprintf(what, sizeof what, "%.*s", (int)n, (char *)data);
+	XFree(data);
+	int mode = !strcmp(what, "all") ? EX_ALL : !strcmp(what, "app") ? EX_APP : !strcmp(what, "desktop") ? EX_DESKTOP : 0;
+	if (!mode) { say("_G4_OVERVIEW: \"%s\" isn't an overview", what); return; }
+	if (expo.on) expo_close();
+	else expo_start(mode, 0);
+}
+
 /* A window going away while they're laid out: the overview ends there. */
 static void expo_forget(Win *w)
 {
@@ -1766,12 +1788,14 @@ static void sp_layout(void)
 	float x0 = (sw - (sp.n * sp.w + (sp.n - 1) * gap)) / 2;
 	for (int k = 0; k < sp.n; k++) sp.x[k] = roundf(x0 + k * (sp.w + gap));
 	sp.y = roundf((sp.bar - sp.h - 17) / 2);
+	bd_bar_ok = 0;
 	if (debug)      /* (for tests to find them) */
 		for (int k = 0; k < sp.n; k++) say("   desktop %d at %.0f,%.0f, %.0fx%.0f", k, sp.x[k], sp.y, sp.w, sp.h);
 }
 
 static void sp_names(void)
 {
+	bd_bar_ok = 0;
 	for (int k = 0; k < SP_MAX; k++) {
 		snprintf(sp.name[k], sizeof sp.name[k], "Desktop %d", k + 1);
 		if (sp.label[k]) { glDeleteTextures(1, &sp.label[k]); sp.label[k] = 0; }
@@ -1806,6 +1830,7 @@ static void sp_look(void)
 
 static void sp_open(void)
 {
+	bd_desk_ok = bd_bar_ok = 0;      /* (drawn afresh each time it opens) */
 	sp_layout();
 	sp_names();
 	sp_look();
@@ -1882,6 +1907,7 @@ static void sp_make(int k)
 	glMatrixMode(GL_MODELVIEW); glPopMatrix();
 	if (scissor) glEnable(GL_SCISSOR_TEST);
 	sp.made[k] = 1;
+	bd_bar_ok = 0;
 }
 
 /* What's at x, y in the bar: a desktop, its x (the last's), +, or nothing. */
@@ -1978,19 +2004,18 @@ static void sp_release(int x, int y)
 	}
 }
 
-/* The bar, drawn over the overview (the menu bar and Dock too), sliding down as it
- * opens; and the window being dragged, over everything. */
-static void draw_spaces(double t)
+/* The bar as it stands still, at y off: the band (the wallpaper undimmed under a veil,
+ * light or dark), each desktop's picture and name, and +. */
+static void draw_bar_still(float off)
 {
-	if (!sp.on) return;
-	double p = expo_p(t);
-	float off = -(1 - (float)p) * sp.bar;
-	/* The band: the wallpaper undimmed under a veil, light or dark. */
 	if (root_pixmap && root_tex) {
 		textured(root_tex);
 		glColor4f(1, 1, 1, 1);
 		glBegin(GL_QUADS); quad(0, off, sw, sp.bar, 0, 0, sw, sp.bar); glEnd();
 		glDisable(GL_TEXTURE_RECTANGLE_ARB);
+	} else {
+		glColor4f(0.12f, 0.14f, 0.2f, 1);
+		sp_rect(0, off, sw, sp.bar);
 	}
 	glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 	if (sp.dark) glColor4f(0, 0, 0, 0.38f); else glColor4f(0.36f, 0.36f, 0.36f, 0.36f);
@@ -2001,14 +2026,6 @@ static void draw_spaces(double t)
 	float ink = sp.dark ? 0.96f : 0.11f;
 	for (int k = 0; k < sp.n; k++) {
 		float x = sp.x[k], y = sp.y + off;
-		int target = sp.dragging && sp.hover == k && k != cur_desktop;
-		if (k == cur_desktop || target) {
-			glColor4f(sp.accent[0], sp.accent[1], sp.accent[2], 1);
-			sp_rect(x - 3, y - 3, sp.w + 6, sp.h + 6);
-		} else if (k == sp.hover || (k == sp.n - 1 && sp.hover == SP_CLOSE)) {
-			glColor4f(0.92f, 0.92f, 0.94f, 1);
-			sp_rect(x - 2, y - 2, sp.w + 4, sp.h + 4);
-		}
 		if (sp.made[k] && sp.thumb[k]) {
 			textured(sp.thumb[k]);
 			glColor4f(1, 1, 1, 1);
@@ -2027,6 +2044,119 @@ static void draw_spaces(double t)
 		glDisable(GL_TEXTURE_RECTANGLE_ARB);
 		glDisable(GL_BLEND);
 	}
+	if (sp.n < SP_MAX) {
+		float cx = sw - 40, cy = roundf(sp.y + sp.h / 2) + off;
+		glColor4f(ink, ink, ink, 1);
+		sp_rect(cx - 12, cy - 0.75f, 24, 1.5f);
+		sp_rect(cx - 0.75f, cy - 12, 1.5f, 24);
+	}
+	glColor4f(1, 1, 1, 1);
+}
+
+/* Into a texture through the framebuffer object, at w by h, in the screen's coordinates
+ * (its top at the texture's top); and back. */
+static GLint bd_prev_fbo;
+static GLboolean bd_scissor;
+static void bd_into(GLuint tex, int w, int h)
+{
+	glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &bd_prev_fbo);
+	bd_scissor = glIsEnabled(GL_SCISSOR_TEST);
+	glDisable(GL_SCISSOR_TEST);
+	glMatrixMode(GL_PROJECTION); glPushMatrix(); glLoadIdentity(); glOrtho(0, w, h, 0, -1, 1);
+	glMatrixMode(GL_MODELVIEW); glPushMatrix(); glLoadIdentity();
+	glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, sp.fbo);
+	glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_RECTANGLE_ARB, tex, 0);
+	glViewport(0, 0, w, h);
+}
+
+static void bd_back(void)
+{
+	glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, (GLuint)bd_prev_fbo);
+	glViewport(0, 0, sw, sh);
+	glMatrixMode(GL_PROJECTION); glPopMatrix();
+	glMatrixMode(GL_MODELVIEW); glPopMatrix();
+	if (bd_scissor) glEnable(GL_SCISSOR_TEST);
+}
+
+/* The kept textures: made, or made again, as needed. 0: no framebuffer objects here. */
+static int bd_ready(void)
+{
+	if (!sp_fbo()) return 0;
+	if (!bd_desk || bd_w != sw || bd_h != sh) {
+		if (bd_desk) glDeleteTextures(1, &bd_desk);
+		bd_desk = new_texture(sw, sh, 0);
+		bd_w = sw; bd_h = sh; bd_desk_ok = 0;
+	}
+	if (!bd_desk_ok) {
+		bd_into(bd_desk, sw, sh);
+		float t0 = tint, a0 = face_alpha;
+		tint = 1; face_alpha = 1;
+		if (!root_pixmap) {
+			glColor4f(0.12f, 0.14f, 0.2f, 1);
+			sp_rect(0, 0, sw, sh);
+			glColor4f(1, 1, 1, 1);
+		}
+		draw_wallpaper();
+		draw_desktop_layer(1);
+		tint = t0; face_alpha = a0;
+		bd_back();
+		bd_desk_ok = 1;
+	}
+	if (sp.on) {
+		int bh = (int)sp.bar;
+		if (!bd_bar || bd_bh != bh) {
+			if (bd_bar) glDeleteTextures(1, &bd_bar);
+			bd_bar = new_texture(sw, bh, 0);
+			bd_bh = bh; bd_bar_ok = 0;
+		}
+		if (!bd_bar_ok) {
+			bd_into(bd_bar, sw, bh);
+			draw_bar_still(0);
+			bd_back();
+			bd_bar_ok = 1;
+		}
+	}
+	return 1;
+}
+
+/* An outline around a desktop's picture, t thick: drawn over it (the bar is kept). */
+static void sp_frame(float x, float y, float w, float h, float t)
+{
+	sp_rect(x - t, y - t, w + 2 * t, t);
+	sp_rect(x - t, y + h, w + 2 * t, t);
+	sp_rect(x - t, y, t, h);
+	sp_rect(x + w, y, t, h);
+}
+
+/* The bar, drawn over the overview (the menu bar and Dock too), sliding down as it
+ * opens: kept as it stands still, with what moves drawn over it (the outlines, the x,
+ * +'s light); and the window being dragged, over everything. */
+static void draw_spaces(double t)
+{
+	if (!sp.on) return;
+	double p = expo_p(t);
+	float off = -(1 - (float)p) * sp.bar;
+	if (bd_ready() && bd_bar_ok) {
+		textured(bd_bar);
+		glColor4f(1, 1, 1, 1);
+		glBegin(GL_QUADS); quad(0, off, sw, sp.bar, 0, sp.bar, sw, 0); glEnd();
+		glDisable(GL_TEXTURE_RECTANGLE_ARB);
+	} else {
+		draw_bar_still(off);
+	}
+	float ink = sp.dark ? 0.96f : 0.11f;
+	for (int k = 0; k < sp.n; k++) {
+		float x = sp.x[k], y = sp.y + off;
+		int target = sp.dragging && sp.hover == k && k != cur_desktop;
+		if (k == cur_desktop || target) {
+			glColor4f(sp.accent[0], sp.accent[1], sp.accent[2], 1);
+			sp_frame(x, y, sp.w, sp.h, 3);
+		} else if (k == sp.hover || (k == sp.n - 1 && sp.hover == SP_CLOSE)) {
+			glColor4f(0.92f, 0.92f, 0.94f, 1);
+			sp_frame(x, y, sp.w, sp.h, 2);
+		}
+	}
+	glColor4f(1, 1, 1, 1);
 	/* x on the last desktop, under the pointer: it goes. */
 	if (sp.n > 1 && (sp.hover == sp.n - 1 || sp.hover == SP_CLOSE) && !sp.dragging) {
 		float cx = sp.x[sp.n - 1], cy = sp.y + off;
@@ -2050,10 +2180,10 @@ static void draw_spaces(double t)
 			glColor4f(ink * 0.18f, ink * 0.18f, ink * 0.18f, 0.18f);
 			fill_rounded(cx - 20, cy - 20, 40, 40, 8);
 			glDisable(GL_BLEND);
+			glColor4f(ink, ink, ink, 1);
+			sp_rect(cx - 12, cy - 0.75f, 24, 1.5f);
+			sp_rect(cx - 0.75f, cy - 12, 1.5f, 24);
 		}
-		glColor4f(ink, ink, ink, 1);
-		sp_rect(cx - 12, cy - 0.75f, 24, 1.5f);
-		sp_rect(cx - 0.75f, cy - 12, 1.5f, 24);
 	}
 	glColor4f(1, 1, 1, 1);
 	/* The window being dragged: at the pointer, at a desktop picture's scale over the bar. */
@@ -2087,8 +2217,20 @@ static void draw_expo(double t)
 			if (!sp.made[k]) sp_make(k);
 	double p = expo_p(t);
 	tint = expo.mode == EX_DESKTOP ? 1 : (float)(1 - 0.45 * p);   /* the desktop dimmed behind */
-	draw_wallpaper();
-	draw_desktop_layer(1);
+	if (bd_ready() && bd_desk_ok) {
+		/* The wallpaper and Files' icons, kept as one picture: one quad, no blending,
+		 * darkened through its colour (the overview with the Spaces bar was 16 frames
+		 * a second on the GeForce FX drawing them each frame; the icons a full-screen
+		 * blend of their own). */
+		textured(bd_desk);
+		glColor4f(tint, tint, tint, 1);
+		glBegin(GL_QUADS); quad(0, 0, sw, sh, 0, sh, sw, 0); glEnd();
+		glColor4f(1, 1, 1, 1);
+		glDisable(GL_TEXTURE_RECTANGLE_ARB);
+	} else {
+		draw_wallpaper();
+		draw_desktop_layer(1);
+	}
 	tint = 1;
 	for (int pass = 0; pass < 2; pass++)          /* the chosen one last: in front as it returns */
 		for (int i = 0; i < expo.n; i++) {
@@ -2497,6 +2639,7 @@ static void on_map(Win *w)
 {
 	trace("mapped %lx %dx%d%s%s", w->id, w->w, w->h, w->managed ? " managed" : "", w->override ? " override" : "");
 	w->mapped = 1;
+	if (w->is_desk) bd_desk_ok = 0;
 	/* Shown again (back from the Dock, or its workspace come round): X gives it a new,
 	 * empty picture, which the program fills a moment later. Until then its last
 	 * picture, if it has one of this size, is the one drawn: no blank window. */
@@ -2568,6 +2711,7 @@ static void on_unmap(Win *w)
 	trace("unmapped %lx%s", w->id, w->managed ? " managed" : "");
 	expo_forget(w);
 	w->mapped = 0;
+	if (w->is_desk) bd_desk_ok = 0;
 	w->first_until = 0;
 	if (w->hold_damage) { XDamageDestroy(dpy, w->hold_damage); w->hold_damage = 0; }
 	damage_win(w);
@@ -2917,6 +3061,7 @@ int main(int argc, char **argv)
 	atom_active = XInternAtom(dpy, "_NET_ACTIVE_WINDOW", False);
 	/* The overview's keys (F9-F11, Control-Up and Down, or the person's: read_keys). */
 	atom_shortcuts = XInternAtom(dpy, "_G4_SHORTCUTS", False);
+	atom_overview = XInternAtom(dpy, "_G4_OVERVIEW", False);
 	read_keys();
 	XSelectInput(dpy, root, SubstructureNotifyMask | ExposureMask | StructureNotifyMask | PropertyChangeMask);
 	/* Control and a click: the cube by hand, if it's on the desktop. Taken on the root
@@ -2995,6 +3140,7 @@ int main(int argc, char **argv)
 					if (e.xproperty.atom == atom_rootpmap || e.xproperty.atom == atom_esetroot) wallpaper();
 					else if (e.xproperty.atom == atom_cur_desktop) desktop_changed();
 					else if (e.xproperty.atom == atom_shortcuts) read_keys();   /* (g4-shell has read them again) */
+					else if (e.xproperty.atom == atom_overview && e.xproperty.state == PropertyNewValue) overview_asked();   /* (a Hot Corner) */
 					else if (sp.on && e.xproperty.atom == atom_num_desktops) {
 						/* One more or one fewer (the Spaces bar's +, or its x): laid out again. */
 						int was = sp.n;
@@ -3089,6 +3235,7 @@ int main(int argc, char **argv)
 						continue;
 					}
 					if (dw) dw->rebind = 1;     /* (its picture to be attached again: see paint) */
+					if (dw && dw->is_desk) bd_desk_ok = 0;      /* (Files' icons: in the overview's backdrop) */
 					/* (Without a frame to tell apart: most of the window.) */
 					if (dw && dw->hold_until > 0 && !dw->drawn_at && !dw->hold_damage &&
 					    2 * d->area.width * d->area.height >= dw->tw * dw->th)
