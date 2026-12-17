@@ -81,6 +81,7 @@ typedef struct Win {
 	int direct;                /* drawn by X straight to the screen, through a hole in the overlay (direct_begin) */
 	int is_dock;               /* a dock (g4-shell's Dock): covers others only where it takes clicks */
 	float opacity, zoom;       /* as its program asks (_NET_WM_WINDOW_OPACITY, _G4_WINDOW_ZOOM): learn_look */
+	int moving, real_x, real_y; /* drawn where g4-wm says it's going (_G4_MOVE_TO), not where X has it yet */
 	int no_bypass;             /* ...and never to be drawn straight to the screen (_NET_WM_BYPASS_COMPOSITOR 2) */
 	long *icons;               /* the desktop's: where Files' icons are (_G4_DESKTOP_ICONS), x y w h each */
 	int nicons, icons_known;
@@ -127,12 +128,20 @@ static GLuint root_tex, shadow_tex[MAX_CORNER + 1], corner_tex[MAX_CORNER + 1];
 static int multitex;              /* a second texture unit: rounded corners are drawn smooth */
 static int root_full;
 static Atom atom_g4_frame;
-static Atom atom_opacity, atom_zoom, atom_desk_icons, atom_bypass;
+static Atom atom_opacity, atom_zoom, atom_desk_icons, atom_bypass, atom_move_to;
 static void learn_icons(struct Win *w);
 static Atom atom_rootpmap, atom_esetroot, atom_wm_state, atom_icon_geom, atom_desktop, atom_cur_desktop, atom_type, atom_type_dock, atom_type_desktop, atom_num_desktops;
 static XShmSegmentInfo shm;
 static XImage *shot24, *shot32; /* shared memory, a screen wide: copies come through it (24- and 32-bit windows) */
 static int heartbeat = -1;  /* to the watchdog */
+
+/* To the watchdog: 'B' as a frame (or anything else that waits on the graphics chip)
+ * begins, 'E' as it ends. It counts only the time between: at rest there's nothing to
+ * say, and nothing here wakes to say it. */
+static void beat(char c)
+{
+	if (heartbeat >= 0 && write(heartbeat, &c, 1) < 0) heartbeat = -1;
+}
 static int buffer_age;      /* GLX_EXT_buffer_age: redraw only what changed */
 /* The screen as last drawn, kept in video memory (a framebuffer object): only what
  * changed is drawn into it, and it goes to the screen whole. (The driver's buffer
@@ -592,6 +601,37 @@ static void damage_look(Win *w)
 /* While the windows already there are taken in, at the start: those are on the screen
  * already, the rest new. */
 static int taking_in;
+
+/* A window being dragged, drawn where it's going. g4-wm moves the real window only a few
+ * times a second while it's dragged (each move costs X a ConfigureWindow, a ConfigureNotify
+ * sent to the program, and the clip lists of every window: X took 38 ms a frame on the
+ * 12-inch PowerBook for a wobbly drag), and says where the pointer has taken it each time
+ * the pointer moves: _G4_MOVE_TO (x, y, CARDINAL, on its frame). It's drawn there, the
+ * jelly held there; when the drag ends g4-wm makes the last move and deletes it. */
+static void under_changed(Win *w);
+static void moved(Win *w);
+
+static void learn_move(Win *w)
+{
+	Atom type = None; int fmt = 0; unsigned long n = 0, after; unsigned char *data = NULL;
+	int have = XGetWindowProperty(dpy, w->id, atom_move_to, 0, 2, False, XA_CARDINAL, &type, &fmt, &n, &after, &data) == Success &&
+		   data && fmt == 32 && n == 2;
+	int x = have ? (int)(int32_t)((long *)data)[0] : 0, y = have ? (int)(int32_t)((long *)data)[1] : 0;
+	if (data) XFree(data);
+	if (!have && !w->moving) return;
+	under_changed(w);
+	damage_win(w);
+	if (have) {
+		if (!w->moving) { w->real_x = w->x; w->real_y = w->y; w->moving = 1; }
+		w->x = x; w->y = y;
+		if (w->mapped) moved(w);       /* (the jelly: held, as for a real move) */
+	} else {
+		w->moving = 0;
+		w->x = w->real_x; w->y = w->real_y;
+	}
+	damage_win(w);
+	dirty = 1;
+}
 
 static void add(Window id, Window above)
 {
@@ -1116,6 +1156,20 @@ static void wobble_start(Win *w, int px, int py)
 	w->grab = best; w->wob = 1;
 }
 
+/* Where the jelly is drawn (its points' box: a Bezier patch stays inside the box of its
+ * control points), and its shadow's reach: the damage for a step of it, where it was
+ * and where it is, not the whole screen (each frame of a wobbly move was all of it). */
+static void damage_wobble(Win *w)
+{
+	float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+	for (int k = 0; k < NODES * NODES; k++) {
+		x0 = fminf(x0, w->px[k]); y0 = fminf(y0, w->py[k]);
+		x1 = fmaxf(x1, w->px[k]); y1 = fmaxf(y1, w->py[k]);
+	}
+	int m = SHADOW + 2;
+	damage_rect((int)floorf(x0) - m, (int)floorf(y0) - m, (int)ceilf(x1 - x0) + 2 * m, (int)ceilf(y1 - y0) + 2 * m + SHADOW_DROP);
+}
+
 /* One step of the springs; returns whether it is still moving. */
 static int wobble_step(Win *w, float dt, int held)
 {
@@ -1170,9 +1224,10 @@ static void draw_win(Win *w, double t)
 	else if (w->opacity > 0.002f) draw_plain(w, w->opacity, w->zoom);   /* (as its program asks: learn_look) */
 }
 
-/* On the workspace shown, or on all of them. Window Maker maps the next workspace's
- * windows a moment before it says the workspace has changed: until then (and the cube
- * that turns to them) they aren't drawn over this one. */
+/* On the workspace shown, or on all of them. g4-wm keeps other workspaces' windows
+ * mapped (parked: below everything, out of the pointer's reach), so their pictures live
+ * on for the cube and the Spaces bar: this is what keeps them off the screen. (Without a
+ * compositor, and for full-screen windows, it unmaps them, as Window Maker did.) */
 static int here(Win *w)
 {
 	return !w->managed || w->desktop < 0 || cur_desktop < 0 || w->desktop == cur_desktop;
@@ -2534,13 +2589,17 @@ static int screen_lit(void)
 	return !on || level == DPMSModeOn;
 }
 
+/* X's own screen-saver window up (it is whenever the display sleeps here): asleep, known
+ * from its MapNotify and UnmapNotify without asking. */
+static int xsaver_up;
+static double screen_checked;
+
 static void check_screen(void)
 {
-	static double last;
 	double t = now();
-	if (t - last < 0.5) return;      /* twice a second is enough */
-	last = t;
-	int lit = screen_lit();
+	if (t - screen_checked < 0.5) return;      /* twice a second is enough */
+	screen_checked = t;
+	int lit = !xsaver_up && screen_lit();
 	if (lit && asleep) { say("the screen woke: drawing all of it"); full_damage = dirty = 1; ring_n = 0; }
 	if (!lit && !asleep) say("the screen is off: waiting");
 	asleep = !lit;
@@ -2594,10 +2653,8 @@ static void damage_anim(Win *w)
  * (their jelly can reach anywhere). The others need only their own part. */
 static int effects_whole(void)
 {
-	if (cube.on || spin.on || expo.on) return 1;
-	for (Win *w = wins; w; w = w->next)
-		if (w->wob) return 1;
-	return 0;
+	/* (A wobbly window says where it's drawn: damage_wobble.) */
+	return cube.on || spin.on || expo.on;
 }
 
 /* Everything on the screen, back to front, within clip (scissored by the caller). */
@@ -2688,7 +2745,7 @@ static void draw_scene(double t)
 			/* (Not where it can't show: outside the screen, or this box. A shadow reaches
 			 * SHADOW beyond it, and SHADOW_DROP lower.) */
 			int m = w->managed ? SHADOW : 0;
-			if (!w->anim && w->zoom <= 1.0f && (w->x - m >= clip[2] || w->y - m >= clip[3] || w->x + w->tw + m <= clip[0] ||
+			if (!w->anim && !w->wob && w->zoom <= 1.0f && (w->x - m >= clip[2] || w->y - m >= clip[3] || w->x + w->tw + m <= clip[0] ||
 					 w->y + w->th + m + SHADOW_DROP <= clip[1]))
 				continue;
 			if (showing(w) && here(w) && (w->anim || !(w->x >= sw || w->y >= sh || w->x + w->tw <= 0 || w->y + w->th <= 0)))
@@ -2936,8 +2993,6 @@ static void paint(void)
 			frames = 0; since = t; up_s = draw_s = swap_s = 0; copied_px = 0; fx_frames = 0; fx_time = 0;
 		}
 	}
-	if (heartbeat >= 0 && write(heartbeat, "", 1) < 0) heartbeat = -1;
-
 	/* Remember this frame's damage, for buffer age. */
 	memmove(ring[1], ring[0], sizeof ring[0] * 2);
 	if (all) { ring[0][0] = 0; ring[0][1] = 0; ring[0][2] = sw; ring[0][3] = sh; }
@@ -2984,7 +3039,7 @@ static void on_map(Win *w)
 	trace("mapped %lx %dx%d%s%s", w->id, w->w, w->h, w->managed ? " managed" : "", w->override ? " override" : "");
 	w->mapped = 1;
 	learn_lock_cover(w);
-	if (!w->input_only) learn_look(w);
+	if (!w->input_only) { learn_look(w); learn_move(w); }
 	if (w->is_desk) bd_desk_ok = 0;
 	/* Shown again (back from the Dock, or its workspace come round): X gives it a new,
 	 * empty picture, which the program fills a moment later. Until then its last
@@ -3057,6 +3112,7 @@ static void on_unmap(Win *w)
 	trace("unmapped %lx%s", w->id, w->managed ? " managed" : "");
 	expo_forget(w);
 	w->mapped = 0;
+	if (w->moving) { damage_win(w); w->moving = 0; w->x = w->real_x; w->y = w->real_y; }   /* (no longer dragged) */
 	if (w->is_desk) bd_desk_ok = 0;
 	w->first_until = 0;
 	if (w->hold_damage) { XDamageDestroy(dpy, w->hold_damage); w->hold_damage = 0; }
@@ -3184,7 +3240,8 @@ static void desktop_changed(void)
 /* A managed window moving with the button down is being dragged: it wobbles. */
 static void moved(Win *w)
 {
-	if (!fx.wobbly || !w->managed) return;
+	/* (Already held: known, without asking X again at each of its moves.) */
+	if (!fx.wobbly || !w->managed || w->wob == 2) return;
 	Window r, c; int rx, ry, wx, wy; unsigned int mask;
 	if (XQueryPointer(dpy, root, &r, &c, &rx, &ry, &wx, &wy, &mask) && (mask & Button1Mask)) {
 		if (!w->wob) wobble_start(w, rx, ry);
@@ -3215,7 +3272,7 @@ static Win *fills_screen(void)
 	Win *top = NULL;
 	for (Win *w = wins; w; w = w->next) {
 		if (w->anim || w->wob) return NULL;
-		if (w->input_only || !w->mapped || x_servers_own(w->id)) continue;
+		if (w->input_only || !w->mapped || x_servers_own(w->id) || !here(w)) continue;
 		int clear = w->argb || w->opacity < 0.999f;    /* (see-through, or faded by its program) */
 		if (w->x <= 0 && w->y <= 0 && w->x + w->w + 2 * w->bw >= sw && w->y + w->h + 2 * w->bw >= sh &&
 		    !clear && !w->no_bypass && !w->nshape && (w->managed || (w->override && !w->client)))
@@ -3342,9 +3399,12 @@ static void direct_begin(Win *g)
 	full_damage = dirty = 1;
 }
 
+static double fills_due, direct_due;   /* (half a second to settle: when to look again) */
+
 static void check_direct(double t)
 {
 	static double since, looked;
+	direct_due = 0;
 	static Window which;
 	/* (Ended at once when it can't go on: the lock screen first of all.) */
 	if (direct_win && (locked_over() || expo.on || cube.on || spin.on)) { direct_end("the lock screen, the overview or the cube"); return; }
@@ -3354,8 +3414,8 @@ static void check_direct(double t)
 	Win *c = direct_candidate();
 	if (direct_win && c != direct_win) { direct_end("covered, moved, or no longer in front"); since = 0; return; }
 	if (direct_win || !c) { if (!c) since = 0; return; }
-	if (c->id != which || since == 0) { which = c->id; since = t; direct_check = 1; return; }
-	if (t - since < 0.5) { direct_check = 1; return; }
+	if (c->id != which || since == 0) { which = c->id; since = t; direct_check = 1; direct_due = t + 0.5; return; }
+	if (t - since < 0.5) { direct_check = 1; direct_due = since + 0.5; return; }
 	direct_begin(c);
 }
 
@@ -3367,9 +3427,10 @@ static void check_fills_screen(double t)
 	Win *f = fills_screen();
 	if (!bypass) {
 		/* Half a second first, so a window passing through full size changes nothing. */
+		fills_due = 0;
 		if (!f) { since = 0; return; }
-		if (f->id != which || since == 0) { which = f->id; since = t; return; }
-		if (t - since < 0.5) return;
+		if (f->id != which || since == 0) { which = f->id; since = t; fills_due = t + 0.5; return; }
+		if (t - since < 0.5) { fills_due = since + 0.5; return; }
 		if (direct_win) direct_end("one fills the screen");
 		say("%lx fills the screen: it draws straight to it", f->id);
 		for (Win *w = wins; w; w = w->next) free_pixmap(w);
@@ -3400,9 +3461,10 @@ static void claim_screen(void)
 	XSetSelectionOwner(dpy, sel, w, CurrentTime);
 }
 
-/* The watchdog: the compositor runs as a child, telling the parent it's alive at
- * each frame and each second. Silent for five seconds (the GPU stopped), it is
- * killed, and X draws the desktop again by itself. */
+/* The watchdog: the compositor runs as a child, telling the parent as each frame
+ * begins and ends (beat). A frame not ended in five seconds (the GPU stopped), it is
+ * killed, and X draws the desktop again by itself. Between frames the watchdog waits
+ * without a limit: a desktop at rest wakes neither of them. */
 static void watchdog(void)
 {
 	int p[2];
@@ -3414,12 +3476,18 @@ static void watchdog(void)
 	 * signalled too by pkill and must outlive them.) */
 	signal(SIGUSR1, SIG_IGN);
 	signal(SIGUSR2, SIG_IGN);
+	int busy = 0;
 	for (;;) {
 		fd_set r; FD_ZERO(&r); FD_SET(p[0], &r);
 		struct timeval t = {5, 0};
-		int n = select(p[0] + 1, &r, NULL, NULL, &t);
+		int n = select(p[0] + 1, &r, NULL, NULL, busy ? &t : NULL);
 		char buf[64];
-		if (n > 0) { if (read(p[0], buf, sizeof buf) <= 0) break; continue; }
+		if (n > 0) {
+			ssize_t k = read(p[0], buf, sizeof buf);
+			if (k <= 0) break;
+			busy = buf[k - 1] == 'B';
+			continue;
+		}
 		if (n < 0) continue;
 		fprintf(stderr, "g4-compositor: the screen stopped being drawn: ending, X draws it again\n");
 		kill(child, SIGKILL);
@@ -3436,6 +3504,7 @@ int main(int argc, char **argv)
 	const char *s = getenv("G4_EFFECTS_SLOW");
 	if (s && atof(s) > 0) slow = atof(s);
 	watchdog();
+	beat('B');                       /* (setting up OpenGL counts as a frame) */
 	signal(SIGUSR1, on_usr1);
 	signal(SIGUSR2, on_usr2);
 	if (getenv("G4_BOXES")) use_boxes = atoi(getenv("G4_BOXES")) != 0;
@@ -3636,6 +3705,7 @@ int main(int argc, char **argv)
 	atom_desk_icons = atom_desktop_icons;
 	atom_opacity = XInternAtom(dpy, "_NET_WM_WINDOW_OPACITY", False);
 	atom_zoom = XInternAtom(dpy, "_G4_WINDOW_ZOOM", False);
+	atom_move_to = XInternAtom(dpy, "_G4_MOVE_TO", False);
 	read_keys();
 	XSelectInput(dpy, root, SubstructureNotifyMask | ExposureMask | StructureNotifyMask | PropertyChangeMask);
 	/* (The cube by hand's clicks are taken with the keys: read_keys, grab_cube.) */
@@ -3653,6 +3723,7 @@ int main(int argc, char **argv)
 
 	int fd = ConnectionNumber(dpy);
 	double last = now();
+	beat('E');                       /* (set up: from here, only frames count) */
 	for (;;) {
 		if (reread) { reread = 0; read_effects(); read_keys(); }
 		if (demo_spin) {
@@ -3667,8 +3738,17 @@ int main(int argc, char **argv)
 			/* A new window, or one given to the root, goes on top (menus are made as they open). */
 			case CreateNotify: add(e.xcreatewindow.window, TOP); break;
 			case DestroyNotify: under_ok = 0; destroy(e.xdestroywindow.window); break;
-			case MapNotify: if ((w = find(e.xmap.window))) { under_changed(w); on_map(w); } direct_check = 1; break;
-			case UnmapNotify: if ((w = find(e.xunmap.window))) { under_changed(w); on_unmap(w); } direct_check = 1; break;
+			case MapNotify:
+				if ((w = find(e.xmap.window))) { under_changed(w); on_map(w); }
+				/* (Not the overlay: X makes that one too, and maps it again after a game.) */
+				if (x_servers_own(e.xmap.window) && e.xmap.window != overlay) { xsaver_up = 1; screen_checked = 0; }
+				direct_check = 1;
+				break;
+			case UnmapNotify:
+				if ((w = find(e.xunmap.window))) { under_changed(w); on_unmap(w); }
+				if (x_servers_own(e.xunmap.window) && e.xunmap.window != overlay) { xsaver_up = 0; screen_checked = 0; dirty = 1; }   /* (awake: looked at at once) */
+				direct_check = 1;
+				break;
 			case ReparentNotify:
 				if (e.xreparent.parent == root) add(e.xreparent.window, TOP); else destroy(e.xreparent.window);
 				break;
@@ -3686,9 +3766,11 @@ int main(int argc, char **argv)
 					 * 800x600 everything was drawn 168 pixels low. One whole swap has it
 					 * look again; the frame after is drawn whole anyway.) */
 					XSync(dpy, False);
+					beat('B');
 					glXMakeCurrent(dpy, None, NULL);
 					glXMakeCurrent(dpy, overlay, ctx);
 					glXSwapBuffers(dpy, overlay);
+					beat('E');
 					glViewport(0, 0, sw, sh); glMatrixMode(GL_PROJECTION); glLoadIdentity();
 					glOrtho(0, sw, sh, 0, -1, 1); glMatrixMode(GL_MODELVIEW);
 					root_unbind();
@@ -3714,12 +3796,16 @@ int main(int argc, char **argv)
 				if ((w = find(e.xconfigure.window))) {
 					damage_win(w);
 					int resized = w->w != e.xconfigure.width || w->h != e.xconfigure.height || w->bw != e.xconfigure.border_width;
-					int moved_ = w->x != e.xconfigure.x || w->y != e.xconfigure.y;
+					int moved_ = w->moving ? w->real_x != e.xconfigure.x || w->real_y != e.xconfigure.y
+								: w->x != e.xconfigure.x || w->y != e.xconfigure.y;
 					if (resized) free_pixmap(w);
 					if (resized || moved_)
 						trace("configured %lx %dx%d+%d+%d%s", w->id, e.xconfigure.width, e.xconfigure.height,
 						      e.xconfigure.x, e.xconfigure.y, resized ? " (resized)" : "");
-					w->x = e.xconfigure.x; w->y = e.xconfigure.y; w->w = e.xconfigure.width;
+					/* (Being dragged: drawn where it's going, learn_move; X's place kept for after.) */
+					if (w->moving) { w->real_x = e.xconfigure.x; w->real_y = e.xconfigure.y; }
+					else { w->x = e.xconfigure.x; w->y = e.xconfigure.y; }
+					w->w = e.xconfigure.width;
 					w->h = e.xconfigure.height; w->bw = e.xconfigure.border_width;
 					unlink_win(w); insert_above(w, e.xconfigure.above);
 					if (moved_ && !resized && w->mapped) { moved(w); w->moved_at = now(); }
@@ -3762,6 +3848,8 @@ int main(int argc, char **argv)
 					damage_look(w);      /* (where it was drawn, and where it will be) */
 					learn_look(w);
 					damage_look(w);
+				} else if (e.xproperty.atom == atom_move_to && (w = find(e.xproperty.window))) {
+					learn_move(w);
 				} else if (e.xproperty.atom == atom_desk_icons &&
 					   ((w = find_by_client(e.xproperty.window)) || (w = find(e.xproperty.window)))) {
 					learn_icons(w);
@@ -3865,7 +3953,10 @@ int main(int argc, char **argv)
 						continue;
 					}
 					if (dw) dw->rebind = 1;     /* (its picture to be attached again: see paint) */
-					if (dw) under_changed(dw);
+					/* Another workspace's (parked, its program still drawing): its picture
+					 * kept up to date, but nothing on this screen changed. */
+					int away = dw && dw->managed && !here(dw);
+					if (dw && !away) under_changed(dw);
 					if (dw && dw->is_desk) bd_desk_ok = 0;      /* (Files' icons: in the overview's backdrop) */
 					/* (Without a frame to tell apart: most of the window.) */
 					if (dw && dw->hold_until > 0 && !dw->drawn_at && !dw->hold_damage &&
@@ -3878,11 +3969,13 @@ int main(int argc, char **argv)
 						XDamageSubtract(dpy, d->damage, None, parts);
 						XFixesUnionRegion(dpy, dw->pending, dw->pending, parts);
 						dw->dmg = 1;
-						damage_drawn(dw, dw->x + d->area.x, dw->y + d->area.y, d->area.width, d->area.height);
+						if (!away) damage_drawn(dw, dw->x + d->area.x, dw->y + d->area.y, d->area.width, d->area.height);
 					} else {
 						XDamageSubtract(dpy, d->damage, None, None);
 					}
-					dirty = 1;
+					/* (Another workspace's drawing: its picture is attached again at the next
+					 * frame there is, the cube's or the overview's; none needed for it.) */
+					if (!away) dirty = 1;
 				}
 			}
 		}
@@ -3905,20 +3998,19 @@ int main(int argc, char **argv)
 		for (Win *w = wins; w; w = w->next)
 			if (w->wob) {
 				int still = 0;
+				damage_wobble(w);           /* (where it was) */
 				for (float left = dt; left > 0; left -= 1 / 240.0f)
 					still = wobble_step(w, fminf(left, 1 / 240.0f) / (float)slow, w->wob == 2);
-				if (!still) w->wob = 0;
-				full_damage = dirty = 1;
+				damage_wobble(w);           /* (where it is) */
+				if (!still) { w->wob = 0; damage_win(w); }
+				dirty = 1;
 			}
 
-		check_screen();
+		/* (The screen's state is asked only when there's something to draw, or while
+		 * it's off: never at rest.) */
+		if (dirty || asleep) check_screen();
 		check_fills_screen(t);
 		if (!bypass) check_direct(t);
-		/* Alive, at least twice a second, however busy (or asleep) it is. */
-		{
-			static double beat;
-			if (heartbeat >= 0 && t - beat > 0.5) { beat = t; if (write(heartbeat, "", 1) < 0) heartbeat = -1; }
-		}
 		{
 			static int was_locked;
 			int lk = locked_over();
@@ -3942,16 +4034,29 @@ int main(int argc, char **argv)
 				continue;      /* (and gather what came meanwhile) */
 			}
 			painted = now();
+			beat('B');
 			paint();
+			{   /* (G4_TEST_HANG=N, for the tests: the Nth frame never ends, as if the GPU stopped) */
+				static int hang = -1, frames_n;
+				if (hang < 0) hang = getenv("G4_TEST_HANG") ? atoi(getenv("G4_TEST_HANG")) : 0;
+				if (hang > 0 && ++frames_n == hang) sleep(30);
+			}
+			beat('E');
 			continue;
 		}
 		fd_set rd;
 		FD_ZERO(&rd); FD_SET(fd, &rd);
 		/* Asleep until something is due (a window being hidden, one settling after a move,
-		 * with --debug the end of a run of frames) or X has news: never in 10 ms steps,
-		 * which woke it a hundred times a second while the Dock redrew. A second at most,
-		 * for the heartbeat above (the watchdog allows five). */
-		double due = now() + 1;
+		 * a full-screen window or a game's settling, with --debug the end of a run of
+		 * frames) or X has news: never in 10 ms steps, which woke it a hundred times a
+		 * second while the Dock redrew, nor every second for the watchdog and the
+		 * display's state, as it did at rest. */
+		double never = now() + 1e6, due = never;
+		if (fills_due > 0) due = fmin(due, fills_due + 0.001);
+		if (direct_due > 0) due = fmin(due, direct_due + 0.001);
+		/* (The display off with something to draw, and no saver window to say when it
+		 * wakes: looked at each second until it does.) */
+		if (asleep && dirty && !xsaver_up) due = fmin(due, now() + 1);
 		for (Win *w = wins; w; w = w->next) {
 			if (w->hide_at > 0) due = fmin(due, w->hide_at + 0.001);
 			/* A window that just stopped moving: its picture is due once it settles. */
@@ -3964,9 +4069,15 @@ int main(int argc, char **argv)
 			run_said(now());
 			if (run.frames) due = fmin(due, run.last + 0.151);    /* (to say how the run went) */
 		}
+		/* Nothing left behind before sleeping: requests made since the last flush sent,
+		 * and events read in by the round trips since the top of the loop (the display's
+		 * state, the pointer, properties) handled first. Asleep with either waiting, X
+		 * would have nothing more to say and nothing here would wake: before, the sleep
+		 * was a second at most and hid it. */
+		if (XEventsQueued(dpy, QueuedAfterFlush) > 0) continue;
 		double wait = fmax(0, due - now());
 		struct timeval tick = {(time_t)wait, (suseconds_t)((wait - (time_t)wait) * 1e6)};
-		select(fd + 1, &rd, NULL, NULL, &tick);
+		select(fd + 1, &rd, NULL, NULL, due < never ? &tick : NULL);
 		last = now();
 	}
 }

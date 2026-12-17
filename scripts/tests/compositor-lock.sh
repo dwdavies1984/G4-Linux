@@ -67,7 +67,10 @@ kill -0 $L 2>/dev/null || { echo "g4-lock --session didn't start:"; tail -3 $T/l
 sleep 4.5; check "the saver showing" not $(same) saver
 xdotool mousemove 500 400; sleep 2.5; check "the saver gone, the desktop back" desktop $(same) saver-gone
 echo "2. locked"
-# (The saver off first: at 3 s it would start again while the rest is set up.)
+# (The saver off first: at 3 s it would start again while the rest is set up. The pointer
+# moved just before, as the check above can take most of those 3 s on a busy machine: the
+# saver had started again, and with the password now needed at once, it locked.)
+xdotool mousemove 900 30; sleep 0.1; xdotool mousemove 1000 10
 printf 'screen-saver=0\nsaver=drift\nrequire-password=0\ndisplay-sleep=0\n' > $T/home/.config/g4linux/lock; sleep 1
 # BYPASS=1: a game in front, drawing straight to the screen through the overlay (where
 # the lock screen is): locking must end that at once.

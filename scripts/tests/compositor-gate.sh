@@ -7,7 +7,10 @@
 # (compositor-keys.sh); and the cube by hand, Control on the desktop and Control-Option
 # anywhere (compositor-cube.sh); screenshots show the windows, also just after the screen
 # wakes (compositor-scrot.sh); a window its program fades shows what's under it, kept up
-# to date (compositor-fade.sh). Frames keep coming with a refresh that never does
+# to date (compositor-fade.sh); at rest nothing wakes, and a frame that never ends is still
+# ended by the watchdog (compositor-rest.sh); a wobbly window leaves nothing behind
+# (compositor-wobbly.sh); a dragged window is drawn where g4-wm says it's going
+# (_G4_MOVE_TO, compositor-moveto.sh). Frames keep coming with a refresh that never does
 # (G4_FAKE_DEAD_VBLANK=1). Exits 0 only if all pass.
 #   scripts/tests/compositor-gate.sh [COMPOSITOR.c]
 cd "$(dirname "$0")/../.."
@@ -29,5 +32,8 @@ run scripts/tests/compositor-keys.sh "$SRC"
 run scripts/tests/compositor-cube.sh "$SRC"
 run scripts/tests/compositor-scrot.sh "$SRC"
 run scripts/tests/compositor-fade.sh "$SRC"
+run scripts/tests/compositor-rest.sh "$SRC"
+run scripts/tests/compositor-wobbly.sh "$SRC"
+run scripts/tests/compositor-moveto.sh "$SRC"
 [ $fail = 0 ] && echo "GATE: passed" || echo "GATE: FAILED"
 exit $fail

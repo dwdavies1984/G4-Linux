@@ -130,7 +130,7 @@ Dock as committed on 18 December); after: compositor -15, and Launchpad as in `o
 | Effect | Before | After | Late (after) | Per frame (after) | Result | Where the time goes / owner |
 |---|---|---|---|---|---|---|
 | Window opening (a window that draws at once) | **no fade played** | 32.1 fps | 0 of 10 | drawing 11 ms, X 3 ms | pass | Fixed: a new frame already mapped when the compositor read it was taken as shown before, and never faded in or waited for its program to draw (compositor -15). |
-| Window opening (Terminal starting) | no fade | 17.2 fps | 5 of 6 | drawing 29 ms, X 19 ms, binding 3 ms | under | The program starting: X and xterm busy drawing its first frames while it fades in. Owner: the program (start-up, docs above). |
+| Window opening (xterm starting: the test window, not G4 Linux's Terminal) | no fade | 17.2 fps | 5 of 6 | drawing 29 ms, X 19 ms, binding 3 ms | under | The program starting: X and xterm busy drawing its first frames while it fades in. |
 | Window closing | 30.4 fps | – | 1 of 8 | drawing 8 ms | pass | |
 | Genie into the Dock | 31.1 fps | – | 0 of 17 | drawing 7 ms | pass | |
 | Genie out of the Dock | 30.6 fps | – | 1 of 15 | drawing 8 ms | pass | |
@@ -152,7 +152,8 @@ sleeps show X's screen-saver window (the root's background) whatever the composi
 (`xset dpms force on; sleep 1`).
 
 Still under the target, with owners: the cube back to a desktop of large windows (g4-wm: windows of other desktops
-unmapped), a program's window fading in while it starts (the program's start-up), wobbly moves at 28 (X).
+unmapped), a program's window fading in while it starts (the program's start-up; measured with xterm), wobbly moves at
+28 (X).
 
 ## The PowerBook at idle, and today's new apps (18 December, 01:52–03:00)
 
