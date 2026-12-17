@@ -1098,7 +1098,18 @@ static void on_destroy(GtkWidget *w, gpointer u)
 	main_window = NULL;
 }
 
-/* Each minute: the red line for now moves, and at midnight "today" does. */
+/* Each minute, on the minute: the red line for now moves (drawn again only if it is on
+ * the screen: the whole grid is drawn for it, a sixth of a second on a G4), and at
+ * midnight "today" does. (Every 30 s, whatever was shown, it cost 0.6% of a G4's
+ * processor with Calendar open and nothing happening.) */
+static gboolean minute_tick(gpointer u);
+
+static void minute_next(void)
+{
+	gint64 us = g_get_real_time() % (60 * G_USEC_PER_SEC);
+	tick_id = g_timeout_add((guint)((60 * G_USEC_PER_SEC - us) / 1000) + 200, minute_tick, NULL);
+}
+
 static gboolean minute_tick(gpointer u)
 {
 	(void)u;
@@ -1106,10 +1117,11 @@ static gboolean minute_tick(gpointer u)
 	if (today != last_day) {
 		last_day = today;
 		window_refresh();
-	} else {
+	} else if (grid_now_visible(grid)) {
 		gtk_widget_queue_draw(grid);
 	}
-	return G_SOURCE_CONTINUE;
+	minute_next();
+	return G_SOURCE_REMOVE;
 }
 
 static void store_changed(void)
@@ -1325,7 +1337,7 @@ void window_new(void)
 
 	store_load(loaded, NULL);
 	store_watch(store_changed);
-	tick_id = g_timeout_add_seconds(30, minute_tick, NULL);
+	minute_next();
 	sync_timer = g_timeout_add_seconds(60, sync_tick, NULL);
 	window_sync(FALSE);
 }

@@ -249,8 +249,12 @@ static void update_adj(Grid *g)
 	double view = MAX(h - top_y(g), 40);
 	g->hour_h = MAX(view / settings.hours_shown, 22);
 	double total = g->hour_h * 24;
-	double v = gtk_adjustment_get_value(g->adj);
-	gtk_adjustment_configure(g->adj, CLAMP(v, 0, MAX(total - view, 0)), 0, total, g->hour_h / 2, view * 0.9, view);
+	double v = gtk_adjustment_get_value(g->adj), to = CLAMP(v, 0, MAX(total - view, 0));
+	/* (Only when something changed: this runs at every drawing, and a changed adjustment
+	 * has the scroll bar drawn again, and with it this.) */
+	if (to != v || gtk_adjustment_get_upper(g->adj) != total || gtk_adjustment_get_page_size(g->adj) != view ||
+	    gtk_adjustment_get_step_increment(g->adj) != g->hour_h / 2)
+		gtk_adjustment_configure(g->adj, to, 0, total, g->hour_h / 2, view * 0.9, view);
 	if (!isnan(g->pending_hour) && h > 1) {
 		gtk_adjustment_set_value(g->adj, CLAMP(g->pending_hour * g->hour_h, 0, MAX(total - view, 0)));
 		g->pending_hour = NAN;
@@ -896,6 +900,21 @@ void grid_set(GtkWidget *w, gint64 first_day, int days)
 	g->ndays = days;
 	reload(g);
 	gtk_widget_queue_draw(g->area);
+}
+
+/* Is the red line for now on the screen: today among the days shown, and its time
+ * within the hours scrolled to? (Each minute the window redraws for it only then.) */
+gboolean grid_now_visible(GtkWidget *w)
+{
+	Grid *g = grid_of(w);
+	if (!g || !gtk_widget_get_mapped(g->area))
+		return FALSE;
+	gint64 now = g_get_real_time() / G_USEC_PER_SEC;
+	int d = day_diff(g->first, day_floor(now));
+	if (d < 0 || d >= g->ndays)
+		return FALSE;
+	double y = minute_of_day(now) / 60.0 * g->hour_h, top = gtk_adjustment_get_value(g->adj);
+	return y >= top - 12 && y <= top + gtk_adjustment_get_page_size(g->adj) + 12;
 }
 
 void grid_scroll_to_hour(GtkWidget *w, double hour)

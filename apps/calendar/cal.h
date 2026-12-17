@@ -300,6 +300,7 @@ void event_menu(GtkWidget *w, GdkEvent *e, const Occ *o, const GdkRectangle *at)
 GtkWidget *grid_new(void);              /* Day and Week */
 void grid_set(GtkWidget *g, gint64 first_day, int days);
 void grid_scroll_to_hour(GtkWidget *g, double hour);
+gboolean grid_now_visible(GtkWidget *g);
 GtkWidget *month_new(void);
 void month_set(GtkWidget *m, gint64 day);
 GtkWidget *year_new(void);
