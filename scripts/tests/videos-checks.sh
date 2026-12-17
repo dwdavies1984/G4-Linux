@@ -72,13 +72,16 @@ play "$F" 4
 check "the DVD's MPEG-2 opens and plays ($(grep -a -o 'drawn by [A-Za-z0-9 ]*' $T/play.log | tail -1))" 'grep -aq "DVD Concert: playing" $T/play.log'
 hover
 [ "${G4_VIDEOS_RENDER:-}" = sw ] && $S shot videos-player > /dev/null
+WID=$($S x xdotool search --name "^DVD Concert$" | head -1)
+bypass() { [ -n "$WID" ] && timeout 5 $S x xprop -id "$WID" _NET_WM_BYPASS_COMPOSITOR; }
+check "playing, it asks the compositor to stand aside (_NET_WM_BYPASS_COMPOSITOR = 1)" 'bypass | grep -q "= 1"'
 key space
+check "...and paused, asks it back" 'bypass | grep -q "not found\|no such"'
 at=$(grep -a "paused at" $T/play.log | tail -1 | sed 's/.*paused at \([0-9.]*\).*/\1/')
 check "Space pauses it (at ${at:-?} s)" '[ -n "$at" ]'
 key shift+Right
 key Down
 check "Down: the volume down by 5" 'grep -aq "volume 95" $T/play.log'
-WID=$($S x xdotool search --name "^DVD Concert$" | head -1)
 state() { [ -n "$WID" ] && timeout 5 $S x xprop -id "$WID" _NET_WM_STATE; }
 key f
 sleep 1

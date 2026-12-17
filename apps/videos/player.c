@@ -24,6 +24,7 @@ typedef struct {
 	GtkWidget *win, *overlay, *video, *top, *title, *bar, *play, *scrub, *t_now, *t_left, *vol, *full, *audio, *audio_name;
 	GtkWidget *prev, *next, *choose;
 	gboolean local;        /* a file of its own (not a stream, disc, folder or playlist) */
+	gboolean bypassing;    /* the compositor asked to stand aside */
 	GtkWidget *lights[3];
 	Engine *e;
 	char *path, *name;
@@ -138,6 +139,32 @@ static void stir(Player *p)
 	p->hide_id = g_timeout_add(2500, hide_later, p);
 }
 
+/* While a video plays, the compositor is asked to stand aside (_NET_WM_BYPASS_COMPOSITOR=1).
+ * g4-compositor then hands this window to X while it's the focused one and nothing is
+ * over it: full screen, the whole screen; in a window, a hole is cut in its overlay where
+ * the window is. Each frame then goes straight to the screen instead of waiting for the
+ * compositor's pass: on a 12-inch's DVD in a window, from 249 late frames in 30 seconds to
+ * 0 to 18 in 20 (about 1%), and from 69% of the processor in all to 55%.
+ * Paused, stopped, or sound alone, it's asked back, so the controls' fades and any sheet
+ * are composited as usual. (The controls are child windows of this one, not windows of
+ * their own, so showing them over the picture doesn't end it; a menu or a tooltip, which
+ * are, does, until it closes.) */
+static void update_bypass(Player *p)
+{
+	GdkWindow *w = gtk_widget_get_window(p->win);
+	gboolean want = w && p->e && !p->audio_only && !engine_paused(p->e) && !engine_ended(p->e) &&
+			!g_getenv("G4_VIDEOS_NO_BYPASS");   /* (for measuring without it) */
+	if (!w || want == p->bypassing)
+		return;
+	p->bypassing = want;
+	GdkAtom prop = gdk_atom_intern_static_string("_NET_WM_BYPASS_COMPOSITOR");
+	if (want) {
+		gulong v = 1;
+		gdk_property_change(w, prop, gdk_atom_intern_static_string("CARDINAL"), 32, GDK_PROP_MODE_REPLACE, (const guchar *)&v, 1);
+	} else
+		gdk_property_delete(w, prop);
+}
+
 static void on_state(gpointer u)
 {
 	Player *p = u;
@@ -175,11 +202,13 @@ static void on_state(gpointer u)
 	if (p->shown)
 		refresh(p);
 	update_tick(p);
+	update_bypass(p);
 }
 
 /* ---- Size ---- */
 
 static gboolean close_later(gpointer u);
+static void full_screen(Player *p, gboolean on);
 
 static void on_ready(gpointer u, int w, int h, gboolean audio_only)
 {
@@ -212,7 +241,9 @@ static void on_ready(gpointer u, int w, int h, gboolean audio_only)
 			   engine_renderer(p->e));
 		timing_from = 0;
 	}
-	/* (for measuring: close by itself after so many seconds) */
+	/* (for measuring: full screen from the start; close by itself after so many seconds) */
+	if (g_getenv("G4_VIDEOS_FULLSCREEN") && !p->fullscreen)
+		full_screen(p, TRUE);
 	const char *secs = g_getenv("G4_VIDEOS_SECONDS");
 	if (secs && atoi(secs) > 0)
 		g_timeout_add_seconds((guint)atoi(secs), close_later, p);
@@ -618,6 +649,7 @@ static gboolean on_window_state(GtkWidget *w, GdkEventWindowState *e, Player *p)
 {
 	(void)w;
 	p->fullscreen = (e->new_window_state & GDK_WINDOW_STATE_FULLSCREEN) != 0;
+	update_bypass(p);
 	gtk_widget_set_margin_bottom(p->bar, p->fullscreen ? 48 : 20);
 	if (p->shown)
 		refresh(p);
