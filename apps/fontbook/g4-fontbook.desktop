@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Font Book
+GenericName=Font Manager
+Comment=See the fonts on this Mac, install new ones, and turn them off and on
+Exec=g4-fontbook %F
+Icon=g4-fontbook
+Terminal=false
+StartupNotify=true
+StartupWMClass=Font Book
+Categories=GTK;Utility;
+MimeType=font/ttf;font/otf;font/collection;font/woff;font/woff2;application/x-font-ttf;application/x-font-otf;application/vnd.ms-opentype;application/x-font-type1;
+Keywords=fonts;typeface;install;font manager;

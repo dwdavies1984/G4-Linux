@@ -285,6 +285,16 @@ ICONS["dictionary"] = tile("#f3f4f7", "#c9ced8",
     '<linearGradient id="dc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c2382f"/><stop offset="1" stop-color="#8e1f19"/></linearGradient>',
     rim=.9)
 
+# ---- Font Book: a dark bound book, a gilt "F" on it ----
+fb = '<rect x="33" y="24" width="62" height="78" rx="6"/>'
+ICONS["fontbook"] = tile("#f3f4f7", "#c9ced8",
+    shadowed(fb, 2.6, .3) + '<g fill="url(#fbk)">' + fb + '</g>'
+    + '<rect x="33" y="24" width="9" height="78" rx="4" fill="#000" opacity=".25"/>'
+    + '<text x="68" y="80" text-anchor="middle" font-family="DejaVu Serif, serif" font-size="46" fill="url(#fgold)">F</text>',
+    '<linearGradient id="fbk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4b4f58"/><stop offset="1" stop-color="#25272c"/></linearGradient>'
+    '<linearGradient id="fgold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6dc8e"/><stop offset="1" stop-color="#c9963c"/></linearGradient>',
+    rim=.9)
+
 for name, svg in ICONS.items():
     with open(os.path.join(HERE, name + ".svg"), "w") as f:
         f.write(svg)

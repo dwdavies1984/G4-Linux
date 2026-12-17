@@ -85,6 +85,7 @@ RDEPEND="
 	g4linux/videos
 	g4linux/books
 	g4linux/dictionary
+	g4linux/fontbook
 	g4linux/pictures
 	g4linux/archive
 "
