@@ -1,0 +1,7 @@
+Kernel patches written but not yet tried on real hardware. The release kernel build
+takes kernel/patches/linux/ only; a patch moves there once it has been tested on a G4.
+
+0010-nouveau-vblank-back-on-after-panel-scripts.patch: after a mode switch (a game going
+to 800x600 and back) the 12" PowerBook's GeForce FX stopped raising refresh interrupts,
+so everything composited crawled. Test kernel: out/kernel-test/7.3.9-vblank. To test:
+boot it, run a game that switches mode, and check the refresh interrupts stay near 60/s.

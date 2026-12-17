@@ -1,0 +1,76 @@
+nouveau: vblank interrupts back on after the panel scripts (NV04-NV3x LVDS)
+
+On an NV04-family GPU with an LVDS panel, a mode set ends with the panel
+scripts: nv04_dfp_commit() runs LVDS_RESET, and its dpms(ON) runs
+LVDS_PANEL_ON (with another LVDS_RESET when reset_after_pclk_change). They
+run after nv_crtc_commit() has turned vblank interrupts back on with
+drm_crtc_vblank_on(), and can leave the CRTC's NV_PCRTC_INTR_EN_0 cleared.
+DRM then believes vblank interrupts are on while none arrive, and every
+vblank wait runs to its timeout until vblank is disabled and enabled again:
+
+  12" PowerBook G4 (NV34, GeForce FX Go5200): a fullscreen game switched the
+  panel to 800x600 and back; afterwards nvkm's interrupt count stood still
+  (0 in 2 s, 60 a second before), the compositor's glXWaitForMscOML calls
+  each took about 2 s, and the desktop ran at half a frame a second. DPMS
+  off for longer than the vblank off delay, then on, brought them back.
+
+Display sleep doesn't show it: by the time the panel is turned on again
+vblank has been disabled, and the next enable writes the register. A mode
+set while something is waiting for vblank does.
+
+After the panel is turned on, write the interrupt enable again if DRM has
+vblank on for the CRTC, under vbl_lock so it can't race a disable.
+
+--- a/drivers/gpu/drm/nouveau/dispnv04/dfp.c
++++ b/drivers/gpu/drm/nouveau/dispnv04/dfp.c
+@@ -26,6 +26,7 @@
+ 
+ #include <drm/drm_fourcc.h>
+ #include <drm/drm_modeset_helper_vtables.h>
++#include <drm/drm_vblank.h>
+ 
+ #include "nouveau_drv.h"
+ #include "nouveau_reg.h"
+@@ -512,6 +513,31 @@
+ 	return mode != DRM_MODE_DPMS_ON && mode != NV_DPMS_CLEARED;
+ }
+ 
++/*
++ * The panel scripts (LVDS_RESET and LVDS_PANEL_ON, from the BIOS tables; on Apple's
++ * NV34 PowerBooks they come from Open Firmware) run after nv_crtc_commit() has turned
++ * vblank interrupts back on with drm_crtc_vblank_on(), and can leave the CRTC's
++ * interrupt enable cleared. DRM then believes vblank interrupts are on while none
++ * arrive: every vblank wait times out until vblank is next disabled and enabled again
++ * (DPMS off for longer than the off delay). Seen after a fullscreen game switched the
++ * 12" PowerBook's panel to 800x600 and back. Write the enable again if DRM has vblank
++ * on for this CRTC; under vbl_lock, so it can't race a disable.
++ */
++static void nv04_dfp_rearm_vblank(struct drm_crtc *crtc)
++{
++	struct drm_device *dev;
++	unsigned long flags;
++
++	if (!crtc || !drm_dev_has_vblank(crtc->dev))
++		return;
++	dev = crtc->dev;
++	spin_lock_irqsave(&dev->vbl_lock, flags);
++	if (drm_crtc_vblank_crtc(crtc)->enabled)
++		NVWriteCRTC(dev, nouveau_crtc(crtc)->index, NV_PCRTC_INTR_EN_0,
++			    NV_PCRTC_INTR_0_VBLANK);
++	spin_unlock_irqrestore(&dev->vbl_lock, flags);
++}
++
+ static void nv04_lvds_dpms(struct drm_encoder *encoder, int mode)
+ {
+ 	struct drm_device *dev = encoder->dev;
+@@ -558,6 +584,10 @@
+ 		nv04_display(dev)->mode_reg.sel_clk &= ~0xf0;
+ 	}
+ 	NVWriteRAMDAC(dev, 0, NV_PRAMDAC_SEL_CLK, nv04_display(dev)->mode_reg.sel_clk);
++
++	/* (Also after nv04_dfp_commit()'s LVDS_RESET: a mode set ends here.) */
++	if (mode == DRM_MODE_DPMS_ON)
++		nv04_dfp_rearm_vblank(crtc);
+ }
+ 
+ static void nv04_tmds_dpms(struct drm_encoder *encoder, int mode)
