@@ -43,7 +43,7 @@
 #include <string.h>
 
 #define DATA "/usr/share/g4linux"
-#define BAR 24                /* height of the menu bar */
+#define BAR 22                /* height of the menu bar (the Mac's) */
 #define ICON icon_px          /* a Dock icon, with the margins the Mac's own have (37 at first) */
 #define ICON_SRC 192          /* icons are drawn this big, and scaled: sharp when magnified */
 #define GAP 1                 /* between icons */
@@ -1580,10 +1580,16 @@ static void item_menu(Item *it, GdkEventButton *e)
 	G_GNUC_END_IGNORE_DEPRECATIONS
 }
 
+static void dock_menu(GdkEventButton *e);
+
 static gboolean on_dock_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 {
 	(void)w; (void)u;
 	int i = item_at(e->x);
+	if (e->type == GDK_BUTTON_PRESS && i < 0 && e->button == 3 && e->x >= dock_bx && e->x < dock_bx + dock_w) {
+		dock_menu(e);                     /* (between the icons: the Dock's own menu) */
+		return TRUE;
+	}
 	if (e->type != GDK_BUTTON_PRESS || i < 0)
 		return FALSE;
 	show_tag(-1);
@@ -1644,6 +1650,8 @@ static GtkWidget *bar, *app_item, *app_label, *clock_label, *window_menu, *batte
 static char *help_status;       /* a help session's state, while one runs (g4-help-agent) */
 static GtkWidget *battery_area, *battery_label, *wifi_area, *sound_area;
 static gboolean bar_battery = TRUE, bar_percentage, bar_processor;   /* (the menu bar's options: load_menubar) */
+static gboolean gm_programs_wanted;   /* (Programs in the menu bar: globalmenu.h) */
+static void gm_rest(void);
 static cairo_surface_t *bar_glass;
 static gboolean bar_dark;
 static double battery = -1, volume = -1;
@@ -1662,6 +1670,23 @@ static GtkWidget *menu_add(GtkWidget *menu, const char *label, GCallback cb, gpo
 static GtkWidget *menu_line(GtkWidget *menu)
 {
 	GtkWidget *m = gtk_separator_menu_item_new();
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), m);
+	return m;
+}
+
+/* An item with something dim at its right: its keys (as the Mac writes them, ⌥⌘⎋), or
+ * a note ("1 update"). */
+static GtkWidget *menu_add_keys(GtkWidget *menu, const char *label, const char *keys, GCallback cb, gpointer data)
+{
+	GtkWidget *m = gtk_menu_item_new(), *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 24);
+	GtkWidget *l = gtk_label_new(label), *k = gtk_label_new(keys);
+	gtk_label_set_xalign(GTK_LABEL(l), 0);
+	gtk_style_context_add_class(gtk_widget_get_style_context(k), "g4-keys");
+	gtk_box_pack_start(GTK_BOX(row), l, TRUE, TRUE, 0);
+	gtk_box_pack_end(GTK_BOX(row), k, FALSE, FALSE, 0);
+	gtk_container_add(GTK_CONTAINER(m), row);
+	if (cb)
+		g_signal_connect(m, "activate", cb, data);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), m);
 	return m;
 }
@@ -3149,6 +3174,51 @@ static void on_dock_prefs(GtkMenuItem *m, gpointer u)
 	gtk_widget_show_all(dock_prefs);
 }
 
+/* The Dock's own menu (a right click between its icons, as on the divider of the Mac's):
+ * the desktop's effects one by one, and Dock Preferences. (These were in the G4 menu,
+ * which is the Mac's Apple menu now; System Settings has them too.) */
+static int dock_menu_x;
+static void menu_at_pointer_over_dock(GtkMenu *menu, gint *x, gint *y, gboolean *push, gpointer data)
+{
+	(void)data;
+	GtkRequisition r;
+	gtk_widget_get_preferred_size(GTK_WIDGET(menu), NULL, &r);
+	*x = CLAMP(dock_menu_x - r.width / 2, 4, SW - r.width - 4);
+	*y = SH - DOCK_H - DOCK_UP - r.height - 6;
+	*push = FALSE;
+}
+static void dock_menu(GdkEventButton *e)
+{
+	GtkWidget *menu = gtk_menu_new();
+	g_autofree char *compositor = g_find_program_in_path("g4-compositor");
+	if (compositor) {
+		gboolean running = gdk_screen_is_composited(gdk_screen_get_default());
+		menu_check(menu, "Smooth Effects", running, G_CALLBACK(on_effects), NULL);
+		GtkWidget *e5[5];
+		e5[0] = menu_check(menu, "Window Shadows", effect_on("shadows", 1), G_CALLBACK(on_effect), "shadows");
+		e5[1] = menu_check(menu, "Fade Windows In and Out", effect_on("fade", 1), G_CALLBACK(on_effect), "fade");
+		e5[2] = menu_check(menu, "Genie into the Dock", effect_on("genie", 1), G_CALLBACK(on_effect), "genie");
+		e5[3] = menu_check(menu, "Cube Between Workspaces", effect_on("cube", 1), G_CALLBACK(on_effect), "cube");
+		e5[4] = menu_check(menu, "Wobbly Windows", effect_on("wobbly", 0), G_CALLBACK(on_effect), "wobbly");
+		for (int i = 0; i < 5; i++)
+			gtk_widget_set_sensitive(e5[i], running);
+		menu_line(menu);
+	} else {
+		g_autofree char *picom = g_find_program_in_path("picom");
+		if (picom) {
+			gboolean on = gdk_screen_is_composited(gdk_screen_get_default());
+			menu_add(menu, on ? "Turn Window Shadows Off" : "Turn Window Shadows On", G_CALLBACK(on_shadows), GINT_TO_POINTER(!on));
+			menu_line(menu);
+		}
+	}
+	menu_add(menu, "Dock Preferences…", G_CALLBACK(on_dock_prefs), NULL);
+	style_menu(menu);
+	dock_menu_x = (int)e->x_root;
+	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+	gtk_menu_popup(GTK_MENU(menu), NULL, NULL, menu_at_pointer_over_dock, NULL, e->button, e->time);
+	G_GNUC_END_IGNORE_DEPRECATIONS
+}
+
 /* ---- The live disc: trying G4 Linux, and installing it ---- */
 
 static Item *item_named(const char *name);
@@ -3235,6 +3305,66 @@ static void live_welcome(void)
 	gtk_window_present(GTK_WINDOW(live_win));
 }
 
+/* Recent Items: the documents opened lately (GTK's own list, recently-used.xbel, which
+ * the programs keep), the newest first, and Clear Menu. */
+static void on_recent(GtkMenuItem *m, gpointer u)
+{
+	(void)u;
+	const char *uri = g_object_get_data(G_OBJECT(m), "uri");
+	if (uri && !g_app_info_launch_default_for_uri(uri, NULL, NULL)) {
+		g_autofree char *q = g_shell_quote(uri);
+		g_autofree char *cmd = g_strdup_printf("exec g4-files %s", q);
+		run(cmd);
+	}
+}
+static void on_recent_clear(GtkMenuItem *m, gpointer u)
+{
+	(void)m; (void)u;
+	gtk_recent_manager_purge_items(gtk_recent_manager_get_default(), NULL);
+}
+static gint recent_newest(gconstpointer a, gconstpointer b)
+{
+	time_t x = gtk_recent_info_get_modified((GtkRecentInfo *)a), y = gtk_recent_info_get_modified((GtkRecentInfo *)b);
+	return x < y ? 1 : x > y ? -1 : 0;
+}
+static GtkWidget *recent_menu(void)
+{
+	GtkWidget *menu = gtk_menu_new();
+	GList *all = g_list_sort(gtk_recent_manager_get_items(gtk_recent_manager_get_default()), recent_newest);
+	gtk_widget_set_sensitive(menu_add(menu, "Documents", NULL, NULL), FALSE);
+	int n = 0;
+	for (GList *l = all; l && n < 10; l = l->next) {
+		GtkRecentInfo *r = l->data;
+		if (!gtk_recent_info_exists(r))
+			continue;
+		GtkWidget *m = menu_add(menu, gtk_recent_info_get_display_name(r), G_CALLBACK(on_recent), NULL);
+		g_object_set_data_full(G_OBJECT(m), "uri", g_strdup(gtk_recent_info_get_uri(r)), g_free);
+		n++;
+	}
+	g_list_free_full(all, (GDestroyNotify)gtk_recent_info_unref);
+	if (!n)
+		gtk_widget_set_sensitive(menu_add(menu, "None", NULL, NULL), FALSE);
+	menu_line(menu);
+	gtk_widget_set_sensitive(menu_add(menu, "Clear Menu", G_CALLBACK(on_recent_clear), NULL), n > 0);
+	style_menu(menu);
+	return menu;
+}
+
+/* Force Quit…: g4-wm's own sheet (as Option-Command-Escape opens it), asked for with a
+ * message on the root window. */
+static void on_force_quit(GtkMenuItem *m, gpointer u)
+{
+	(void)m; (void)u;
+	XEvent e = {0};
+	e.xclient.type = ClientMessage;
+	e.xclient.window = root;
+	e.xclient.message_type = atom("_G4_FORCE_QUIT");
+	e.xclient.format = 32;
+	e.xclient.data.l[0] = CurrentTime;
+	XSendEvent(dpy, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &e);
+	XFlush(dpy);
+}
+
 static void on_g4_menu(GtkWidget *menu, gpointer u)
 {
 	(void)u;
@@ -3248,55 +3378,30 @@ static void on_g4_menu(GtkWidget *menu, gpointer u)
 		menu_add(menu, "Install G4 Linux…", G_CALLBACK(on_install), NULL);
 		menu_line(menu);
 	}
+	/* As the Mac's Apple menu: the wallpaper, the Dock, the effects and Software Update
+	 * are in System Settings, which says when an update is ready. */
 	menu_add(menu, about_this, G_CALLBACK(about), NULL);
-	/* The greeting of the first login, again. */
-	g_autofree char *welcome = g_find_program_in_path("g4-welcome");
-	if (welcome)
-		menu_add(menu, "Welcome to G4 Linux", G_CALLBACK(on_run), "g4-welcome");
 	menu_line(menu);
-	/* System Settings (g4linux/settings), on the disc too. */
-	menu_add(menu, "System Settings…", G_CALLBACK(on_run), "g4-settings");
-	/* Updating a system that runs from the disc would be lost at the next start. */
-	if (!live) {
-		g_autofree char *update = update_ready ? g_strdup_printf("Software Update… (G4 Linux %s)", update_ready) : g_strdup("Software Update…");
-		menu_add(menu, update, G_CALLBACK(software_update), NULL);
+	if (update_ready && !live)
+		menu_add_keys(menu, "System Settings…", "1 update", G_CALLBACK(on_run), "g4-settings update");
+	else
+		menu_add(menu, "System Settings…", G_CALLBACK(on_run), "g4-settings");
+	if (!live)                 /* (installing on a system that runs from the disc would be lost) */
 		menu_add(menu, "App Store…", G_CALLBACK(on_run), "g4-store");
-	}
 	menu_line(menu);
-	menu_add(menu, "Wallpaper…", G_CALLBACK(wallpapers), NULL);
-	menu_add(menu, "Dock Preferences…", G_CALLBACK(on_dock_prefs), NULL);
-	g_autofree char *compositor = g_find_program_in_path("g4-compositor");
-	if (compositor) {
-		/* The desktop drawn on the graphics chip, and its effects one by one. */
-		GtkWidget *fx = gtk_menu_new(), *item = menu_add(menu, "Desktop Effects", NULL, NULL);
-		gtk_menu_item_set_submenu(GTK_MENU_ITEM(item), fx);
-		gboolean running = gdk_screen_is_composited(gdk_screen_get_default());
-		menu_check(fx, "Smooth Effects", running, G_CALLBACK(on_effects), NULL);
-		menu_line(fx);
-		GtkWidget *e[5];
-		e[0] = menu_check(fx, "Window Shadows", effect_on("shadows", 1), G_CALLBACK(on_effect), "shadows");
-		e[1] = menu_check(fx, "Fade Windows In and Out", effect_on("fade", 1), G_CALLBACK(on_effect), "fade");
-		e[2] = menu_check(fx, "Genie into the Dock", effect_on("genie", 1), G_CALLBACK(on_effect), "genie");
-		e[3] = menu_check(fx, "Cube Between Workspaces", effect_on("cube", 1), G_CALLBACK(on_effect), "cube");
-		e[4] = menu_check(fx, "Wobbly Windows", effect_on("wobbly", 0), G_CALLBACK(on_effect), "wobbly");
-		for (int i = 0; i < 5; i++) gtk_widget_set_sensitive(e[i], running);
-		style_menu(fx);
-	} else {
-		g_autofree char *picom = g_find_program_in_path("picom");
-		if (picom) {
-			gboolean on = gdk_screen_is_composited(gdk_screen_get_default());
-			menu_add(menu, on ? "Turn Window Shadows Off" : "Turn Window Shadows On", G_CALLBACK(on_shadows), GINT_TO_POINTER(!on));
-		}
-	}
+	GtkWidget *recent = menu_add(menu, "Recent Items", NULL, NULL);
+	gtk_menu_item_set_submenu(GTK_MENU_ITEM(recent), recent_menu());
+	menu_line(menu);
+	menu_add_keys(menu, "Force Quit…", "⌥⌘⎋", G_CALLBACK(on_force_quit), NULL);
 	menu_line(menu);
 	menu_add(menu, "Sleep", G_CALLBACK(on_run), "loginctl suspend");
 	menu_add(menu, "Restart…", G_CALLBACK(on_restart), NULL);
 	menu_add(menu, "Shut Down…", G_CALLBACK(on_shutdown), NULL);
 	menu_line(menu);
-	menu_add(menu, "Lock Screen", G_CALLBACK(on_run), "g4-lock --now");     /* G4 Linux 27: g4-lock */
+	menu_add_keys(menu, "Lock Screen", "⌃⌘Q", G_CALLBACK(on_run), "g4-lock --now");
 	const char *real = g_get_real_name();
 	g_autofree char *out = g_strdup_printf("Log Out %s…", real && *real && strcmp(real, "Unknown") ? real : g_get_user_name());
-	menu_add(menu, out, G_CALLBACK(on_logout), NULL);
+	menu_add_keys(menu, out, "⇧⌘Q", G_CALLBACK(on_logout), NULL);
 	gtk_widget_show_all(menu);
 }
 
@@ -4036,7 +4141,7 @@ static gboolean draw_battery(GtkWidget *w, cairo_t *cr, gpointer u)
 	 * it's low), and a bolt over it while charging. */
 	double y = floor((gtk_widget_get_allocated_height(w) - 12) / 2.);
 	cairo_set_line_width(cr, 1);
-	ink(w, cr, .55);
+	ink(w, cr, .8);                         /* (a firm outline, as the Mac's: on whole pixels) */
 	rounded(cr, .5, y + .5, 21, 11, 3.2);
 	cairo_stroke(cr);
 	rounded(cr, 22.5, y + 4, 1.8, 4, .9);
@@ -4085,22 +4190,22 @@ static gboolean draw_wifi(GtkWidget *w, cairo_t *cr, gpointer u)
 static gboolean draw_sound(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)u;
-	double y = gtk_widget_get_allocated_height(w) / 2.;
-	cairo_translate(cr, -.6, 0);           /* (its left edge at the drawing's: even spacing) */
+	/* The Mac's: a speaker 6 high on whole pixels, and three waves, 18 across. */
+	double y = floor(gtk_widget_get_allocated_height(w) / 2.);
 	ink(w, cr, 1);
-	cairo_move_to(cr, 1, y - 2);
-	cairo_line_to(cr, 3.6, y - 2);
-	cairo_line_to(cr, 7, y - 5);
-	cairo_line_to(cr, 7, y + 5);
-	cairo_line_to(cr, 3.6, y + 2);
-	cairo_line_to(cr, 1, y + 2);
+	cairo_move_to(cr, 0, y - 3);
+	cairo_line_to(cr, 3, y - 3);
+	cairo_line_to(cr, 8, y - 7);
+	cairo_line_to(cr, 8, y + 7);
+	cairo_line_to(cr, 3, y + 3);
+	cairo_line_to(cr, 0, y + 3);
 	cairo_close_path(cr);
 	cairo_fill(cr);
-	cairo_set_line_width(cr, 1.5);
+	cairo_set_line_width(cr, 1.7);
 	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
 	for (int i = 0; i < 3; i++) {
 		ink(w, cr, !muted && volume > i * .33 ? 1 : .25);
-		cairo_arc(cr, 6.5, y, 3 + 2.7 * i, -.8, .8);
+		cairo_arc(cr, 8, y, 3.4 + 3.1 * i, -.85, .85);
 		cairo_stroke(cr);
 	}
 	return TRUE;
@@ -4314,6 +4419,8 @@ static void load_menubar(void)
 	bar_battery = conf_bool(text, "battery", TRUE);
 	bar_percentage = conf_bool(text, "battery-percentage", FALSE);
 	bar_processor = conf_bool(text, "processor", FALSE);
+	gm_programs_wanted = conf_bool(text, "programs", FALSE);
+	gm_rest();
 	if (stats_item) {
 		gtk_widget_set_visible(stats_item, bar_processor);
 		/* Looked at only while it's there to be seen: nothing every 2 s otherwise. */
@@ -4451,20 +4558,25 @@ static gboolean on_bar_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	return FALSE;
 }
 
+/* The menu bar: solid, as the Mac's with Reduce Transparency on (Dylan: no see-through
+ * glass, and no blurring the wallpaper for it each time it changes): light grey with a
+ * hairline under it, or in Dark a dark grey. */
 static void paint_bar_glass(void)
 {
-	double light;
 	if (bar_glass)
 		cairo_surface_destroy(bar_glass);
-	bar_glass = frost(0, 0, SW, BAR, 12, &light);
-	bar_dark = look_dark || light < .52;   /* (in Dark always, as Catalina's menu bar) */
+	bar_glass = cairo_image_surface_create(CAIRO_FORMAT_RGB24, SW, BAR);
+	bar_dark = look_dark;
 	cairo_t *cr = cairo_create(bar_glass);
-	if (bar_dark)   /* (darker over a light wallpaper, so the white words stay clear) */
-		cairo_set_source_rgba(cr, .04, .04, .07, light < .52 ? .34 : .55);
+	if (bar_dark)
+		cairo_set_source_rgb(cr, 0x2b / 255.0, 0x2b / 255.0, 0x2b / 255.0);
 	else
-		cairo_set_source_rgba(cr, 1, 1, 1, .42);
+		cairo_set_source_rgb(cr, 0xec / 255.0, 0xec / 255.0, 0xec / 255.0);
 	cairo_paint(cr);
-	cairo_set_source_rgba(cr, 0, 0, 0, bar_dark ? .28 : .12);
+	if (bar_dark)
+		cairo_set_source_rgb(cr, 0x14 / 255.0, 0x14 / 255.0, 0x14 / 255.0);
+	else
+		cairo_set_source_rgb(cr, 0xc6 / 255.0, 0xc6 / 255.0, 0xc6 / 255.0);
 	cairo_rectangle(cr, 0, BAR - 1, SW, 1);
 	cairo_fill(cr);
 	cairo_destroy(cr);
@@ -4520,6 +4632,7 @@ static GtkWidget *panel(const char *role)
 #include "stacks.h"
 #include "badges.h"
 #include "hotcorners.h"
+#include "globalmenu.h"
 
 static void make_bar(void)
 {
@@ -4539,7 +4652,8 @@ static void make_bar(void)
 	g_signal_connect(g4, "show", G_CALLBACK(on_g4_menu), NULL);
 	menu_add(g4, "About", G_CALLBACK(about), NULL);
 	style_menu(g4);
-	bar_item(left, gtk_image_new_from_file(DATA "/icons/menu-g4.png"), g4);
+	GtkWidget *logo = bar_item(left, gtk_image_new_from_file(DATA "/icons/menu-g4.png"), g4);
+	gtk_style_context_add_class(gtk_widget_get_style_context(logo), "g4-logo");   /* (where the Mac's apple is) */
 
 	app_label = gtk_label_new("");
 	gtk_style_context_add_class(gtk_widget_get_style_context(app_label), "g4-app");
@@ -4549,12 +4663,24 @@ static void make_bar(void)
 	menu_add(app_menu, "Quit", NULL, NULL);
 	style_menu(app_menu);
 	app_item = bar_item(left, app_label, app_menu);
-	bar_item(left, gtk_label_new("Programs"), programs_menu());
-	bar_item(left, gtk_label_new("Go"), go_menu());
+	/* Then the program in front's own menus, as the Mac's (globalmenu.h); and G4 Linux's
+	 * own beside or instead of them: Programs (only if it's asked for: Launchpad, the Dock
+	 * and Applications have them), Go and Window. */
+	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0), *rest = gtk_menu_bar_new();
+	gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(box), rest, FALSE, FALSE, 0);
+	GtkWidget *programs = bar_item(rest, gtk_label_new("Programs"), programs_menu());
+	GtkWidget *go = bar_item(rest, gtk_label_new("Go"), go_menu());
 	g_signal_connect(window_menu, "show", G_CALLBACK(on_window_menu), NULL);
 	menu_add(window_menu, "Minimise", NULL, NULL);
 	style_menu(window_menu);
-	bar_item(left, gtk_label_new("Window"), window_menu);
+	GtkWidget *win = bar_item(rest, gtk_label_new("Window"), window_menu);
+	GtkWidget *mine[3] = {programs, go, win};
+	for (int i = 0; i < 3; i++) {
+		gtk_widget_show_all(mine[i]);             /* (their words shown: then only the items come and go) */
+		gtk_widget_set_no_show_all(mine[i], TRUE);
+	}
+	globalmenu_start(row, programs, go, win);
 
 	/* The right-hand side, as Catalina's: the extras first (the recording's stop button,
 	 * Help, the processor when it's asked for), then Wi-Fi, Sound, the battery, the clock,
@@ -4581,7 +4707,7 @@ static void make_bar(void)
 	wifi_area = drawing(20, G_CALLBACK(draw_wifi));
 	wifi_item = bar_item(right, wifi_area, net);
 
-	sound_area = drawing(14, G_CALLBACK(draw_sound));
+	sound_area = drawing(18, G_CALLBACK(draw_sound));
 	sound_item = bar_item(right, sound_area, NULL);
 	g_signal_connect(sound_item, "button-press-event", G_CALLBACK(on_sound), NULL);
 	gtk_widget_add_events(sound_item, GDK_SCROLL_MASK);
@@ -4638,6 +4764,7 @@ static void place_icons(void)
 static void update_windows(void)
 {
 	unsigned long n, *v = prop(root, "_NET_CLIENT_LIST", &n);
+	gm_windows_now((Window *)v, v ? n : 0);   /* (each window's own menus, made ahead: globalmenu.h) */
 	for (guint i = 0; i < items->len; i++)
 		g_array_set_size(((Item *)items->pdata[i])->wins, 0);
 	for (unsigned long i = 0; v && i < n; i++) {
@@ -4700,10 +4827,12 @@ static void update_active(void)
 		}
 		gtk_label_set_text(GTK_LABEL(app_label), name);
 		gtk_widget_show(app_item);
+		gm_front(a);
 	} else {
 		/* Nothing in front: only the G4 menu, as the Mac shows only its own. */
 		last_active = None;
 		gtk_widget_hide(app_item);
+		gm_front(None);
 	}
 }
 
@@ -4895,6 +5024,9 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 		waiting = TRUE;
 		g_timeout_add(60, later, &waiting);
 	}
+	/* The program in front: its name and menus at once (they're made already). */
+	if (ev->type == PropertyNotify && ev->xproperty.atom == atom("_NET_ACTIVE_WINDOW"))
+		update_active();
 	return GDK_FILTER_CONTINUE;
 }
 
@@ -5008,12 +5140,18 @@ static void g4_colour_fallback(void)
 static const char *CSS =
 	"* { -gtk-icon-shadow: none; }"
 	".g4-bar menubar { background: transparent; border: none; box-shadow: none; padding: 0; margin: 0; }"
-	".g4-bar menubar > menuitem { padding: 0 9px; margin: 0; min-height: 24px; border: none; border-radius: 5px;"
-	"  color: #1d1d1f; font-family: Inter; font-size: 13px; font-weight: 500; text-shadow: none; background: none; box-shadow: none; }"
-	".g4-bar menubar > menuitem:hover { background: rgba(0,0,0,.13); color: #1d1d1f; }"
-	".g4-bar.dark menubar > menuitem { color: #fff; }"
-	".g4-bar.dark menubar > menuitem:hover { background: rgba(255,255,255,.22); color: #fff; }"
+	/* The Mac's menu bar words: SF at 14 px, regular (the program's name bold), black or
+	 * white at 85%. Inter at 13.5 px is the same size: its capitals are taller for its size,
+	 * and "Window" and a bold "Finder" come out as wide (measured: 51 and 42 px, the Mac's
+	 * 51 and 43). The open title in the accent colour, square. */
+	".g4-bar menubar > menuitem { padding: 0 9px; margin: 0; min-height: 22px; border: none; border-radius: 0;"
+	"  color: rgba(0,0,0,.85); font-family: Inter; font-size: 13.5px; font-weight: 400;"
+	"  text-shadow: none; background: none; box-shadow: none; }"
+	".g4-bar menubar > menuitem:hover { background: @g4_accent; color: #fff; }"
+	".g4-bar.dark menubar > menuitem { color: rgba(255,255,255,.85); }"
+	".g4-bar.dark menubar > menuitem:hover { background: @g4_accent; color: #fff; }"
 	".g4-bar .g4-app { font-weight: 700; }"
+	".g4-bar menubar > menuitem.g4-logo { padding: 0 9px 0 16px; }"
 	".g4-bar menubar.g4-right > menuitem { padding: 0 8px; }"
 	".g4-bar menubar.g4-right > menuitem.g4-clock { padding-right: 7px; }"   /* (the last letter's own space) */
 	"menu { background: @g4_menu; border: 1px solid @g4_menu_border; border-radius: 7px; padding: 5px; margin: 0; }"
@@ -5021,6 +5159,8 @@ static const char *CSS =
 	"  min-height: 17px; border-radius: 5px; text-shadow: none; }"
 	"menu menuitem:hover { background: @g4_accent; color: #fff; }"
 	"menu menuitem:disabled { color: @g4_text_disabled; }"
+	"menu menuitem .g4-keys, menu menuitem accelerator { color: @g4_text_disabled; }"
+	"menu menuitem:hover .g4-keys, menu menuitem:hover accelerator { color: rgba(255,255,255,.75); }"
 	"menu separator { background: @g4_separator; min-height: 1px; margin: 5px 11px; }"
 	"menu menuitem check, menu menuitem radio { color: inherit; background: none; border: none; box-shadow: none; min-width: 13px; min-height: 13px; margin-right: 5px; }"
 	".g4-pop { background: @g4_menu; border: 1px solid @g4_menu_border; border-radius: 9px; }"

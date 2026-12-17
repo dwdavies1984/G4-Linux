@@ -943,7 +943,8 @@ static struct {
 	char *asking;                    /* the text being asked about */
 	guint timer;
 	gboolean none;                   /* no Dictionary here (g4-define missing, or exit 3) */
-} def;
+	int have;                        /* g4-define there: 1, 0, or not looked yet (-1) */
+} def = {.have = -1};
 
 static void sr_close(void);
 
@@ -1635,15 +1636,25 @@ static void def_changed(const char *q)
 	def.timer = 0;
 	if (def.none || !def_wanted(q))
 		return;
-	static int have = -1;
-	if (have < 0) {
+	if (def.have < 0) {
 		g_autofree char *path = g_find_program_in_path("g4-define");
-		have = path != NULL;
+		def.have = path != NULL;
 	}
-	if (have)
+	if (def.have)
 		def.timer = g_timeout_add(150, def_ask, NULL);
 	else
 		def.none = TRUE;
+}
+
+/* Search opening: if there were no words to look in, are there now? (The Dictionary's
+ * words are an App Store add-on: installed, they're used from the next opening on.) */
+static void def_recheck(void)
+{
+	GStatBuf st;
+	if (def.none && g_stat("/usr/share/g4linux/dictionary/index.noun", &st) == 0) {
+		def.none = FALSE;
+		def.have = -1;
+	}
 }
 
 static void fq_task_data_free(gpointer p)
@@ -1957,6 +1968,7 @@ static void search_toggle(void)
 		return;
 	}
 	idx_start();
+	def_recheck();
 	if (!sr.icons)
 		sr.icons = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)cairo_surface_destroy);
 	sr.w = MIN(SR_W, SW - 80);

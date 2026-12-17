@@ -6,6 +6,8 @@
  *
  *   launchpad=F8
  *   look-up=Control+Command+d     (Look Up: g4-dictionary --look-up, the word chosen anywhere)
+ *   lock-screen=Control+Command+q (as the Apple menu shows them)
+ *   log-out=Shift+Command+q
  *   mission-control=F9 Control+Up
  *   application-windows=F10 Control+Down
  *   show-desktop=F11
@@ -37,8 +39,10 @@
 
 typedef struct { KeySym sym; unsigned int mods; } Combo;
 
-/* g4-shell's own: Launchpad, and Look Up in the Dictionary. */
+/* g4-shell's own: Launchpad, Look Up in the Dictionary, Lock Screen and Log Out. */
 static void look_up(void) { run("exec g4-dictionary --look-up"); }
+static void lock_screen(void) { run("exec g4-lock --now"); }
+static void log_out(void) { on_logout(NULL, NULL); }
 
 typedef struct {
 	const char *action;
@@ -50,6 +54,8 @@ typedef struct {
 static Shortcut shortcuts[] = {
 	{"launchpad", launchpad_toggle, {{0, 0}}, 0},
 	{"look-up", look_up, {{0, 0}}, 0},
+	{"lock-screen", lock_screen, {{0, 0}}, 0},
+	{"log-out", log_out, {{0, 0}}, 0},
 };
 
 /* A lit keyboard, with F8-F10 for its light: the aluminium 15- and 17-inch PowerBooks. */
@@ -75,6 +81,10 @@ static const char *shortcut_default(const char *action)
 		return "F11";
 	if (!strcmp(action, "look-up"))
 		return "Control+Command+d";
+	if (!strcmp(action, "lock-screen"))
+		return "Control+Command+q";
+	if (!strcmp(action, "log-out"))
+		return "Shift+Command+q";
 	return "none";
 }
 

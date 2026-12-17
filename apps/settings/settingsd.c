@@ -472,6 +472,11 @@ static void apply_look(void)
 	gboolean g4 = !theme || !g_ascii_strcasecmp(theme, "G4"), fast = have_module();
 	const char *name = g4 ? appearance_theme(&a, appear_dark, fast) : theme;
 	changed |= xs_put("Net/ThemeName", name, 0, FALSE);
+	/* The menu bar (g4-shell) shows the program in front's own menus, as the Mac's: GTK
+	 * programs (GtkApplicationWindow) don't draw their own menu bar, nor their own menu
+	 * (under their name), as well. */
+	changed |= xs_put("Gtk/ShellShowsMenubar", NULL, 1, TRUE);
+	changed |= xs_put("Gtk/ShellShowsAppMenu", NULL, 1, TRUE);
 	if (fast) {
 		/* every GTK 3 program loads libg4-appearance (and the person's own modules, after it), which lays
 		 * these colours over the theme when they change */

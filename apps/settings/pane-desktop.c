@@ -10,7 +10,8 @@
  *                                 (g4-compositor reads it again on SIGUSR1)
  *   ~/.config/g4linux/no-effects, effects-on   the compositor off, or on at each login
  *   ~/.config/g4linux/menubar     processor=yes: the processor's load and temperature in
- *                                 the menu bar (g4-shell --open menubar)
+ *                                 the menu bar; programs=yes: the Programs menu in it
+ *                                 (g4-shell --open menubar)
  *   ~/.config/g4linux/hot-corners top-left= top-right= bottom-left= bottom-right=: what
  *                                 each corner does (g4-shell --open hotcorners; see its
  *                                 hotcorners.h)
@@ -26,7 +27,7 @@
 #define THUMB_H 96
 
 static GtkWidget *flow, *size_scale, *mag_switch, *mag_scale, *fx_switch, *fx_checks[5], *style_buttons[2];
-static GtkWidget *processor_switch;
+static GtkWidget *processor_switch, *programs_switch;
 static guint dock_timer, thumb_idle;
 static GPtrArray *thumb_queue;          /* flowbox children still to get their pictures */
 
@@ -461,19 +462,19 @@ static void on_composited(GdkScreen *s, gpointer u)
 
 /* ---- The menu bar ---- */
 
-static gboolean processor_shown(void)
+static gboolean menubar_opt(const char *key)
 {
 	g_autofree char *f = config_path("menubar");
 	g_autoptr(KvFile) kv = kv_load(f, NULL);
-	return kv_get_bool(kv, "processor", FALSE);
+	return kv_get_bool(kv, key, FALSE);
 }
 
-static void on_processor(GObject *o, GParamSpec *ps, gpointer u)
+static void on_processor(GObject *o, GParamSpec *ps, gpointer key)
 {
-	(void)ps; (void)u;
+	(void)ps;
 	g_autofree char *f = config_path("menubar");
 	g_autoptr(KvFile) kv = kv_load(f, "# The menu bar's items, from System Settings.\n");
-	kv_set_bool(kv, "processor", gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(o)));
+	kv_set_bool(kv, key, gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(o)));
 	kv_save(kv);
 	shell_open("menubar");
 }
@@ -588,8 +589,11 @@ void desktop_shown(void)
 			block_signals(fx_checks[i], on_effect, FALSE);
 		}
 	block_signals(processor_switch, on_processor, TRUE);
-	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(processor_switch), processor_shown());
+	block_signals(programs_switch, on_processor, TRUE);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(processor_switch), menubar_opt("processor"));
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(programs_switch), menubar_opt("programs"));
 	block_signals(processor_switch, on_processor, FALSE);
+	block_signals(programs_switch, on_processor, FALSE);
 	on_composited(gdk_screen_get_default(), NULL);
 }
 
@@ -656,8 +660,10 @@ GtkWidget *desktop_build(void)
 
 	/* Menu bar */
 	g = group_new(page, "Menu Bar");
-	processor_switch = switch_new(FALSE, G_CALLBACK(on_processor), NULL);
+	processor_switch = switch_new(FALSE, G_CALLBACK(on_processor), "processor");
 	group_row(g, "Show the processor and temperature", processor_switch);
+	programs_switch = switch_new(FALSE, G_CALLBACK(on_processor), "programs");
+	group_row(g, "Show the Programs menu", programs_switch);
 	row_note(page, "Its window has Activity Monitor and System Information. Activity Monitor is always in Utilities.");
 
 	/* Hot Corners */

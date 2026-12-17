@@ -1585,7 +1585,7 @@ static gboolean rec_poll(gpointer u)
  * A little window of its own over the menu bar, so however many items the bar has at
  * 1024 wide, it can't be pushed off. Its stop square and the time; a click anywhere on
  * it stops the recording (so does Command-Control-Escape). */
-#define PILL_H 20
+#define PILL_H 18             /* (two pixels clear above and below, in the 22-pixel bar) */
 static struct {
 	GtkWidget *win;
 	int w;

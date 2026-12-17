@@ -186,6 +186,8 @@ static const ScChoice sc_app[] = {{"F10 and Control-Down Arrow", "F10 Control+Do
 static const ScChoice sc_app_lit[] = {{"Control-Down Arrow", "Control+Down"}, {"None", "none"}, {NULL, NULL}};
 static const ScChoice sc_desktop[] = {{"F11", "F11"}, {"None", "none"}, {NULL, NULL}};
 static const ScChoice sc_look_up[] = {{"Control-Command-D", "Control+Command+d"}, {"None", "none"}, {NULL, NULL}};
+/* (A drag, not a key: g4-compositor's, with the left button held over any window.) */
+static const ScChoice sc_cube[] = {{"Control-Option-Drag", "Control+Option+drag"}, {"None", "none"}, {NULL, NULL}};
 
 /* A lit keyboard (F8-F10 its light): PowerBook5,1-5,9. */
 static gboolean keyboard_light(void)
@@ -267,6 +269,7 @@ GtkWidget *input_build(void)
 	shortcut_row(g, "Application windows", "application-windows", lit ? sc_app_lit : sc_app);
 	shortcut_row(g, "Show Desktop", "show-desktop", sc_desktop);
 	shortcut_row(g, "Look Up in Dictionary", "look-up", sc_look_up);
+	shortcut_row(g, "Turn the cube by hand", "cube-by-hand", sc_cube);
 	row_note(page, lit ? "F1 to F7 and F12 are the keyboard's own (brightness, sound, Num Lock, mirroring, eject), "
 			     "and F8 to F10 light the keyboard."
 			   : "F1 to F7 and F12 are the keyboard's own: brightness, sound, Num Lock, mirroring and eject.");

@@ -921,14 +921,14 @@ static gboolean note_draw_icon(GtkWidget *w, cairo_t *cr, gpointer u)
 	(void)u;
 	/* Catalina's: three lines with a dot before each, 18 across (from the item's left:
 	 * the menu bar's items are evenly spaced by their drawings' own widths). */
-	double h = gtk_widget_get_allocated_height(w), x = .2, y = floor(h / 2) - 5;
+	double h = gtk_widget_get_allocated_height(w), x = 0, y = floor(h / 2) - 5;
 	gboolean dark = gtk_style_context_has_class(gtk_widget_get_style_context(bar), "dark");
-	double c = dark ? 1 : .11;
-	cairo_set_source_rgba(cr, c, c, c, .95);
-	for (int i = 0; i < 3; i++) {
-		cairo_arc(cr, x + 1.3, y + i * 5 + .5, 1.3, 0, 2 * G_PI);
+	double c = dark ? 1 : 0;
+	cairo_set_source_rgba(cr, c, c, c, .85);
+	for (int i = 0; i < 3; i++) {   /* (the lines on whole pixels, 4 apart, as the Mac's) */
+		cairo_arc(cr, x + 1.5, y + i * 4 + 1, 1.5, 0, 2 * G_PI);
 		cairo_fill(cr);
-		cairo_rectangle(cr, x + 5, y + i * 5 - .5, 12.8, 2);
+		cairo_rectangle(cr, x + 5, y + i * 4, 13, 2);
 		cairo_fill(cr);
 	}
 	if (note_unread) {
