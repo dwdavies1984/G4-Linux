@@ -534,6 +534,7 @@ static void read_vols(Desktop *d)
 }
 
 static void arrange(Desktop *d);
+static void publish_icons(Desktop *d);
 
 static void read_vols_and_arrange(Desktop *d)
 {
@@ -766,6 +767,7 @@ static void arrange(Desktop *d)
 			request_preview(((Item *)it->members->pdata[0])->e);
 	}
 	gtk_widget_queue_draw(d->area);
+	publish_icons(d);
 	try_select_after(d);
 }
 
@@ -847,6 +849,32 @@ static void redraw_item(Desktop *d, Item *it)
 static gboolean in_rect(GdkRectangle *r, double x, double y)
 {
 	return x >= r->x && y >= r->y && x < r->x + r->width && y < r->y + r->height;
+}
+
+/* Where the icons are, for the compositor (_G4_DESKTOP_ICONS on this window: x, y,
+ * width, height for each, in the screen's pixels): a Control-drag on the desktop's empty
+ * space turns the cube, one on an icon adds it to the selection. */
+static void publish_icons(Desktop *d)
+{
+	GdkWindow *gw = d->win ? gtk_widget_get_window(d->win) : NULL;
+	if (!gw)
+		return;
+	Display *x = GDK_WINDOW_XDISPLAY(gw);
+	long *v = g_new(long, 4 * (d->order->len + 1));
+	guint n = 0;
+	for (guint i = 0; i < d->order->len; i++) {
+		GdkRectangle a, b, r;
+		icon_rect(d->order->pdata[i], &a);
+		label_rect(d, d->order->pdata[i], TRUE, &b);
+		gdk_rectangle_union(&a, &b, &r);
+		v[n++] = r.x;
+		v[n++] = r.y;
+		v[n++] = r.width;
+		v[n++] = r.height;
+	}
+	XChangeProperty(x, GDK_WINDOW_XID(gw), XInternAtom(x, "_G4_DESKTOP_ICONS", False), XA_CARDINAL, 32,
+			PropModeReplace, (unsigned char *)v, (int)n);
+	g_free(v);
 }
 
 static Item *hit(Desktop *d, double x, double y)
@@ -2063,12 +2091,12 @@ static void on_screen_changed(GdkScreen *s, Desktop *d)
 
 static void on_realize(GtkWidget *w, Desktop *d)
 {
-	(void)d;
 	/* The root's picture as this window's background: what X shows of it before (or
 	 * without) it being drawn is the wallpaper, not a flash of black. */
 	GdkWindow *gw = gtk_widget_get_window(w);
 	Display *x = GDK_DISPLAY_XDISPLAY(gdk_window_get_display(gw));
 	XSetWindowBackgroundPixmap(x, GDK_WINDOW_XID(gw), ParentRelative);
+	publish_icons(d);   /* (arrange() may have run before there was a window) */
 }
 
 /* ---- The folder ---- */
