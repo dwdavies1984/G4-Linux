@@ -35,6 +35,12 @@ static int self_test(void)
 {
 	g_autofree char *a = time_words(65, FALSE), *b = time_words(3723, FALSE), *c = time_words(59.6, TRUE);
 	check(!strcmp(a, "1:05") && !strcmp(b, "1:02:03") && !strcmp(c, "0:01:00"), "Times in words: 1:05, 1:02:03");
+	g_autofree char *disc = g_dir_make_tmp("g4-videos-dvd-XXXXXX", NULL);
+	g_autofree char *ts = g_build_filename(disc, "VIDEO_TS", NULL);
+	g_mkdir(ts, 0755);
+	check(is_dvd(disc) && is_dvd(ts) && is_dvd("/dev/sr0") && !is_dvd("/tmp"), "A DVD: a disc, or a folder with VIDEO_TS");
+	g_rmdir(ts);
+	g_rmdir(disc);
 	check(is_video_name("Screen Recording 2026-12-15 at 19.42.10.mp4") && is_video_name("DVD.VOB") && !is_video_name("memo.opus") &&
 		      is_audio_name("Memo 1.opus") && !is_video_name(".hidden.mp4"),
 	      "Videos and sound known by their names");
@@ -73,6 +79,9 @@ static int self_test(void)
 static void on_startup(GApplication *a, gpointer u)
 {
 	(void)a; (void)u;
+	/* mpv refuses to start unless numbers are read the C way (a point for decimals);
+	 * GTK has just set the person's own (en_NZ's is a point too, but not everyone's). */
+	setlocale(LC_NUMERIC, "C");
 	gdk_set_program_class("Videos");
 	vset_load();
 	store_load();

@@ -203,6 +203,17 @@ GdkPixbuf *thumbs_get(const char *path, gint64 mtime, int px)
 	return pb;
 }
 
+/* Made, if it isn't yet (for a card not in view): one at a time, at the lowest priority. */
+void thumbs_want(const char *path, gint64 mtime)
+{
+	g_autofree char *large = thumbs_cache_file(path, TRUE), *ff = fail_file(path);
+	GStatBuf st;
+	/* (there and no older than the video: taken as right without reading it) */
+	if ((large && g_stat(large, &st) == 0 && (gint64)st.st_mtime >= mtime) || (ff && g_stat(ff, &st) == 0 && (gint64)st.st_mtime >= mtime))
+		return;
+	ask(path, mtime);
+}
+
 void thumbs_init(void)
 {
 	mem = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_object_unref);
@@ -239,9 +250,10 @@ int thumbnail_main(const char *in, const char *out, int size)
 		return 1;
 	const char *opts[][2] = {
 		{"config", "no"}, {"load-scripts", "no"}, {"ytdl", "no"}, {"terminal", "no"}, {"osd-level", "0"},
-		{"vo", "libmpv"}, {"ao", "null"}, {"audio", "no"}, {"sid", "no"}, {"hwdec", "no"}, {"pause", "yes"},
+		{"vo", "libmpv"}, {"ao", "null"}, {"sid", "no"}, {"hwdec", "no"}, {"pause", "yes"},
 		{"keep-open", "yes"}, {"hr-seek", "no"}, {"vd-lavc-threads", "1"}, {"sw-fast", "yes"},
-		{"sws-scaler", "fast-bilinear"}, {"audio-display", "no"}, {"start", "10%"},
+		{"sws-scaler", "fast-bilinear"}, {"sws-allow-zimg", "no"}, {"audio-display", "no"}, {"start", "10%"},
+		{"video-timing-offset", "0"},
 	};
 	for (guint i = 0; i < G_N_ELEMENTS(opts); i++)
 		mpv_set_option_string(m, opts[i][0], opts[i][1]);

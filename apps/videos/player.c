@@ -167,8 +167,8 @@ static void on_ready(gpointer u, int w, int h, gboolean audio_only)
 	gtk_widget_set_visible(p->audio, audio_only);
 	if (audio_only)
 		show_controls(p, TRUE);
-	if (p->sized || p->fullscreen)
-		return;
+	if (p->sized || p->fullscreen || (!audio_only && (w <= 0 || h <= 0)))
+		return;   /* (sized once, when its size is known) */
 	p->sized = TRUE;
 	/* Its own size, or smaller to fit four-fifths of the screen. */
 	GdkRectangle wa;
@@ -584,6 +584,18 @@ static void m_info(GtkMenuItem *m, Player *p)
 	gtk_widget_show(d);
 }
 
+static gboolean destroy_later(gpointer w)
+{
+	gtk_widget_destroy(w);
+	return G_SOURCE_REMOVE;
+}
+
+static void menu_gone(GtkMenuShell *m, gpointer u)
+{
+	(void)u;
+	g_idle_add(destroy_later, m);
+}
+
 static GtkWidget *player_menu(Player *p)
 {
 	GtkWidget *m = gtk_menu_new();
@@ -599,7 +611,8 @@ static GtkWidget *player_menu(Player *p)
 		gtk_menu_shell_append(GTK_MENU_SHELL(m), it);
 	}
 	gtk_widget_show_all(m);
-	g_signal_connect(m, "deactivate", G_CALLBACK(gtk_widget_destroy), NULL);
+	/* (let go once it's closed: later, or the chosen item would go before it acts) */
+	g_signal_connect(m, "deactivate", G_CALLBACK(menu_gone), NULL);
 	return m;
 }
 
@@ -621,6 +634,7 @@ static const char CSS[] =
 	"  border-radius: 6px; box-shadow: 0 1px 2px alpha(#000000, 0.4); }"
 	".videos-player .controls scale.scrub slider { min-width: 3px; min-height: 13px; border-radius: 1px; margin: -6px -1px; }"
 	".videos-player .audio label { color: #e8e8e8; }"
+	".videos-player .audio image { color: alpha(#ffffff, 0.45); }"
 	".videos-player .audio .name { font-size: 16px; font-weight: 600; }";
 
 void player_open(const char *path)
@@ -638,7 +652,7 @@ void player_open(const char *path)
 	p->path = g_canonicalize_filename(path, NULL);
 	g_autofree char *base = g_path_get_basename(p->path);
 	const char *dot = strrchr(base, '.');
-	p->name = dot && dot != base ? g_strndup(base, (gsize)(dot - base)) : g_strdup(base);
+	p->name = is_dvd(p->path) || !dot || dot == base ? g_strdup(base) : g_strndup(base, (gsize)(dot - base));
 	GStatBuf st;
 	if (g_stat(p->path, &st) == 0)
 		store_seen(p->path, (gint64)st.st_mtime, (gint64)st.st_size);
@@ -714,8 +728,8 @@ void player_open(const char *path)
 	gtk_label_set_max_width_chars(GTK_LABEL(p->audio_name), 40);
 	gtk_box_pack_start(GTK_BOX(p->audio), note, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(p->audio), p->audio_name, FALSE, FALSE, 0);
-	gtk_widget_set_no_show_all(p->audio, TRUE);
 	gtk_widget_show_all(p->audio);
+	gtk_widget_set_no_show_all(p->audio, TRUE);   /* (after: show_all does nothing to one so marked) */
 	gtk_widget_hide(p->audio);
 	gtk_overlay_add_overlay(GTK_OVERLAY(p->overlay), p->audio);
 	gtk_overlay_set_overlay_pass_through(GTK_OVERLAY(p->overlay), p->audio, TRUE);

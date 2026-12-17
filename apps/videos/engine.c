@@ -1,11 +1,20 @@
-/* The engine: mpv, through libmpv's render API, so the video is drawn in our own window
- * with our own controls over it.
+/* The engine: mpv, showing the video in our own window, with our own controls over it.
  *
- * Drawn with OpenGL (a GtkGLArea; mpv's renderer at its cheapest settings) where the
- * machine has real 3D of OpenGL 2.1 or later, as a PowerBook's GeForce FX or Radeon 9600
- * has; else with mpv's software renderer, straight into a picture the window paints, at
- * the size it's shown (not a pixel more: no black bars converted). Settings: "Use 3D"
- * in the library window's menu, or G4_VIDEOS_RENDER=gl|sw.
+ * Three ways, chosen once (the library's menu: Show Video With; or G4_VIDEOS_RENDER=
+ * xv|sw|gl):
+ *   XVideo     mpv's own video output (vo=xv) inside our window: the graphics chip turns
+ *              the decoded YUV picture to RGB and scales it, as it comes from the decoder
+ *              (planar 4:2:0, which a GeForce FX's or Radeon's XVideo takes as it is), so
+ *              the processor only decodes. Where the X server has no XVideo, mpv's plain X11
+ *              output instead (vo=x11). The controls are then opaque: X can't blend a
+ *              window over another's video without a compositor.
+ *   software   libmpv's render API, mpv's software renderer: libswscale (AltiVec on a G4)
+ *              turns it to RGB at the size it's shown, into a picture the window paints.
+ *              The controls are translucent over it.
+ *   OpenGL     libmpv's render API into a GtkGLArea, at mpv's cheapest settings, where
+ *              there's real 3D (OpenGL 2.1 or later). GTK 3 copies the picture back from the
+ *              chip to draw it, so on a G4 this is rarely the cheapest.
+ * Automatic is XVideo where the X server has the extension, else software.
  *
  * mpv's options, chosen for a G4 (one processor, no help decoding):
  *   hwdec=no                 nothing to decode on but the processor
@@ -15,7 +24,10 @@
  *                            of frames nothing else refers to): much the costliest part
  *   framedrop=vo             a late frame is skipped, not shown late, keeping the sound
  *   scale/dscale/cscale=bilinear, no dithering, no linear or sigmoid scaling (OpenGL);
- *   sw-fast, sws-scaler=fast-bilinear (software)
+ *   sw-fast, sws-fast, sws-scaler=fast-bilinear, sws-allow-zimg=no (software: libswscale,
+ *                            which has AltiVec, rather than zimg, which hasn't)
+ *   video-timing-offset=0    frames handed over when they're due: the window's thread
+ *                            never waits in mpv
  *   demuxer-max-bytes=32MiB  (150 by default: a quarter of a 12-inch's memory)
  *   keep-open                at the end, the last frame stays (and the controls)
  *
@@ -26,6 +38,7 @@
 #include "videos.h"
 
 #include <dlfcn.h>
+#include <gdk/gdkx.h>
 #include <math.h>
 #include <mpv/client.h>
 #include <mpv/render.h>
@@ -46,7 +59,7 @@ struct Engine {
 	mpv_handle *mpv;
 	mpv_render_context *rc;
 	GtkWidget *widget;
-	gboolean gl;
+	gboolean gl, embed;
 	EngineCalls calls;
 	gpointer u;
 	char *path, *title;
@@ -114,11 +127,8 @@ static gboolean judge_gl(void)
 
 static gboolean want_gl(void)
 {
-	const char *force = g_getenv("G4_VIDEOS_RENDER");
-	if (force)
-		return !strcmp(force, "gl");
-	if (!vset.use_gl)
-		return FALSE;
+	if (g_getenv("G4_VIDEOS_RENDER") && !strcmp(g_getenv("G4_VIDEOS_RENDER"), "gl"))
+		return TRUE;
 	if (gl_usable >= 0)
 		return gl_usable;
 	/* Once: a context on the screen, to ask what it is. */
@@ -134,6 +144,29 @@ static gboolean want_gl(void)
 	g_clear_error(&err);
 	g_clear_object(&c);
 	return gl_usable;
+}
+
+static gboolean has_xvideo(void)
+{
+	GdkDisplay *d = gdk_display_get_default();
+	if (!GDK_IS_X11_DISPLAY(d))
+		return FALSE;
+	int op, ev, er;
+	return XQueryExtension(GDK_DISPLAY_XDISPLAY(d), "XVideo", &op, &ev, &er);
+}
+
+/* XVideo (in our window, mpv's own output), OpenGL or software. */
+static int choose(void)
+{
+	const char *force = g_getenv("G4_VIDEOS_RENDER");
+	int out = vset.output;
+	if (force)
+		out = !strcmp(force, "gl") ? OUT_GL : !strcmp(force, "xv") ? OUT_XV : OUT_SW;
+	if (out == OUT_AUTO)
+		out = has_xvideo() ? OUT_XV : OUT_SW;
+	if (out == OUT_GL && !want_gl())
+		out = OUT_SW;
+	return out;
 }
 
 /* ---- News from mpv ---- */
@@ -162,7 +195,8 @@ static void read_size(Engine *e)
 	e->vw = (int)w;
 	e->vh = (int)h;
 	char *vid = mpv_get_property_string(e->mpv, "vid");
-	e->audio_only = !vid || !strcmp(vid, "no") || w <= 0;
+	/* (no video track: sound alone; a video's size may only come with its first frame) */
+	e->audio_only = !vid || !strcmp(vid, "no");
 	mpv_free(vid);
 }
 
@@ -246,10 +280,50 @@ static void update(void *p)
 		g_idle_add_full(G_PRIORITY_HIGH_IDLE, on_update, eref(e), NULL);
 }
 
+/* A DVD: its disc (a block device) or a folder with VIDEO_TS (a mounted disc, or a copy
+ * of one): mpv's own DVD reader (libdvdnav), the longest title. */
+gboolean is_dvd(const char *path)
+{
+	if (g_str_has_prefix(path, "/dev/"))
+		return TRUE;
+	g_autofree char *base = g_path_get_basename(path);
+	if (!g_ascii_strcasecmp(base, "VIDEO_TS") && g_file_test(path, G_FILE_TEST_IS_DIR))
+		return TRUE;
+	g_autofree char *ts = g_build_filename(path, "VIDEO_TS", NULL);
+	return g_file_test(ts, G_FILE_TEST_IS_DIR);
+}
+
 static void load(Engine *e)
 {
+	if (is_dvd(e->path)) {
+		mpv_set_option_string(e->mpv, "dvd-device", e->path);
+		const char *cmd[] = {"loadfile", "dvd://", NULL};
+		mpv_command_async(e->mpv, 0, cmd);
+		return;
+	}
 	const char *cmd[] = {"loadfile", e->path, NULL};
 	mpv_command_async(e->mpv, 0, cmd);
+}
+
+/* ---- XVideo: mpv's own output, in our window ---- */
+
+static void embed_realize(GtkWidget *w, Engine *e)
+{
+	GdkWindow *win = gtk_widget_get_window(w);
+	/* A window of its own on the X server, for mpv to put its video window in (GDK then
+	 * makes the controls' windows, above it, real ones too, so they stay on top). */
+	gdk_window_ensure_native(win);
+	gint64 xid = (gint64)gdk_x11_window_get_xid(win);
+	mpv_set_option(e->mpv, "wid", MPV_FORMAT_INT64, &xid);
+	load(e);
+}
+
+static gboolean embed_draw(GtkWidget *w, cairo_t *cr, Engine *e)
+{
+	(void)w; (void)e;
+	cairo_set_source_rgb(cr, 0, 0, 0);
+	cairo_paint(cr);
+	return TRUE;
 }
 
 /* ---- Drawing: OpenGL ---- */
@@ -437,6 +511,9 @@ Engine *engine_new(const char *path, double start, const EngineCalls *calls, gpo
 	opt(m, "vd-lavc-skiploopfilter", "nonref");
 	opt(m, "framedrop", "vo");
 	opt(m, "keep-open", "yes");
+	/* Frames handed over at their time, so drawing one never waits in the window's
+	 * thread (mpv's default holds the render call up to 50 ms for it). */
+	opt(m, "video-timing-offset", "0");
 	opt(m, "demuxer-max-bytes", "32MiB");
 	opt(m, "demuxer-max-back-bytes", "8MiB");
 	opt(m, "audio-client-name", "Videos");
@@ -452,11 +529,35 @@ Engine *engine_new(const char *path, double start, const EngineCalls *calls, gpo
 	opt(m, "deband", "no");
 	opt(m, "hdr-compute-peak", "no");
 	/* ...and of its software one. */
-	opt(m, "sw-fast", "yes");
+	opt(m, "sw-fast", "yes");   /* (mpv 0.41 and later) */
+	opt(m, "sws-fast", "yes");
+	/* libswscale, not zimg, for the colours and size: zimg runs a thread a processor and
+	 * has no AltiVec; swscale has (and here cost a third: 12% of a PC's core for a DVD's
+	 * picture, against 32%). */
+	opt(m, "sws-allow-zimg", "no");
 	opt(m, "sws-scaler", "fast-bilinear");
+	int out = choose();
+	e->gl = out == OUT_GL;
+	e->embed = out == OUT_XV;
+	if (e->embed) {
+		/* XVideo, else plain X11, in our window; the pointer and keys are ours. */
+		opt(m, "vo", "xv,x11");
+		opt(m, "input-cursor", "no");
+		opt(m, "cursor-autohide", "no");
+	}
 	const char *ao = g_getenv("G4_VIDEOS_AO");   /* (the tests': null) */
 	if (ao)
 		opt(m, "ao", ao);
+	/* (for measuring: more of mpv's options, "name=value,name=value") */
+	const char *more = g_getenv("G4_VIDEOS_MPV");
+	g_auto(GStrv) extra = more ? g_strsplit(more, ",", -1) : NULL;
+	for (int i = 0; extra && extra[i]; i++) {
+		char *eq = strchr(extra[i], '=');
+		if (eq) {
+			*eq = 0;
+			opt(m, extra[i], eq + 1);
+		}
+	}
 	g_autofree char *vol = g_strdup_printf("%d", (int)vset.volume);
 	opt(m, "volume", vol);
 	if (start > 0) {
@@ -476,8 +577,11 @@ Engine *engine_new(const char *path, double start, const EngineCalls *calls, gpo
 	mpv_observe_property(m, 0, "volume", MPV_FORMAT_DOUBLE);
 	mpv_observe_property(m, 0, "mute", MPV_FORMAT_FLAG);
 	mpv_set_wakeup_callback(m, wakeup, e);
-	e->gl = want_gl();
-	if (e->gl) {
+	if (e->embed) {
+		e->widget = gtk_drawing_area_new();
+		g_signal_connect(e->widget, "realize", G_CALLBACK(embed_realize), e);
+		g_signal_connect(e->widget, "draw", G_CALLBACK(embed_draw), e);
+	} else if (e->gl) {
 		e->widget = gtk_gl_area_new();
 		gtk_gl_area_set_auto_render(GTK_GL_AREA(e->widget), FALSE);
 		g_signal_connect(e->widget, "realize", G_CALLBACK(gl_realize), e);
@@ -488,7 +592,7 @@ Engine *engine_new(const char *path, double start, const EngineCalls *calls, gpo
 		g_signal_connect(e->widget, "draw", G_CALLBACK(sw_draw), e);
 	}
 	g_object_ref_sink(e->widget);
-	if (!e->gl) {
+	if (!e->gl && !e->embed) {
 		if (!sw_start(e)) {
 			engine_free(e);
 			return NULL;
@@ -602,7 +706,14 @@ gboolean engine_muted(Engine *e)
 
 const char *engine_renderer(Engine *e)
 {
-	return e->gl ? "OpenGL" : "software";
+	if (!e->embed)
+		return e->gl ? "OpenGL" : "software";
+	/* (which of the two mpv found it could use) */
+	static char vo[16];
+	char *cur = e->mpv ? mpv_get_property_string(e->mpv, "current-vo") : NULL;
+	g_strlcpy(vo, !g_strcmp0(cur, "xv") ? "XVideo" : !g_strcmp0(cur, "x11") ? "X11" : "XVideo or X11", sizeof vo);
+	mpv_free(cur);
+	return vo;
 }
 
 const char *engine_title(Engine *e)
@@ -618,10 +729,19 @@ char *engine_stats(Engine *e)
 	mpv_get_property(e->mpv, "decoder-frame-drop-count", MPV_FORMAT_INT64, &dec_drop);
 	mpv_get_property(e->mpv, "container-fps", MPV_FORMAT_DOUBLE, &fps);
 	char *codec = mpv_get_property_string(e->mpv, "video-codec");
-	char *s = g_strdup_printf("%s, %s %dx%d at %.2f fps: %" G_GINT64_FORMAT " frames drawn (%.1f ms each on average, the slowest %.1f), "
-				  "%" G_GINT64_FORMAT " dropped late, %" G_GINT64_FORMAT " dropped by the decoder",
-				  engine_renderer(e), codec ? codec : "no video", e->vw, e->vh, fps, e->frames,
-				  e->frames ? e->render_us / 1000.0 / e->frames : 0, e->render_max / 1000.0, vo_drop, dec_drop);
+	char *s;
+	if (e->embed) {
+		/* (mpv draws these itself: how far it got is what there is to say) */
+		gint64 n = 0;
+		mpv_get_property(e->mpv, "estimated-frame-number", MPV_FORMAT_INT64, &n);
+		s = g_strdup_printf("%s, %s %dx%d at %.2f fps: %" G_GINT64_FORMAT " frames played, %" G_GINT64_FORMAT
+				    " dropped late, %" G_GINT64_FORMAT " dropped by the decoder",
+				    engine_renderer(e), codec ? codec : "no video", e->vw, e->vh, fps, n, vo_drop, dec_drop);
+	} else
+		s = g_strdup_printf("%s, %s %dx%d at %.2f fps: %" G_GINT64_FORMAT " frames drawn (%.1f ms each on average, the slowest %.1f), "
+				    "%" G_GINT64_FORMAT " dropped late, %" G_GINT64_FORMAT " dropped by the decoder",
+				    engine_renderer(e), codec ? codec : "no video", e->vw, e->vh, fps, e->frames,
+				    e->frames ? e->render_us / 1000.0 / e->frames : 0, e->render_max / 1000.0, vo_drop, dec_drop);
 	mpv_free(codec);
 	return s;
 }

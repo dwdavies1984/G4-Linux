@@ -47,7 +47,7 @@ void engine_set_volume(Engine *e, double v);  /* 0 to 100 */
 double engine_volume(Engine *e);
 void engine_set_mute(Engine *e, gboolean m);
 gboolean engine_muted(Engine *e);
-const char *engine_renderer(Engine *e);      /* "OpenGL" or "software" */
+const char *engine_renderer(Engine *e);      /* "XVideo", "X11", "OpenGL" or "software" */
 char *engine_stats(Engine *e);               /* frames shown, dropped... */
 const char *engine_title(Engine *e);         /* the file's own title, if it says one */
 
@@ -71,6 +71,7 @@ void thumbs_init(void);
  * calls back when it's made). */
 GdkPixbuf *thumbs_get(const char *path, gint64 mtime, int px);
 extern void (*thumbs_ready)(const char *path);
+void thumbs_want(const char *path, gint64 mtime);
 char *thumbs_cache_file(const char *path, gboolean large);
 int thumbnail_main(const char *in, const char *out, int size);   /* --thumbnail */
 gboolean thumbs_save(GdkPixbuf *pb, const char *file, const char *uri, gint64 mtime);
@@ -101,8 +102,12 @@ char *store_info_file(void);
 
 /* ---- Settings: ~/.config/g4linux/videos.ini ---- */
 
+/* How the video's shown (engine.c): Automatic is XVideo where the X server has it, else
+ * software. */
+enum { OUT_AUTO, OUT_XV, OUT_SW, OUT_GL };
+
 typedef struct {
-	gboolean use_gl;       /* OpenGL where there's real 3D */
+	int output;            /* OUT_... */
 	double volume;
 	int lib_w, lib_h;
 } VSettings;
@@ -112,6 +117,7 @@ void vset_save(void);
 
 char *time_words(double secs, gboolean long_form);   /* "1:02:03", "4:05" */
 gboolean is_video_name(const char *name);
+gboolean is_dvd(const char *path);           /* a disc, or a folder with VIDEO_TS */
 gboolean is_audio_name(const char *name);
 
 #endif

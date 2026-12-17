@@ -16,7 +16,7 @@
 typedef struct {
 	char *path, *name;
 	gint64 mtime, size;
-	gboolean recording;
+	gboolean recording, dvd;
 } Item;
 
 static GtkWidget *win, *stack, *now_box, *lib_box, *search, *tabs[2], *menu_gl;
@@ -108,6 +108,25 @@ static void scan(void)
 			g_dir_close(d);
 	}
 	g_ptr_array_sort(items, newest_first);
+	/* A DVD in the drive (mounted, with VIDEO_TS): first of all. */
+	g_autofree char *mounts = NULL;
+	if (g_file_get_contents("/proc/self/mounts", &mounts, NULL, NULL)) {
+		g_auto(GStrv) lines = g_strsplit(mounts, "\n", -1);
+		for (int i = 0; lines[i]; i++) {
+			g_auto(GStrv) f = g_strsplit(lines[i], " ", 3);
+			if (g_strv_length(f) < 2)
+				continue;
+			g_autofree char *mp = g_strcompress(f[1]);
+			if ((g_str_has_prefix(mp, "/media/") || g_str_has_prefix(mp, "/run/media/") || g_str_has_prefix(mp, "/mnt/")) && is_dvd(mp)) {
+				Item *d = g_new0(Item, 1);
+				d->path = g_strdup(mp);
+				d->name = g_path_get_basename(mp);
+				d->mtime = g_get_real_time() / G_USEC_PER_SEC;
+				d->dvd = TRUE;
+				g_ptr_array_insert(items, 0, d);
+			}
+		}
+	}
 	last_scan = g_get_monotonic_time();
 }
 
@@ -117,7 +136,7 @@ typedef struct {
 	char *path;
 	gint64 mtime;
 	int w, h;
-	gboolean progress;
+	gboolean progress, dvd;
 } Card;
 
 static void card_free(gpointer data, GClosure *cl)
@@ -152,7 +171,7 @@ static gboolean draw_card(GtkWidget *w, cairo_t *cr, Card *c)
 	cairo_save(cr);
 	cairo_clip(cr);
 	Video *v = store_get(c->path);
-	GdkPixbuf *pb = v && v->audio_only ? NULL : thumbs_get(c->path, c->mtime, cw > 128 ? 256 : 128);
+	GdkPixbuf *pb = (v && v->audio_only) || c->dvd ? NULL : thumbs_get(c->path, c->mtime, cw > 128 ? 256 : 128);
 	if (pb) {
 		int pw = gdk_pixbuf_get_width(pb), ph = gdk_pixbuf_get_height(pb);
 		double k = MAX(cw / pw, ch / ph);
@@ -169,7 +188,7 @@ static gboolean draw_card(GtkWidget *w, cairo_t *cr, Card *c)
 		cairo_set_source(cr, g);
 		cairo_paint(cr);
 		cairo_pattern_destroy(g);
-		const char *icon = v && v->audio_only ? "audio-x-generic-symbolic" : "video-x-generic-symbolic";
+		const char *icon = c->dvd ? "media-optical-dvd-symbolic" : v && v->audio_only ? "audio-x-generic-symbolic" : "video-x-generic-symbolic";
 		GtkIconInfo *ii = gtk_icon_theme_lookup_icon(gtk_icon_theme_get_default(), icon, 32, GTK_ICON_LOOKUP_FORCE_SYMBOLIC);
 		GdkRGBA white = {1, 1, 1, .55};
 		GdkPixbuf *ic = ii ? gtk_icon_info_load_symbolic(ii, &white, NULL, NULL, NULL, NULL, NULL) : NULL;
@@ -248,6 +267,7 @@ static GtkWidget *card(const Item *i, int w, gboolean progress)
 	c->path = g_strdup(i->path);
 	c->mtime = i->mtime;
 	c->progress = progress;
+	c->dvd = i->dvd;
 	g_signal_connect_data(pic, "draw", G_CALLBACK(draw_card), c, card_free, 0);
 	g_object_set_data(G_OBJECT(pic), "path", c->path);
 	gtk_container_add(GTK_CONTAINER(ev), pic);
@@ -263,7 +283,7 @@ static GtkWidget *card(const Item *i, int w, gboolean progress)
 	gtk_widget_set_margin_start(t, 4);
 	gtk_box_pack_start(GTK_BOX(box), t, FALSE, FALSE, 0);
 	Video *v = store_get(i->path);
-	g_autofree char *when = when_words(i->mtime);
+	g_autofree char *when = i->dvd ? g_strdup("DVD") : when_words(i->mtime);
 	g_autofree char *left = progress && v && v->duration > 0 ? time_words(v->duration - v->position, FALSE) : NULL;
 	g_autofree char *sub = left ? g_strdup_printf("%s left", left) : g_strdup(when);
 	GtkWidget *s = gtk_label_new(sub);
@@ -399,6 +419,11 @@ static void fill(void)
 	}
 	gtk_widget_show_all(now_box);
 	gtk_widget_show_all(lib_box);
+	/* Every card's thumbnail (and length), one at a time in the background, newest first,
+	 * as the cards are. */
+	for (guint k = 0; k < items->len; k++)
+		if (!((Item *)items->pdata[k])->dvd)
+			thumbs_want(((Item *)items->pdata[k])->path, ((Item *)items->pdata[k])->mtime);
 }
 
 void library_refresh(void)
@@ -481,8 +506,9 @@ static void m_record(GtkMenuItem *m, gpointer u)
 
 static void m_gl(GtkCheckMenuItem *m, gpointer u)
 {
-	(void)u;
-	vset.use_gl = gtk_check_menu_item_get_active(m);
+	if (!gtk_check_menu_item_get_active(m))
+		return;
+	vset.output = GPOINTER_TO_INT(u);
 	vset_save();
 }
 
@@ -593,10 +619,19 @@ void library_show(void)
 	g_signal_connect(mi, "activate", G_CALLBACK(m_record), NULL);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-	menu_gl = gtk_check_menu_item_new_with_label("Use 3D to Show Video");
-	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(menu_gl), vset.use_gl);
-	gtk_widget_set_tooltip_text(menu_gl, "Where there's real 3D (OpenGL 2.1): from the next video opened");
-	g_signal_connect(menu_gl, "toggled", G_CALLBACK(m_gl), NULL);
+	menu_gl = gtk_menu_item_new_with_label("Show Video With");
+	GtkWidget *sub = gtk_menu_new();
+	static const char *const outs[] = {"Automatic", "XVideo (the graphics chip)", "Software", "OpenGL"};
+	GSList *grp = NULL;
+	for (int i = 0; i < 4; i++) {
+		GtkWidget *r = gtk_radio_menu_item_new_with_label(grp, outs[i]);
+		grp = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(r));
+		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(r), vset.output == i);
+		g_signal_connect(r, "toggled", G_CALLBACK(m_gl), GINT_TO_POINTER(i));
+		gtk_menu_shell_append(GTK_MENU_SHELL(sub), r);
+	}
+	gtk_widget_set_tooltip_text(menu_gl, "From the next video opened. Automatic: XVideo where there is, else software.");
+	gtk_menu_item_set_submenu(GTK_MENU_ITEM(menu_gl), sub);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), menu_gl);
 	gtk_widget_show_all(menu);
 	gtk_menu_button_set_popup(GTK_MENU_BUTTON(mb), menu);
@@ -629,6 +664,8 @@ void library_show(void)
 	scan();
 	fill();
 	gtk_widget_show_all(win);
+	/* (nothing focused to begin with: no cursor blinking in the search field) */
+	gtk_window_set_focus(GTK_WINDOW(win), NULL);
 	last_scan = g_get_monotonic_time();
 	if (timing_from) {
 		g_printerr("g4-videos: the library of %u shown %d ms after starting\n", items->len,

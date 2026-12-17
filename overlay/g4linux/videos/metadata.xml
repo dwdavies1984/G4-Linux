@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="project">
+		<name>G4 Linux</name>
+	</maintainer>
+	<longdescription>Videos: G4 Linux's video player, in the spirit of QuickTime Player (just the video; the controls float over it), and a library in the spirit of the TV app (Continue Watching, Recently Added, ~/Videos and the Desktop's screen recordings), over libmpv</longdescription>
+</pkgmetadata>

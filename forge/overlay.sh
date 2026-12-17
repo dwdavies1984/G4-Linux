@@ -82,10 +82,12 @@ pack g4linux/calendar "g4-calendar-@PV@.tar.gz" "$ROOT/apps" calendar dav
 pack g4linux/contacts "g4-contacts-@PV@.tar.gz" "$ROOT/apps" contacts dav
 pack g4linux/today "g4-today-@PV@.tar.gz" "$ROOT/apps" today
 pack g4linux/photos "g4-photos-@PV@.tar.gz" "$ROOT/apps" photos
+pack g4linux/videos "g4-videos-@PV@.tar.gz" "$ROOT/apps" videos
 pack g4linux/stickies "g4-stickies-@PV@.tar.gz" "$ROOT/apps" stickies
 pack g4linux/voicememos "g4-voicememos-@PV@.tar.gz" "$ROOT/apps" voicememos
 pack g4linux/pictures "g4-pictures-@PV@.tar.gz" "$ROOT/apps" pictures
 pack g4linux/books "g4-books-@PV@.tar.gz" "$ROOT/apps" books
+pack g4linux/dictionary "g4-dictionary-@PV@.tar.gz" "$ROOT/apps" dictionary
 pack g4linux/calculator "g4-calculator-@PV@.tar.gz" "$ROOT/apps" calculator
 pack g4linux/lock "g4-lock-@PV@.tar.gz" "$ROOT/apps" lock
 pack g4linux/savers "g4-savers-@PV@.tar.gz" "$ROOT/apps" savers
@@ -98,6 +100,9 @@ pack g4linux/activity "g4-activity-@PV@.tar.gz" "$ROOT/apps" activity
 pack g4linux/archive "g4-archive-@PV@.tar.gz" "$ROOT/apps" archive
 # The AirPort Extreme's firmware: cut from Broadcom's driver, as Gentoo does.
 remote g4linux/wifi-firmware https://sources.openwrt.org/broadcom-wl-5.100.138.tar.bz2
+# Dictionary's words: WordNet 3.1, and CMU's pronunciations (at a commit, so it stays the same).
+remote g4linux/dictionary-data https://wordnetcode.princeton.edu/wn3.1.dict.tar.gz
+remote g4linux/dictionary-data https://raw.githubusercontent.com/cmusphinx/cmudict/74790861f652b15e4ac49015a90074ad62a27690/cmudict.dict cmudict-74790861.dict
 # The kernel, as a package, from the last kernel build: a tarball of it, and
 # an ebuild for its version (copied from the newest one) if there is none yet.
 # Its name gives the package's version: 7.3.8-g4linux-r7 is g4linux-kernel-7.3.8-r7.

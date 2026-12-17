@@ -186,13 +186,16 @@ static char *settings_file(void)
 
 void vset_load(void)
 {
-	vset = (VSettings){TRUE, 100, 880, 600};
+	vset = (VSettings){OUT_AUTO, 100, 880, 600};
 	g_autofree char *f = settings_file();
 	g_autoptr(GKeyFile) k = g_key_file_new();
 	if (!g_key_file_load_from_file(k, f, G_KEY_FILE_NONE, NULL))
 		return;
-	if (g_key_file_has_key(k, "Videos", "use-3d", NULL))
-		vset.use_gl = g_key_file_get_boolean(k, "Videos", "use-3d", NULL);
+	g_autofree char *out = g_key_file_get_string(k, "Videos", "show-video-with", NULL);
+	static const char *const outs[] = {"automatic", "xvideo", "software", "opengl"};
+	for (int i = 0; out && i < 4; i++)
+		if (!strcmp(out, outs[i]))
+			vset.output = i;
 	if (g_key_file_has_key(k, "Videos", "volume", NULL))
 		vset.volume = CLAMP(g_key_file_get_double(k, "Videos", "volume", NULL), 0, 100);
 	int w = g_key_file_get_integer(k, "Videos", "library-width", NULL), h = g_key_file_get_integer(k, "Videos", "library-height", NULL);
@@ -208,7 +211,8 @@ void vset_save(void)
 	g_autofree char *dir = g_path_get_dirname(f);
 	g_mkdir_with_parents(dir, 0755);
 	g_autoptr(GKeyFile) k = g_key_file_new();
-	g_key_file_set_boolean(k, "Videos", "use-3d", vset.use_gl);
+	static const char *const outs[] = {"automatic", "xvideo", "software", "opengl"};
+	g_key_file_set_string(k, "Videos", "show-video-with", outs[CLAMP(vset.output, 0, 3)]);
 	g_key_file_set_double(k, "Videos", "volume", floor(vset.volume + .5));
 	g_key_file_set_integer(k, "Videos", "library-width", vset.lib_w);
 	g_key_file_set_integer(k, "Videos", "library-height", vset.lib_h);
