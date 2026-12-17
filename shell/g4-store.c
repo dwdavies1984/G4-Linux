@@ -1168,8 +1168,8 @@ static gboolean discover_rest(gpointer gen)
 			     games = g_ptr_array_new();
 	discover_lists(featured, own, games);
 	/* Made for the G4: the light and quick ones G4 Linux's team chose. */
-	static const char *chosen[] = {"Browser", "Music", "Pictures", "VLC", "Text", "Calendar", "mpv", "Audacious",
-				       "Geany", "Claude"};
+	static const char *chosen[] = {"Browser", "Music", "Videos", "Pictures", "Photos", "Text", "Calendar", "Notes",
+				       "Voice Memos", "Claude"};
 	for (guint c = 0; c < G_N_ELEMENTS(chosen); c++)
 		for (guint i = 0; i < apps->len; i++)
 			if (!strcmp(((App *)apps->pdata[i])->name, chosen[c]))
