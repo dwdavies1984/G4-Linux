@@ -30,7 +30,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMG="$WORK/image-root"
 KOUT="$ROOT/out/kernel/current"
 OUT="$WORK/live"   # on the VM's own disk: the CD is made from here
-SETS="${G4_SETS:-g4linux/system g4linux/desktop g4linux/apps g4linux/media g4linux/web}"
+SETS="${G4_SETS:-g4linux/system g4linux/desktop g4linux/apps g4linux/web}"   # (g4linux/media, VLC, went in G4 Linux 27: Videos)
 
 EDITION="${G4_EDITION:-}"
 for a in "$@"; do case "$a" in --public) EDITION=public ;; --personal) EDITION=personal ;; esac; done

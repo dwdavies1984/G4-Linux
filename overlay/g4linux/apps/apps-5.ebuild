@@ -1,0 +1,25 @@
+# G4 Linux: everyday apps.
+# apps-5 (G4 Linux 27): no duplicates of G4 Linux's own apps: Audacious and cmus (Music), mpv's window
+# (Videos), MuPDF (Pictures), NetSurf (Browser), Geany (Text), Galculator (Calculator) and VLC
+# (Videos; it was its own set, g4linux/media) go. mpv and MuPDF stay as Videos' and Pictures'
+# engines. libdvdcss comes here, for DVDs in Videos.
+EAPI=8
+
+DESCRIPTION="G4 Linux's everyday apps beyond its own: chat, torrents, spelling, picture formats"
+LICENSE="metapackage"
+SLOT="0"
+KEYWORDS="ppc"
+
+RDEPEND="
+	g4linux/desktop
+	g4linux/music
+	net-misc/yt-dlp
+	media-libs/libdvdnav
+	media-libs/libdvdcss
+	net-irc/weechat
+	app-dicts/myspell-en
+	dev-lang/quickjs-ng
+	net-p2p/qbittorrent
+	media-libs/libavif
+	media-libs/libheif
+"
