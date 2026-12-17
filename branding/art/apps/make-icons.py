@@ -266,6 +266,15 @@ heights = [8, 14, 26, 18, 40, 52, 34, 46, 28, 16, 30, 12, 6]
 bars = "".join(f'<rect x="{25 + i * 6.3:.1f}" y="{62 - h / 2:.1f}" width="3.6" height="{h}" rx="1.8"/>' for i, h in enumerate(heights))
 ICONS["voicememos"] = tile("#ff7a68", "#c4161c", shadowed(bars, 2, .25) + f'<g fill="#fff">{bars}</g>', middle="#ec3b33")
 
+# ---- Books: an open book, white, on orange ----
+open_book = '<path d="M64 42c-9-7-22-9-34-6v54c12-3 25-1 34 6 9-7 22-9 34-6V36c-12-3-25-1-34 6z"/>'
+ICONS["books"] = tile("#ffb648", "#ee6a0a",
+    shadowed(open_book, 2.6, .3) + f'<g fill="#fff">{open_book}</g>'
+    + '<path d="M64 43v52" stroke="#f3b780" stroke-width="2.2"/>'
+    + '<g stroke="#f7cfa8" stroke-width="2.2" stroke-linecap="round" fill="none">'
+    + "".join(f'<path d="M38 {52 + i * 9}c8-1.6 14-.6 20 1.8M90 {52 + i * 9}c-8-1.6-14-.6-20 1.8"/>' for i in range(4))
+    + '</g>', middle="#f98c1f")
+
 for name, svg in ICONS.items():
     with open(os.path.join(HERE, name + ".svg"), "w") as f:
         f.write(svg)

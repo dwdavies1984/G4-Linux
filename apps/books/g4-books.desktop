@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=Books
+GenericName=E-book Reader
+Comment=Read EPUB books, and keep your library of books and PDFs
+Exec=g4-books %F
+Icon=g4-books
+Terminal=false
+StartupNotify=true
+StartupWMClass=Books
+Categories=GTK;Office;Viewer;
+MimeType=application/epub+zip;
+Keywords=ebook;epub;book;reader;library;
+Actions=library;
+
+[Desktop Action library]
+Name=Library
+Exec=g4-books

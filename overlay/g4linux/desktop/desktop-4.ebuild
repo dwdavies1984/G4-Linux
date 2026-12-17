@@ -82,6 +82,7 @@ RDEPEND="
 	g4linux/contacts
 	g4linux/today
 	g4linux/photos
+	g4linux/books
 	g4linux/pictures
 	g4linux/archive
 "

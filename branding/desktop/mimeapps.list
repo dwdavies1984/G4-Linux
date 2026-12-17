@@ -6,6 +6,7 @@ x-scheme-handler/mailto=g4-mail.desktop
 text/html=g4-browser.desktop
 application/xhtml+xml=g4-browser.desktop
 application/pdf=g4-pictures.desktop
+application/epub+zip=g4-books.desktop
 audio/mpeg=g4-music.desktop
 audio/flac=g4-music.desktop
 audio/ogg=g4-music.desktop
