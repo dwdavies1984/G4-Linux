@@ -11,7 +11,15 @@
  *   require-password seconds after the screen saver began or the screen went off,
  *   the screen locks (at once, by default: as it goes off).
  *
- * The X server's own blanking and DPMS timers are switched off: this does it. */
+ * The X server's own blanking and DPMS timers are switched off: this does it.
+ *
+ * Nothing is asked of the X server while nothing happens: the X server says when the
+ * idle time reaches the next of those marks, and when someone comes back while it
+ * matters (dimmed, asleep, or the saver up), with alarms on its IDLETIME counter (the
+ * SYNC extension). The settings file is watched (inotify) rather than looked at. (It
+ * used to ask every 5 s, every second with the display asleep, ten times a second while
+ * dimmed: 1-5 wake-ups a second on a G4, of the locker and the X server both.) Where
+ * the X server has no IDLETIME counter it asks as before. */
 #define _GNU_SOURCE
 #include "lock.h"
 
@@ -19,9 +27,13 @@
 #include <X11/extensions/Xrandr.h>
 #include <X11/extensions/dpms.h>
 #include <X11/extensions/scrnsaver.h>
+#include <X11/extensions/sync.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/inotify.h>
+#include <unistd.h>
 
 #define DIM_SECS 15             /* dim this long before the screen turns off */
 #define DIM_FADE 2.0            /* the dimming takes this long */
@@ -33,6 +45,10 @@ static bool have_dpms, have_gamma;
 static bool dimmed, asleep;
 static double dim_started, undim_at, idle_next, last_idle;
 static double saver_retry, lock_retry;
+static XSyncCounter idle_counter;       /* the X server's IDLETIME, or None */
+static int sync_event_base;
+static XSyncAlarm mark_alarm, back_alarm;
+static int watch_fd = -1;
 
 typedef struct {
 	RRCrtc crtc;
@@ -166,7 +182,77 @@ void idle_init(void)
 		if (v)
 			XFree(v);
 	}
+	int serr, smajor, sminor, n = 0;
+	if (XSyncQueryExtension(dpy, &sync_event_base, &serr) && XSyncInitialize(dpy, &smajor, &sminor)) {
+		XSyncSystemCounter *c = XSyncListSystemCounters(dpy, &n);
+		for (int i = 0; c && i < n; i++)
+			if (!strcmp(c[i].name, "IDLETIME"))
+				idle_counter = c[i].counter;
+		if (c)
+			XSyncFreeSystemCounterList(c);
+	}
+	if (!idle_counter)
+		say("the X server has no IDLETIME counter (SYNC): looking at the idle time every few seconds instead");
+	/* The settings file's folder watched: a new file is renamed into it. */
+	char dir[600];
+	snprintf(dir, sizeof dir, "%s", settings_file());
+	char *slash = strrchr(dir, '/');
+	if (slash)
+		*slash = 0;
+	watch_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+	if (watch_fd >= 0 && inotify_add_watch(watch_fd, dir, IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE) < 0) {
+		close(watch_fd);        /* (no folder yet: looked at every 5 s, as before) */
+		watch_fd = -1;
+	}
 	XFlush(dpy);
+}
+
+/* An alarm on the idle counter: at MS of idle time (TEST: reached it, or come back
+ * below it), or none (MS < 0). Each fires once, and is set again after. */
+static void alarm_set(XSyncAlarm *a, double ms, XSyncTestType test)
+{
+	if (ms < 0) {
+		if (*a)
+			XSyncDestroyAlarm(dpy, *a);
+		*a = None;
+		return;
+	}
+	XSyncAlarmAttributes at;
+	memset(&at, 0, sizeof at);
+	long long v = (long long)ms;
+	at.trigger.counter = idle_counter;
+	at.trigger.value_type = XSyncAbsolute;
+	at.trigger.test_type = test;
+	XSyncIntsToValue(&at.trigger.wait_value, (unsigned int)(v & 0xffffffff), (int)(v >> 32));
+	XSyncIntToValue(&at.delta, 0);
+	at.events = True;
+	unsigned long mask = XSyncCACounter | XSyncCAValueType | XSyncCATestType | XSyncCAValue | XSyncCADelta | XSyncCAEvents;
+	if (*a)
+		XSyncChangeAlarm(dpy, *a, mask, &at);
+	else
+		*a = XSyncCreateAlarm(dpy, mask, &at);
+}
+
+bool idle_event(XEvent *e)
+{
+	if (!idle_counter || e->type != sync_event_base + XSyncAlarmNotify)
+		return false;
+	idle_next = 0;                  /* (looked at in this turn of the loop) */
+	return true;
+}
+
+int idle_fd(void)
+{
+	return watch_fd;
+}
+
+void idle_fd_ready(void)
+{
+	char buf[4096];
+	while (read(watch_fd, buf, sizeof buf) > 0)
+		;
+	if (settings_changed())
+		idle_next = 0;
 }
 
 void idle_activity(void)
@@ -198,11 +284,12 @@ void idle_timers(double t, double *next)
 		double k = 1 - (1 - DIM_TO) * fmin(1, (t - dim_started) / DIM_FADE);
 		gamma_scale(k);
 	}
-	if (t < idle_next && !dimmed) {
+	if (t < idle_next && !(dimmed && !idle_counter)) {
 		at(next, idle_next);
 		return;
 	}
-	settings_changed();
+	if (watch_fd < 0)
+		settings_changed();
 	if (!info) {
 		idle_next = t + 60;
 		at(next, idle_next);
@@ -245,10 +332,32 @@ void idle_timers(double t, double *next)
 			undim_at = t + 1;
 	}
 
+	double marks[] = {saver_at, lock_at, dim_at, sleep_at};
+	if (idle_counter) {
+		/* Told, not asking: an alarm at the next mark, and one for someone coming back
+		 * while it matters. Only the dimming itself (2 s), a retry and, without
+		 * inotify, the settings file are looked at by the clock. */
+		double mark = NEVER;
+		for (unsigned i = 0; i < sizeof marks / sizeof *marks; i++)
+			if (marks[i] < NEVER && marks[i] > idle)
+				mark = fmin(mark, marks[i]);
+		alarm_set(&mark_alarm, mark < NEVER ? mark * 1000 : -1, XSyncPositiveComparison);
+		alarm_set(&back_alarm, dimmed || asleep || shown ? fmax(idle * 1000 - 50, 1) : -1, XSyncNegativeComparison);
+		XFlush(dpy);
+		double wait = watch_fd >= 0 ? 3600 : 5;
+		if (dimmed && t - dim_started < DIM_FADE + .2)
+			wait = .1;
+		if (saver_retry > t)
+			wait = fmin(wait, saver_retry - t);
+		if (lock_retry > t)
+			wait = fmin(wait, lock_retry - t);
+		idle_next = t + fmax(wait, .05);
+		at(next, idle_next);
+		return;
+	}
 	/* When to look again: the next of those still to come, and every 5 seconds at
 	 * most, so changed settings count soon. */
 	double wait = 5;
-	double marks[] = {saver_at, lock_at, dim_at, sleep_at};
 	for (unsigned i = 0; i < sizeof marks / sizeof *marks; i++)
 		if (marks[i] < NEVER && marks[i] > idle)
 			wait = fmin(wait, marks[i] - idle);

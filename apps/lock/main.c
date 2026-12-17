@@ -268,6 +268,8 @@ int main(int argc, char **argv)
 			XNextEvent(dpy, &e);
 			if (XFilterEvent(&e, None))
 				continue;
+			if (mode == M_SESSION && idle_event(&e))
+				continue;
 			lock_event(&e);
 		}
 		double t = now(), next = t + 60;
@@ -285,13 +287,18 @@ int main(int argc, char **argv)
 
 		struct pollfd fds[8] = {{.fd = xfd, .events = POLLIN}, {.fd = sfd, .events = POLLIN}};
 		int n = 2 + lock_poll_fds(fds + 2);
+		int ifd = mode == M_SESSION ? idle_fd() : -1, iat = n;
+		if (ifd >= 0)
+			fds[n++] = (struct pollfd){.fd = ifd, .events = POLLIN};
 		double wait = next - now();
 		int ms = wait <= 0 ? 0 : wait > 60 ? 60000 : (int)(wait * 1000) + 1;
 		alarm(0);
 		if (poll(fds, n, ms) < 0 && errno != EINTR)
 			usleep(10000);
 		alarm(8);
-		lock_fds_ready(fds + 2, n - 2);
+		lock_fds_ready(fds + 2, (ifd >= 0 ? iat : n) - 2);
+		if (ifd >= 0 && fds[iat].revents)
+			idle_fd_ready();
 
 		struct signalfd_siginfo si;
 		while (read(sfd, &si, sizeof si) == sizeof si) {

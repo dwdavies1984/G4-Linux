@@ -119,4 +119,7 @@ void idle_init(void);
 void idle_timers(double t, double *next);
 void idle_activity(void);       /* someone is back */
 void idle_finish(void);
+bool idle_event(XEvent *e);     /* an X server alarm of ours (XSync IDLETIME): handled */
+int idle_fd(void);              /* the settings folder watched (inotify), to wait on; -1 if not */
+void idle_fd_ready(void);
 void display_off(void);
