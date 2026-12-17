@@ -10,6 +10,10 @@
  *   picture                    the picture of the account asking, for the login window:
  *                              a PNG on standard input -> /var/lib/g4linux/pictures/LOGIN.png
  *   picture-remove             and taking it away
+ *   login-wallpaper            the wallpaper of the account asking, as the login window shows
+ *                              it (g4-login --login-wallpaper makes it): a PNG on standard
+ *                              input -> /var/lib/g4linux/login-wallpapers/LOGIN.png
+ *   login-wallpaper-remove     and taking it away
  *   brightness DEVICE LEVEL    /sys/class/backlight/DEVICE/brightness (where elogind can't)
  *   keyboard LAYOUT            the login screen's and console's keyboard (g4-setup --keyboard)
  *   auto-update on|off         /etc/g4linux/update.conf's AUTO_UPDATE= (Software Update keeps the
@@ -49,6 +53,7 @@
 #define LOGIN_CONF ROOT "/etc/g4linux/login.conf"
 #define UPDATE_CONF ROOT "/etc/g4linux/update.conf"
 #define PICTURES ROOT "/var/lib/g4linux/pictures"
+#define LOGIN_WALLPAPERS ROOT "/var/lib/g4linux/login-wallpapers"
 #define BACKLIGHT ROOT "/sys/class/backlight"
 /* Ordinary accounts' uids, as /etc/login.defs has them (the forge VM's tests start lower). */
 #ifndef FIRST_UID
@@ -84,6 +89,7 @@ static __attribute__((noreturn)) void usage(void)
 {
 	fputs("usage: pkexec g4-settings-helper timezone ZONE | network-time on|off | set-time SECONDS |\n"
 	      "         autologin on|off | real-name NAME | picture < PNG | picture-remove |\n"
+	      "         login-wallpaper < PNG | login-wallpaper-remove |\n"
 	      "         brightness DEVICE LEVEL | keyboard LAYOUT | auto-update on|off\n", stderr);
 	exit(2);
 }
@@ -525,10 +531,9 @@ static void check_png(const unsigned char *d, size_t n)
 		fail("the picture isn't a whole PNG");
 }
 
-static void picture(void)
+/* A checked PNG from standard input, 1 MB at most. */
+static unsigned char *png_from_stdin(size_t *len)
 {
-	if (!ordinary_account() || !valid_login(caller.pw_name))
-		fail("this account can't have a picture at the login window");
 	size_t cap = 1 << 20, n = 0;
 	unsigned char *buf = malloc(cap + 1);
 	if (!buf)
@@ -546,12 +551,28 @@ static void picture(void)
 			fail("the picture is too big (1 MB at most)");
 	}
 	check_png(buf, n);
+	*len = n;
+	return buf;
+}
+
+/* A PNG for the login window, kept as DIR/LOGIN.png (the account asking). */
+static void keep_png(const char *dir)
+{
+	size_t n;
+	unsigned char *buf = png_from_stdin(&n);
 	make_dir(ROOT "/var/lib/g4linux", 0755);
-	make_dir(PICTURES, 0755);
+	make_dir(dir, 0755);
 	char path[PATH_MAX];
-	snprintf(path, sizeof path, PICTURES "/%s.png", caller.pw_name);
+	snprintf(path, sizeof path, "%s/%s.png", dir, caller.pw_name);
 	write_file(path, buf, n, 0644);
 	free(buf);
+}
+
+static void picture(void)
+{
+	if (!ordinary_account() || !valid_login(caller.pw_name))
+		fail("this account can't have a picture at the login window");
+	keep_png(PICTURES);
 }
 
 static void picture_remove(void)
@@ -562,6 +583,25 @@ static void picture_remove(void)
 	snprintf(path, sizeof path, PICTURES "/%s.png", caller.pw_name);
 	if (unlink(path) && errno != ENOENT)
 		fail("can't remove the picture: %s", strerror(errno));
+}
+
+/* ---- login-wallpaper: as the picture ---- */
+
+static void login_wallpaper(void)
+{
+	if (!ordinary_account() || !valid_login(caller.pw_name))
+		fail("this account can't have a wallpaper at the login window");
+	keep_png(LOGIN_WALLPAPERS);
+}
+
+static void login_wallpaper_remove(void)
+{
+	if (!valid_login(caller.pw_name))
+		fail("no such wallpaper");
+	char path[PATH_MAX];
+	snprintf(path, sizeof path, LOGIN_WALLPAPERS "/%s.png", caller.pw_name);
+	if (unlink(path) && errno != ENOENT)
+		fail("can't remove the wallpaper: %s", strerror(errno));
 }
 
 /* ---- brightness ---- */
@@ -632,6 +672,7 @@ int main(int argc, char **argv)
 	struct { const char *op; int args; } ops[] = {
 		{"timezone", 1}, {"network-time", 1}, {"set-time", 1}, {"autologin", 1}, {"real-name", 1},
 		{"picture", 0}, {"picture-remove", 0}, {"brightness", 2}, {"keyboard", 1}, {"auto-update", 1},
+		{"login-wallpaper", 0}, {"login-wallpaper-remove", 0},
 	};
 	int want = -1;
 	for (size_t i = 0; i < sizeof ops / sizeof *ops; i++)
@@ -657,6 +698,10 @@ int main(int argc, char **argv)
 		picture();
 	else if (!strcmp(op, "picture-remove"))
 		picture_remove();
+	else if (!strcmp(op, "login-wallpaper"))
+		login_wallpaper();
+	else if (!strcmp(op, "login-wallpaper-remove"))
+		login_wallpaper_remove();
 	else if (!strcmp(op, "brightness"))
 		brightness(a, argv[3]);
 	else if (!strcmp(op, "keyboard"))

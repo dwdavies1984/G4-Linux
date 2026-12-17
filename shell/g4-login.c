@@ -10,6 +10,9 @@
  *
  *   g4-login -fFD ...     what the login manager runs: the answer goes to file descriptor FD
  *   g4-login --test       try it: shows what it would send, checks nothing
+ *   g4-login --login-wallpaper FILE   FILE as this window shows it (blurred, dimmed, a
+ *                         quarter of the screen's size), a PNG on standard output: run
+ *                         as the person by g4-settingsd, which has the helper keep it
  *
  * What it sends, from WDM's Greet.c: the name and the password, each a length
  * byte and that many bytes; then 0 to log in, or 2 (restart) or 3 (shut down)
@@ -52,7 +55,7 @@ static int SW, SH;
 #include "glass.h"
 #pragma GCC diagnostic pop
 
-typedef struct { char *login, *name, *wallpaper; cairo_surface_t *picture; } User;
+typedef struct { char *login, *name, *wallpaper; cairo_surface_t *picture, *soft; } User;
 
 static GPtrArray *users;
 static gboolean listing;           /* the accounts in a row, to choose from */
@@ -276,6 +279,24 @@ static void text(cairo_t *cr, const char *s, const char *font, double x, double 
 static cairo_surface_t *picture_of(const char *login)
 {
 	g_autofree char *f = g_strdup_printf("/var/lib/g4linux/pictures/%s.png", login);
+	struct stat st;
+	if (lstat(f, &st) || !S_ISREG(st.st_mode) || st.st_uid != 0 || st.st_size > (1 << 20))
+		return NULL;
+	cairo_surface_t *s = cairo_image_surface_create_from_png(f);
+	if (cairo_surface_status(s) != CAIRO_STATUS_SUCCESS) {
+		cairo_surface_destroy(s);
+		return NULL;
+	}
+	return s;
+}
+
+/* A person's wallpaper as the login window shows it (blurred and dimmed, a quarter of the
+ * screen's size), as System Settings keeps a copy (which this can't make: it can't read
+ * home folders, where their own pictures are): /var/lib/g4linux/login-wallpapers/LOGIN.png,
+ * root's, put there by g4-settings-helper (a checked PNG of 1024 x 1024 at most). NULL: none. */
+static cairo_surface_t *soft_wallpaper_of(const char *login)
+{
+	g_autofree char *f = g_strdup_printf("/var/lib/g4linux/login-wallpapers/%s.png", login);
 	struct stat st;
 	if (lstat(f, &st) || !S_ISREG(st.st_mode) || st.st_uid != 0 || st.st_size > (1 << 20))
 		return NULL;
@@ -798,15 +819,16 @@ static void find_users(void)
 		v->name = g_strdup(parts[0] && *parts[0] ? parts[0] : p->pw_name);
 		v->wallpaper = wallpaper_of(p->pw_dir);
 		v->picture = picture_of(v->login);
+		v->soft = soft_wallpaper_of(v->login);
 		g_ptr_array_add(users, v);
 	}
 	endpwent();
 }
 
-/* The wallpaper, blurred and dimmed, full screen: read at a quarter of the size (a
- * JPEG decodes at that size, many times faster), blurred there (as the lock screen
- * does), and drawn full size, smooth. */
-static cairo_surface_t *make_back(const char *file)
+/* The wallpaper, blurred and dimmed, at a quarter of the screen's size: read at that
+ * size (a JPEG decodes at that size, many times faster) and blurred there (as the lock
+ * screen does). (System Settings keeps a person's for the login window: --login-wallpaper.) */
+static cairo_surface_t *make_soft(const char *file)
 {
 	int qw = (SW + 3) / 4, qh = (SH + 3) / 4;
 	g_autofree char *best = picture_for_screen(file);
@@ -828,17 +850,9 @@ static cairo_surface_t *make_back(const char *file)
 	cairo_surface_t *soft = frost(0, 0, qw, qh, 5, NULL);
 	wall = NULL;
 	cairo_surface_destroy(small);
-	cairo_surface_t *out = cairo_image_surface_create(CAIRO_FORMAT_RGB24, SW, SH);
-	cr = cairo_create(out);
-	cairo_scale(cr, (double)SW / qw, (double)SH / qh);
-	cairo_set_source_surface(cr, soft, 0, 0);
-	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
-	cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
-	cairo_paint(cr);
-	cairo_identity_matrix(cr);
-	cairo_surface_destroy(soft);
 	/* Dimmed, a little more at the bottom, so white words read on any wallpaper. */
-	cairo_pattern_t *dim = cairo_pattern_create_linear(0, 0, 0, SH);
+	cr = cairo_create(soft);
+	cairo_pattern_t *dim = cairo_pattern_create_linear(0, 0, 0, qh);
 	cairo_pattern_add_color_stop_rgba(dim, 0, 0, 0, .04, .26);
 	cairo_pattern_add_color_stop_rgba(dim, .5, 0, 0, .04, .20);
 	cairo_pattern_add_color_stop_rgba(dim, 1, 0, 0, .04, .42);
@@ -846,7 +860,64 @@ static cairo_surface_t *make_back(const char *file)
 	cairo_paint(cr);
 	cairo_pattern_destroy(dim);
 	cairo_destroy(cr);
+	return soft;
+}
+
+/* ...drawn full size, smooth. */
+static cairo_surface_t *full_size(cairo_surface_t *soft)
+{
+	int qw = cairo_image_surface_get_width(soft), qh = cairo_image_surface_get_height(soft);
+	cairo_surface_t *out = cairo_image_surface_create(CAIRO_FORMAT_RGB24, SW, SH);
+	cairo_t *cr = cairo_create(out);
+	cairo_scale(cr, (double)SW / qw, (double)SH / qh);
+	cairo_set_source_surface(cr, soft, 0, 0);
+	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
+	cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
+	cairo_paint(cr);
+	cairo_destroy(cr);
 	return out;
+}
+
+/* The login window's background: the first person's wallpaper, as System Settings kept
+ * it for them, else (one of the system's) made here, else the system's own. */
+static cairo_surface_t *make_back(void)
+{
+	User *u = users->len ? users->pdata[0] : NULL;
+	if (u && u->soft)
+		return full_size(u->soft);
+	cairo_surface_t *soft = make_soft(u && u->wallpaper ? u->wallpaper : default_wallpaper());
+	cairo_surface_t *out = full_size(soft);
+	cairo_surface_destroy(soft);
+	return out;
+}
+
+/* g4-login --login-wallpaper FILE: the wallpaper as the login window shows it, for this
+ * screen, a PNG on standard output. (g4-settingsd runs it, as the person, when they
+ * change their wallpaper, and gives it to g4-settings-helper to keep.) */
+static cairo_status_t to_stdout(void *u, const unsigned char *data, unsigned int len)
+{
+	(void)u;
+	return fwrite(data, 1, len, stdout) == len ? CAIRO_STATUS_SUCCESS : CAIRO_STATUS_WRITE_ERROR;
+}
+
+static int login_wallpaper(const char *file)
+{
+	Display *d = XOpenDisplay(NULL);
+	if (d) {
+		SW = DisplayWidth(d, DefaultScreen(d));
+		SH = DisplayHeight(d, DefaultScreen(d));
+		XCloseDisplay(d);
+	} else {
+		SW = 1024, SH = 768;
+	}
+	if (!g_file_test(file, G_FILE_TEST_IS_REGULAR)) {
+		fprintf(stderr, "g4-login: no such picture: %s\n", file);
+		return 1;
+	}
+	cairo_surface_t *soft = make_soft(file);
+	cairo_status_t st = cairo_surface_write_to_png_stream(soft, to_stdout, NULL);
+	cairo_surface_destroy(soft);
+	return st == CAIRO_STATUS_SUCCESS && fflush(stdout) == 0 ? 0 : 1;
 }
 
 /* The blurred wallpaper on the screen at once, before GTK starts (which takes a G4 a
@@ -862,8 +933,7 @@ static void early_background(void)
 	Window r = RootWindow(d, s);
 	SW = DisplayWidth(d, s);
 	SH = DisplayHeight(d, s);
-	back = make_back(users->len && ((User *)users->pdata[0])->wallpaper ? ((User *)users->pdata[0])->wallpaper
-									    : default_wallpaper());
+	back = make_back();
 	Pixmap pm = XCreatePixmap(d, r, SW, SH, DefaultDepth(d, s));
 	cairo_surface_t *xs = cairo_xlib_surface_create(d, pm, DefaultVisual(d, s), SW, SH);
 	cairo_t *cr = cairo_create(xs);
@@ -892,6 +962,8 @@ static GtkWidget *box(void)
 int main(int argc, char **argv)
 {
 	started = g_get_monotonic_time() / 1e6;
+	if (argc == 3 && !strcmp(argv[1], "--login-wallpaper"))
+		return login_wallpaper(argv[2]);
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--test"))
 			testing = TRUE;
@@ -936,8 +1008,7 @@ int main(int argc, char **argv)
 	gtk_style_context_add_provider_for_screen(screen, GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 
 	if (!back)
-		back = make_back(users->len && ((User *)users->pdata[0])->wallpaper ? ((User *)users->pdata[0])->wallpaper
-										    : default_wallpaper());
+		back = make_back();
 	read_hardware();
 
 	win = gtk_window_new(GTK_WINDOW_POPUP);

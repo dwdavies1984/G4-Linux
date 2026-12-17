@@ -479,6 +479,47 @@ static void apply_look(void)
 static volatile sig_atomic_t stop;
 static void on_term(int sig) { (void)sig; stop = 1; }
 
+/* ---- The login window's wallpaper ---- */
+
+/* The person's wallpaper as the login window shows it (blurred and dimmed, at a quarter of
+ * the screen's size), made by g4-login --login-wallpaper and kept for the login window by
+ * g4-settings-helper (it can't read home folders, where people's own pictures are). Made
+ * again when the wallpaper or the screen's size changes: what it was made from is noted in
+ * ~/.cache/g4linux/login-wallpaper. In the background (and reaped by GLib), as the person;
+ * the note only once the helper has kept it. */
+static void login_wallpaper(void)
+{
+	g_autofree char *setting = g4_config_file("wallpaper"), *path = NULL;
+	g_autofree char *note = g_build_filename(g_get_user_cache_dir(), "g4linux", "login-wallpaper", NULL);
+	g_autofree char *was = NULL;
+	g_file_get_contents(note, &was, NULL, NULL);
+	g_autofree char *key = NULL;
+	const char *op = "login-wallpaper";
+	GStatBuf st;
+	if (g_file_get_contents(setting, &path, NULL, NULL) && *g_strstrip(path)) {
+		if (g_stat(path, &st) || !S_ISREG(st.st_mode))
+			return;         /* (gone: the one kept stays) */
+		key = g_strdup_printf("1 %s %lld %lld %dx%d", path, (long long)st.st_size, (long long)st.st_mtime,
+				      DisplayWidth(dpy, DefaultScreen(dpy)), DisplayHeight(dpy, DefaultScreen(dpy)));
+	} else {
+		if (!was || !strcmp(was, "none"))
+			return;         /* (the system's: nothing of theirs kept) */
+		key = g_strdup("none");
+		op = "login-wallpaper-remove";
+	}
+	if (was && !strcmp(was, key))
+		return;
+	g_autofree char *dir = g_path_get_dirname(note);
+	g_mkdir_with_parents(dir, 0700);
+	const char *script = !strcmp(op, "login-wallpaper")
+		? "g4-login --login-wallpaper \"$1\" | pkexec \"$2\" login-wallpaper && printf %s \"$3\" > \"$4\""
+		: "pkexec \"$2\" login-wallpaper-remove && printf %s \"$3\" > \"$4\"";
+	char *argv[] = {"sh", "-c", (char *)script, "sh", path ? path : "", HELPER, key, note, NULL};
+	g_autoptr(GError) e = NULL;
+	if (!g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL, NULL, NULL, NULL, &e))
+		say("can't keep the wallpaper for the login window: %s", e->message);
+}
+
 int main(int argc, char **argv)
 {
 	gboolean once = argc > 1 && !strcmp(argv[1], "--once");
@@ -539,6 +580,7 @@ int main(int argc, char **argv)
 	XSync(dpy, False);
 
 	double input_at = 0, screens_at = 0, sound_at = 0, look_at = 0;   /* when to act, after things settle */
+	double wallpaper_at = now_ms() + 20000;   /* (the login window's wallpaper: once the session has settled) */
 	gboolean tint_due = FALSE;
 	time_t tint_minute = time(NULL) / 60;
 	while (!stop) {
@@ -559,6 +601,7 @@ int main(int argc, char **argv)
 			} else if (rr && (e.type == rr_event + RRScreenChangeNotify || e.type == rr_event + RRNotify)) {
 				XRRUpdateConfiguration(&e);
 				screens_at = now_ms() + 500;
+				wallpaper_at = now_ms() + 5000;
 			}
 		}
 		double t = now_ms();
@@ -578,6 +621,10 @@ int main(int argc, char **argv)
 			look_at = 0;
 			apply_look();
 		}
+		if (wallpaper_at && t >= wallpaper_at) {
+			wallpaper_at = 0;
+			login_wallpaper();
+		}
 		/* The night tint: when its settings change, and at each new minute. */
 		if (tint_due || time(NULL) / 60 != tint_minute) {
 			tint_due = FALSE;
@@ -594,8 +641,8 @@ int main(int argc, char **argv)
 		 * next minute (the night tint's hours). */
 		time_t wall = time(NULL);
 		double timeout = (60 - wall % 60) * 1000.0 + 50;
-		double due[] = {input_at, screens_at, sound_at, look_at};
-		for (int i = 0; i < 4; i++)
+		double due[] = {input_at, screens_at, sound_at, look_at, wallpaper_at};
+		for (int i = 0; i < 5; i++)
 			if (due[i])
 				timeout = MIN(timeout, MAX(due[i] - now_ms(), 0));
 		struct pollfd fds[2] = {{.fd = ConnectionNumber(dpy), .events = POLLIN}, {.fd = ino, .events = POLLIN}};
@@ -630,6 +677,8 @@ int main(int argc, char **argv)
 						input_at = now_ms() + 100;
 					else if (!strcmp(name, "displays"))
 						tint_due = TRUE;
+					else if (!strcmp(name, "wallpaper"))
+						wallpaper_at = now_ms() + 2000;
 					else if (!strcmp(name, "sound") || g_str_has_prefix(name, "control"))
 						sound_at = now_ms() + (g_str_has_prefix(name, "control") ? 1500 : 100);
 					p += sizeof *ie + ie->len;

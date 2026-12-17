@@ -2,11 +2,12 @@
 <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <!-- System Settings' changes that need root, each through its own action, by the
-     helper's first argument (pkexec's exec.argv1): what's only yours (your picture, the
-     screen's brightness) needs no password from the person at the Mac; your name needs
-     your own; what changes the whole Mac needs an administrator's, as on the Mac. The
-     helper (/usr/libexec/g4-settings-helper) checks every argument again, and changes
-     only the picture, name and automatic login of the account that asked. -->
+     helper's first argument (pkexec's exec.argv1): what's only yours (your picture and
+     wallpaper at the login window, the screen's brightness) needs no password from the
+     person at the Mac; your name needs your own; what changes the whole Mac needs an
+     administrator's, as on the Mac. The helper (/usr/libexec/g4-settings-helper) checks
+     every argument again, and changes only the picture, login window wallpaper, name and
+     automatic login of the account that asked. -->
 <policyconfig>
   <vendor>G4 Linux</vendor>
   <vendor_url>https://g4linux.com</vendor_url>
@@ -126,6 +127,32 @@
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">picture-remove</annotate>
+  </action>
+
+  <action id="org.g4linux.settings.login-wallpaper">
+    <description>Show your wallpaper at the login window</description>
+    <message>System Settings needs your password to show your wallpaper at the login window.</message>
+    <icon_name>system-users</icon_name>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">login-wallpaper</annotate>
+  </action>
+
+  <action id="org.g4linux.settings.login-wallpaper-remove">
+    <description>Remove your wallpaper from the login window</description>
+    <message>System Settings needs your password to remove your wallpaper from the login window.</message>
+    <icon_name>system-users</icon_name>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">login-wallpaper-remove</annotate>
   </action>
 
   <action id="org.g4linux.settings.brightness">

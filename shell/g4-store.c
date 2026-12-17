@@ -50,6 +50,7 @@ typedef struct {
 static GtkWidget *win, *sidebar, *content, *search, *scroller;
 static GtkWidget *updates_badge;
 static GPtrArray *apps;          /* the shelves (store.conf) */
+static GPtrArray *apps_shown;    /* the shelves the page was made from, if they've been replaced since */
 static GPtrArray *everything;    /* the whole repository (g4 catalogue), for searching */
 static gboolean everything_asked;
 static char **categories;
@@ -61,6 +62,8 @@ static GPtrArray *rings;         /* the progress rings showing (weak: gone with 
 static guint ring_tick;
 static double ring_spin;
 static gint64 started;           /* (when it started: G4_STORE_TIMING says how soon it showed) */
+static guint page_gen;           /* counts the pages shown: a page's late work checks it's still up */
+static gulong rest_hook;         /* Discover's rows, waiting for the cards to be drawn */
 
 /* The one install or removal at a time. The job and the queue keep their own copies
  * of the apps: the shelves are reloaded when the website's arrive. */
@@ -81,6 +84,7 @@ static struct {
 } act;
 
 static void show_page(void);
+static void refresh_actions(GtkWidget *w, gpointer u);
 static void show_activity(void);
 static void go(const char *where);
 
@@ -151,7 +155,11 @@ static void load_store(void)
 	if ((g_getenv("G4_STORE_OFFLINE") || !g_key_file_load_from_file(k, cached, G_KEY_FILE_NONE, NULL)) &&
 	    !g_key_file_load_from_file(k, shipped, G_KEY_FILE_NONE, NULL))
 		g_warning("no store.conf");
-	if (apps)
+	/* The page's buttons and tiles point at the apps it was made from: those are kept
+	 * until it goes (the website's store.conf can come while an app's page is up). */
+	if (apps && !apps_shown)
+		apps_shown = apps;
+	else if (apps)
 		g_ptr_array_unref(apps);
 	apps = g_ptr_array_new_with_free_func((GDestroyNotify)app_free);
 	g_strfreev(categories);
@@ -303,9 +311,12 @@ static void on_index(GObject *o, GAsyncResult *r, gpointer u)
 	if (index_info)
 		g_hash_table_unref(index_info);
 	index_info = h;
-	/* (The page, shown again: now it can say versions, sizes and UPDATE.) */
-	if (page)
+	/* Now it can say versions, sizes and UPDATE: an app's page and Updates are made again;
+	 * elsewhere just the buttons (a G4 needn't make the whole page twice). */
+	if (page && (g_str_has_prefix(page, "app:") || !strcmp(page, "updates")))
 		show_page();
+	else if (content)
+		refresh_actions(content, NULL);
 }
 
 static gboolean start_index(gpointer u)
@@ -692,7 +703,7 @@ static GtkWidget *pill(const char *text, GCallback cb, App *a, gboolean white)
 }
 
 /* GET, OPEN, UPDATE (or INSTALLED, if it has nothing to open), or its ring while busy. */
-static GtkWidget *action(App *a, gboolean white)
+static GtkWidget *action_now(App *a, gboolean white)
 {
 	const char *said = NULL;
 	if (busy_with(a, &said))
@@ -706,6 +717,36 @@ static GtkWidget *action(App *a, gboolean white)
 	GtkWidget *b = pill("INSTALLED", NULL, a, white);
 	gtk_widget_set_sensitive(b, FALSE);
 	return b;
+}
+
+/* ...in a holder that knows its app, so it can be made again where it is. */
+static GtkWidget *action(App *a, gboolean white)
+{
+	GtkWidget *slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	gtk_widget_set_valign(slot, GTK_ALIGN_CENTER);
+	g_object_set_data(G_OBJECT(slot), "slot-app", a);
+	g_object_set_data(G_OBJECT(slot), "slot-white", GINT_TO_POINTER(white));
+	gtk_container_add(GTK_CONTAINER(slot), action_now(a, white));
+	return slot;
+}
+
+/* Every GET, OPEN and UPDATE on the page made again (the versions known now), the rest
+ * of the page as it is. */
+static void refresh_actions(GtkWidget *w, gpointer u)
+{
+	App *a = g_object_get_data(G_OBJECT(w), "slot-app");
+	if (a) {
+		GList *kids = gtk_container_get_children(GTK_CONTAINER(w));
+		for (GList *k = kids; k; k = k->next)
+			gtk_widget_destroy(k->data);
+		g_list_free(kids);
+		GtkWidget *b = action_now(a, GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "slot-white")));
+		gtk_container_add(GTK_CONTAINER(w), b);
+		gtk_widget_show_all(b);
+		return;
+	}
+	if (GTK_IS_CONTAINER(w))
+		gtk_container_foreach(GTK_CONTAINER(w), refresh_actions, u);
 }
 
 /* The app's icon from the theme, or its first letter on a coloured tile. */
@@ -1103,10 +1144,9 @@ static void add(GtkWidget *w)
 	gtk_box_pack_start(GTK_BOX(content), w, FALSE, FALSE, 0);
 }
 
-static void discover_page(void)
+/* Discover's apps: the featured, G4 Linux's own and the games. */
+static void discover_lists(GPtrArray *featured, GPtrArray *own, GPtrArray *games)
 {
-	g_autoptr(GPtrArray) featured = g_ptr_array_new(), made = g_ptr_array_new(), own = g_ptr_array_new(),
-			     games = g_ptr_array_new();
 	for (guint i = 0; i < apps->len; i++) {
 		App *a = apps->pdata[i];
 		if (a->featured)
@@ -1116,6 +1156,17 @@ static void discover_page(void)
 		if (!a->featured && g_str_has_prefix(a->package, "games-"))
 			g_ptr_array_add(games, a);
 	}
+}
+
+/* Discover's rows under the cards: built once the cards are on the screen, so a G4
+ * shows the page sooner (they're most of its widgets). */
+static gboolean discover_rest(gpointer gen)
+{
+	if (GPOINTER_TO_UINT(gen) != page_gen || !page || strcmp(page, "discover"))
+		return G_SOURCE_REMOVE;         /* (another page since) */
+	g_autoptr(GPtrArray) featured = g_ptr_array_new(), made = g_ptr_array_new(), own = g_ptr_array_new(),
+			     games = g_ptr_array_new();
+	discover_lists(featured, own, games);
 	/* Made for the G4: the light and quick ones G4 Linux's team chose. */
 	static const char *chosen[] = {"Browser", "Music", "Pictures", "VLC", "Text", "Calendar", "mpv", "Audacious",
 				       "Geany", "Claude"};
@@ -1123,6 +1174,36 @@ static void discover_page(void)
 		for (guint i = 0; i < apps->len; i++)
 			if (!strcmp(((App *)apps->pdata[i])->name, chosen[c]))
 				g_ptr_array_add(made, apps->pdata[i]);
+	GtkWidget *rows[6];
+	rows[0] = heading("Made for the G4", "play");
+	rows[1] = grid(made, 6);
+	g_ptr_array_sort(own, by_name);
+	rows[2] = heading("G4 Linux's Own Apps", "own");
+	rows[3] = grid(own, 6);
+	rows[4] = heading("Games We Love", "play");
+	rows[5] = grid(games, 6);
+	for (int i = 0; i < 6; i++) {
+		add(rows[i]);
+		gtk_widget_show_all(rows[i]);
+	}
+	if (g_getenv("G4_STORE_TIMING") && started)
+		g_printerr("g4-store: Discover's rows %.0f ms after starting\n", (g_get_monotonic_time() - started) / 1000.0);
+	return G_SOURCE_REMOVE;
+}
+
+static gboolean on_drawn_rest(GtkWidget *w, cairo_t *cr, gpointer gen)
+{
+	(void)cr;
+	g_signal_handler_disconnect(w, rest_hook);
+	rest_hook = 0;
+	g_idle_add(discover_rest, gen);
+	return FALSE;
+}
+
+static void discover_page(void)
+{
+	g_autoptr(GPtrArray) featured = g_ptr_array_new(), own = g_ptr_array_new(), games = g_ptr_array_new();
+	discover_lists(featured, own, games);
 	if (featured->len)
 		add(hero(featured->pdata[0], "FEATURED"));
 	/* Two more beside each other: the next featured, else G4 Linux's own. */
@@ -1140,13 +1221,10 @@ static void discover_page(void)
 			}
 	if (n)
 		add(pair);
-	add(heading("Made for the G4", "play"));
-	add(grid(made, 6));
-	g_ptr_array_sort(own, by_name);
-	add(heading("G4 Linux's Own Apps", "own"));
-	add(grid(own, 6));
-	add(heading("Games We Love", "play"));
-	add(grid(games, 6));
+	/* The rest once this much has been drawn. */
+	if (rest_hook)
+		g_signal_handler_disconnect(win, rest_hook);
+	rest_hook = g_signal_connect_after(win, "draw", G_CALLBACK(on_drawn_rest), GUINT_TO_POINTER(page_gen));
 }
 
 static const char *group_title(const char *g)
@@ -1479,10 +1557,12 @@ static void app_page(const char *package)
 
 static void show_page(void)
 {
+	page_gen++;
 	GList *kids = gtk_container_get_children(GTK_CONTAINER(content));
 	for (GList *k = kids; k; k = k->next)
 		gtk_widget_destroy(k->data);
 	g_list_free(kids);
+	g_clear_pointer(&apps_shown, g_ptr_array_unref);
 	if (!strcmp(page, "discover"))
 		discover_page();
 	else if (!strcmp(page, "categories"))
