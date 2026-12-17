@@ -1,0 +1,181 @@
+C_LOOP builds (no JIT): the LLInt stops filling in profiles that only a JIT reads.
+
+With no JIT there is nothing to tier up to, yet every bytecode that does arithmetic,
+reads a property or element, or makes a call still wrote a value profile, an array profile
+or an arithmetic profile, and every loop and return counted towards tier-up. The
+prologue's count is already skipped for C_LOOP upstream (LowLevelInterpreter.asm, "if not
+C_LOOP"); this skips the rest. The interpreter behaves as before: the profiles stay empty,
+and their only readers are the JIT tiers, which a C_LOOP build doesn't have.
+Only the LLInt (LowLevelInterpreter.cpp) is rebuilt. Measured in the README. (G4 Linux)
+
+diff -ruN a/Source/JavaScriptCore/llint/LowLevelInterpreter.asm b/Source/JavaScriptCore/llint/LowLevelInterpreter.asm
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter.asm
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter.asm
+@@ -1436,8 +1436,11 @@
+ end
+ 
+ macro arrayProfile(offset, cell, metadata, scratch)
+-    loadi JSCell::m_structureID[cell], scratch
+-    storei scratch, offset + ArrayProfile::m_lastSeenStructureID[metadata]
++    # No JIT reads this in a C_LOOP build (G4 Linux).
++    if not C_LOOP
++        loadi JSCell::m_structureID[cell], scratch
++        storei scratch, offset + ArrayProfile::m_lastSeenStructureID[metadata]
++    end
+ end
+ 
+ # Note that index is already sign-extended to be a register width.
+@@ -1567,11 +1570,14 @@
+ end
+ 
+ macro checkSwitchToJIT(increment, action)
+-    loadp CodeBlock[cfr], t0
+-    loadp CodeBlock::m_unlinkedCode[t0], t0
+-    baddis increment, (UnlinkedCodeBlock::m_llintExecuteCounter + BaselineExecutionCounter::m_counter)[t0], .continue
+-    action()
+-    .continue:
++    # No JIT reads this in a C_LOOP build (G4 Linux).
++    if not C_LOOP
++        loadp CodeBlock[cfr], t0
++        loadp CodeBlock::m_unlinkedCode[t0], t0
++        baddis increment, (UnlinkedCodeBlock::m_llintExecuteCounter + BaselineExecutionCounter::m_counter)[t0], .continue
++        action()
++        .continue:
++    end
+ end
+ 
+ macro checkSwitchToJITForEpilogue()
+@@ -3032,19 +3038,25 @@
+ 
+ 
+ macro updateUnaryArithProfile(size, opcodeStruct, type, scratch1, scratch2)
+-    getu(size, opcodeStruct, m_profileIndex, scratch1)
+-    loadp CodeBlock[cfr], scratch2
+-    loadp CodeBlock::m_unlinkedCode[scratch2], scratch2
+-    loadp UnlinkedCodeBlock::m_unaryArithProfiles + UnaryArithProfileFixedVector::m_storage[scratch2], scratch2
+-    orh type, (constexpr (UnaryArithProfileFixedVector::Storage::offsetOfData())) + UnaryArithProfile::m_bits[scratch2, scratch1, 2]
++    # No JIT reads this in a C_LOOP build (G4 Linux).
++    if not C_LOOP
++        getu(size, opcodeStruct, m_profileIndex, scratch1)
++        loadp CodeBlock[cfr], scratch2
++        loadp CodeBlock::m_unlinkedCode[scratch2], scratch2
++        loadp UnlinkedCodeBlock::m_unaryArithProfiles + UnaryArithProfileFixedVector::m_storage[scratch2], scratch2
++        orh type, (constexpr (UnaryArithProfileFixedVector::Storage::offsetOfData())) + UnaryArithProfile::m_bits[scratch2, scratch1, 2]
++    end
+ end
+ 
+ macro updateBinaryArithProfile(size, opcodeStruct, type, scratch1, scratch2)
+-    getu(size, opcodeStruct, m_profileIndex, scratch1)
+-    loadp CodeBlock[cfr], scratch2
+-    loadp CodeBlock::m_unlinkedCode[scratch2], scratch2
+-    loadp UnlinkedCodeBlock::m_binaryArithProfiles + BinaryArithProfileFixedVector::m_storage[scratch2], scratch2
+-    orh type, (constexpr (BinaryArithProfileFixedVector::Storage::offsetOfData())) + BinaryArithProfile::m_bits[scratch2, scratch1, 2]
++    # No JIT reads this in a C_LOOP build (G4 Linux).
++    if not C_LOOP
++        getu(size, opcodeStruct, m_profileIndex, scratch1)
++        loadp CodeBlock[cfr], scratch2
++        loadp CodeBlock::m_unlinkedCode[scratch2], scratch2
++        loadp UnlinkedCodeBlock::m_binaryArithProfiles + BinaryArithProfileFixedVector::m_storage[scratch2], scratch2
++        orh type, (constexpr (BinaryArithProfileFixedVector::Storage::offsetOfData())) + BinaryArithProfile::m_bits[scratch2, scratch1, 2]
++    end
+ end
+ 
+ if WEBASSEMBLY
+diff -ruN a/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm b/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
+@@ -671,15 +671,18 @@
+ end
+ 
+ macro valueProfile(size, opcodeStruct, profileName, tag, payload, scratch)
+-    getu(size, opcodeStruct, profileName, scratch)
+-    muli constexpr (-sizeof(ValueProfile)), scratch
+-    storeJSValueConcurrent(
+-        macro(tagReg, payloadReg)
+-            store2ia payloadReg, tagReg, constexpr (-sizeof(UnlinkedMetadataTable::LinkingData)) + ValueProfile::m_buckets[metadataTable, scratch, 1]
+-        end,
+-        tag,
+-        payload
+-    )
++    # No JIT reads this in a C_LOOP build (G4 Linux).
++    if not C_LOOP
++        getu(size, opcodeStruct, profileName, scratch)
++        muli constexpr (-sizeof(ValueProfile)), scratch
++        storeJSValueConcurrent(
++            macro(tagReg, payloadReg)
++                store2ia payloadReg, tagReg, constexpr (-sizeof(UnlinkedMetadataTable::LinkingData)) + ValueProfile::m_buckets[metadataTable, scratch, 1]
++            end,
++            tag,
++            payload
++        )
++    end
+ end
+ 
+ 
+@@ -2304,13 +2307,16 @@
+ 
+ 
+ macro arrayProfileForCall(opcodeStruct, getu)
+-    getu(m_argv, t3)
+-    negi t3
+-    bineq ThisArgumentOffset + TagOffset[cfr, t3, 8], CellTag, .done
+-    loadi ThisArgumentOffset + PayloadOffset[cfr, t3, 8], t0
+-    loadi JSCell::m_structureID[t0], t0
+-    storei t0, %opcodeStruct%::Metadata::m_arrayProfile.m_lastSeenStructureID[t5]
+-.done:
++    # No JIT reads this in a C_LOOP build (G4 Linux).
++    if not C_LOOP
++        getu(m_argv, t3)
++        negi t3
++        bineq ThisArgumentOffset + TagOffset[cfr, t3, 8], CellTag, .done
++        loadi ThisArgumentOffset + PayloadOffset[cfr, t3, 8], t0
++        loadi JSCell::m_structureID[t0], t0
++        storei t0, %opcodeStruct%::Metadata::m_arrayProfile.m_lastSeenStructureID[t5]
++    .done:
++    end
+ end
+ 
+ # t5 holds metadata.
+diff -ruN a/Source/JavaScriptCore/llint/LowLevelInterpreter64.asm b/Source/JavaScriptCore/llint/LowLevelInterpreter64.asm
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter64.asm
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter64.asm
+@@ -75,9 +75,12 @@
+ end
+ 
+ macro valueProfile(size, opcodeStruct, profileName, value, scratch)
+-    getu(size, opcodeStruct, profileName, scratch)
+-    mulq constexpr (-sizeof(ValueProfile)), scratch
+-    storeq value, constexpr (-sizeof(UnlinkedMetadataTable::LinkingData)) + ValueProfile::m_buckets[metadataTable, scratch, 1]
++    # No JIT reads this in a C_LOOP build (G4 Linux).
++    if not C_LOOP
++        getu(size, opcodeStruct, profileName, scratch)
++        mulq constexpr (-sizeof(ValueProfile)), scratch
++        storeq value, constexpr (-sizeof(UnlinkedMetadataTable::LinkingData)) + ValueProfile::m_buckets[metadataTable, scratch, 1]
++    end
+ end
+ 
+ # After calling, calling bytecode is claiming input registers are not used.
+@@ -2478,13 +2481,16 @@
+ 
+ # we assume t5 contains the metadata, and we should not scratch that
+ macro arrayProfileForCall(opcodeStruct, getu)
+-    getu(m_argv, t3)
+-    negp t3
+-    loadq ThisArgumentOffset[cfr, t3, 8], t0
+-    btqnz t0, notCellMask, .done
+-    loadi JSCell::m_structureID[t0], t3
+-    storei t3, %opcodeStruct%::Metadata::m_arrayProfile.m_lastSeenStructureID[t5]
+-.done:
++    # No JIT reads this in a C_LOOP build (G4 Linux).
++    if not C_LOOP
++        getu(m_argv, t3)
++        negp t3
++        loadq ThisArgumentOffset[cfr, t3, 8], t0
++        btqnz t0, notCellMask, .done
++        loadi JSCell::m_structureID[t0], t3
++        storei t3, %opcodeStruct%::Metadata::m_arrayProfile.m_lastSeenStructureID[t5]
++    .done:
++    end
+ end
+ 
+ # t5 holds metadata.

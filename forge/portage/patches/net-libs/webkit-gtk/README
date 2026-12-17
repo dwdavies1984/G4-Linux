@@ -14,3 +14,25 @@ WebKitGTK 2.52.6 for G4 Linux (big-endian 32-bit PowerPC, Cairo, no JIT, no WebA
              store of (tag << 32 | payload), right in either byte order. Upstreamable.
 Nine of the twelve are ported by hand ("-2.52"). Triage of all 258 CVEs in WSA-2026-0006/0007:
 233 don't reach this build (Skia, ANGLE with WebGL off, JIT, WebAssembly, Apple-only).
+0018         C_LOOP: the LLInt stops filling in value, array and arithmetic profiles and
+             tier-up counters that only a JIT reads (upstream already skips the prologue's
+             count for C_LOOP). Changes only the LLInt. PowerPC instructions executed (exact
+             count under qemu-user, script only): SunSpider 3d-cube -12.9%, access-fannkuch
+             -12.2%, controlflow-recursive -8.1%, crypto-sha1 -6.6%, string-base64 -5.2%;
+             Octane Richards -5.6%, DeltaBlue -6.1%. x86-64 C_LOOP build of this tree
+             (valgrind): SunSpider -4.5%, Octane subset -5.4%.
+0019         libjavascriptcoregtk linked with -Bsymbolic-functions on 32-bit PowerPC: calls
+             to its own exported WTF/JSC functions skip the PLT (2744 -> 637 PLT slots), so
+             each process that loads it makes ~2100 fewer symbol lookups: starting jsc runs
+             3.0M fewer PowerPC instructions (16.7M -> 13.6M). Running scripts gain ~nothing.
+(Tried as 0020 and dropped: building the LLInt with -fno-gcse -fno-crossjumping, as GCC's
+manual suggests for computed goto, made x86-64 5-9% faster but PowerPC run 1.5-1.9% more
+instructions.)
+
+Speed notes (2026-12-18). Tried, but no help, so not added: -O3 (on the whole of
+JavaScriptCore or only the LLInt), and bmalloc instead of glibc malloc (malloc is ~1.5% of
+script time). GCC PGO of the LLInt alone did help on x86-64 (SunSpider 11-14% faster, Octane
+4% on tests it wasn't trained on). It needs a training run between two compiles, which
+distcc can't host as it is, so it isn't here yet. Upstream removed 32-bit JSValues in
+August 2026 (29ceb3c03d), so no later upstream C_LOOP work will reach this build.
+Tools: overlay/.shchk/jsperf (not published).

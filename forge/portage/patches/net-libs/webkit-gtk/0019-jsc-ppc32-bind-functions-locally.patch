@@ -1,0 +1,29 @@
+JavaScriptCore's library binds calls to its own functions inside itself on 32-bit PowerPC.
+
+libjavascriptcoregtk exports thousands of WTF and JavaScriptCore functions (WebKit's
+library links against them), so each call the library made to one of its own went through
+a PLT stub: on PowerPC a load from the GOT, mtctr and bctr, which the G4 can't predict
+until the load is done, and a symbol lookup by the dynamic linker on first use. With
+-Bsymbolic-functions they are direct calls: PLT slots 2744 -> 637 (the rest are glibc,
+GLib, ICU and libstdc++). Data symbols are unaffected, and WTF lives only in this library
+(libwebkit2gtk imports it), so nothing is duplicated. Ubuntu links every shared library
+this way. Measured on PowerPC (exact instruction counts under qemu-user): starting jsc
+runs 3.0M fewer instructions (16.7M -> 13.6M); running scripts are unchanged. (G4 Linux)
+
+--- a/Source/JavaScriptCore/CMakeLists.txt
++++ b/Source/JavaScriptCore/CMakeLists.txt
+@@ -1666,6 +1666,14 @@
+     endif ()
+ endif ()
+ 
++# On 32-bit PowerPC each call from this library to one of its own exported functions
++# (thousands of them: WTF's and JavaScriptCore's, which WebKit's library links against)
++# went through a PLT stub, a load from the GOT then mtctr and bctr, which a G4 can't
++# predict until the load is done. Bind those calls inside the library. (G4 Linux)
++if (WTF_CPU_PPC AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
++    target_link_options(JavaScriptCore PRIVATE "-Wl,-Bsymbolic-functions")
++endif ()
++
+ WEBKIT_COPY_FILES(JavaScriptCore_CopyHeaders
+     DESTINATION ${JavaScriptCore_FRAMEWORK_HEADERS_DIR}/JavaScriptCore
+     FILES ${JavaScriptCore_PUBLIC_FRAMEWORK_HEADERS}
