@@ -13,6 +13,7 @@
 #      sets itself aside for a full-screen window);
 #   3. the password typed (a stand-in for g4-lock-auth takes "g4test"): g4-lock says
 #      unlocked, and the desktop is back.
+# BYPASS=1: locking while a game in front draws straight to the screen.
 # "The screen" is what's on it as composited: the root window's contents (only the
 # compositor draws there), compared with the desktop as it was before; "the desktop"
 # means more than 97% of it the same. Exits 0 if all of that held, 1 if not, 2 if the
@@ -66,7 +67,19 @@ kill -0 $L 2>/dev/null || { echo "g4-lock --session didn't start:"; tail -3 $T/l
 sleep 4.5; check "the saver showing" not $(same) saver
 xdotool mousemove 500 400; sleep 2.5; check "the saver gone, the desktop back" desktop $(same) saver-gone
 echo "2. locked"
+# (The saver off first: at 3 s it would start again while the rest is set up.)
 printf 'screen-saver=0\nsaver=drift\nrequire-password=0\ndisplay-sleep=0\n' > $T/home/.config/g4linux/lock; sleep 1
+# BYPASS=1: a game in front, drawing straight to the screen through the overlay (where
+# the lock screen is): locking must end that at once.
+bypass=0; for a in "$@"; do [ "$a" = BYPASS=1 ] && bypass=1; done
+if [ $bypass = 1 ]; then
+	xterm -class BypassGame -geometry 60x18+300+200 -e top -d 0.3 & PIDS+=($!); sleep 2
+	game=$(xdotool search --class BypassGame | head -1)
+	xprop -id $game -f _NET_WM_BYPASS_COMPOSITOR 32c -set _NET_WM_BYPASS_COMPOSITOR 1
+	xdotool windowactivate --sync $game; sleep 1.5
+	grep -q "draws straight to the screen" $T/comp.log && echo "   (a game in front, drawing straight to the screen)" || { echo "   WRONG: the game wasn't drawing straight to the screen"; fail=1; }
+	import -window root $T/desktop.png      # (the desktop as it is now, with the game)
+fi
 $T/lock/g4-lock --now >>$T/lock.log 2>&1; sleep 2.5
 st=$($T/lock/g4-lock --status 2>/dev/null); [ "$st" = locked ] && echo "   ok: g4-lock says locked" || { echo "   WRONG: g4-lock says '$st'"; fail=1; }
 check "the lock screen, 2.5 s after" not $(same) lock-2s
@@ -80,4 +93,5 @@ if [ "$st" = locked ]; then   # (typed before the prompt was ready: once more)
 	st=$($T/lock/g4-lock --status 2>/dev/null)
 fi; [ "$st" = unlocked ] && echo "   ok: g4-lock says unlocked" || { echo "   WRONG: g4-lock says '$st'"; fail=1; }
 check "the desktop back" desktop $(same) unlocked
+[ -n "$LOCKDEBUG" ] && { cp $T/comp.log /tmp/compositor-lock-comp.log; cp $T/lock.log /tmp/compositor-lock-lock.log; cp $T/desktop.png /tmp/compositor-lock-desktop.png; }
 exit $fail

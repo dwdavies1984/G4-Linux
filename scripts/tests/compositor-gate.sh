@@ -12,6 +12,9 @@ fail=0
 run() { echo "== $*"; "$@" 2>&1 | grep -v "dbus-daemon\|portal"; local e=${PIPESTATUS[0]}; echo "   exit $e"; [ $e = 0 ] || fail=1; }
 run scripts/tests/compositor-lock.sh "$SRC"
 run scripts/tests/compositor-lock.sh "$SRC" G4_PACE=33
+run scripts/tests/compositor-lock.sh "$SRC" BYPASS=1
+run scripts/tests/compositor-bypass.sh "$SRC"
+run scripts/tests/compositor-screensize.sh "$SRC"
 run scripts/tests/compositor-truth.sh "$SRC" G4_PACE=33
 run scripts/tests/compositor-truth.sh "$SRC" G4_PACE=150
 run scripts/tests/compositor-truth.sh "$SRC" G4_PACE=33 EFFECTS=1

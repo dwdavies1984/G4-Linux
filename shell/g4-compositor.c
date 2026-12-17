@@ -78,6 +78,8 @@ typedef struct Win {
 	int x, y, w, h, bw, depth, mapped, input_only, argb, override, managed;
 	int is_desk;               /* the desktop's own window (Files' icons): part of the wallpaper */
 	int lock_cover;            /* g4-lock's cover: while it's up, nothing is drawn (see locked_over) */
+	int direct;                /* drawn by X straight to the screen, through a hole in the overlay (direct_begin) */
+	int is_dock;               /* a dock (g4-shell's Dock): covers others only where it takes clicks */
 	long desktop;              /* the client's _NET_WM_DESKTOP; -1 on all */
 	Pixmap pixmap;
 	GLXPixmap glxpm;           /* zero-copy: the pixmap as the GPU's texture */
@@ -113,6 +115,10 @@ static int screen, sw, sh, damage_event, shape_event, debug, dirty = 1, full_dam
 static Win *wins;
 static GLXContext ctx;
 static Pixmap root_pixmap;
+static int root_pw, root_ph;             /* its own size (not the screen's, as the screen changes) */
+static GLXPixmap root_glxpm;             /* (zero copy) the wallpaper's pixmap as root_tex */
+static Pixmap root_bound;                /* the pixmap root_glxpm is of */
+static int effects_light;                /* too little video memory for the kept pictures: see the budget */
 static GLuint root_tex, shadow_tex[MAX_CORNER + 1], corner_tex[MAX_CORNER + 1];
 static int multitex;              /* a second texture unit: rounded corners are drawn smooth */
 static int root_full;
@@ -158,10 +164,11 @@ static struct {
 	double t0, let_go, yaw_at, pitch_at, yaw_to;  /* started; let go, and from where to where it settles */
 } spin = {.expect = -1};
 static int box[4], ring[3][4], ring_n;   /* this frame's damage, and the frames' before it: x0 y0 x1 y1 */
+static struct Win *direct_win;           /* drawing straight to the screen (see direct_begin) */
 /* The overview's still backdrop, kept (see draw_expo): the desktop (the wallpaper, Files'
  * icons) and the Spaces bar, each drawn once into a texture and good until they change. */
 static GLuint bd_desk, bd_bar;
-static int bd_desk_ok, bd_bar_ok, bd_w, bd_h, bd_bh;
+static int bd_desk_ok, bd_bar_ok, bd_w, bd_h, bd_bh, bd_bw;
 /* This frame's damage as up to four boxes too, for region copies: a window opening and
  * its new icon in the Dock far below needn't be one box the size of the screen (such
  * frames took the GeForce FX 30-60 ms). Boxes close together are merged. */
@@ -425,6 +432,7 @@ static void learn_client(Win *w)
 		long type = w->client ? prop_card(w->client, atom_type, None) : None;
 		if (type == (long)atom_type_dock || type == (long)atom_type_desktop) w->managed = 0;
 		w->is_desk = type == (long)atom_type_desktop;
+		w->is_dock = type == (long)atom_type_dock;
 	}
 	if (w->client) w->desktop = prop_card(w->client, atom_desktop, -1);
 	if ((unsigned long)w->desktop == 0xFFFFFFFFUL) w->desktop = -1;   /* on every workspace */
@@ -504,6 +512,8 @@ static void insert_above(Win *w, Window above)
 	w->next = *p; *p = w;
 }
 
+static void learn_lock_cover(Win *w);
+
 static void add(Window id, Window above)
 {
 	if (find(id) || id == overlay) return;
@@ -514,12 +524,7 @@ static void add(Window id, Window above)
 	w->id = id; w->x = a.x; w->y = a.y; w->w = a.width; w->h = a.height; w->bw = a.border_width;
 	w->depth = a.depth; w->mapped = a.map_state == IsViewable; w->input_only = a.class == InputOnly;
 	w->argb = a.depth == 32; w->override = a.override_redirect; w->desktop = -1;
-	if (w->override && a.class == InputOutput) {
-		XClassHint h = {0};
-		w->lock_cover = XGetClassHint(dpy, id, &h) && h.res_name && !strcmp(h.res_name, "g4-lock");
-		if (h.res_name) XFree(h.res_name);
-		if (h.res_class) XFree(h.res_class);
-	}
+	learn_lock_cover(w);
 	w->full = 1; w->shown_once = w->mapped;
 	if (!w->input_only) {
 		w->damage = XDamageCreate(dpy, id, XDamageReportNonEmpty);
@@ -543,10 +548,23 @@ static void forget(Win *w)
 	free(w);
 }
 
+/* g4-lock's cover, by its class: read as the window is made, and again as it's mapped
+ * and if its class changes (g4-lock names it just after making it: read only at the
+ * making, that was a race, and lost, the cover wasn't known as the lock's). */
+static void learn_lock_cover(Win *w)
+{
+	if (!w->override || w->input_only) { w->lock_cover = 0; return; }
+	XClassHint h = {0};
+	w->lock_cover = XGetClassHint(dpy, w->id, &h) && h.res_name && !strcmp(h.res_name, "g4-lock");
+	if (h.res_name) XFree(h.res_name);
+	if (h.res_class) XFree(h.res_class);
+}
+
 static void destroy(Window id)
 {
 	Win *w = find(id);
 	if (!w) return;
+	if (w == direct_win) { direct_win = NULL; w->direct = 0; XFixesSetWindowShapeRegion(dpy, overlay, ShapeBounding, 0, 0, None); full_damage = dirty = 1; }
 	trace("destroyed %lx%s", id, w->hide_at > 0 ? " (hidden: closing now)" : "");
 	damage_win(w);
 	if (w->hide_at > 0 && fx.fade && !cube.on) {       /* closed: fade it out */
@@ -606,6 +624,7 @@ static GLuint new_texture(int w, int h, int alpha)
  * last picture stays. */
 static int picture(Win *w)
 {
+	if (w->direct) return 0;            /* (X draws it straight to the screen) */
 	int tw = w->w + 2 * w->bw, th = w->h + 2 * w->bw;
 	/* Held until the program has drawn its new picture (a moment after it first drew,
 	 * for the rest of the frame), or two and a half seconds at most. */
@@ -667,6 +686,9 @@ static void wallpaper(void)
 	if (XGetWindowProperty(dpy, root, atom_rootpmap, 0, 1, False, XA_PIXMAP, &type, &fmt, &n, &after, &data) == Success
 	    && data && n) {
 		root_pixmap = *(Pixmap *)data;
+		Window r; int x, y; unsigned int w, h, b, d;
+		if (XGetGeometry(dpy, root_pixmap, &r, &x, &y, &w, &h, &b, &d)) { root_pw = (int)w; root_ph = (int)h; }
+		else root_pixmap = 0;
 		root_full = 1;
 	}
 	if (data) XFree(data);
@@ -1111,15 +1133,53 @@ static int showing(Win *w)
 	return (w->mapped || w->hide_at > 0 || w->anim == A_CLOSE || w->anim == A_MIN);
 }
 
+/* The wallpaper's pixmap let go of, as a texture (a new wallpaper, a new screen size). */
+static void root_unbind(void)
+{
+	if (root_glxpm) {
+		glBindTexture(GL_TEXTURE_RECTANGLE_ARB, root_tex);
+		release_tex(dpy, root_glxpm, GLX_FRONT_LEFT_EXT);
+		glXDestroyPixmap(dpy, root_glxpm);
+		root_glxpm = 0;
+	}
+	root_bound = 0;
+}
+
 static void draw_wallpaper(void)
 {
 	if (!root_pixmap) return;
-	if (!root_tex) root_tex = new_texture(sw, sh, 0);
-	if (root_full) { copy_rect(root_pixmap, 24, root_tex, 0, 0, sw, sh); root_full = 0; }
-	textured(root_tex);
+	if (tfp && root_bound != root_pixmap) {
+		/* The wallpaper straight from its pixmap, as windows are drawn: no copy of the
+		 * screen's size held in video memory, none read back from X as it changes. */
+		root_unbind();
+		int attrs[] = {GLX_TEXTURE_TARGET_EXT, GLX_TEXTURE_RECTANGLE_EXT, GLX_TEXTURE_FORMAT_EXT, GLX_TEXTURE_FORMAT_RGB_EXT, None};
+		root_glxpm = glXCreatePixmap(dpy, tfp_fb24, root_pixmap, attrs);
+		if (root_glxpm) {
+			if (!root_tex) glGenTextures(1, &root_tex);
+			glBindTexture(GL_TEXTURE_RECTANGLE_ARB, root_tex);
+			bind_tex(dpy, root_glxpm, GLX_FRONT_LEFT_EXT, NULL);
+			glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+			root_bound = root_pixmap;
+			root_full = 0;
+		}
+	}
+	if (!root_glxpm) {
+		if (!root_tex) root_tex = new_texture(sw, sh, 0);
+		/* (At most the pixmap's own size: the screen just changed size and g4-shell hasn't
+		 * yet put up one of the new size, reading past it is an X error.) */
+		if (root_full) { copy_rect(root_pixmap, 24, root_tex, 0, 0, MIN(sw, root_pw), MIN(sh, root_ph)); root_full = 0; }
+	}
+	int ww = MIN(sw, root_pw), wh = MIN(sh, root_ph);
 	if (face_alpha < 0.999f) { glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); }
+	if (ww < sw || wh < sh) {
+		/* (Beyond an old, smaller wallpaper: plain, till the new one comes.) */
+		glColor4f(0.12f * tint * face_alpha, 0.14f * tint * face_alpha, 0.2f * tint * face_alpha, face_alpha);
+		glBegin(GL_QUADS); glVertex2f(0, 0); glVertex2f(sw, 0); glVertex2f(sw, sh); glVertex2f(0, sh); glEnd();
+	}
+	textured(root_tex);
 	glColor4f(tint * face_alpha, tint * face_alpha, tint * face_alpha, face_alpha);
-	glBegin(GL_QUADS); quad(0, 0, sw, sh, 0, 0, sw, sh); glEnd();
+	glBegin(GL_QUADS); quad(0, 0, ww, wh, 0, 0, ww, wh); glEnd();
 	glColor4f(1, 1, 1, 1);
 	glDisable(GL_BLEND);
 	glDisable(GL_TEXTURE_RECTANGLE_ARB);
@@ -2081,7 +2141,7 @@ static void bd_back(void)
 /* The kept textures: made, or made again, as needed. 0: no framebuffer objects here. */
 static int bd_ready(void)
 {
-	if (!sp_fbo()) return 0;
+	if (effects_light || !sp_fbo()) return 0;
 	if (!bd_desk || bd_w != sw || bd_h != sh) {
 		if (bd_desk) glDeleteTextures(1, &bd_desk);
 		bd_desk = new_texture(sw, sh, 0);
@@ -2104,10 +2164,10 @@ static int bd_ready(void)
 	}
 	if (sp.on) {
 		int bh = (int)sp.bar;
-		if (!bd_bar || bd_bh != bh) {
+		if (!bd_bar || bd_bh != bh || bd_bw != sw) {
 			if (bd_bar) glDeleteTextures(1, &bd_bar);
 			bd_bar = new_texture(sw, bh, 0);
-			bd_bh = bh; bd_bar_ok = 0;
+			bd_bh = bh; bd_bw = sw; bd_bar_ok = 0;
 		}
 		if (!bd_bar_ok) {
 			bd_into(bd_bar, sw, bh);
@@ -2212,7 +2272,7 @@ static void fill_rounded(float x, float y, float w, float h, float r)
 
 static void draw_expo(double t)
 {
-	if (sp.on && sp_fbo())
+	if (sp.on && !effects_light && sp_fbo())
 		for (int k = 0; k < sp.n; k++)
 			if (!sp.made[k]) sp_make(k);
 	double p = expo_p(t);
@@ -2372,6 +2432,7 @@ static void draw_scene(double t)
 			}
 		}
 		for (Win *w = wins; w; w = w->next) {
+			if (w->direct) continue;        /* (X draws it, through the overlay's hole) */
 			/* (Not where it can't show: outside the screen, or this box. A shadow reaches
 			 * SHADOW beyond it, and SHADOW_DROP lower.) */
 			int m = w->managed ? SHADOW : 0;
@@ -2639,6 +2700,7 @@ static void on_map(Win *w)
 {
 	trace("mapped %lx %dx%d%s%s", w->id, w->w, w->h, w->managed ? " managed" : "", w->override ? " override" : "");
 	w->mapped = 1;
+	learn_lock_cover(w);
 	if (w->is_desk) bd_desk_ok = 0;
 	/* Shown again (back from the Dock, or its workspace come round): X gives it a new,
 	 * empty picture, which the program fills a moment later. Until then its last
@@ -2889,6 +2951,122 @@ static int locked_over(void)
 	return 0;
 }
 
+/* ---- A focused window that asks to draw straight to the screen ----
+ * A program that sets _NET_WM_BYPASS_COMPOSITOR=1 on its window (SDL's games do) is asking
+ * not to be composited. Full screen, the whole screen goes back to X (check_fills_screen);
+ * in a window, that window alone is given back (unredirected) and the overlay has a hole
+ * cut where it is, X drawing it straight to the screen while the rest stays composited.
+ * On the GeForce FX a game in a window spent its frames waiting for the compositor's
+ * pass over the whole screen (Chromium B.S.U. at about 20 frames a second, the processor
+ * 71% idle).
+ * Only while it's safe, and composited again the moment it isn't:
+ *   - it's the focused window, and opaque, mapped, on this desktop, playing no effect;
+ *   - nothing above it overlaps it (a see-through window, as the Dock, by where it takes
+ *     clicks, its input shape: the bar, not its whole window);
+ *   - no lock screen (g4-lock's is in the overlay: never a hole in it), no overview, no
+ *     cube.
+ * Half a second of that first, so a window passing through changes nothing. */
+static Atom atom_bypass;
+static int direct_check = 1;      /* windows came, went, moved, or the focus changed: look again */
+
+/* Where a window above could cover another: a dock (g4-shell's Dock, as wide as the
+ * screen, drawn round its bar) by where it takes clicks, its input shape; every other by
+ * its whole frame (g4-lock's cover above all: see-through and taking no clicks, it was
+ * taken by its input shape to cover nothing, and a game went on drawing straight to the
+ * screen through the lock screen). */
+static void covers(Win *w, int r[4])
+{
+	r[0] = w->x; r[1] = w->y; r[2] = w->x + w->w + 2 * w->bw; r[3] = w->y + w->h + 2 * w->bw;
+	if (!w->is_dock || w->nshape) return;
+	int n = 0, ordering;
+	XRectangle *rs = XShapeGetRectangles(dpy, w->id, ShapeInput, &n, &ordering);
+	if (!rs || n == 0) { if (rs) XFree(rs); r[2] = r[0]; r[3] = r[1]; return; }   /* takes no clicks: covers nothing that counts */
+	int x0 = rs[0].x, y0 = rs[0].y, x1 = rs[0].x + rs[0].width, y1 = rs[0].y + rs[0].height;
+	for (int i = 1; i < n; i++) {
+		if (rs[i].x < x0) x0 = rs[i].x;
+		if (rs[i].y < y0) y0 = rs[i].y;
+		if (rs[i].x + rs[i].width > x1) x1 = rs[i].x + rs[i].width;
+		if (rs[i].y + rs[i].height > y1) y1 = rs[i].y + rs[i].height;
+	}
+	XFree(rs);
+	r[0] = w->x + x0; r[1] = w->y + y0; r[2] = w->x + x1; r[3] = w->y + y1;
+}
+
+static int locked_over(void);
+
+/* The window that may draw straight to the screen now, or none. */
+static Win *direct_candidate(void)
+{
+	if (locked_over() || expo.on || cube.on || spin.on) return NULL;
+	Window active = (Window)prop_card(root, atom_active, 0);
+	Win *g = NULL;
+	for (Win *w = wins; w && active; w = w->next)
+		if (w->client == active || w->id == active) g = w;
+	if (!g || !g->mapped || g->anim || g->wob || g->argb || g->minimised || !here(g) || g->hide_at > 0 ||
+	    g->hold_until > 0 || g->first_until > 0 || g->input_only)
+		return NULL;
+	if (prop_card(g->client ? g->client : g->id, atom_bypass, 0) != 1) return NULL;
+	int gx0 = g->x, gy0 = g->y, gx1 = g->x + g->w + 2 * g->bw, gy1 = g->y + g->h + 2 * g->bw;
+	int above = 0;
+	for (Win *w = wins; w; w = w->next) {
+		if (w == g) { above = 1; continue; }
+		if (!above || w->input_only || !(w->mapped || w->anim)) continue;
+		int r[4];
+		covers(w, r);
+		if (r[0] < gx1 && r[2] > gx0 && r[1] < gy1 && r[3] > gy0) return NULL;
+	}
+	return g;
+}
+
+static void direct_end(const char *why)
+{
+	Win *g = direct_win;
+	direct_win = NULL;
+	XFixesSetWindowShapeRegion(dpy, overlay, ShapeBounding, 0, 0, None);
+	if (g) {
+		say("0x%lx composited again (%s)", g->client ? g->client : g->id, why);
+		g->direct = 0;
+		XCompositeRedirectWindow(dpy, g->id, CompositeRedirectManual);
+		free_pixmap(g);
+		damage_win(g);
+	}
+	full_damage = dirty = 1;
+}
+
+static void direct_begin(Win *g)
+{
+	say("0x%lx draws straight to the screen (it asks, _NET_WM_BYPASS_COMPOSITOR)", g->client ? g->client : g->id);
+	XCompositeUnredirectWindow(dpy, g->id, CompositeRedirectManual);
+	free_pixmap(g);
+	XRectangle all = {0, 0, (unsigned short)sw, (unsigned short)sh};
+	XRectangle hole = {(short)g->x, (short)g->y, (unsigned short)(g->w + 2 * g->bw), (unsigned short)(g->h + 2 * g->bw)};
+	XserverRegion keep = XFixesCreateRegion(dpy, &all, 1), out = XFixesCreateRegion(dpy, &hole, 1);
+	XFixesSubtractRegion(dpy, keep, keep, out);
+	XFixesSetWindowShapeRegion(dpy, overlay, ShapeBounding, 0, 0, keep);
+	XFixesDestroyRegion(dpy, keep);
+	XFixesDestroyRegion(dpy, out);
+	g->direct = 1;
+	direct_win = g;
+	full_damage = dirty = 1;
+}
+
+static void check_direct(double t)
+{
+	static double since, looked;
+	static Window which;
+	/* (Ended at once when it can't go on: the lock screen first of all.) */
+	if (direct_win && (locked_over() || expo.on || cube.on || spin.on)) { direct_end("the lock screen, the overview or the cube"); return; }
+	if (!direct_check && t - looked < 0.5) return;
+	direct_check = 0;
+	looked = t;
+	Win *c = direct_candidate();
+	if (direct_win && c != direct_win) { direct_end("covered, moved, or no longer in front"); since = 0; return; }
+	if (direct_win || !c) { if (!c) since = 0; return; }
+	if (c->id != which || since == 0) { which = c->id; since = t; direct_check = 1; return; }
+	if (t - since < 0.5) { direct_check = 1; return; }
+	direct_begin(c);
+}
+
 static void check_fills_screen(double t)
 {
 	static double since;
@@ -2900,6 +3078,7 @@ static void check_fills_screen(double t)
 		if (!f) { since = 0; return; }
 		if (f->id != which || since == 0) { which = f->id; since = t; return; }
 		if (t - since < 0.5) return;
+		if (direct_win) direct_end("one fills the screen");
 		say("%lx fills the screen: it draws straight to it", f->id);
 		for (Win *w = wins; w; w = w->next) free_pixmap(w);
 		XCompositeUnredirectSubwindows(dpy, root, CompositeRedirectManual);
@@ -3017,7 +3196,26 @@ int main(int argc, char **argv)
 	int n = 0;
 	GLXFBConfig *fc = glXChooseFBConfig(dpy, screen, fattr, &n);
 	if (!fc || !n) { XUngrabServer(dpy); die("no double-buffered OpenGL"); }
-	ctx = glXCreateNewContext(dpy, fc[0], GLX_RGBA_TYPE, NULL, True);
+	/* One with no depth or stencil buffer, which nothing here uses: GLX puts the deepest
+	 * first, and the first was a full screen of video memory held for nothing (3 MB of
+	 * the 12-inch PowerBook's 32 at 1024x768, 8 MB at 1920x1080). Its visual must be
+	 * the overlay window's depth. (The first, if none is.) */
+	XWindowAttributes oa;
+	int odepth = XGetWindowAttributes(dpy, overlay, &oa) ? oa.depth : 24, pick = 0, pd = -1, ps = -1;
+	for (int i = 0; i < n; i++) {
+		int d = 0, st = 0, ms = 0;
+		glXGetFBConfigAttrib(dpy, fc[i], GLX_DEPTH_SIZE, &d);
+		glXGetFBConfigAttrib(dpy, fc[i], GLX_STENCIL_SIZE, &st);
+		glXGetFBConfigAttrib(dpy, fc[i], GLX_SAMPLES, &ms);
+		XVisualInfo *vi = glXGetVisualFromFBConfig(dpy, fc[i]);
+		int vd = vi ? vi->depth : 0;
+		if (vi) XFree(vi);
+		if (d == 0 && st == 0 && ms <= 1 && vd == odepth) { pick = i; break; }
+	}
+	glXGetFBConfigAttrib(dpy, fc[pick], GLX_DEPTH_SIZE, &pd);
+	glXGetFBConfigAttrib(dpy, fc[pick], GLX_STENCIL_SIZE, &ps);
+	say("OpenGL config: depth %d, stencil %d (%s)", pd, ps, pd == 0 && ps == 0 ? "none held" : "the driver offers none without");
+	ctx = glXCreateNewContext(dpy, fc[pick], GLX_RGBA_TYPE, NULL, True);
 	XFree(fc);
 	if (!ctx || !glXMakeCurrent(dpy, overlay, ctx)) { XUngrabServer(dpy); die("no OpenGL context"); }
 	const char *glx = glXQueryExtensionsString(dpy, screen);
@@ -3091,6 +3289,29 @@ int main(int argc, char **argv)
 			glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
 		}
 	}
+	{
+		/* The effects as the card's video memory allows. The screen's size in bytes, S:
+		 * the screen itself, the back buffer and the wallpaper, 3S; the windows on show,
+		 * 2S more; the overview's kept pictures and the Spaces bar's, S more. Under 85% of
+		 * the memory: all of it. Without the kept pictures: light (the overview drawn as
+		 * it goes, the Spaces bar's desktops as plain tiles). Not even that: nothing is
+		 * composited, X draws the desktop. (The Mac mini's Radeon 9200 has 32 MB: at
+		 * 1920x1080, 3S alone is 24 MB; the 12-inch PowerBook's 32 MB at 1024x768
+		 * needs 18.) G4_EFFECTS_MEMORY=full, light or none says which, for tests. */
+		unsigned int mb = 0;
+		typedef Bool (*QueryRenderer)(int attribute, unsigned int *value);
+		QueryRenderer q = glx && strstr(glx, "GLX_MESA_query_renderer") ?
+			(QueryRenderer)glXGetProcAddress((const GLubyte *)"glXQueryCurrentRendererIntegerMESA") : NULL;
+		if (q) q(0x8187 /* GLX_RENDERER_VIDEO_MEMORY_MESA */, &mb);
+		double S = (double)sw * sh * 4 / (1024 * 1024), full_mb = 6 * S, light_mb = 5 * S;
+		const char *want = getenv("G4_EFFECTS_MEMORY");
+		int mode = want ? (!strcmp(want, "none") ? 0 : !strcmp(want, "light") ? 1 : 2)
+			   : !mb || full_mb <= 0.85 * mb ? 2 : light_mb <= 0.85 * mb ? 1 : 0;
+		say("video memory: %u MB%s; the effects need %.0f MB (%.0f light): %s", mb, mb ? "" : " (not said)", full_mb, light_mb,
+		    mode == 2 ? "all of them" : mode == 1 ? "light: no kept pictures" : "too little to composite");
+		if (mode == 0) { XUngrabServer(dpy); die("too little video memory to composite this screen"); }
+		effects_light = mode == 1;
+	}
 	say("renderer %s, OpenGL %s, buffer age %s, zero copy %s, kept screen %s", renderer, glGetString(GL_VERSION), buffer_age ? "yes" : "no", tfp ? "yes" : "no",
 	    subcopy ? (wait_msc ? "yes (the back buffer, region copies at the refresh)" : "yes (the back buffer, region copies)") : scene_ok ? "yes (a texture)" : "no");
 
@@ -3109,6 +3330,7 @@ int main(int argc, char **argv)
 	atom_utf8 = XInternAtom(dpy, "UTF8_STRING", False);
 	atom_appearance = XInternAtom(dpy, "_G4_APPEARANCE", False);
 	atom_active = XInternAtom(dpy, "_NET_ACTIVE_WINDOW", False);
+	atom_bypass = XInternAtom(dpy, "_NET_WM_BYPASS_COMPOSITOR", False);
 	/* The overview's keys (F9-F11, Control-Up and Down, or the person's: read_keys). */
 	atom_shortcuts = XInternAtom(dpy, "_G4_SHORTCUTS", False);
 	atom_overview = XInternAtom(dpy, "_G4_OVERVIEW", False);
@@ -3149,17 +3371,48 @@ int main(int argc, char **argv)
 			/* A new window, or one given to the root, goes on top (menus are made as they open). */
 			case CreateNotify: add(e.xcreatewindow.window, TOP); break;
 			case DestroyNotify: destroy(e.xdestroywindow.window); break;
-			case MapNotify: if ((w = find(e.xmap.window))) on_map(w); break;
-			case UnmapNotify: if ((w = find(e.xunmap.window))) on_unmap(w); break;
+			case MapNotify: if ((w = find(e.xmap.window))) on_map(w); direct_check = 1; break;
+			case UnmapNotify: if ((w = find(e.xunmap.window))) on_unmap(w); direct_check = 1; break;
 			case ReparentNotify:
 				if (e.xreparent.parent == root) add(e.xreparent.window, TOP); else destroy(e.xreparent.window);
 				break;
 			case ConfigureNotify:
-				if (e.xconfigure.window == root) { sw = e.xconfigure.width; sh = e.xconfigure.height;
+				direct_check = 1;
+				if (e.xconfigure.window == root) {
+					if (e.xconfigure.width == sw && e.xconfigure.height == sh) break;
+					/* The screen changed size (a game switching mode as it goes full screen,
+					 * a projector, Displays): everything kept at the old size goes. */
+					say("the screen is %dx%d now (it was %dx%d)", e.xconfigure.width, e.xconfigure.height, sw, sh);
+					sw = e.xconfigure.width; sh = e.xconfigure.height;
+					/* (The overlay window follows the root, but GL's buffers may not: with
+					 * region copies only, software GL kept them at the old size, and at
+					 * 800x600 everything was drawn 168 pixels low. One whole swap has it
+					 * look again; the frame after is drawn whole anyway.) */
+					XSync(dpy, False);
+					glXMakeCurrent(dpy, None, NULL);
+					glXMakeCurrent(dpy, overlay, ctx);
+					glXSwapBuffers(dpy, overlay);
 					glViewport(0, 0, sw, sh); glMatrixMode(GL_PROJECTION); glLoadIdentity();
 					glOrtho(0, sw, sh, 0, -1, 1); glMatrixMode(GL_MODELVIEW);
+					root_unbind();
 					if (root_tex) { glDeleteTextures(1, &root_tex); root_tex = 0; root_full = 1; }
-					scene_ok = 0;      /* (the kept screen was the old size: whole frames now) */
+					/* (The kept screen, made again at the new size: whole frames till then.) */
+					scene_ok = 0;
+					if (scene_fbo) {
+						if (scene_tex) glDeleteTextures(1, &scene_tex);
+						scene_tex = new_texture(sw, sh, 0);
+						glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, scene_fbo);
+						glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_RECTANGLE_ARB, scene_tex, 0);
+						scene_ok = glCheckFramebufferStatusEXT(GL_FRAMEBUFFER_EXT) == GL_FRAMEBUFFER_COMPLETE_EXT;
+						glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+					}
+					/* (A game drawing straight to the screen: its hole was cut for the old
+					 * size. The overview, the cube: laid out for it. All end.) */
+					if (direct_win) direct_end("the screen changed size");
+					if (expo.on) { expo.pick = NULL; expo_end(); }
+					cube.on = 0; spin.on = 0;
+					direct_check = 1;
+					ring_n = 0;
 					full_damage = dirty = 1; break; }
 				if ((w = find(e.xconfigure.window))) {
 					damage_win(w);
@@ -3178,6 +3431,7 @@ int main(int argc, char **argv)
 				}
 				break;
 			case CirculateNotify:
+				direct_check = 1;
 				if ((w = find(e.xcirculate.window))) {
 					unlink_win(w);
 					if (e.xcirculate.place == PlaceOnTop) { Win **p = &wins; while (*p) p = &(*p)->next; w->next = NULL; *p = w; }
@@ -3188,7 +3442,8 @@ int main(int argc, char **argv)
 			case PropertyNotify:
 				if (e.xproperty.window == root) {
 					if (e.xproperty.atom == atom_rootpmap || e.xproperty.atom == atom_esetroot) wallpaper();
-					else if (e.xproperty.atom == atom_cur_desktop) desktop_changed();
+					else if (e.xproperty.atom == atom_cur_desktop) { desktop_changed(); direct_check = 1; }
+					else if (e.xproperty.atom == atom_active) direct_check = 1;
 					else if (e.xproperty.atom == atom_shortcuts) read_keys();   /* (g4-shell has read them again) */
 					else if (e.xproperty.atom == atom_overview && e.xproperty.state == PropertyNewValue) overview_asked();   /* (a Hot Corner) */
 					else if (sp.on && e.xproperty.atom == atom_num_desktops) {
@@ -3202,6 +3457,10 @@ int main(int argc, char **argv)
 				} else if (e.xproperty.atom == atom_wm_state && (w = find_by_client(e.xproperty.window)) && w->mapped &&
 					   prop_card(w->client, atom_wm_state, WithdrawnState) == IconicState) {
 					snapshot(w);     /* going into the Dock: keep its picture while we can */
+				} else if (e.xproperty.atom == atom_bypass) {
+					direct_check = 1;
+				} else if (e.xproperty.atom == XA_WM_CLASS && (w = find(e.xproperty.window))) {
+					learn_lock_cover(w);
 				} else if (e.xproperty.atom == atom_desktop && (w = find_by_client(e.xproperty.window))) {
 					long was = w->desktop;
 					w->desktop = prop_card(w->client, atom_desktop, -1);
@@ -3270,6 +3529,10 @@ int main(int argc, char **argv)
 				} else if (e.type == damage_event + XDamageNotify) {
 					XDamageNotifyEvent *d = (XDamageNotifyEvent *)&e;
 					Win *dw = find(d->drawable);
+					if (dw && dw->direct) {     /* (X draws it: nothing for us to do) */
+						XDamageSubtract(dpy, d->damage, None, None);
+						continue;
+					}
 					/* A held window's program drawing its own window (most of it): its new
 					 * picture is ready a moment later. */
 					Win *held = NULL;
@@ -3332,6 +3595,7 @@ int main(int argc, char **argv)
 
 		check_screen();
 		check_fills_screen(t);
+		if (!bypass) check_direct(t);
 		/* Alive, at least twice a second, however busy (or asleep) it is. */
 		{
 			static double beat;
