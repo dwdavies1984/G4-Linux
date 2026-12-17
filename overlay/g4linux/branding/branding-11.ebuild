@@ -7,7 +7,8 @@ DESCRIPTION="G4 Linux's artwork, desktop session and system settings"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/branding"
 # LGPL-2.1+: the theme's widgets.css, GTK's Adwaita widget rules (scripts/theme/trim-adwaita.py)
-LICENSE="GPL-2 CC-BY-SA-4.0 LGPL-2.1+"
+# CC-BY-2.0 CC-BY-3.0 public-domain: the Tasman wallpapers' photographs (art/wallpapers/g4/CREDITS.md)
+LICENSE="GPL-2 CC-BY-SA-4.0 LGPL-2.1+ CC-BY-2.0 CC-BY-3.0 public-domain"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"
@@ -39,6 +40,8 @@ src_install() {
 	doins art/apps/dock/*.png
 	insinto /usr/share/g4linux/wallpapers
 	doins art/wallpapers/g4/*.jpg
+	# Who took the photographs, and their licences (CC BY and BY-SA ask for this).
+	doins art/wallpapers/g4/CREDITS.md
 	insinto /usr/share/g4linux/wallpapers/thumbs
 	doins art/wallpapers/g4/thumbs/*.jpg
 	if [[ -d art/wallpapers/g4/large ]]; then

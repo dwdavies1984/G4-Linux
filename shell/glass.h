@@ -5,7 +5,7 @@
 /* The wallpaper to start with: Tasman (else the G4 processor, AltiVec). */
 static const char *default_wallpaper(void)
 {
-	static const char *first[] = {DATA "/wallpapers/tasman.jpg", DATA "/wallpapers/AltiVec.jpg"};
+	static const char *first[] = {DATA "/wallpapers/split-apple.jpg", DATA "/wallpapers/tasman.jpg", DATA "/wallpapers/AltiVec.jpg"};
 	for (guint i = 0; i < G_N_ELEMENTS(first); i++)
 		if (g_file_test(first[i], G_FILE_TEST_EXISTS))
 			return first[i];
