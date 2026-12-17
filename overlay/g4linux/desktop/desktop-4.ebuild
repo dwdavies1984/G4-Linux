@@ -83,6 +83,7 @@ RDEPEND="
 	g4linux/today
 	g4linux/photos
 	g4linux/books
+	g4linux/dictionary
 	g4linux/pictures
 	g4linux/archive
 "

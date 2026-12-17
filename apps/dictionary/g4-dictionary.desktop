@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Dictionary
+GenericName=Dictionary and Thesaurus
+Comment=Look up words: their meanings, pronunciations, and other words for them
+Exec=g4-dictionary
+Icon=g4-dictionary
+Terminal=false
+StartupNotify=true
+StartupWMClass=Dictionary
+Categories=GTK;Office;Dictionary;
+Keywords=dictionary;thesaurus;define;definition;word;synonym;wordnet;
+Actions=look-up;
+
+[Desktop Action look-up]
+Name=Look Up Selection
+Exec=g4-dictionary --look-up

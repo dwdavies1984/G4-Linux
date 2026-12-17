@@ -275,6 +275,16 @@ ICONS["books"] = tile("#ffb648", "#ee6a0a",
     + "".join(f'<path d="M38 {52 + i * 9}c8-1.6 14-.6 20 1.8M90 {52 + i * 9}c-8-1.6-14-.6-20 1.8"/>' for i in range(4))
     + '</g>', middle="#f98c1f")
 
+# ---- Dictionary: a book bound in red, "Aa" on its cover ----
+cover = '<rect x="33" y="24" width="62" height="78" rx="6"/>'
+ICONS["dictionary"] = tile("#f3f4f7", "#c9ced8",
+    shadowed(cover, 2.6, .3) + '<g fill="url(#dc)">' + cover + '</g>'
+    + '<rect x="33" y="24" width="9" height="78" rx="4" fill="#000" opacity=".18"/>'
+    + '<path d="M95 30v66" stroke="#fff" stroke-width="2" opacity=".25"/>'
+    + '<text x="68" y="74" text-anchor="middle" font-family="DejaVu Serif, serif" font-weight="bold" font-size="30" fill="#f7e7c2">Aa</text>',
+    '<linearGradient id="dc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c2382f"/><stop offset="1" stop-color="#8e1f19"/></linearGradient>',
+    rim=.9)
+
 for name, svg in ICONS.items():
     with open(os.path.join(HERE, name + ".svg"), "w") as f:
         f.write(svg)
