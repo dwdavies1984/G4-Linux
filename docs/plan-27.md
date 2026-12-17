@@ -76,6 +76,11 @@ Dylan wants G4 Linux 27 to look and work like macOS 10.15 Catalina, "a nice vers
 
 **The menu bar, to redo as Catalina's** (Dylan, 17 December): the battery shows its icon only, with "Show Percentage" an option, off by default, and the processor's load and temperature reading becomes an option, off by default, since both widen the bar and break its layout. Both are kept in System Settings (Battery, and Dock & Menu Bar).
 
+**Games and full screen** (Dylan, 17 December; low priority): a game going full screen (SDL's mode switch, Chromium B.S.U. to 800x600) left the desktop broken until the screen was set back to 1024x768. To do:
+- the desktop (g4-shell, g4-wm, the compositor) follows screen-size changes and restores itself;
+- games that ask to change mode get the desktop's size instead (SDL's fullscreen-desktop, via SDL_VIDEO_X11_XRANDR=0 or our own default);
+- the compositor stands aside for windows that set _NET_WM_BYPASS_COMPOSITOR, as SDL games do, not only full-screen ones. Windowed, the game ran at ~20 fps with the processor 71% idle: the extra full-screen pass per frame is what the GeForce FX can't spare.
+
 **Apps that make sense on a G4**
 
 | Catalina | G4 Linux 27 |
