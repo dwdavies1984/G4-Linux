@@ -119,16 +119,18 @@ static gboolean judge_gl(void)
 	if (v)
 		sscanf(v, "%d.%d", &major, &minor);
 	gboolean soft = !r || strstr(r, "llvmpipe") || strstr(r, "softpipe") || strstr(r, "swrast") || strstr(r, "Software");
-	gboolean ok = (major > 2 || (major == 2 && minor >= 1)) && !soft;
+	gboolean forced = g_getenv("G4_VIDEOS_RENDER") && !strcmp(g_getenv("G4_VIDEOS_RENDER"), "gl");
+	gboolean ok = (major > 2 || (major == 2 && minor >= 1)) && (!soft || forced);
 	if (g_getenv("G4_VIDEOS_TIMING"))
 		g_printerr("g4-videos: OpenGL %s on %s: %s\n", v ? v : "?", r ? r : "?", ok ? "used" : "not used");
 	return ok;
 }
 
+/* (Asked for or not, never on OpenGL older than 2.1: GTK's GL area itself needs 2.0, and
+ * stops the program without it, as on a PowerBook's GeForce FX 5200, whose Mesa gives
+ * 1.5.) G4_VIDEOS_RENDER=gl allows a software OpenGL (llvmpipe), for the tests. */
 static gboolean want_gl(void)
 {
-	if (g_getenv("G4_VIDEOS_RENDER") && !strcmp(g_getenv("G4_VIDEOS_RENDER"), "gl"))
-		return TRUE;
 	if (gl_usable >= 0)
 		return gl_usable;
 	/* Once: a context on the screen, to ask what it is. */
@@ -331,8 +333,12 @@ static gboolean embed_draw(GtkWidget *w, cairo_t *cr, Engine *e)
 static void gl_realize(GtkGLArea *a, Engine *e)
 {
 	gtk_gl_area_make_current(a);
-	if (gtk_gl_area_get_error(a))
+	if (gtk_gl_area_get_error(a)) {
+		/* (no context to be had: the software renderer instead) */
+		if (e->calls.failed)
+			e->calls.failed(e->u, "gl");
 		return;
+	}
 	mpv_opengl_init_params init = {.get_proc_address = proc};
 	mpv_render_param params[] = {
 		{MPV_RENDER_PARAM_API_TYPE, (void *)MPV_RENDER_API_TYPE_OPENGL},

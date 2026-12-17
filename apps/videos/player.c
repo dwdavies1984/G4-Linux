@@ -16,6 +16,7 @@
 
 #include <glib/gstdio.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef struct {
@@ -157,6 +158,8 @@ static void on_state(gpointer u)
 
 /* ---- Size ---- */
 
+static gboolean close_later(gpointer u);
+
 static void on_ready(gpointer u, int w, int h, gboolean audio_only)
 {
 	Player *p = u;
@@ -188,17 +191,38 @@ static void on_ready(gpointer u, int w, int h, gboolean audio_only)
 			   engine_renderer(p->e));
 		timing_from = 0;
 	}
+	/* (for measuring: close by itself after so many seconds) */
+	const char *secs = g_getenv("G4_VIDEOS_SECONDS");
+	if (secs && atoi(secs) > 0)
+		g_timeout_add_seconds((guint)atoi(secs), close_later, p);
 }
 
 static void rebuild_engine(Player *p, double at);
+
+static gboolean rebuild_later(gpointer u)
+{
+	Player *p = u;
+	rebuild_engine(p, 0);
+	return G_SOURCE_REMOVE;
+}
+
+static gboolean close_later(gpointer u)
+{
+	Player *p = u;
+	gtk_window_close(GTK_WINDOW(p->win));
+	return G_SOURCE_REMOVE;
+}
 
 static void on_failed(gpointer u, const char *why)
 {
 	Player *p = u;
 	if (!g_strcmp0(why, "gl")) {
-		/* OpenGL wouldn't do (too old, say): mpv's software renderer instead. */
+		/* OpenGL wouldn't do (too old, say): mpv's software renderer instead (later: not
+		 * from inside the GL area's own realizing). */
+		if (g_getenv("G4_VIDEOS_TIMING"))
+			g_printerr("g4-videos: OpenGL can't be used here: the software renderer instead\n");
 		g_setenv("G4_VIDEOS_RENDER", "sw", TRUE);
-		rebuild_engine(p, store_resume_at(p->path));
+		g_idle_add(rebuild_later, p);
 		return;
 	}
 	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(p->win), GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_CLOSE,
