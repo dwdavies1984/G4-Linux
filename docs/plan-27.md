@@ -129,6 +129,10 @@ Dylan wants G4 Linux 27 to look and work like macOS 10.15 Catalina, "a nice vers
 | Pictures | planned | WebP; PDFs (taking MuPDF's place as the viewer). |
 | Browser | planned | Cloudflare's "checking your browser" page (Mike); JavaScript speed without a JIT. |
 
+## 3a. One stack, minimal libraries (Dylan's rule, 17 December)
+
+"We minimise bringing in new libraries unless genuinely needed on a wider front: we are aiming for a unified, fast desktop." One toolkit (GTK 3 with GLib, cairo, Pango); shared engines used by several parts (SQLite, libarchive, MuPDF, libmpv, GStreamer, OpenSSL/libcurl; WebKitGTK only for the Browser and Mail's HTML). A program that brings its own stack is replaced: VLC and qBittorrent brought Qt 6, and both are gone. Every new dependency names the other parts that use it, or it doesn't come in. The disc should fit a CD-R again.
+
 ## 4. The performance pass: a release gate (the user's call, 17 December)
 
 Before Tasman is released, once everything is built and working, every app and every part of the desktop gets measured and trimmed. A fast desktop is the sum of every small program, applet and daemon that runs, so the whole set is checked. This runs on the 12" PowerBook (1 GHz, 1.25 GB): the slowest common G4, so others only do better. A Mac mini with a Radeon 9200 is checked too, for the graphics.
