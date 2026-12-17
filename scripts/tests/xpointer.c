@@ -56,7 +56,9 @@ static Window find_class(Window w, const char *want, int depth)
 		int yes = (h.res_class && !strcmp(h.res_class, want)) || (h.res_name && !strcmp(h.res_name, want));
 		if (h.res_name) XFree(h.res_name);
 		if (h.res_class) XFree(h.res_class);
-		if (yes) return w;
+		/* (One that shows: not the unmapped "client leader" a GTK program makes.) */
+		XWindowAttributes a;
+		if (yes && XGetWindowAttributes(dpy, w, &a) && a.map_state == IsViewable) return w;
 	}
 	Window r, p, *kids = NULL;
 	unsigned n = 0;
@@ -106,6 +108,19 @@ int main(int argc, char **argv)
 			if (mod) XTestFakeKeyEvent(dpy, mod, True, 0);
 			if (k) { XTestFakeKeyEvent(dpy, k, True, 0); XTestFakeKeyEvent(dpy, k, False, 0); }
 			if (mod) XTestFakeKeyEvent(dpy, mod, False, 0);
+		} else if (!strcmp(s, "size") && i + 1 < argc) {
+			/* The window's size, as "W H" (to put it back after resize). */
+			Window w = find_class(DefaultRootWindow(dpy), argv[++i], 0);
+			XWindowAttributes a;
+			if (w && XGetWindowAttributes(dpy, w, &a)) printf("%d %d\n", a.width, a.height);
+			fflush(stdout);
+		} else if (!strcmp(s, "resize") && i + 3 < argc) {
+			/* Asked of the window manager, as a program asks: ConfigureRequest. */
+			Window w = find_class(DefaultRootWindow(dpy), argv[i + 1], 0);
+			if (w) XResizeWindow(dpy, w, (unsigned)atoi(argv[i + 2]), (unsigned)atoi(argv[i + 3]));
+			else fprintf(stderr, "xpointer: no window of class %s\n", argv[i + 1]);
+			XFlush(dpy);
+			i += 3;
 		} else if (!strcmp(s, "activate") && i + 1 < argc) {
 			Window w = find_class(DefaultRootWindow(dpy), argv[++i], 0);
 			if (!w) { fprintf(stderr, "xpointer: no window of class %s\n", argv[i]); continue; }

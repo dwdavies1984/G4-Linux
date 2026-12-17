@@ -167,7 +167,7 @@ static int bd_desk_ok, bd_bar_ok, bd_w, bd_h, bd_bh;
  * frames took the GeForce FX 30-60 ms). Boxes close together are merged. */
 #define NBOX 4
 static int boxes[NBOX][4], nbox;
-static int use_boxes;           /* G4_BOXES=1: separate boxes (off for now: see below) */
+static int use_boxes = 1;       /* separate boxes (G4_BOXES=0: one, as before) */
 static int clip[4];             /* the box being drawn now (all of the screen: 0 0 sw sh) */
 
 static void say(const char *f, ...)
@@ -326,7 +326,7 @@ static void read_effects(void)
 	if (access(path, F_OK) == 0) fx.genie = 0;
 	full_damage = dirty = 1;
 	say("effects: shadows %d fade %d genie %d cube %d wobbly %d", fx.shadows, fx.fade, fx.genie, fx.cube, fx.wobbly);
-	if (use_boxes || getenv("G4_PACE")) say("damage: %s%s%s", use_boxes ? "separate boxes (G4_BOXES)" : "one box",
+	if (!use_boxes || getenv("G4_PACE")) say("damage: %s%s%s", use_boxes ? "separate boxes" : "one box (G4_BOXES=0)",
 						getenv("G4_PACE") ? ", frames paced at ms " : "", getenv("G4_PACE") ? getenv("G4_PACE") : "");
 }
 
@@ -348,9 +348,9 @@ static void damage_rect(int x, int y, int w, int h)
 		if (y1 > box[3]) box[3] = y1;
 	}
 	dirty = 1;
-	/* (Off until checked on the GeForce FX: g4-compositor-4, with them, showed
-	 * Activity Monitor black, then grey, on the 12-inch PowerBook; the same frames in
-	 * the VM are right, scripts/tests/compositor-truth.sh. G4_BOXES=1 turns them on.) */
+	/* (On since g4-compositor-8, checked on the 12-inch PowerBook with screentruth:
+	 * the black Activity Monitor once blamed on them was its old GTK theme.
+	 * G4_BOXES=0: one box, as before.) */
 	if (!use_boxes) return;
 	/* Into the boxes: merged with one that it overlaps or lies close to (little drawn
 	 * for nothing), or with the nearest if there are four already. */
@@ -2917,7 +2917,7 @@ int main(int argc, char **argv)
 	watchdog();
 	signal(SIGUSR1, on_usr1);
 	signal(SIGUSR2, on_usr2);
-	use_boxes = getenv("G4_BOXES") && atoi(getenv("G4_BOXES"));
+	if (getenv("G4_BOXES")) use_boxes = atoi(getenv("G4_BOXES")) != 0;
 	if (!(dpy = XOpenDisplay(NULL))) die("no display");
 	screen = DefaultScreen(dpy); root = RootWindow(dpy, screen);
 	{
