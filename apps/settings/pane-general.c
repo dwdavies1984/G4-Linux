@@ -303,6 +303,8 @@ GtkWidget *general_build(void)
 	daemon_note = row_note(page, "Programs follow these settings while g4-settingsd runs (it starts with the desktop).");
 	gtk_widget_set_no_show_all(daemon_note, TRUE);
 	general_shown();
+	/* (the look changed elsewhere, or Auto at sunset: what the pane shows follows) */
+	g_signal_connect_swapped(gtk_settings_get_default(), "notify::gtk-color-scheme", G_CALLBACK(general_shown), NULL);
 	return page;
 }
 

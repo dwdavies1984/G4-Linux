@@ -40,7 +40,7 @@ static gboolean icon_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	Sheet *s = u;
 	double W = gtk_widget_get_allocated_width(w);
 	if (s->use_glyph)
-		draw_glyph(cr, s->glyph, 4, 4, W - 8, 0x0a78f0);
+		draw_glyph(cr, s->glyph, 4, 4, W - 8, theme_rgb("g4_accent", 0x0a78f0));   /* (the accent) */
 	else
 		draw_disk_icon(cr, &s->look, 0, 0, W);
 	return FALSE;

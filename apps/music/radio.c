@@ -91,8 +91,13 @@ static void cell(GtkTreeViewColumn *col, GtkCellRenderer *r, GtkTreeModel *m, Gt
 	gtk_tree_model_get(m, it, which, &text, R_STATION, &s, R_GENRE, &genre, -1);
 	gboolean now = s && player_station && !g_strcmp0(player_station->url, s->url);
 	g_object_set(r, "text", text ? text : "", "weight", genre || now ? 700 : 400, NULL);
-	if (which == R_NAME)
-		g_object_set(r, "foreground", now ? "#0a78f0" : NULL, NULL);
+	if (which == R_NAME) {
+		GdkRGBA accent = {.04, .47, .94, 1};   /* (the accent, as the theme has it: Light, Dark, any colour) */
+		if (now)
+			gtk_style_context_lookup_color(gtk_widget_get_style_context(gtk_tree_view_column_get_tree_view(col)), "g4_accent",
+						       &accent);
+		g_object_set(r, "foreground-rgba", now ? &accent : NULL, NULL);
+	}
 	g_free(text);
 }
 

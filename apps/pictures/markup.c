@@ -997,7 +997,9 @@ void markup_draw(Markup *m, cairo_t *cr, int page, double scale)
 		cairo_save(cr);
 		cairo_set_line_width(cr, px);
 		cairo_set_dash(cr, &dash, 1, 0);
-		cairo_set_source_rgb(cr, .04, .47, .94);
+		GdkRGBA accent = {.04, .47, .94, 1};   /* (the accent, as the theme has it) */
+		gtk_style_context_lookup_color(gtk_widget_get_style_context(GTK_WIDGET(m->parent)), "g4_accent", &accent);
+		gdk_cairo_set_source_rgba(cr, &accent);
 		cairo_rectangle(cr, a - 3 * px, b - 3 * px, c - a + 6 * px, d - b + 6 * px);
 		cairo_stroke(cr);
 		cairo_restore(cr);

@@ -859,6 +859,31 @@ static gboolean on_delete_event(GtkWidget *w, GdkEvent *e, gpointer u)
 	return FALSE;
 }
 
+/* The G4 theme's colour names (g4_text, g4_accent...), for when another GTK theme is in use: the theme's own
+ * colors-light.css at the lowest priority, so when G4 is the theme its colours (Light or Dark) always win,
+ * and under any other theme no window of ours goes black for want of a name. */
+static void g4_colour_fallback(void)
+{
+	static gboolean done;
+	if (done)
+		return;
+	done = TRUE;
+	for (const char *const *d = g_get_system_data_dirs(); *d; d++) {
+		char *f = g_build_filename(*d, "themes", "G4", "gtk-3.0", "colors-light.css", NULL);
+		gboolean have = g_file_test(f, G_FILE_TEST_EXISTS);
+		if (have) {
+			GtkCssProvider *p = gtk_css_provider_new();
+			if (gtk_css_provider_load_from_path(p, f, NULL))
+				gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(p),
+									  GTK_STYLE_PROVIDER_PRIORITY_FALLBACK);
+			g_object_unref(p);
+		}
+		g_free(f);
+		if (have)
+			return;
+	}
+}
+
 void window_new(void)
 {
 	if (main_window) {
@@ -866,6 +891,7 @@ void window_new(void)
 		return;
 	}
 	target = (SyncTarget){.kind = DAV_CARDDAV, .root = vdir_root(DAV_CARDDAV)};
+	g4_colour_fallback();
 	GtkCssProvider *css = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(css, CSS, -1, NULL);
 	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
