@@ -2540,6 +2540,28 @@ def fq_state(s, c):
     return dict(sheet=v[0], sel=v[1], rows=[(v[2 + 2 * i], v[3 + 2 * i]) for i in range((len(v) - 2) // 2)])
 
 
+def t_force_quit_menu(s):
+    """The menu bar's Force Quit… (the G4 menu sends _G4_FORCE_QUIT to the root, as g4-shell
+    does): the same window as Command-Option-Escape, in front; asked again while it's open,
+    that one comes forward, not a second."""
+    bars(s)
+    calm = s.spawn([sys.executable, HERE + '/xclient.py', 'window', 'Calm', '--pid', '--class', 'Calm'], 'calm')
+    cw = s.find('Calm')
+    check(wait_for(lambda: s.active() == cw), 'Calm in front')
+    s.message(None, '_G4_FORCE_QUIT', 0)          # (CurrentTime, as the shell sends it)
+    check(wait_for(lambda: fq_window(s) is not None), 'Force Quit Applications opened')
+    fq = fq_window(s)
+    check(wait_for(lambda: s.active() == fq and fq_state(s, fq) is not None), 'in front')
+    check(cw in [r[0] for r in fq_state(s, fq)['rows']], 'Calm listed')
+    s.message(cw, '_NET_ACTIVE_WINDOW', 2, 0, 0)
+    check(wait_for(lambda: s.active() == cw), 'Calm in front again')
+    s.message(None, '_G4_FORCE_QUIT', 0)
+    check(wait_for(lambda: s.active() == fq), 'asked again: the same window forward')
+    n = sum(1 for w in s.clients() if s.prop(s.win(w), '_NET_WM_NAME') == 'Force Quit Applications')
+    check(n == 1, 'one Force Quit window: %d' % n)
+    xdo('key', 'Escape')
+    check(wait_for(lambda: fq_window(s) is None), 'Escape closes it')
+
 def t_force_quit(s):
     """Command-Option-Escape: Force Quit Applications, a window of the programs open (never
     the desktop's own, nor itself); one that has stopped shown "(not responding)" within
@@ -2897,7 +2919,7 @@ TESTS = [t_startup, t_xterm, t_gtk, t_chooser, t_csd, t_tk, t_transient, t_modal
          t_moveresize, t_sync, t_click_focus, t_close_focus, t_layers, t_take_focus, t_screen_resize, t_screen_restore, t_fullscreen_game, t_monitors, t_mpv, t_wmaker, t_titles, t_log, t_snap_drag, t_snap_unsnap, t_snap_keys, t_snap_split,
          t_snap_hints, t_snap_restart, t_fullscreen_reveal, t_reused_ids, t_tile_real, t_tile_minimums,
          t_tile_seam, t_terminal_padding, t_snap_assist,
-         t_switcher, t_switcher_windows, t_force_quit, t_close_offer, t_look, t_desktops_dynamic, t_looks]
+         t_switcher, t_switcher_windows, t_force_quit, t_force_quit_menu, t_close_offer, t_look, t_desktops_dynamic, t_looks]
 
 
 def sanitizer_reports():

@@ -491,6 +491,13 @@ void handle_client_message(XClientMessageEvent *e)
 		}
 		return;
 	}
+	if (t == A(G4_FORCE_QUIT) && e->window == root) {
+		/* The menu bar's Force Quit… (the G4 menu): the window Option-Command-Escape
+		 * opens, in front. (Its time, or ours: the shell sends CurrentTime.) */
+		Time when = CARD32(e->data.l[0]);
+		fq_open(when ? when : last_time);
+		return;
+	}
 	if (t == A(NET_REQUEST_FRAME_EXTENTS)) {
 		if (c)
 			set_frame_extents(c->win, c->fullscreen ? (Extents){0, 0, 0, 0} : c->ext);
