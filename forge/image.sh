@@ -163,6 +163,15 @@ log "Removing build-only packages (emerge --depclean, emulated: takes a while)"
 in_chroot "$IMG" "emerge --depclean --with-bdeps=n --color=n" > "$ROOT/out/logs/image-depclean.log" 2>&1 ||
   { echo "depclean failed: see out/logs/image-depclean.log" >&2; exit 1; }
 grep -E '^Number removed' "$ROOT/out/logs/image-depclean.log" | sed 's/^/   /' || true
+# This release's kernel only. The build root keeps the kernels before it, side by side,
+# for its own updates (each 20 MB on the disc: 2026.12.5 carried three).
+for d in "$IMG"/var/db/pkg/sys-kernel/g4linux-kernel-*; do
+  [ -d "$d" ] || continue
+  grep -q " /boot/vmlinux-$release " "$d/CONTENTS" 2>/dev/null && continue
+  in_chroot "$IMG" "emerge --unmerge --quiet --color=n =sys-kernel/${d##*/}" > /dev/null 2>&1 ||
+    { echo "could not remove ${d##*/} from the image" >&2; exit 1; }
+  echo "   removed ${d##*/} (not this release's kernel)"
+done
 # Games and office programs are App Store downloads, never on the disc. The build
 # root holds them (that is where the App Store's packages are made), so depclean
 # must have taken them all: one left behind means a list above asks for it.
@@ -208,6 +217,24 @@ sudo find "$IMG/usr/share/doc" -mindepth 1 -maxdepth 1 ! -name 'claude-g4-*' -ex
 sudo rm -rf "$IMG"/usr/share/info/* "$IMG"/usr/share/gtk-doc/*
 sudo find "$IMG/usr/share/locale" -mindepth 1 -maxdepth 1 -type d ! -name en ! -name 'en_*' -exec rm -rf {} +
 
+# What nobody using the Mac misses, so that the disc is a CD again (docs/park/disc-size.md).
+log "Leaving out what nobody using the Mac needs"
+# The cursors the desktop uses (macOS); apple-cursor installs their white twin too.
+sudo rm -rf "$IMG/usr/share/icons/macOS-White"
+# Static libraries and libtool's archives: nothing on the Mac links against them. (Not
+# the compiler's own, nor glibc's *_nonshared.a, which every link needs.)
+sudo find "$IMG/usr/lib" -xdev \( -name '*.a' -o -name '*.la' \) -type f \
+  ! -path '*/usr/lib/gcc/*' ! -name '*_nonshared.a' -delete
+# The English thesaurus (LibreOffice's: nothing on the disc reads it).
+sudo rm -rf "$IMG/usr/share/mythes"
+# URW's fonts: Books' three reading faces (P052, C059 and Nimbus Roman), as OpenType.
+# The 35 base fonts came four times over (OpenType, TrueType, Type 1 and metrics).
+if sudo test -d "$IMG/usr/share/fonts/urw-fonts"; then
+  sudo find "$IMG/usr/share/fonts/urw-fonts" -type f ! \( -name 'P052-*.otf' -o -name 'C059-*.otf' \
+    -o -name 'NimbusRoman-*.otf' \) -delete
+  in_chroot "$IMG" "cd /usr/share/fonts/urw-fonts && mkfontscale && mkfontdir && fc-cache -f ." > /dev/null 2>&1 || true
+fi
+
 # The AirPort Extreme's firmware active from the start, as on the personal edition
 # (Gentoo's b43-firmware puts it in /lib/firmware/b43): the same Broadcom files the
 # disc carries in /usr/share/g4linux/wifi-firmware, readable by all. Switched off
@@ -227,6 +254,10 @@ moddir="$IMG/lib/modules"; [ -L "$IMG/lib" ] && moddir="$IMG/usr/lib/modules"
 sudo test -s "$IMG/boot/vmlinux-$release" && sudo test -d "$moddir/$release" ||
   { echo "the image has no kernel $release: see out/logs/kernel-package.log" >&2; exit 1; }
 sudo rm -f "$moddir/$release/build" "$moddir/$release/source"
+# (and no other kernel's modules, owned by no package any more)
+for d in "$moddir"/*; do
+  [ "${d##*/}" = "$release" ] || sudo rm -rf "$d"
+done
 
 # ---- 5. The machine's settings ----
 log "Applying G4 Linux's settings (g4-setup)"
@@ -252,6 +283,9 @@ verify-signature = true
 EOF
 # Never ship the forge's address book or machine identity.
 sudo rm -f "$IMG/etc/resolv.conf" "$IMG/etc/machine-id" "$IMG/var/lib/dbus/machine-id"
+# Source tarballs: our own packages' (built for the image after the copy) land here.
+# Already compressed, they cost the disc every byte (51 MB on 2026.12.5's).
+sudo find "$IMG/var/cache/distfiles" -mindepth 1 -delete
 sudo find "$IMG/tmp" "$IMG/var/tmp" -mindepth 1 -delete
 
 # ---- 6. Squash ----

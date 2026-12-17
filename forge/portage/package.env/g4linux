@@ -1,2 +1,3 @@
 # Per-package build settings (forge/portage/env).
 media-video/ffmpeg ffmpeg-altivec.conf
+app-text/mupdf mupdf-cjk-fallback.conf
