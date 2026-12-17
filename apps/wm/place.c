@@ -210,3 +210,30 @@ void clamp_to_workarea(Client *c)
 	if (x != c->x || y != c->y)
 		move_resize(c, x, y, c->w, c->h);
 }
+
+/* The screen has changed size: a window that no longer fits is made smaller (as far as
+ * its minimum size lets it), and one that fits is moved wholly into the work area (it
+ * was wholly on the screen before); one that can't fit keeps its title bar reachable. */
+void fit_to_screen(Client *c)
+{
+	if (!c->decorated || c->fullscreen || c->type == T_DOCK || c->type == T_DESKTOP)
+		return;
+	Rect wa = workarea_of(monitor_of(c));
+	Rect f = frame_rect(c);
+	int w = c->w, h = c->h;
+	if (f.w > wa.w)
+		w -= f.w - wa.w;
+	if (f.h > wa.h)
+		h -= f.h - wa.h;
+	if (w != c->w || h != c->h)
+		constrain_size(c, &w, &h, false);
+	int fw = w + c->ext.l + c->ext.r, fh = h + c->ext.t + c->ext.b;
+	int x = c->x, y = c->y;
+	if (fw <= wa.w)
+		x = CLAMP(x, wa.x, wa.x + wa.w - fw);
+	if (fh <= wa.h)
+		y = CLAMP(y, wa.y, wa.y + wa.h - fh);
+	if (x != c->x || y != c->y || w != c->w || h != c->h)
+		move_resize(c, x, y, w, h);
+	clamp_to_workarea(c);
+}

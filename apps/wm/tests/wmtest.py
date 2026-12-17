@@ -1277,6 +1277,72 @@ def t_screen_resize(s):
         n.stop_wm_only()
 
 
+def t_screen_restore(s):
+    """The screen smaller for a while (a game's 800x600) and back: windows fitted to it, every
+    Space's (shrunk if too wide, wholly on it if they fit), tiles and zoomed ones following it;
+    back at 1024x768, each where it was, but for one moved meanwhile."""
+    n = nested(s, ['-screen', '%dx%d' % (SW, SH), '-resizeable'])
+    try:
+        env = n.env
+        xr = lambda *a: subprocess.run(['xrandr'] + list(a), env=env, stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL)
+        key = lambda k: subprocess.run(['xdotool', 'key', k], env=env)
+        dock(n, 'Menu Bar', 0, 24, top=24)
+        dock(n, 'Dock', SH - 70, 70, bottom=70)
+        at = lambda name, w, h, x, y: n.make(name, w, h, x=x, y=y, hints=dict(flags=Xutil.USPosition, x=x, y=y))
+        placed = at('Placed', 300, 200, 600, 400)
+        wide = at('Wide', 900, 500, 50, 60)
+        moved = at('Moved', 300, 200, 100, 300)
+        away = at('Away', 300, 200, 650, 450)
+        n.message(away, '_NET_WM_DESKTOP', 1, 2)
+        check(wait_for(lambda: n.prop(n.win(away), '_NET_WM_DESKTOP') == [1]), 'one on the second Space')
+        zoomed = at('Zoomed', 300, 200, 200, 150)
+        n.set_state(zoomed, 1, '_NET_WM_STATE_MAXIMIZED_VERT', '_NET_WM_STATE_MAXIMIZED_HORZ')
+        check(wait_for(lambda: n.geom(n.frame(zoomed))[2] == SW), 'zoomed')
+        tile = at('Tile', 300, 200, 300, 200)
+        check(wait_for(lambda: n.active() == tile), 'the tile in front')
+        key('super+alt+Left')
+        check(wait_for(lambda: n.geom(n.frame(tile))[:3] == (0, 24, SW // 2)), 'snapped to the left half: %r' %
+              (n.geom(n.frame(tile)),))
+        before = {w: n.geom(n.frame(w)) for w in (placed, wide, moved, away)}
+
+        xr('-s', '800x600')
+        check(wait_for(lambda: n.prop(n.root, '_NET_DESKTOP_GEOMETRY') == [800, 600], 5), 'smaller: %r' %
+              n.prop(n.root, '_NET_DESKTOP_GEOMETRY'))
+        wa = (0, 24, 800, 600 - 24 - 70)
+        inside = lambda g: g[0] >= wa[0] and g[1] >= wa[1] and g[0] + g[2] <= wa[0] + wa[2] and g[1] + g[3] <= wa[1] + wa[3]
+        for w, what in [(placed, 'the window at 600,400'), (away, "the second Space's"), (moved, 'the one at 100,300')]:
+            check(wait_for(lambda: inside(n.geom(n.frame(w)))), '%s wholly on the smaller screen: %r' %
+                  (what, n.geom(n.frame(w))))
+        check(wait_for(lambda: n.geom(n.frame(wide))[2] <= 800 and inside(n.geom(n.frame(wide)))),
+              'the 900-wide one shrunk to fit: %r' % (n.geom(n.frame(wide)),))
+        check(wait_for(lambda: n.geom(n.frame(zoomed))[2] == 800), 'zoomed: the smaller screen: %r' %
+              (n.geom(n.frame(zoomed)),))
+        check(wait_for(lambda: n.geom(n.frame(tile))[:3] == (0, 24, 400)), 'the tile: the left half of it: %r' %
+              (n.geom(n.frame(tile)),))
+        # Meanwhile the program moves one itself.
+        n.d.create_resource_object('window', moved).configure(x=420, y=330)
+        n.d.flush()
+        check(wait_for(lambda: n.geom(n.frame(moved))[:2] != before[moved][:2] and
+                       abs(n.geom(n.frame(moved))[0] - 420) < 30), 'one moved meanwhile: %r' % (n.geom(n.frame(moved)),))
+        moved_at = n.geom(n.frame(moved))
+
+        xr('-s', '%dx%d' % (SW, SH))
+        check(wait_for(lambda: n.prop(n.root, '_NET_DESKTOP_GEOMETRY') == [SW, SH], 5), 'back to %dx%d' % (SW, SH))
+        for w, what in [(placed, 'the window at 600,400'), (wide, 'the 900-wide one'), (away, "the second Space's")]:
+            check(wait_for(lambda: n.geom(n.frame(w)) == before[w]), '%s back where it was: %r, was %r' %
+                  (what, n.geom(n.frame(w)), before[w]))
+        check(n.geom(n.frame(moved)) == moved_at, 'the one moved meanwhile left where it was moved to: %r' %
+              (n.geom(n.frame(moved)),))
+        check(wait_for(lambda: n.geom(n.frame(zoomed))[2] == SW), 'zoomed: the whole width again')
+        check(wait_for(lambda: n.geom(n.frame(tile))[:3] == (0, 24, SW // 2)), 'the tile: the left half again: %r' %
+              (n.geom(n.frame(tile)),))
+        check(n.prop(n.win(away), '_NET_WM_DESKTOP') == [1], 'still on the second Space')
+        check(n.wm.poll() is None, 'g4-wm still running')
+    finally:
+        n.stop_wm_only()
+
+
 def t_mpv(s):
     """mpv: full screen by itself (--fs) and out again with its f key, framed again."""
     s.spawn(['mpv', '--fs', '--vo=x11', '--no-audio', '--loop=inf', '--title=mpv test', '--no-config',
@@ -2773,7 +2839,7 @@ def t_desktops_dynamic(s):
 TESTS = [t_startup, t_xterm, t_gtk, t_chooser, t_csd, t_tk, t_transient, t_modal, t_override, t_selfresize,
          t_hints, t_fullscreen, t_minimise, t_desktops, t_struts, t_crash, t_stress, t_close, t_focus_stealing,
          t_restart, t_replace, t_exit, t_move, t_keys, t_shaped, t_frame_extents, t_argb, t_zenity, t_adopt,
-         t_moveresize, t_sync, t_click_focus, t_close_focus, t_layers, t_take_focus, t_screen_resize, t_monitors, t_mpv, t_wmaker, t_titles, t_log, t_snap_drag, t_snap_unsnap, t_snap_keys, t_snap_split,
+         t_moveresize, t_sync, t_click_focus, t_close_focus, t_layers, t_take_focus, t_screen_resize, t_screen_restore, t_monitors, t_mpv, t_wmaker, t_titles, t_log, t_snap_drag, t_snap_unsnap, t_snap_keys, t_snap_split,
          t_snap_hints, t_snap_restart, t_fullscreen_reveal, t_reused_ids, t_tile_real, t_tile_minimums,
          t_tile_seam, t_terminal_padding, t_snap_assist,
          t_switcher, t_switcher_windows, t_force_quit, t_close_offer, t_look, t_desktops_dynamic, t_looks]

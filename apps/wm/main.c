@@ -268,22 +268,53 @@ static void adopt_windows(void)
 
 /* ---- Events ---- */
 
+/* The screen has changed size (xrandr; a game switching mode; a projector). Full-screen,
+ * zoomed and snapped windows follow it (their places are kept as states and fractions);
+ * the rest are fitted to it, every Space's, and given back their places when the screen
+ * returns to the size they were arranged at, unless someone has moved them since. The
+ * work area follows the menu bar and Dock (update_workarea), which move by themselves. */
 static void root_resized(int w, int h)
 {
 	if (w == sw && h == sh)
 		return;
-	say("the screen is now %dx%d", w, h);
+	int osw = sw, osh = sh;
+	say("the screen is now %dx%d (was %dx%d)", w, h, osw, osh);
 	sw = w;
 	sh = h;
 	monitors_init();
-	for (Client *c = clients; c; c = c->next) {
+	for (Client *c = clients; c; c = c->next)
 		if (c->has_strut)
 			read_strut(c);
-		if (c->fullscreen || c->max_v || c->max_h || c->snap)
+	int restored = 0, fitted = 0;
+	for (Client *c = clients; c; c = c->next) {
+		if (c->fullscreen || c->max_v || c->max_h || c->snap) {
 			refit(c);
-		else if (c->decorated)
+			continue;
+		}
+		if (!c->decorated || c->type == T_DOCK || c->type == T_DESKTOP)
+			continue;
+		Rect now = {c->x, c->y, c->w, c->h};
+		bool untouched = c->home.valid && !memcmp(&now, &c->fit, sizeof now);
+		if (untouched && c->home.sw == sw && c->home.sh == sh) {
+			move_resize(c, c->home.r.x, c->home.r.y, c->home.r.w, c->home.r.h);
+			c->home.valid = false;
 			clamp_to_workarea(c);
+			restored++;
+			continue;
+		}
+		/* (arranged at the size before: that's the place to give back) */
+		if (!untouched) {
+			c->home.sw = osw;
+			c->home.sh = osh;
+			c->home.r = now;
+			c->home.valid = true;
+		}
+		fit_to_screen(c);
+		c->fit = (Rect){c->x, c->y, c->w, c->h};
+		fitted++;
 	}
+	if (restored || fitted)
+		debug("%d window(s) given back their places, %d fitted", restored, fitted);
 	dirty_workarea = dirty_stack = true;
 }
 

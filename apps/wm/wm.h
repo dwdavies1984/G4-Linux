@@ -106,6 +106,12 @@ struct Client {
 	long strut[12];
 	bool has_strut;
 
+	/* The screen changing size (xrandr; a game's mode switch): where it was at the size
+	 * it was arranged at, given back when the screen is that size again, if no one has
+	 * moved or resized it since (it is still where g4-wm last put it, `fit`). */
+	struct { int sw, sh; Rect r; bool valid; } home;
+	Rect fit;
+
 	/* Focus stealing prevention */
 	Window user_time_win;       /* where _NET_WM_USER_TIME is kept (often the window itself) */
 	Time user_time;
@@ -324,6 +330,7 @@ Rect workarea_of(Rect mon);
 Rect frame_rect(Client *c);
 void place(Client *c);
 void clamp_to_workarea(Client *c);
+void fit_to_screen(Client *c);
 
 /* ---- input.c ---- */
 void keys_grab(void);

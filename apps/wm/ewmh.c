@@ -253,10 +253,17 @@ void update_workarea(void)
 	/* Zoomed and full-screen windows follow it; and no title bar is left under the
 	 * menu bar (it may have come after the windows did, at login). */
 	for (Client *c = clients; c; c = c->next) {
-		if (c->max_v || c->max_h || c->fullscreen || c->snap)
+		if (c->max_v || c->max_h || c->fullscreen || c->snap) {
 			refit(c);
-		else if (c->decorated && !c->managing)
+		} else if (c->decorated && !c->managing) {
+			/* (a window waiting for its place back, moved by this alone, is still
+			 * untouched: see root_resized) */
+			Rect now = {c->x, c->y, c->w, c->h};
+			bool untouched = c->home.valid && !memcmp(&now, &c->fit, sizeof now);
 			clamp_to_workarea(c);
+			if (untouched)
+				c->fit = (Rect){c->x, c->y, c->w, c->h};
+		}
 	}
 }
 
