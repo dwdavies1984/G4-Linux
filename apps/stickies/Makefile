@@ -14,7 +14,7 @@ LDLIBS += $(shell $(PKG_CONFIG) --libs $(PKGS))
 
 all: g4-stickies
 
-g4-stickies: stickies.c Makefile
+g4-stickies: stickies.c linger.h Makefile
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ stickies.c $(LDLIBS)
 
 install: g4-stickies

@@ -84,6 +84,23 @@ else
 	fi
 fi
 
+# ---- The screen must be on and unlocked: under the lock screen (or with the display
+# asleep) windows are hidden, their drawing is clipped to nothing, X reports no damage,
+# and nothing is drawn as it would be: start-up and idle would both be wrong. ----
+screen_check() {
+	rt=$(asuser sh -c 'echo ${XDG_RUNTIME_DIR:-/run/user/$(id -u)}')
+	if ls "$rt"/g4-lock/locked* > /dev/null 2>&1; then
+		echo "measure.sh: the screen is locked: unlock it first (windows under the lock screen aren't drawn)" >&2
+		return 1
+	fi
+	if asuser xset q 2> /dev/null | grep -q "Monitor is Off"; then
+		echo "measure.sh: the display is asleep: wake it first" >&2
+		return 1
+	fi
+	return 0
+}
+screen_check || exit 1
+
 # ---- Reading /proc ----
 uptime_s() { cut -d' ' -f1 /proc/uptime; }
 pss_kb() {      # PIDS: their PSS added up, in kB ("-": not permitted)
@@ -224,7 +241,9 @@ measure_app() {         # NAME CLASS MODE COMMAND...
 		say "$name: not installed"
 		return
 	fi
-	envs=""
+	# Programs that stay open a while after their last window (apps/*/linger.h) are told
+	# not to, so each start is a fresh one and closing it quits it, as before.
+	envs="G4_NO_LINGER=1"
 	note=""
 	# term:DIR: a program whose windows mustn't be closed (closing a sticky note deletes
 	# it): it is quit with SIGTERM instead, and what its first run makes in ~/DIR (or
@@ -235,7 +254,7 @@ measure_app() {         # NAME CLASS MODE COMMAND...
 	if running "$prog"; then
 		[ "$mode" = term ] && mode=single
 		case $mode in
-		fresh) envs="G4_$(basename "$prog" | sed 's/^g4-//' | tr 'a-z-' 'A-Z_')_NO_UNIQUE=1"; note="a second copy: one was open" ;;
+		fresh) envs="$envs G4_$(basename "$prog" | sed 's/^g4-//' | tr 'a-z-' 'A-Z_')_NO_UNIQUE=1"; note="a second copy: one was open" ;;
 		daemon) note="its window, from the running daemon" ;;
 		single)
 			# No second copy is possible: measured where it runs, as it is.

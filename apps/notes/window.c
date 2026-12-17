@@ -818,7 +818,18 @@ static void cmd_close(void)
 
 static void cmd_quit(void)
 {
-	gtk_window_close(w.win);
+	notes_quit();
+}
+
+/* Quit: save, then end (not just close the window, after which Notes would stay
+ * running a while: linger.h). */
+void notes_quit(void)
+{
+	if (w.win) {
+		save_now();
+		settings_save();
+	}
+	g_application_quit(G_APPLICATION(notes_app));
 }
 
 /* ---- Menus ---- */
@@ -1174,6 +1185,17 @@ static void on_search(GtkSearchEntry *e, gpointer u)
 	fill_notes(searching() ? -1 : 0);
 }
 
+/* The window has gone, and Notes may stay running a while (linger.h): save what is
+ * left to save (its parts are still there while "destroy" runs), then forget it all, so
+ * that the next window starts as the first did. */
+static void on_win_destroy(GtkWidget *wd, gpointer u)
+{
+	(void)wd;
+	(void)u;
+	save_now();
+	memset(&w, 0, sizeof w);
+}
+
 static gboolean on_delete_event(GtkWidget *wd, GdkEvent *e, gpointer u)
 {
 	(void)wd; (void)e; (void)u;
@@ -1324,6 +1346,7 @@ static void build(void)
 
 	g_signal_connect(win, "key-press-event", G_CALLBACK(on_key), NULL);
 	g_signal_connect(win, "delete-event", G_CALLBACK(on_delete_event), NULL);
+	g_signal_connect(win, "destroy", G_CALLBACK(on_win_destroy), NULL);
 	gtk_widget_show_all(box);
 	gtk_widget_set_visible(w.side, w.sidebar);
 }
@@ -1474,6 +1497,15 @@ void notes_startup(void)
 
 void notes_activate(void)
 {
+	/* Its window closed and Notes stayed running (linger.h): a new one, at the folder
+	 * and note it was showing. */
+	if (!w.win) {
+		settings_load();
+		build();
+		w.folder = set_folder;
+		fill_folders();
+		fill_notes(set_note ? set_note : 0);
+	}
 	gtk_window_present(w.win);
 }
 

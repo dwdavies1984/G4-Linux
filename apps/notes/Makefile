@@ -21,6 +21,7 @@ g4-notes: $(OBJ)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) $(LDLIBS)
 
 $(OBJ): notes.h Makefile
+main.o: linger.h
 
 install: g4-notes
 	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/share/applications \

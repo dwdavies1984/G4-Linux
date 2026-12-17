@@ -6,6 +6,7 @@
  * (over D-Bus) and exits, rather than starting GTK again, which takes a second or
  * more on a G4. */
 #include "calculator.h"
+#include "linger.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -92,6 +93,7 @@ int main(int argc, char **argv)
 	gboolean unique = have_session_bus() && !g_getenv("G4_CALCULATOR_NO_UNIQUE");
 	calc_app = gtk_application_new(CALC_APP_ID, G_APPLICATION_HANDLES_COMMAND_LINE |
 						    (unique ? 0 : G_APPLICATION_NON_UNIQUE));
+	linger_install(calc_app, NULL);         /* open for five minutes after the last window (linger.h) */
 	g_signal_connect(calc_app, "startup", G_CALLBACK(on_startup), NULL);
 	g_signal_connect(calc_app, "activate", G_CALLBACK(on_activate), NULL);
 	g_signal_connect(calc_app, "command-line", G_CALLBACK(on_command_line), NULL);

@@ -5,6 +5,7 @@
  * The first g4-text stays running and draws every window; each later one hands its
  * files to it over D-Bus (GApplication's "open") and exits. */
 #include "text.h"
+#include "linger.h"
 
 #include <stdio.h>
 
@@ -72,6 +73,7 @@ int main(int argc, char **argv)
 		"Text: G4 Linux's text editor. Opens each FILE in its own window (a FILE that\n"
 		"doesn't exist yet is made when saved); with none, a new document.");
 	g_signal_connect(text_app, "handle-local-options", G_CALLBACK(on_local_options), NULL);
+	linger_install(text_app, text_quit);    /* open for five minutes after the last window (linger.h) */
 	g_signal_connect(text_app, "startup", G_CALLBACK(on_startup), NULL);
 	g_signal_connect(text_app, "activate", G_CALLBACK(on_activate), NULL);
 	g_signal_connect(text_app, "open", G_CALLBACK(on_open), NULL);

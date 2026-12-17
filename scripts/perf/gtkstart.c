@@ -10,7 +10,8 @@
  *   icon        the first icon from the icon theme (its caches, an SVG drawn)
  *   window      a window like a small app's, mapped and first drawn
  *
- *   gtkstart     (with GDK_GL=disable, GTK_THEME=Adwaita... to compare)
+ *   gtkstart [--split]   (--split: the first text a step at a time; and with
+ *                        GDK_GL=disable, GTK_THEME=Adwaita... to compare)
  *
  * It needs no help: it prints the times and quits after its first frame. */
 #include <fontconfig/fontconfig.h>
@@ -83,6 +84,47 @@ int main(int argc, char **argv)
 	t = now();
 	FcInit();
 	printf("fontconfig  %6.0f ms  (+%.0f)\n", (now() - t_start) * 1e3, (now() - t) * 1e3);
+
+	/* The first text, a step at a time (with --split): what GTK does inside its first
+	 * widget's layout, done here by hand so each part can be timed. */
+	if (argc > 1 && !strcmp(argv[1], "--split")) {
+		GtkSettings *gs = gtk_settings_get_default();
+		g_autofree char *theme = NULL, *fontname = NULL;
+		g_object_get(gs, "gtk-theme-name", &theme, "gtk-font-name", &fontname, NULL);
+		double s0 = now();
+		GtkCssProvider *p = gtk_css_provider_new();
+		g_autofree char *css = g_strdup_printf("/usr/share/themes/%s/gtk-3.0/gtk.css", theme);
+		gtk_css_provider_load_from_path(p, css, NULL);
+		double s1 = now();
+		/* Of which Adwaita's, which G4 Linux's theme imports whole. */
+		GtkCssProvider *pa = gtk_css_provider_new();
+		gtk_css_provider_load_from_resource(pa, "/org/gtk/libgtk/theme/Adwaita/gtk-contained.css");
+		printf("  split: of which Adwaita's gtk-contained.css alone %.0f ms\n", (now() - s1) * 1e3);
+		s1 = now();
+		PangoFontMap *fm = pango_cairo_font_map_get_default();
+		double s2 = now();
+		PangoContext *pc = pango_font_map_create_context(fm);
+		double s3 = now();
+		PangoFontDescription *fd = pango_font_description_from_string(fontname ? fontname : "Sans 10");
+		PangoFontset *fs = pango_context_load_fontset(pc, fd, pango_language_get_default());
+		double s4 = now();
+		PangoLayout *pl = pango_layout_new(pc);
+		pango_layout_set_font_description(pl, fd);
+		pango_layout_set_text(pl, "Calculator 0123456789", -1);
+		int w0, h0;
+		pango_layout_get_pixel_size(pl, &w0, &h0);
+		double s5 = now();
+		GtkWidget *lab = gtk_label_new("Calculator");
+		GtkStyleContext *sc = gtk_widget_get_style_context(lab);
+		GdkRGBA col;
+		gtk_style_context_get_color(sc, gtk_style_context_get_state(sc), &col);
+		double s6 = now();
+		printf("  split: theme CSS parsed again %.0f ms (%s); font map %.0f; context %.0f; default font loaded (fontconfig match) %.0f (%s);"
+		       " first shaping %.0f; first GTK style (CSS cascade) %.0f\n",
+		       (s1 - s0) * 1e3, theme, (s2 - s1) * 1e3, (s3 - s2) * 1e3, (s4 - s3) * 1e3, fontname, (s5 - s4) * 1e3,
+		       (s6 - s5) * 1e3);
+		(void)fs;
+	}
 	t = now();
 	GtkWidget *probe = gtk_label_new("x");
 	PangoLayout *l = gtk_widget_create_pango_layout(probe, "Calculator 0123456789");

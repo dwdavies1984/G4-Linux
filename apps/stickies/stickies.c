@@ -12,6 +12,7 @@
  *
  *   g4-stickies            every note (a first one, saying what Stickies is, if none)
  *   g4-stickies --login    the same, but only if Stickies was open at logout */
+#include "linger.h"
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
 #include <stdlib.h>
@@ -739,7 +740,10 @@ static void on_activate(GApplication *a, gpointer u)
 	(void)a; (void)u;
 	static gboolean started;
 	if (started) {
-		/* Opened again: every note to the front. */
+		/* Opened again: every note to the front; or, every note deleted while Stickies
+		 * stayed running (linger.h), a new one. */
+		if (!notes->len)
+			new_note_from(NULL);
 		for (guint i = 0; i < notes->len; i++)
 			gtk_window_present(GTK_WINDOW(((Note *)notes->pdata[i])->win));
 		return;
@@ -824,6 +828,9 @@ int main(int argc, char **argv)
 	g_application_set_option_context_summary(G_APPLICATION(app),
 		"Stickies: notes on the desktop, kept in ~/.local/share/g4linux/stickies.");
 	g_signal_connect(app, "handle-local-options", G_CALLBACK(on_local_options), NULL);
+	/* Open for five minutes after the last note goes (linger.h); its Quit forgets that
+	 * Stickies was open, so a quit by waiting doesn't bring it back at the next login. */
+	linger_install(app, quit_all);
 	g_signal_connect(app, "startup", G_CALLBACK(on_startup), NULL);
 	g_signal_connect(app, "activate", G_CALLBACK(on_activate), NULL);
 	g_signal_connect(app, "shutdown", G_CALLBACK(on_shutdown), NULL);

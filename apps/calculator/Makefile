@@ -21,6 +21,7 @@ g4-calculator: $(OBJ)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) $(LDLIBS)
 
 $(OBJ): calculator.h Makefile
+main.o: linger.h
 
 check: g4-calculator
 	./g4-calculator --self-test

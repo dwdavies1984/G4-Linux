@@ -5,6 +5,7 @@
  *
  * One Notes runs at a time: a second hands over to the first (D-Bus) and exits. */
 #include "notes.h"
+#include "linger.h"
 
 #include <stdio.h>
 
@@ -77,6 +78,7 @@ int main(int argc, char **argv)
 	g_application_set_option_context_summary(G_APPLICATION(notes_app),
 		"Notes: G4 Linux's notes, kept in ~/.local/share/g4linux/notes.");
 	g_signal_connect(notes_app, "handle-local-options", G_CALLBACK(on_local_options), NULL);
+	linger_install(notes_app, notes_quit);  /* open for five minutes after the last window (linger.h) */
 	g_signal_connect(notes_app, "startup", G_CALLBACK(on_startup), NULL);
 	g_signal_connect(notes_app, "activate", G_CALLBACK(on_activate), NULL);
 	g_signal_connect(notes_app, "command-line", G_CALLBACK(on_command_line), NULL);

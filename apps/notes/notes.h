@@ -106,3 +106,4 @@ void notes_startup(void);
 void notes_activate(void);
 void notes_new_note(void);
 void notes_shutdown(void);
+void notes_quit(void);
