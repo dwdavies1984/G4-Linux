@@ -85,6 +85,7 @@ pack g4linux/photos "g4-photos-@PV@.tar.gz" "$ROOT/apps" photos
 pack g4linux/stickies "g4-stickies-@PV@.tar.gz" "$ROOT/apps" stickies
 pack g4linux/voicememos "g4-voicememos-@PV@.tar.gz" "$ROOT/apps" voicememos
 pack g4linux/pictures "g4-pictures-@PV@.tar.gz" "$ROOT/apps" pictures
+pack g4linux/books "g4-books-@PV@.tar.gz" "$ROOT/apps" books
 pack g4linux/calculator "g4-calculator-@PV@.tar.gz" "$ROOT/apps" calculator
 pack g4linux/lock "g4-lock-@PV@.tar.gz" "$ROOT/apps" lock
 pack g4linux/savers "g4-savers-@PV@.tar.gz" "$ROOT/apps" savers
