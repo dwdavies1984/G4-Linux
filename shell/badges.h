@@ -52,35 +52,68 @@ static Badge *badge_for(Item *it)
 	return NULL;
 }
 
+/* A badge, kept on the X server by its count and size: drawn into its own picture once
+ * (a Pango layout, rounded paths), not on every frame of the Dock, where the paths were
+ * filled by the X server on the processor and slowed every frame of magnification. */
+typedef struct { cairo_surface_t *pic; int w; } BadgePic;
+static GHashTable *badge_pics;
+
+static void badge_pic_free(gpointer p) { BadgePic *k = p; cairo_surface_destroy(k->pic); g_free(k); }
+
 static void badge_draw(cairo_t *cr, Item *it, double x, double y, double size)
 {
 	Badge *b = badge_for(it);
 	if (!b || !b->visible || b->count <= 0)
 		return;
 	g_autofree char *text = b->count > 99999 ? g_strdup("99999+") : g_strdup_printf("%" G_GINT64_FORMAT, b->count);
-	double d = MAX(14, size * .40);
-	PangoLayout *l = gtk_widget_create_pango_layout(dock, text);
-	g_autofree char *font = g_strdup_printf("Inter Bold %.1fpx", d * .62);
-	PangoFontDescription *fd = pango_font_description_from_string(font);
-	pango_layout_set_font_description(l, fd);
-	pango_font_description_free(fd);
-	int lw, lh;
-	pango_layout_get_pixel_size(l, &lw, &lh);
-	double w = MAX(d, lw + d * .55), bx = x + size - w * .78, by = y - d * .18;
-	/* A soft shadow, the red, a hairline of white; the count. */
-	rounded(cr, bx, by + 1, w, d, d / 2);
-	cairo_set_source_rgba(cr, 0, 0, 0, .25);
-	cairo_fill(cr);
-	rounded(cr, bx, by, w, d, d / 2);
-	cairo_set_source_rgb(cr, 1, .23, .19);
-	cairo_fill_preserve(cr);
-	cairo_set_source_rgba(cr, 1, 1, 1, .35);
-	cairo_set_line_width(cr, 1);
-	cairo_stroke(cr);
-	cairo_set_source_rgb(cr, 1, 1, 1);
-	cairo_move_to(cr, bx + (w - lw) / 2, by + (d - lh) / 2);
-	pango_cairo_show_layout(cr, l);
-	g_object_unref(l);
+	int d = (int)lround(MAX(14, size * .40));
+	if (!badge_pics)
+		badge_pics = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, badge_pic_free);
+	if (g_hash_table_size(badge_pics) > 64)
+		g_hash_table_remove_all(badge_pics);
+	g_autofree char *key = g_strdup_printf("%s|%d", text, d);
+	BadgePic *kept = g_hash_table_lookup(badge_pics, key);
+	cairo_surface_t *pic = kept ? kept->pic : NULL;
+	int w = kept ? kept->w : 0;
+	if (!kept) {
+		PangoLayout *l = gtk_widget_create_pango_layout(dock, text);
+		g_autofree char *font = g_strdup_printf("Inter Bold %.1fpx", d * .62);
+		PangoFontDescription *fd = pango_font_description_from_string(font);
+		pango_layout_set_font_description(l, fd);
+		pango_font_description_free(fd);
+		int lw, lh;
+		pango_layout_get_pixel_size(l, &lw, &lh);
+		w = (int)ceil(MAX(d, lw + d * .55));
+		/* (A pixel round it for the hairline, one more below for the shadow.) */
+		pic = cairo_surface_create_similar(cairo_get_target(cr), CAIRO_CONTENT_COLOR_ALPHA, w + 2, d + 3);
+		cairo_t *c = cairo_create(pic);
+		cairo_set_operator(c, CAIRO_OPERATOR_SOURCE);
+		cairo_set_source_rgba(c, 0, 0, 0, 0);
+		cairo_paint(c);
+		cairo_set_operator(c, CAIRO_OPERATOR_OVER);
+		/* A soft shadow, the red, a hairline of white; the count. */
+		rounded(c, 1, 2, w, d, d / 2.0);
+		cairo_set_source_rgba(c, 0, 0, 0, .25);
+		cairo_fill(c);
+		rounded(c, 1, 1, w, d, d / 2.0);
+		cairo_set_source_rgb(c, 1, .23, .19);
+		cairo_fill_preserve(c);
+		cairo_set_source_rgba(c, 1, 1, 1, .35);
+		cairo_set_line_width(c, 1);
+		cairo_stroke(c);
+		cairo_set_source_rgb(c, 1, 1, 1);
+		cairo_move_to(c, 1 + (w - lw) / 2.0, 1 + (d - lh) / 2.0);
+		pango_cairo_show_layout(c, l);
+		cairo_destroy(c);
+		g_object_unref(l);
+		kept = g_new(BadgePic, 1);
+		kept->pic = pic;
+		kept->w = w;
+		g_hash_table_insert(badge_pics, g_strdup(key), kept);
+	}
+	double bx = x + size - w * .78, by = y - d * .18;
+	cairo_set_source_surface(cr, pic, round(bx) - 1, round(by) - 1);
+	cairo_paint(cr);
 }
 
 /* "application://g4-mail.desktop" -> "g4-mail" */

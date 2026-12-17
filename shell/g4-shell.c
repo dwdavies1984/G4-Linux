@@ -1127,6 +1127,51 @@ static void prewarm_icons(void)
 	prewarm_id = g_timeout_add(1500, prewarm_begin, NULL);
 }
 
+/* Kept on the X server, so a frame of the Dock is only copies: the rounded top corners of
+ * the Modern bar's glass, as masks, and the dot under a running program. Drawn each
+ * frame as paths (a clip round the bar, an arc for each dot), they were filled by the
+ * X server on the processor, and one such fill in a frame moved the Dock's pixmap out
+ * of video memory and back: on the 12-inch PowerBook a frame of magnification cost
+ * 8.3 ms, at most 27; kept, 4.3, at most 6.3 (scripts/tests/dockbench.c). */
+static cairo_surface_t *dock_corner[2], *dock_dot[2];
+
+static cairo_surface_t *dock_corner_mask(cairo_surface_t *like, int right)
+{
+	if (dock_corner[right])
+		return dock_corner[right];
+	int rad = RADIUS;
+	cairo_surface_t *m = cairo_surface_create_similar(like, CAIRO_CONTENT_ALPHA, rad, rad);
+	cairo_t *c = cairo_create(m);
+	cairo_set_operator(c, CAIRO_OPERATOR_SOURCE);
+	cairo_set_source_rgba(c, 0, 0, 0, 0);
+	cairo_paint(c);
+	cairo_set_source_rgba(c, 0, 0, 0, 1);
+	cairo_arc(c, right ? 0 : rad, rad, rad, 0, 2 * G_PI);
+	cairo_fill(c);
+	cairo_destroy(c);
+	return dock_corner[right] = m;
+}
+
+/* The dot under a running program (5 pixels square, its middle at 2.5, 2.5): dark, or
+ * light in Dark. */
+static cairo_surface_t *dock_dot_pic(cairo_surface_t *like)
+{
+	int k = look_dark ? 1 : 0;
+	if (dock_dot[k])
+		return dock_dot[k];
+	cairo_surface_t *s = cairo_surface_create_similar(like, CAIRO_CONTENT_COLOR_ALPHA, 5, 5);
+	cairo_t *c = cairo_create(s);
+	cairo_set_operator(c, CAIRO_OPERATOR_SOURCE);
+	cairo_set_source_rgba(c, 0, 0, 0, 0);
+	cairo_paint(c);
+	cairo_set_operator(c, CAIRO_OPERATOR_OVER);
+	cairo_arc(c, 2.5, 2.5, 1.6, 0, 2 * G_PI);
+	set_look(c, 0x000000, 0xffffff, look_dark ? .75 : .85);
+	cairo_fill(c);
+	cairo_destroy(c);
+	return dock_dot[k] = s;
+}
+
 static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)w; (void)u;
@@ -1143,25 +1188,30 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	}
 	cairo_translate(cr, dock_bx, dock_head);
 	/* The bar: frosted glass, a dark rim, and a lit edge inside it. */
-	cairo_save(cr);
-	if (dock_classic)
+	if (dock_classic) {
+		cairo_save(cr);
 		rounded(cr, l, 0, r - l, DOCK_H, RADIUS);
-	else {
-		/* Catalina's: on the screen's edge, the top corners rounded, no rim. */
-		double rr = RADIUS;
-		cairo_new_path(cr);
-		cairo_move_to(cr, l, DOCK_H);
-		cairo_line_to(cr, l, rr);
-		cairo_arc(cr, l + rr, rr, rr, G_PI, 1.5 * G_PI);
-		cairo_line_to(cr, r - rr, 0);
-		cairo_arc(cr, r - rr, rr, rr, 1.5 * G_PI, 2 * G_PI);
-		cairo_line_to(cr, r, DOCK_H);
-		cairo_close_path(cr);
+		cairo_clip(cr);
+		cairo_set_source_surface(cr, dock_glass, -dock_win_x() - dock_bx, 0);
+		cairo_paint(cr);
+		cairo_restore(cr);
+	} else {
+		/* On the screen's edge, the top corners rounded, no rim: the glass through
+		 * rectangles on whole pixels, and through the kept corner masks. */
+		int il = (int)floor(l), ir = (int)ceil(r), rr = RADIUS;
+		cairo_save(cr);
+		cairo_rectangle(cr, il + rr, 0, ir - il - 2 * rr, DOCK_H);
+		cairo_rectangle(cr, il, rr, rr, DOCK_H - rr);
+		cairo_rectangle(cr, ir - rr, rr, rr, DOCK_H - rr);
+		cairo_clip(cr);
+		cairo_set_source_surface(cr, dock_glass, -dock_win_x() - dock_bx, 0);
+		cairo_paint(cr);
+		cairo_restore(cr);
+		cairo_set_source_surface(cr, dock_glass, -dock_win_x() - dock_bx, 0);
+		cairo_mask_surface(cr, dock_corner_mask(cairo_get_target(cr), 0), il, 0);
+		cairo_set_source_surface(cr, dock_glass, -dock_win_x() - dock_bx, 0);
+		cairo_mask_surface(cr, dock_corner_mask(cairo_get_target(cr), 1), ir - rr, 0);
 	}
-	cairo_clip(cr);
-	cairo_set_source_surface(cr, dock_glass, -dock_win_x() - dock_bx, 0);
-	cairo_paint(cr);
-	cairo_restore(cr);
 	if (dock_classic) {
 		cairo_set_line_width(cr, 1);
 		rounded(cr, l + .5, .5, r - l - 1, DOCK_H - 1, RADIUS - .5);
@@ -1187,7 +1237,7 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 				cairo_fill(cr);
 			} else {   /* Catalina's: one thin line, most of the Dock's height (dark; light in Dark) */
 				set_look(cr, 0x000000, 0xffffff, look_dark ? .30 : .42);
-				cairo_rectangle(cr, rx - .5, 6, 1, DOCK_H - 12);
+				cairo_rectangle(cr, floor(rx), 6, 1, DOCK_H - 12);   /* (whole pixels: a plain fill) */
 				cairo_fill(cr);
 			}
 		}
@@ -1227,9 +1277,9 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 			cairo_set_source_rgba(cr, 1, 1, 1, .85);
 			cairo_fill(cr);
 		} else if (item_running(it)) {
-			cairo_arc(cr, x[i] + size[i] / 2., DOCK_H - 2.75, 1.6, 0, 2 * G_PI);   /* Catalina's: small, black, low */
-			set_look(cr, 0x000000, 0xffffff, look_dark ? .75 : .85);   /* (light in Dark, as Catalina's) */
-			cairo_fill(cr);
+			/* Small, dark, low (light in Dark): the kept dot, on whole pixels. */
+			cairo_set_source_surface(cr, dock_dot_pic(cairo_get_target(cr)), round(x[i] + size[i] / 2. - 2.5), round(DOCK_H - 2.75 - 2.5));
+			cairo_paint(cr);
 		}
 	}
 	if (n)

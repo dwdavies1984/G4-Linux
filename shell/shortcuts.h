@@ -9,9 +9,11 @@
  *   mission-control=F9 Control+Up
  *   application-windows=F10 Control+Down
  *   show-desktop=F11
+ *   cube-by-hand=Control+Option+drag   (the cube turned by hand, over any window: g4-compositor)
  *
  * Each is keys with spaces between them, each key its modifiers (Control, Option, Command,
- * Shift) and an X key name joined by "+" (Option+Command+l), or "none". One that isn't
+ * Shift) and an X key name joined by "+" (Option+Command+l), or "none"; cube-by-hand's is
+ * modifiers and "drag", a drag with the left button (Control+Option+drag). One that isn't
  * there has this Mac's default, which goes by its keyboard:
  *
  *   - F1-F7 and F12 are never used. On the G4 laptops they're brightness, mute, volume,
@@ -61,6 +63,8 @@ static gboolean keyboard_light(void)
 static const char *shortcut_default(const char *action)
 {
 	gboolean lit = keyboard_light();
+	if (!strcmp(action, "cube-by-hand"))
+		return "Control+Option+drag";   /* (a drag, not a key: Control alone on the desktop's empty space too) */
 	if (!strcmp(action, "launchpad"))
 		return lit ? "none" : "F8";
 	if (!strcmp(action, "mission-control"))
