@@ -7,8 +7,10 @@
  *                     helper's "network-time on|off".
  *   By hand           the helper's "set-time SECONDS" (the system clock and the Mac's
  *                     own), only while network time is off.
- *   24-hour clock     ~/.config/g4linux/clock: 24-hour=yes, for the menu bar's clock
- *                     (told with g4-shell --open clock). */
+ *   The clock         ~/.config/g4linux/clock, for the menu bar's clock (told with
+ *                     g4-shell --open clock), as Catalina's Clock tab: show-clock=yes,
+ *                     show-weekday=yes, show-date=no, 24-hour=no, flash-separators=no
+ *                     ("Thu 9:46 AM"). */
 #define _GNU_SOURCE
 #include "settings.h"
 
@@ -22,11 +24,39 @@ static GTimeZone *tz;
 static guint tick_timer;
 static gboolean filling;
 
-static gboolean clock_24(void)
+/* The menu bar clock's options: their keys, defaults and switches (24-hour's is
+ * clock_switch). */
+static const struct { const char *key, *label; gboolean on; } clock_opts[] = {
+	{"show-clock", "Show the date and time in the menu bar", TRUE},
+	{"show-weekday", "Show the day of the week", TRUE},
+	{"show-date", "Show the date", FALSE},
+	{"flash-separators", "Flash the time separators", FALSE},
+};
+static GtkWidget *clock_opt_switch[G_N_ELEMENTS(clock_opts)], *clock_preview;
+
+static gboolean clock_opt(const char *key, gboolean fallback)
 {
 	g_autofree char *f = config_path("clock");
 	g_autoptr(KvFile) kv = kv_load(f, NULL);
-	return kv_get_bool(kv, "24-hour", FALSE);
+	return kv_get_bool(kv, key, fallback);
+}
+
+static gboolean clock_24(void) { return clock_opt("24-hour", FALSE); }
+
+/* What the menu bar shows, as g4-shell makes it. */
+static void clock_preview_update(GDateTime *now)
+{
+	if (!clock_preview)
+		return;
+	if (!clock_opt("show-clock", TRUE)) {
+		gtk_label_set_text(GTK_LABEL(clock_preview), "The menu bar shows no clock.");
+		return;
+	}
+	g_autofree char *fmt = g_strconcat(clock_opt("show-weekday", TRUE) ? "%a " : "", clock_opt("show-date", FALSE) ? "%-d %b " : "",
+					   clock_24() ? "%H:%M" : "%-I:%M %p", NULL);
+	g_autofree char *t = g_date_time_format(now, fmt);
+	g_autofree char *say = g_strdup_printf("The menu bar shows: %s", t);
+	gtk_label_set_text(GTK_LABEL(clock_preview), say);
 }
 
 /* ---- This Mac's zone, and the zones there are ---- */
@@ -122,6 +152,7 @@ static gboolean tick(gpointer u)
 	gtk_label_set_text(GTK_LABEL(time_label), t);
 	gtk_label_set_text(GTK_LABEL(date_label), d);
 	gtk_label_set_text(GTK_LABEL(zone_label), z);
+	clock_preview_update(now);
 	return G_SOURCE_CONTINUE;
 }
 
@@ -282,6 +313,29 @@ static void on_24(GObject *o, GParamSpec *ps, gpointer u)
 	tick(NULL);
 }
 
+/* Without the clock, its other options don't apply. */
+static void clock_opts_sensitive(void)
+{
+	gboolean shown = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(clock_opt_switch[0]));
+	for (guint i = 1; i < G_N_ELEMENTS(clock_opts); i++)
+		gtk_widget_set_sensitive(clock_opt_switch[i], shown);
+	gtk_widget_set_sensitive(clock_switch, shown);
+}
+
+static void on_clock_opt(GObject *o, GParamSpec *ps, gpointer key)
+{
+	(void)ps;
+	if (filling)
+		return;
+	g_autofree char *f = config_path("clock");
+	g_autoptr(KvFile) kv = kv_load(f, "# The menu bar's clock, from System Settings.\n");
+	kv_set_bool(kv, key, gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(o)));
+	kv_save(kv);
+	shell_open("clock");
+	clock_opts_sensitive();
+	tick(NULL);
+}
+
 void datetime_shown(void)
 {
 	g_free(zone);
@@ -292,6 +346,9 @@ void datetime_shown(void)
 	gtk_combo_box_set_active_id(GTK_COMBO_BOX(region_combo), region);
 	fill_cities(region, zone);
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(clock_switch), clock_24());
+	for (guint i = 0; i < G_N_ELEMENTS(clock_opts); i++)
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(clock_opt_switch[i]), clock_opt(clock_opts[i].key, clock_opts[i].on));
+	clock_opts_sensitive();
 	filling = FALSE;
 	fill_ntp();
 	tick(NULL);
@@ -331,9 +388,18 @@ GtkWidget *datetime_build(void)
 	GtkWidget *set = gtk_button_new_with_label("Set…");
 	g_signal_connect(set, "clicked", G_CALLBACK(on_set_time), NULL);
 	manual_row = group_row(g, "Date and time", set);
-	clock_switch = switch_new(FALSE, G_CALLBACK(on_24), NULL);
-	group_row(g, "Use a 24-hour clock", clock_switch);
 	row_note(page, "Automatically: from time servers on the internet (chrony), each time the Mac starts and every so often after.");
+
+	/* The menu bar's clock: Catalina's Clock tab. */
+	g = group_new(page, "Clock");
+	clock_switch = switch_new(FALSE, G_CALLBACK(on_24), NULL);
+	for (guint i = 0; i < G_N_ELEMENTS(clock_opts); i++) {
+		clock_opt_switch[i] = switch_new(clock_opts[i].on, G_CALLBACK(on_clock_opt), (gpointer)clock_opts[i].key);
+		group_row(g, clock_opts[i].label, clock_opt_switch[i]);
+		if (i == 2)
+			group_row(g, "Use a 24-hour clock", clock_switch);
+	}
+	clock_preview = row_note(page, "");
 
 	g = group_new(page, "Time Zone");
 	region_combo = gtk_combo_box_text_new();

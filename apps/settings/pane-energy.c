@@ -2,7 +2,10 @@
  * the battery (the menu bar's Energy Saver: /etc/g4linux/energy, changed through
  * `pkexec /usr/bin/g4-power --set`, which needs no password for the person at the
  * Mac), and when the display turns off and the password is asked for (g4-lock's
- * display-sleep and require-password, in ~/.config/g4linux/lock). */
+ * display-sleep and require-password, in ~/.config/g4linux/lock). And, as Catalina's,
+ * the battery in the menu bar: ~/.config/g4linux/menubar's battery= and
+ * battery-percentage= (the battery's own menu has Show Percentage too), told to g4-shell
+ * with g4-shell --open menubar. */
 #define _GNU_SOURCE
 #include "settings.h"
 
@@ -15,6 +18,7 @@ static const char *mode_says[] = {"Full speed, always: the processor and graphic
 				  "Slowest and coolest: the battery lasts longest."};
 
 static GtkWidget *radios[2][3], *status, *service_note, *sleep_scale, *sleep_value, *pass_combo;
+static GtkWidget *battery_switch, *percent_switch;
 static gboolean filling;
 static guint status_timer;
 
@@ -135,8 +139,28 @@ void energy_shown(void)
 	filling = TRUE;
 	gtk_range_set_value(GTK_RANGE(sleep_scale), best);
 	show_sleep_value(best);
+	g_autofree char *mf = config_path("menubar");
+	g_autoptr(KvFile) mb = kv_load(mf, NULL);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(battery_switch), kv_get_bool(mb, "battery", TRUE));
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(percent_switch), kv_get_bool(mb, "battery-percentage", FALSE));
+	gtk_widget_set_sensitive(percent_switch, kv_get_bool(mb, "battery", TRUE));
 	filling = FALSE;
 	password_combo_fill(pass_combo);
+}
+
+/* ---- The battery in the menu bar ---- */
+
+static void on_menubar(GObject *o, GParamSpec *ps, gpointer key)
+{
+	(void)ps;
+	if (filling)
+		return;
+	g_autofree char *f = config_path("menubar");
+	g_autoptr(KvFile) kv = kv_load(f, "# The menu bar's items, from System Settings.\n");
+	kv_set_bool(kv, key, gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(o)));
+	kv_save(kv);
+	shell_open("menubar");
+	gtk_widget_set_sensitive(percent_switch, gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(battery_switch)));
 }
 
 void energy_hidden(void)
@@ -186,6 +210,12 @@ GtkWidget *energy_build(void)
 	group_row(g, "Require the password", pass_combo);
 	row_note(page, "The display dims 15 seconds before it turns off; any key or the trackpad wakes it. "
 		       "The password is asked for after the display turns off or the screen saver starts.");
+
+	g = group_new(page, "Menu Bar");
+	battery_switch = switch_new(TRUE, G_CALLBACK(on_menubar), "battery");
+	group_row(g, "Show battery status in the menu bar", battery_switch);
+	percent_switch = switch_new(FALSE, G_CALLBACK(on_menubar), "battery-percentage");
+	group_row(g, "Show the percentage", percent_switch);
 	energy_shown();
 	return page;
 }

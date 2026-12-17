@@ -167,6 +167,67 @@ void input_shown(void)
 	filling = FALSE;
 }
 
+/* ---- Shortcuts ----
+ *
+ * ~/.config/g4linux/shortcuts: Launchpad's key (g4-shell's) and the overview's
+ * (g4-compositor's), told with g4-shell --open shortcuts. See shell/shortcuts.h: the
+ * choices here are the keys each G4's keyboard leaves free. F1-F7 and F12 are its own
+ * (brightness, mute, volume, Num Lock, mirroring, eject); the aluminium 15- and 17-inch
+ * PowerBooks light the keyboard with F8-F10, so there the overview is Control-Up and
+ * Control-Down and Launchpad has no key unless one is chosen. The first choice of each
+ * is the Mac's default. */
+
+typedef struct { const char *label, *keys; } ScChoice;
+static const ScChoice sc_launchpad[] = {{"F8", "F8"}, {"Option-Command-L", "Option+Command+l"}, {"None", "none"}, {NULL, NULL}};
+static const ScChoice sc_launchpad_lit[] = {{"None", "none"}, {"Option-Command-L", "Option+Command+l"}, {NULL, NULL}};
+static const ScChoice sc_mission[] = {{"F9 and Control-Up Arrow", "F9 Control+Up"}, {"Control-Up Arrow", "Control+Up"}, {"None", "none"}, {NULL, NULL}};
+static const ScChoice sc_mission_lit[] = {{"Control-Up Arrow", "Control+Up"}, {"None", "none"}, {NULL, NULL}};
+static const ScChoice sc_app[] = {{"F10 and Control-Down Arrow", "F10 Control+Down"}, {"Control-Down Arrow", "Control+Down"}, {"None", "none"}, {NULL, NULL}};
+static const ScChoice sc_app_lit[] = {{"Control-Down Arrow", "Control+Down"}, {"None", "none"}, {NULL, NULL}};
+static const ScChoice sc_desktop[] = {{"F11", "F11"}, {"None", "none"}, {NULL, NULL}};
+
+/* A lit keyboard (F8-F10 its light): PowerBook5,1-5,9. */
+static gboolean keyboard_light(void)
+{
+	const char *m = g_getenv("G4_SHELL_MODEL");
+	g_autofree char *f = sys_path("/proc/device-tree/model"), *model = NULL;
+	if (!m && g_file_get_contents(f, &model, NULL, NULL))
+		m = model;
+	return m && g_str_has_prefix(m, "PowerBook5,");
+}
+
+static void on_shortcut(GtkComboBox *c, gpointer action)
+{
+	const char *keys = gtk_combo_box_get_active_id(c);
+	if (filling || !keys)
+		return;
+	g_autofree char *f = config_path("shortcuts");
+	g_autoptr(KvFile) kv = kv_load(f, "# Keyboard shortcuts, from System Settings > Keyboard (see g4-shell's shortcuts.h).\n");
+	kv_set(kv, action, keys);
+	kv_save(kv);
+	shell_open("shortcuts");
+}
+
+/* A row: the choices, the file's chosen (or one it has that isn't among them). */
+static void shortcut_row(GtkWidget *g, const char *label, const char *action, const ScChoice *choices)
+{
+	g_autofree char *f = config_path("shortcuts");
+	g_autoptr(KvFile) kv = kv_load(f, NULL);
+	const char *now = kv_get(kv, action);
+	GtkWidget *c = gtk_combo_box_text_new();
+	gboolean found = FALSE;
+	for (const ScChoice *ch = choices; ch->label; ch++) {
+		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(c), ch->keys, ch->label);
+		found |= now && !g_ascii_strcasecmp(now, ch->keys);
+	}
+	if (now && !found)
+		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(c), now, now);
+	if (!now || !gtk_combo_box_set_active_id(GTK_COMBO_BOX(c), now))
+		gtk_combo_box_set_active(GTK_COMBO_BOX(c), 0);
+	g_signal_connect(c, "changed", G_CALLBACK(on_shortcut), (gpointer)action);
+	group_row(g, label, c);
+}
+
 GtkWidget *input_build(void)
 {
 	dpy = GDK_DISPLAY_XDISPLAY(gdk_display_get_default());
@@ -197,6 +258,16 @@ GtkWidget *input_build(void)
 	gtk_box_pack_start(GTK_BOX(lr), note_new("The login screen and the console use the Mac's own layout until you choose."),
 			   TRUE, TRUE, 0);
 	row_note(page, "New Zealand is the U.S. layout with macrons (ā ē ī ō ū) on the right Option key.");
+
+	g = group_new(page, "Shortcuts");
+	gboolean lit = keyboard_light();
+	shortcut_row(g, "Launchpad", "launchpad", lit ? sc_launchpad_lit : sc_launchpad);
+	shortcut_row(g, "Mission Control", "mission-control", lit ? sc_mission_lit : sc_mission);
+	shortcut_row(g, "Application windows", "application-windows", lit ? sc_app_lit : sc_app);
+	shortcut_row(g, "Show Desktop", "show-desktop", sc_desktop);
+	row_note(page, lit ? "F1 to F7 and F12 are the keyboard's own (brightness, sound, Num Lock, mirroring, eject), "
+			     "and F8 to F10 light the keyboard."
+			   : "F1 to F7 and F12 are the keyboard's own: brightness, sound, Num Lock, mirroring and eject.");
 
 	g = group_new(page, "Trackpad");
 	tap_switch = switch_new(TRUE, G_CALLBACK(on_switch), NULL);

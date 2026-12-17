@@ -9,7 +9,12 @@
  * of the last four minutes.
  *
  * Energy Saver is in the battery's menu: Highest, Automatic or Reduced, for the power
- * adapter and for the battery, as Mac OS X had it (pkexec g4-power --set).
+ * adapter and for the battery, as Mac OS X had it (pkexec g4-power --set); then, as
+ * Catalina's, Show Percentage and Open Energy Saver Preferences.
+ *
+ * The processor's item is in the menu bar only when it's asked for (System Settings >
+ * Desktop & Dock: ~/.config/g4linux/menubar, processor=yes), and it's looked at every 2
+ * seconds only then (g4-shell.c's load_menubar).
  */
 
 #define HIST 120            /* samples kept: 4 minutes, one every 2 seconds */
@@ -265,23 +270,28 @@ static gboolean draw_stats(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)u;
 	double H = gtk_widget_get_allocated_height(w), y0 = (H - 12) / 2;
-	/* The last 14 samples of the load, as bars. */
+	/* The last 14 samples of the load, as bars (the first ones, before there are 14, as
+	 * at rest: the item has its width from the start). */
 	for (int k = 0; k < 14; k++) {
 		int i = hist_count - 14 + k;
-		if (i < 0) continue;
-		double v = CLAMP(stat_at(i)->load / 100, 0, 1), h = MAX(1, 12 * v);
+		double v = i < 0 ? 0 : CLAMP(stat_at(i)->load / 100, 0, 1), h = MAX(1, 12 * v);
 		ink(w, cr, .35 + .65 * v);
 		cairo_rectangle(cr, k * 1.5 + .5, y0 + 12 - h, 1, h);
 		cairo_fill(cr);
 	}
 	Stats *s = stats_now();
 	if (s && s->cpu_temp > 0) {
+		/* At the right-hand end, its figures all as wide: it doesn't move. */
 		g_autofree char *t = g_strdup_printf("%.0f°", s->cpu_temp);
 		PangoLayout *l = gtk_widget_create_pango_layout(w, t);
+		PangoAttrList *a = pango_attr_list_new();
+		pango_attr_list_insert(a, pango_attr_font_features_new("tnum 1"));
+		pango_layout_set_attributes(l, a);
+		pango_attr_list_unref(a);
 		int lw, lh;
 		pango_layout_get_pixel_size(l, &lw, &lh);
 		ink(w, cr, 1);
-		cairo_move_to(cr, 25, (H - lh) / 2);
+		cairo_move_to(cr, gtk_widget_get_allocated_width(w) - lw, (H - lh) / 2);
 		pango_cairo_show_layout(cr, l);
 		g_object_unref(l);
 	}
@@ -390,10 +400,34 @@ static gboolean on_stats(GtkWidget *w, GdkEventButton *e, gpointer u)
 	return TRUE;
 }
 
+/* The item as wide as what it shows: the bars, and the temperature where it's known
+ * (its width for two figures, all figures as wide: it doesn't move). */
+static void stats_size(void)
+{
+	Stats *s = stats_now();
+	int want = 21;
+	if (s && s->cpu_temp > 0) {
+		PangoLayout *l = gtk_widget_create_pango_layout(stats_area, "00°");
+		PangoAttrList *a = pango_attr_list_new();
+		pango_attr_list_insert(a, pango_attr_font_features_new("tnum 1"));
+		pango_layout_set_attributes(l, a);
+		pango_attr_list_unref(a);
+		int lw;
+		pango_layout_get_pixel_size(l, &lw, NULL);
+		g_object_unref(l);
+		want = 21 + 5 + lw;
+	}
+	int w;
+	gtk_widget_get_size_request(stats_area, &w, NULL);
+	if (w != want)
+		gtk_widget_set_size_request(stats_area, want, BAR);
+}
+
 static gboolean stats_tick(gpointer u)
 {
 	(void)u;
 	take_sample();
+	if (stats_area) stats_size();
 	if (stats_area) gtk_widget_queue_draw(stats_area);
 	if (stats_pop && gtk_widget_get_visible(stats_pop)) stats_fill();
 	return G_SOURCE_CONTINUE;
@@ -401,7 +435,7 @@ static gboolean stats_tick(gpointer u)
 
 /* ---- Energy Saver, in the battery's menu ---- */
 
-static GtkWidget *energy_items[2][3], *energy_heads[2], *power_source_item, *battery_state_item;
+static GtkWidget *energy_items[2][3], *energy_heads[2], *power_source_item, *battery_state_item, *percentage_item;
 static gboolean energy_quiet;               /* setting the ticks from what's set: not a choice */
 
 static void on_energy(GtkCheckMenuItem *m, gpointer data)
@@ -441,7 +475,18 @@ static void on_energy_menu(GtkWidget *menu, gpointer u)
 		gtk_menu_item_set_label(GTK_MENU_ITEM(energy_heads[k]), head);
 		gtk_widget_set_sensitive(energy_heads[k], s->have_power);
 	}
+	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(percentage_item), bar_percentage);
 	energy_quiet = FALSE;
+}
+
+/* Show Percentage: kept where System Settings keeps it, and shown at once. */
+static void on_percentage(GtkCheckMenuItem *m, gpointer u)
+{
+	(void)u;
+	if (energy_quiet)
+		return;
+	conf_set("menubar", "battery-percentage", gtk_check_menu_item_get_active(m) ? "yes" : "no");
+	load_menubar();
 }
 
 static GtkWidget *energy_menu(void)
@@ -473,6 +518,11 @@ static GtkWidget *energy_menu(void)
 		energy_heads[k] = menu_add(menu, k ? "On Battery" : "On Power Adapter", NULL, NULL);
 		gtk_menu_item_set_submenu(GTK_MENU_ITEM(energy_heads[k]), sub);
 	}
+	menu_line(menu);
+	percentage_item = gtk_check_menu_item_new_with_label("Show Percentage");
+	g_signal_connect(percentage_item, "toggled", G_CALLBACK(on_percentage), NULL);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), percentage_item);
+	menu_add(menu, "Open Energy Saver Preferences…", G_CALLBACK(on_run), "g4-settings energy");
 	style_menu(menu);
 	return menu;
 }

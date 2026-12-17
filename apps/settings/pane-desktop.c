@@ -9,6 +9,11 @@
  *   ~/.config/g4linux/effects     shadows, fade, genie, cube, wobbly: =1 or =0
  *                                 (g4-compositor reads it again on SIGUSR1)
  *   ~/.config/g4linux/no-effects, effects-on   the compositor off, or on at each login
+ *   ~/.config/g4linux/menubar     processor=yes: the processor's load and temperature in
+ *                                 the menu bar (g4-shell --open menubar)
+ *   ~/.config/g4linux/hot-corners top-left= top-right= bottom-left= bottom-right=: what
+ *                                 each corner does (g4-shell --open hotcorners; see its
+ *                                 hotcorners.h)
  */
 #define _GNU_SOURCE
 #include "settings.h"
@@ -21,6 +26,7 @@
 #define THUMB_H 96
 
 static GtkWidget *flow, *size_scale, *mag_switch, *mag_scale, *fx_switch, *fx_checks[5], *style_buttons[2];
+static GtkWidget *processor_switch;
 static guint dock_timer, thumb_idle;
 static GPtrArray *thumb_queue;          /* flowbox children still to get their pictures */
 
@@ -453,6 +459,103 @@ static void on_composited(GdkScreen *s, gpointer u)
 	fx_sensitive(gdk_screen_is_composited(s));
 }
 
+/* ---- The menu bar ---- */
+
+static gboolean processor_shown(void)
+{
+	g_autofree char *f = config_path("menubar");
+	g_autoptr(KvFile) kv = kv_load(f, NULL);
+	return kv_get_bool(kv, "processor", FALSE);
+}
+
+static void on_processor(GObject *o, GParamSpec *ps, gpointer u)
+{
+	(void)ps; (void)u;
+	g_autofree char *f = config_path("menubar");
+	g_autoptr(KvFile) kv = kv_load(f, "# The menu bar's items, from System Settings.\n");
+	kv_set_bool(kv, "processor", gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(o)));
+	kv_save(kv);
+	shell_open("menubar");
+}
+
+/* ---- Hot Corners, as Catalina's: a choice at each corner of a little screen ---- */
+
+static const char *const hc_corners[4] = {"top-left", "top-right", "bottom-left", "bottom-right"};
+static const char *const hc_ids[] = {"none", "mission-control", "application-windows", "desktop", "launchpad",
+				     "notification-center", "lock-screen"};
+static const char *const hc_labels[] = {"–", "Mission Control", "Application Windows", "Desktop", "Launchpad",
+					"Notification Center", "Lock Screen"};
+
+static void on_corner(GtkComboBox *c, gpointer corner)
+{
+	const char *id = gtk_combo_box_get_active_id(c);
+	if (!id)
+		return;
+	g_autofree char *f = config_path("hot-corners");
+	g_autoptr(KvFile) kv = kv_load(f, "# Hot Corners, from System Settings > Desktop & Dock.\n");
+	kv_set(kv, corner, id);
+	kv_save(kv);
+	shell_open("hotcorners");
+}
+
+static gboolean draw_little_screen(GtkWidget *w, cairo_t *cr, gpointer u)
+{
+	(void)u;
+	double W = gtk_widget_get_allocated_width(w), H = gtk_widget_get_allocated_height(w);
+	cairo_pattern_t *p = cairo_pattern_create_linear(0, 0, 0, H);
+	cairo_pattern_add_color_stop_rgb(p, 0, .35, .62, .92);
+	cairo_pattern_add_color_stop_rgb(p, 1, .07, .22, .55);
+	cairo_rectangle(cr, 4, 4, W - 8, H - 8);
+	cairo_set_source(cr, p);
+	cairo_fill(cr);
+	cairo_pattern_destroy(p);
+	cairo_set_source_rgba(cr, 1, 1, 1, .8);
+	cairo_rectangle(cr, 4, 4, W - 8, 6);              /* the menu bar */
+	cairo_fill(cr);
+	cairo_rectangle(cr, W * .3, H - 14, W * .4, 7);   /* the Dock */
+	cairo_fill(cr);
+	cairo_set_source_rgb(cr, .2, .2, .22);
+	cairo_set_line_width(cr, 3);
+	cairo_rectangle(cr, 2.5, 2.5, W - 5, H - 5);
+	cairo_stroke(cr);
+	return TRUE;
+}
+
+static void on_hot_corners(GtkButton *b, gpointer u)
+{
+	(void)b; (void)u;
+	GtkWidget *d = gtk_dialog_new_with_buttons("Hot Corners", GTK_WINDOW(settings_window),
+						   GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, "OK", GTK_RESPONSE_OK, NULL);
+	GtkWidget *grid = gtk_grid_new();
+	gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
+	gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
+	gtk_container_set_border_width(GTK_CONTAINER(grid), 16);
+	GtkWidget *screen = gtk_drawing_area_new();
+	gtk_widget_set_size_request(screen, 180, 112);
+	g_signal_connect(screen, "draw", G_CALLBACK(draw_little_screen), NULL);
+	gtk_grid_attach(GTK_GRID(grid), screen, 1, 1, 1, 1);
+	g_autofree char *f = config_path("hot-corners");
+	g_autoptr(KvFile) kv = kv_load(f, NULL);
+	/* The overview's three only where g4-compositor is (it draws them). */
+	g_autofree char *compositor = g_find_program_in_path("g4-compositor");
+	for (int i = 0; i < 4; i++) {
+		GtkWidget *c = gtk_combo_box_text_new();
+		for (guint k = 0; k < G_N_ELEMENTS(hc_ids); k++)
+			if (compositor || k < 1 || k > 3)
+				gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(c), hc_ids[k], hc_labels[k]);
+		const char *now = kv_get(kv, hc_corners[i]);
+		if (!now || !gtk_combo_box_set_active_id(GTK_COMBO_BOX(c), now))
+			gtk_combo_box_set_active(GTK_COMBO_BOX(c), 0);
+		g_signal_connect(c, "changed", G_CALLBACK(on_corner), (gpointer)hc_corners[i]);
+		gtk_widget_set_valign(c, i < 2 ? GTK_ALIGN_START : GTK_ALIGN_END);
+		gtk_grid_attach(GTK_GRID(grid), c, i & 1 ? 2 : 0, i & 2 ? 2 : 0, 1, 1);
+	}
+	gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(d))), grid, TRUE, TRUE, 0);
+	gtk_widget_show_all(d);
+	gtk_dialog_run(GTK_DIALOG(d));
+	gtk_widget_destroy(d);
+}
+
 /* ---- The pane ---- */
 
 void desktop_shown(void)
@@ -484,6 +587,9 @@ void desktop_shown(void)
 			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(fx_checks[i]), effect_on(fx_keys[i], fx_default[i]));
 			block_signals(fx_checks[i], on_effect, FALSE);
 		}
+	block_signals(processor_switch, on_processor, TRUE);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(processor_switch), processor_shown());
+	block_signals(processor_switch, on_processor, FALSE);
 	on_composited(gdk_screen_get_default(), NULL);
 }
 
@@ -547,6 +653,19 @@ GtkWidget *desktop_build(void)
 	g_signal_connect(size_scale, "value-changed", G_CALLBACK(on_dock_scale), NULL);
 	g_signal_connect(mag_scale, "value-changed", G_CALLBACK(on_dock_scale), NULL);
 	g_signal_connect(mag_switch, "notify::active", G_CALLBACK(on_mag_switch), NULL);
+
+	/* Menu bar */
+	g = group_new(page, "Menu Bar");
+	processor_switch = switch_new(FALSE, G_CALLBACK(on_processor), NULL);
+	group_row(g, "Show the processor and temperature", processor_switch);
+	row_note(page, "Its window has Activity Monitor and System Information. Activity Monitor is always in Utilities.");
+
+	/* Hot Corners */
+	g = group_new(page, "Hot Corners");
+	GtkWidget *corners = gtk_button_new_with_label("Hot Corners…");
+	g_signal_connect(corners, "clicked", G_CALLBACK(on_hot_corners), NULL);
+	GtkWidget *hr = group_row(g, NULL, corners);
+	gtk_box_pack_start(GTK_BOX(hr), note_new("Something happens when the pointer reaches a corner of the screen."), TRUE, TRUE, 0);
 
 	/* Desktop effects: where G4 Linux's compositor is installed. */
 	g_autofree char *compositor = g_find_program_in_path("g4-compositor");

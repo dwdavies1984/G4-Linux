@@ -919,18 +919,20 @@ static gboolean note_on_bar(GtkWidget *w, GdkEventButton *e, gpointer u)
 static gboolean note_draw_icon(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)u;
-	double h = gtk_widget_get_allocated_height(w), x = 3, y = floor(h / 2) - 5;
+	/* Catalina's: three lines with a dot before each, 18 across (from the item's left:
+	 * the menu bar's items are evenly spaced by their drawings' own widths). */
+	double h = gtk_widget_get_allocated_height(w), x = .2, y = floor(h / 2) - 5;
 	gboolean dark = gtk_style_context_has_class(gtk_widget_get_style_context(bar), "dark");
 	double c = dark ? 1 : .11;
 	cairo_set_source_rgba(cr, c, c, c, .95);
 	for (int i = 0; i < 3; i++) {
-		cairo_arc(cr, x + 1.2, y + i * 5 + .5, 1.3, 0, 2 * G_PI);
+		cairo_arc(cr, x + 1.3, y + i * 5 + .5, 1.3, 0, 2 * G_PI);
 		cairo_fill(cr);
-		cairo_rectangle(cr, x + 4, y + i * 5 - .5, 10, 2);
+		cairo_rectangle(cr, x + 5, y + i * 5 - .5, 12.8, 2);
 		cairo_fill(cr);
 	}
 	if (note_unread) {
-		cairo_arc(cr, x + 15, y - 1, 2.6, 0, 2 * G_PI);
+		cairo_arc(cr, x + 18, y - 1.5, 2.6, 0, 2 * G_PI);
 		cairo_set_source_rgb(cr, .04, .47, .94);
 		cairo_fill(cr);
 	}
@@ -1205,7 +1207,7 @@ static void notify_bar_item(GtkWidget *menubar)
 	gtk_css_provider_load_from_data(css, NOTE_CSS, -1, NULL);
 	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
 						  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-	note_area = drawing(20, G_CALLBACK(note_draw_icon));
+	note_area = drawing(21, G_CALLBACK(note_draw_icon));
 	GtkWidget *item = bar_item(menubar, note_area, NULL);
 	g_signal_connect(item, "button-press-event", G_CALLBACK(note_on_bar), NULL);
 

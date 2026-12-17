@@ -188,6 +188,8 @@ static void lp_build(void)
 	g_autoptr(GHashTable) by_id = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	for (guint i = 0; i < sr_programs->len; i++) {
 		Hit *h = sr_programs->pdata[i];
+		if (h->cmd && strstr(h->cmd, "--open launchpad"))
+			continue;                       /* (not in its own grid) */
 		char *id = lp_id_of(h);
 		if (!g_hash_table_contains(by_id, id))
 			g_hash_table_insert(by_id, id, h);

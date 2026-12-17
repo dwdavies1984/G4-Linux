@@ -197,6 +197,9 @@ static void grab_combo(KeySym sym, unsigned int mods)
 	}
 }
 
+static void shortcuts_grab(void);                              /* (shortcuts.h) */
+static gboolean shortcut_launchpad(KeySym sym, unsigned int mods);
+
 static void grab_desktop_keys(void)
 {
 	read_numlock();
@@ -208,7 +211,7 @@ static void grab_desktop_keys(void)
 	}
 	grab_combo(XK_space, Mod4Mask);
 	grab_combo(XK_Escape, Mod4Mask | ControlMask);
-	grab_combo(XK_F4, 0);                     /* Launchpad (launchpad.h) */
+	shortcuts_grab();                         /* Launchpad's, if it has one (shortcuts.h) */
 	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
 }
 
@@ -2998,7 +3001,7 @@ static gboolean desktop_key(XKeyEvent *k)
 	unsigned int mods = k->state & (ShiftMask | ControlMask | Mod1Mask | Mod4Mask);
 	gboolean ours = ((mods & ~ControlMask) == (Mod4Mask | ShiftMask) && (sym == XK_3 || sym == XK_4 || sym == XK_5)) ||
 			(sym == XK_space && mods == Mod4Mask) || (sym == XK_Escape && mods == (Mod4Mask | ControlMask)) ||
-			(sym == XK_F4 && !mods);
+			shortcut_launchpad(sym, mods);
 	if (ours && desktop_repeat(k))
 		return TRUE;             /* held: the same press, repeated */
 	gboolean ctrl = (mods & ControlMask) != 0;
@@ -3026,7 +3029,7 @@ static gboolean desktop_key(XKeyEvent *k)
 		search_toggle();
 		return TRUE;
 	}
-	if (sym == XK_F4 && !mods) {
+	if (shortcut_launchpad(sym, mods)) {
 		launchpad_toggle();
 		return TRUE;
 	}

@@ -608,6 +608,16 @@ static void sr_load_programs(void)
 			g_ptr_array_add(sr_programs, h);
 		}
 	}
+	/* Launchpad: g4-shell's own, found as the Mac's is (it isn't in its own grid). */
+	if (!sr_have_program("Launchpad", "g4-shell --open launchpad")) {
+		Hit *h = g_new0(Hit, 1);
+		h->kind = R_PROGRAM;
+		h->name = g_strdup("Launchpad");
+		h->cmd = g_strdup("g4-shell --open launchpad");
+		h->icon = g_strdup("launchpad");
+		h->detail = g_strdup("Every program, in a grid\x1f" "applications programs apps all grid");
+		g_ptr_array_add(sr_programs, h);
+	}
 }
 
 /* System Settings' panes (apps/settings/main.c's table: keep the two in step). */
@@ -1841,7 +1851,7 @@ static gboolean on_search_item(GtkWidget *w, GdkEventButton *e, gpointer u)
 
 static void search_bar_item(GtkWidget *menubar)
 {
-	GtkWidget *item = bar_item(menubar, drawing(18, G_CALLBACK(draw_search_item)), NULL);
+	GtkWidget *item = bar_item(menubar, drawing(14, G_CALLBACK(draw_search_item)), NULL);   /* (as wide as the glass) */
 	gtk_widget_set_tooltip_text(item, "Search (Command-Space)");
 	g_signal_connect(item, "button-press-event", G_CALLBACK(on_search_item), NULL);
 }
