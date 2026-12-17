@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Torrents
-Comment=Find and download torrents
-Exec=g4-run apps qbittorrent %U
+Comment=Download with BitTorrent
+Exec=g4-run apps transmission-gtk %U
 Icon=g4-torrents
 Terminal=false

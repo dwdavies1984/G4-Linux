@@ -117,9 +117,6 @@ src_install() {
 	# New accounts start Audacious in its Winamp-style skinned look. The
 	# registry is in an older format on purpose: Audacious then takes only the
 	# on/off choices from it and rescans its plugins.
-	# qBittorrent with its search tab, and no tray icon (the menu bar has none).
-	insinto /etc/skel/.config/qBittorrent
-	doins desktop/qBittorrent.conf
 	# mpv for a G4: XVideo, no frame dropping, web video as H.264 up to 480p.
 	insinto /etc/mpv
 	doins desktop/mpv.conf

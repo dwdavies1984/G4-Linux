@@ -53,7 +53,7 @@ src_install() {
 	pictures eog
 	editor accessories-text-editor
 	calculator gnome-calculator accessories-calculator galculator
-	torrents qbittorrent
+	torrents transmission qbittorrent
 	trash user-trash
 	trash-full user-trash-full
 	EOF

@@ -2,7 +2,8 @@
 # apps-5 (G4 Linux 27): no duplicates of G4 Linux's own apps: Audacious and cmus (Music), mpv's window
 # (Videos), MuPDF (Pictures), NetSurf (Browser), Geany (Text), Galculator (Calculator) and VLC
 # (Videos; it was its own set, g4linux/media) go. mpv and MuPDF stay as Videos' and Pictures'
-# engines. libdvdcss comes here, for DVDs in Videos.
+# engines. libdvdcss comes here, for DVDs in Videos. Torrents are Transmission's GTK window, not
+# qBittorrent, which with VLC was all that brought Qt 6 onto the disc.
 EAPI=8
 
 DESCRIPTION="G4 Linux's everyday apps beyond its own: chat, torrents, spelling, picture formats"
@@ -19,7 +20,7 @@ RDEPEND="
 	net-irc/weechat
 	app-dicts/myspell-en
 	dev-lang/quickjs-ng
-	net-p2p/qbittorrent
+	net-p2p/transmission
 	media-libs/libavif
 	media-libs/libheif
 "

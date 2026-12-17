@@ -103,3 +103,5 @@ media-libs/sdl-mixer mikmod
 # Disk Utility reads SMART health through udisks
 sys-fs/udisks smart
 sys-libs/libblockdev smart
+# Torrents: Transmission's GTK window only (no Qt, no daemon or web interface).
+net-p2p/transmission gtk -qt6 -cli -web
