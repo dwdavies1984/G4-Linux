@@ -1454,6 +1454,31 @@ static void launchpad_warm_later(void)
 	lp.warm_at = g_timeout_add_seconds(at ? atoi(at) : 60, lp_warm_start, NULL);
 }
 
+/* The screen changed size (a game, a projector): put away, and its pictures, made for
+ * the old size, let go (the icons and names, the blurred background): made again when it
+ * next opens, and ahead of that a minute on, if the screen is back at its size at login
+ * (not while a game has it smaller: that minute's work would be the game's). */
+static void launchpad_screen_changed(gboolean home_size)
+{
+	launchpad_hide();
+	if (lp.warm)
+		g_source_remove(lp.warm);
+	if (lp.warm_at)
+		g_source_remove(lp.warm_at);
+	lp.warm = lp.warm_at = 0;
+	for (guint i = 0; lp.top && i < lp.top->len; i++) {
+		LpEntry *t = lp.top->pdata[i];
+		lp_uncell(t);
+		for (guint j = 0; t->kids && j < t->kids->len; j++)
+			lp_uncell(t->kids->pdata[j]);
+	}
+	g_clear_pointer(&lp.back, cairo_surface_destroy);
+	g_clear_pointer(&lp.small, cairo_surface_destroy);
+	lp.back_of = lp.small_of = NULL;
+	if (home_size)
+		launchpad_warm_later();
+}
+
 static void launchpad_toggle(void)
 {
 	if (lp.win)

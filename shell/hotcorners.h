@@ -82,6 +82,14 @@ static GdkFilterReturn hc_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 	return GDK_FILTER_CONTINUE;
 }
 
+/* The screen changed size: each corner's window to its new corner. */
+static void hotcorners_moved(void)
+{
+	for (int i = 0; i < 4; i++)
+		if (hc_win[i])
+			hc_place(i, hc_spent[i] ? HC_NEAR : 1);
+}
+
 static void hotcorners_load(void)
 {
 	static gboolean filtering;

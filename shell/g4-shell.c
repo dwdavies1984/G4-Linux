@@ -60,7 +60,8 @@ static int dock_shade = 20;   /* the glass, 0 (light, frosted white) to 100 (dar
 static gboolean dock_shade_chosen;   /* (Shade= set: else Dark starts the glass smoky) */
 #define RADIUS (dock_classic ? 6 : 7)   /* Catalina: the top corners only */
 
-static int SW, SH;            /* the screen */
+static int SW, SH;
+static int screen_home_w, screen_home_h;   /* the screen's size at login (screen_settled) */            /* the screen */
 /* The Dock's size and magnification (Dock Preferences: ~/.config/g4linux/dock-size).
  * At first a small Dock that magnifies the icon under the pointer to 75. */
 static int icon_px = 37, mag_px = 75;
@@ -4693,6 +4694,79 @@ static void look_changed(void)
 		gtk_widget_queue_draw(l->data);
 }
 
+/* ---- The screen changing size ----
+ *
+ * A game going full screen changes the screen's size (Chromium B.S.U.: 800x600) and
+ * changes it back when it quits; so do a projector and Displays. The root window says
+ * so (ConfigureNotify: its size taken from that, as Xlib's DisplayWidth keeps the old
+ * one), and 300 ms after the last change (SDL makes two in quick succession) everything
+ * that was made for the old size is made again: the wallpaper and the root window's
+ * picture, the menu bar's and the Dock's glass, the menu bar's width, the Dock centred at
+ * the bottom, both their struts, the windows' minimise targets, the Hot Corners' windows
+ * and the banners on screen. What was open over the old screen is put away: Launchpad
+ * (its kept pictures let go), Search, a folder from the Dock, the screenshot toolbar; a
+ * recording stops and is saved (ffmpeg can't capture more than the screen). g4-wm puts
+ * the windows back itself. */
+static int screen_w_new, screen_h_new;
+static guint screen_timer;
+
+static gboolean screen_settled(gpointer u)
+{
+	(void)u;
+	screen_timer = 0;
+	if (screen_w_new == SW && screen_h_new == SH)
+		return G_SOURCE_REMOVE;
+	if (hardware_test)
+		g_printerr("screen: %dx%d -> %dx%d\n", SW, SH, screen_w_new, screen_h_new);
+	SW = screen_w_new;
+	SH = screen_h_new;
+	/* Put away what was open over the old size. */
+	gboolean home = SW == screen_home_w && SH == screen_home_h;
+	launchpad_screen_changed(home);
+	sr_close();
+	sp_close();
+	pick_close();
+	tb_close();
+	if (rec.on)
+		rec_stop();
+	/* The wallpaper cut to the new size, the root window's picture, both lots of glass. */
+	if (wall_file)
+		set_wallpaper(wall_file, FALSE);
+	/* The menu bar, the screen's width again; the Dock centred at its foot; their struts. */
+	gtk_widget_set_size_request(bar, SW, BAR);
+	gtk_window_resize(GTK_WINDOW(bar), SW, BAR);
+	gtk_window_move(GTK_WINDOW(bar), 0, 0);
+	if (gtk_widget_get_realized(bar))
+		gdk_window_move_resize(gtk_widget_get_window(bar), 0, 0, SW, BAR);
+	reserve(bar, BAR, 0);
+	layout_dock();
+	gtk_widget_set_size_request(dock, dock_win_w(), dock_win_h());
+	gtk_window_resize(GTK_WINDOW(dock), dock_win_w(), dock_win_h());
+	gtk_window_move(GTK_WINDOW(dock), dock_win_x(), dock_win_y());
+	if (gtk_widget_get_realized(dock))
+		gdk_window_move_resize(gtk_widget_get_window(dock), dock_win_x(), dock_win_y(), dock_win_w(), dock_win_h());
+	shape_dock();
+	reserve(dock, 0, DOCK_H + DOCK_UP + 3);
+	place_icons();
+	hotcorners_moved();
+	note_place();
+	gtk_widget_queue_draw(bar);
+	gtk_widget_queue_draw(dock);
+	XFlush(dpy);
+	return G_SOURCE_REMOVE;
+}
+
+static void screen_resized(int w, int h)
+{
+	if (w <= 0 || h <= 0)
+		return;
+	screen_w_new = w;
+	screen_h_new = h;
+	if (screen_timer)
+		g_source_remove(screen_timer);
+	screen_timer = g_timeout_add(300, screen_settled, NULL);
+}
+
 static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 {
 	(void)e; (void)u;
@@ -4709,6 +4783,8 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 	if (ev->type == KeyRelease)
 		desktop_key_up(&ev->xkey);       /* (so a held key's repeats aren't taken as presses) */
 
+	if (ev->type == ConfigureNotify && ev->xconfigure.window == root && ev->xconfigure.send_event == False)
+		screen_resized(ev->xconfigure.width, ev->xconfigure.height);
 	if (ev->type == PropertyNotify && ev->xproperty.state == PropertyNewValue) {
 		if (ev->xproperty.atom == atom("_G4_APPEARANCE"))
 			look_changed();
@@ -4999,6 +5075,7 @@ int main(int argc, char **argv)
 	read_look();                          /* (Light or Dark, before anything is drawn) */
 	SW = gdk_window_get_width(gdk_screen_get_root_window(screen));
 	SH = gdk_window_get_height(gdk_screen_get_root_window(screen));
+	screen_home_w = SW, screen_home_h = SH;
 
 	g4_colour_fallback();
 	GtkCssProvider *css = gtk_css_provider_new();
@@ -5030,7 +5107,7 @@ int main(int argc, char **argv)
 	shape_dock();
 
 	GdkWindow *rw = gdk_screen_get_root_window(screen);
-	gdk_window_set_events(rw, gdk_window_get_events(rw) | GDK_PROPERTY_CHANGE_MASK);
+	gdk_window_set_events(rw, gdk_window_get_events(rw) | GDK_PROPERTY_CHANGE_MASK | GDK_STRUCTURE_MASK);
 	gdk_window_add_filter(rw, on_root_event, NULL);
 	gdk_window_add_filter(NULL, on_any_event, NULL);
 	grab_volume_keys();
