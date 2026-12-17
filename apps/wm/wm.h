@@ -352,6 +352,8 @@ Client *drag_client(void);
 void cycle_forget(Client *c);
 
 /* ---- reveal.c ---- */
+void reveal_init(void);
+bool reveal_cursor_event(XEvent *e);
 bool reveal_over_fullscreen(Client *c);
 void reveal_update(void);
 bool reveal_enter(XCrossingEvent *e);

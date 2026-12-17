@@ -5,9 +5,16 @@
  *
  * The edges are two invisible windows, a pixel high, across the full-screen window's
  * screen and above it, there only while a full-screen window is in front. Brought over it,
- * the panels are in a layer of their own above full screen (stack.c's L_REVEAL). */
+ * the panels are in a layer of their own above full screen (stack.c's L_REVEAL).
+ *
+ * Not over a game: a full-screen window that hides the pointer (as SDL games do) is
+ * steering with the mouse, not reaching for the menu bar, so its edges bring nothing up
+ * (XFixes says when the pointer's picture changes: over the full-screen window, a blank
+ * one is a game's). And a button held down keeps a panel up only if it was pressed
+ * there: one held since before (firing, in a game) doesn't. */
 #include "wm.h"
 
+#include <X11/extensions/Xfixes.h>
 #include <time.h>
 
 #define REVEAL_CHECK_MS 120     /* how often, while shown, it looks whether the pointer has left */
@@ -16,6 +23,23 @@ static Window edge[2];          /* 0: the top edge, 1: the bottom */
 static bool shown[2];           /* the menu bar (0) or the Dock (1) brought over full screen */
 static Rect on;                 /* the screen the full-screen window is on */
 static double next_check;
+static unsigned held_at_reveal[2];  /* the buttons already down when the panel came up */
+static int cursor_event = -1;   /* XFixesCursorNotify, with XFixes */
+static Client *hid_cursor;      /* the full-screen window that hides the pointer (a game) */
+static Cursor blank;            /* the edges' pointer over such a window: none either */
+
+void reveal_init(void)
+{
+	int ev, er;
+	if (!XFixesQueryExtension(dpy, &ev, &er))
+		return;
+	cursor_event = ev + XFixesCursorNotify;
+	XFixesSelectCursorInput(dpy, root, XFixesDisplayCursorNotifyMask);
+	Pixmap p = XCreatePixmap(dpy, root, 1, 1, 1);
+	XColor black = {0};
+	blank = XCreatePixmapCursor(dpy, p, p, &black, &black, 0, 0);
+	XFreePixmap(dpy, p);
+}
 
 static double now_ms(void)
 {
@@ -47,6 +71,35 @@ static Client *fullscreen_in_front(void)
 	return layer_of(active) == L_FULLSCREEN ? active : NULL;
 }
 
+/* The pointer's picture changed (XFixes). Over the full-screen window in front, is it
+ * blank? Then that window is a game's, and its edges bring nothing up. */
+bool reveal_cursor_event(XEvent *e)
+{
+	if (cursor_event < 0 || e->type != cursor_event)
+		return false;
+	Client *f = fullscreen_in_front();
+	Window rw, cw;
+	int px, py, wx, wy;
+	unsigned mask;
+	if (!f || !XQueryPointer(dpy, root, &rw, &cw, &px, &py, &wx, &wy, &mask) || (cw != f->frame && cw != f->win))
+		return true;            /* (over an edge, a panel or another window: says nothing of it) */
+	XFixesCursorImage *img = XFixesGetCursorImage(dpy);
+	bool empty = true;
+	for (int i = 0; img && empty && i < img->width * img->height; i++)
+		empty = !(img->pixels[i] & 0xff000000UL);
+	if (img)
+		XFree(img);
+	Client *was = hid_cursor;
+	hid_cursor = empty ? f : NULL;
+	if (was != hid_cursor) {
+		debug("the full-screen window %s the pointer", empty ? "hides" : "shows");
+		for (int i = 0; i < 2; i++)
+			if (edge[i])
+				XDefineCursor(dpy, edge[i], hid_cursor ? blank : None);
+	}
+	return true;
+}
+
 static void hide(int i)
 {
 	if (shown[i]) {
@@ -60,6 +113,8 @@ static void hide(int i)
 void reveal_update(void)
 {
 	Client *f = fullscreen_in_front();
+	if (hid_cursor && hid_cursor != f)
+		hid_cursor = NULL;      /* (another window in front: it will say) */
 	if (!f) {
 		for (int i = 0; i < 2; i++) {
 			if (edge[i])
@@ -75,6 +130,7 @@ void reveal_update(void)
 			edge[i] = XCreateWindow(dpy, root, 0, 0, 1, 1, 0, 0, InputOnly, CopyFromParent,
 						CWOverrideRedirect | CWEventMask, &a);
 		}
+		XDefineCursor(dpy, edge[i], hid_cursor ? blank : None);
 		XMoveResizeWindow(dpy, edge[i], on.x, i ? on.y + on.h - 1 : on.y, on.w, 1);
 		/* (Out of the way while its panel is shown: a click at the very top of the
 		 * screen is the menu bar's.) */
@@ -121,8 +177,9 @@ bool reveal_enter(XCrossingEvent *e)
 {
 	for (int i = 0; i < 2; i++)
 		if (edge[i] && e->window == edge[i]) {
-			if (!shown[i] && fullscreen_in_front()) {
+			if (!shown[i] && fullscreen_in_front() && !hid_cursor) {
 				shown[i] = true;
+				held_at_reveal[i] = e->state & (Button1Mask | Button2Mask | Button3Mask);
 				next_check = now_ms() + REVEAL_CHECK_MS;
 				dirty_stack = true;
 				debug("the %s over the full-screen window", i ? "Dock" : "menu bar");
@@ -159,7 +216,11 @@ void reveal_timer(void)
 	for (int i = 0; i < 2; i++) {
 		if (!shown[i])
 			continue;
-		bool keep = mask & (Button1Mask | Button2Mask | Button3Mask);
+		/* (a button pressed since it came up: a menu or a drag of the panel's; one held
+		 * since before isn't the panel's) */
+		unsigned held = mask & (Button1Mask | Button2Mask | Button3Mask);
+		held_at_reveal[i] &= held;
+		bool keep = held & ~held_at_reveal[i];
 		for (Client *c = clients; c && !keep; c = c->next)
 			if (c->type == T_DOCK && c->visible && side_of(c) == i) {
 				Rect f = frame_rect(c);

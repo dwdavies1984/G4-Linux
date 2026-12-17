@@ -455,7 +455,9 @@ static void handle_event(XEvent *e)
 		break;
 	}
 	default:
-		if (has_sync && e->type == sync_event + XSyncAlarmNotify) {
+		if (reveal_cursor_event(e)) {
+			/* (the pointer's picture: a game's full-screen window hiding it) */
+		} else if (has_sync && e->type == sync_event + XSyncAlarmNotify) {
 			drag_sync_alarm(e);
 		} else if (has_shape && e->type == shape_event + ShapeNotify) {
 			XShapeEvent *se = (XShapeEvent *)e;
@@ -676,6 +678,7 @@ int main(int argc, char **argv)
 	cursors_init();
 	frame_init();
 	monitors_init();
+	reveal_init();
 	Window was_active = get_window_prop(root, A(NET_ACTIVE_WINDOW));
 	ewmh_init();
 	keys_grab();

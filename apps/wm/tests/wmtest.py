@@ -1928,6 +1928,61 @@ def t_snap_restart(s):
     check(wait_for(lambda: fr(s, z) == zb), 'Z: its size from before the zoom: %r, %r' % (fr(s, z), zb))
 
 
+def t_fullscreen_game(s):
+    """A game full screen (as Chromium B.S.U.): it hides the pointer, so the top edge brings no
+    menu bar over it; a game that shows its pointer does, but a button held down since before
+    (firing) doesn't keep the bar up; and the menu bar and Dock back over it when it loses the
+    keyboard, or leaves full screen."""
+    bar = dock(s, 'Menu Bar', 0, 24, top=24)
+    dk = dock(s, 'Dock', SH - 70, 70, bottom=70)
+    g = s.make('Game', 400, 300, cls='Game')
+    check(wait_for(lambda: s.active() == g), 'in front')
+    xdo('mousemove', 500, 400)
+    subprocess.run(['wmctrl', '-i', '-r', hex(g), '-b', 'add,fullscreen'])
+    check(wait_for(lambda: s.geom(g) == (0, 0, SW, SH)), 'full screen')
+    above = lambda w: s.stacking().index(w) > s.stacking().index(g)
+    check(wait_for(lambda: not above(bar) and not above(dk)), 'the menu bar and Dock under it')
+    # It hides the pointer, as SDL games do (a cursor with nothing in it).
+    pm = s.root.create_pixmap(1, 1, 1)
+    blank = pm.create_cursor(pm, (0, 0, 0), (0, 0, 0), 0, 0)
+    s.win(g).change_attributes(cursor=blank)
+    s.d.sync()
+    xdo('mousemove', 520, 420)
+    time.sleep(0.4)
+    xdo('mousemove', 520, 0)
+    time.sleep(0.6)
+    check(not above(bar), 'the pointer hidden: the top edge brings no menu bar over the game')
+    xdo('mousemove', 520, SH - 1)
+    time.sleep(0.6)
+    check(not above(dk), '...nor the bottom edge the Dock')
+    # Its pointer shown again (its menus, say): the edges work.
+    s.win(g).change_attributes(cursor=X.NONE)
+    s.d.sync()
+    xdo('mousemove', 500, 400)
+    time.sleep(0.4)
+    xdo('mousemove', 500, 0)
+    check(wait_for(lambda: above(bar), 3), 'the pointer shown: the top edge brings the menu bar')
+    xdo('mousemove', 500, 400)
+    check(wait_for(lambda: not above(bar), 2), 'and it goes again')
+    # Firing: the button held down in the game, the pointer through the top edge and back.
+    xdo('mousedown', 1)
+    xdo('mousemove', 500, 0)
+    check(wait_for(lambda: above(bar), 3), 'the button held: the menu bar comes up at the edge')
+    xdo('mousemove', 500, 400)
+    check(wait_for(lambda: not above(bar), 2), '...and goes once the pointer has left, the button still held')
+    xdo('mouseup', 1)
+    # Another window takes the keyboard: the menu bar and Dock over the game again.
+    other = s.make('Other', 300, 200)
+    s.message(other, '_NET_ACTIVE_WINDOW', 2, 0, 0)
+    check(wait_for(lambda: s.active() == other), 'another window in front')
+    check(wait_for(lambda: above(bar) and above(dk)), 'the game behind: the menu bar and Dock over it')
+    s.message(g, '_NET_ACTIVE_WINDOW', 2, 0, 0)
+    check(wait_for(lambda: s.active() == g and not above(bar) and not above(dk)), 'the game in front: over them')
+    subprocess.run(['wmctrl', '-i', '-r', hex(g), '-b', 'remove,fullscreen'])
+    check(wait_for(lambda: s.geom(g)[2] < SW), 'out of full screen')
+    check(wait_for(lambda: above(bar) and above(dk)), 'out of full screen: the menu bar and Dock over it')
+
+
 def t_fullscreen_reveal(s):
     """Full screen, as Catalina has it: the pointer at the top edge brings the menu bar over
     the full-screen window (a click on its very top row reaches it), at the bottom edge the
@@ -2839,7 +2894,7 @@ def t_desktops_dynamic(s):
 TESTS = [t_startup, t_xterm, t_gtk, t_chooser, t_csd, t_tk, t_transient, t_modal, t_override, t_selfresize,
          t_hints, t_fullscreen, t_minimise, t_desktops, t_struts, t_crash, t_stress, t_close, t_focus_stealing,
          t_restart, t_replace, t_exit, t_move, t_keys, t_shaped, t_frame_extents, t_argb, t_zenity, t_adopt,
-         t_moveresize, t_sync, t_click_focus, t_close_focus, t_layers, t_take_focus, t_screen_resize, t_screen_restore, t_monitors, t_mpv, t_wmaker, t_titles, t_log, t_snap_drag, t_snap_unsnap, t_snap_keys, t_snap_split,
+         t_moveresize, t_sync, t_click_focus, t_close_focus, t_layers, t_take_focus, t_screen_resize, t_screen_restore, t_fullscreen_game, t_monitors, t_mpv, t_wmaker, t_titles, t_log, t_snap_drag, t_snap_unsnap, t_snap_keys, t_snap_split,
          t_snap_hints, t_snap_restart, t_fullscreen_reveal, t_reused_ids, t_tile_real, t_tile_minimums,
          t_tile_seam, t_terminal_padding, t_snap_assist,
          t_switcher, t_switcher_windows, t_force_quit, t_close_offer, t_look, t_desktops_dynamic, t_looks]
