@@ -123,7 +123,8 @@ static void gm_items_now(void)
 	g_object_unref(acts);
 	g_object_unref(wins);
 	g_object_unref(desks);
-	/* The one in front and the desktop shown: the actions' states (a dot beside them). */
+	/* The one in front and the desktop shown: the actions' states (a tick beside them, as the
+	 * Mac's: the menus' CSS in g4-shell.c). */
 	g_autofree char *front_id = g_strdup_printf("%lx", last_active);
 	g_action_change_state(g_action_map_lookup_action(G_ACTION_MAP(gm_shell), "window"), g_variant_new_string(front_id));
 	g_action_change_state(g_action_map_lookup_action(G_ACTION_MAP(gm_shell), "desktop"), g_variant_new_int32(now));
@@ -436,9 +437,83 @@ static void gm_front(Window w)
 	}
 }
 
+/* Shortcuts in the Mac's order. GTK writes the keys as Shift, Control, Alt (⇧⌘⌥ here, as
+ * Control is Command); the Mac as Option, Shift, Command: ⌥⌘H, ⌥⇧⌘V. Where Option goes
+ * with another key, the label is fetched again with the names, for just that moment, given
+ * to GTK's places in the Mac's order. The shortcut itself is left as it is, so if GTK ever
+ * fetches the label again by itself, only the order goes back. */
+static GtkAccelLabel *gm_accel_label(GtkWidget *item)
+{
+	GtkWidget *c = GTK_IS_BIN(item) ? gtk_bin_get_child(GTK_BIN(item)) : NULL;
+	if (!c || GTK_IS_ACCEL_LABEL(c))
+		return c ? GTK_ACCEL_LABEL(c) : NULL;
+	GtkAccelLabel *al = NULL;
+	if (GTK_IS_CONTAINER(c)) {   /* (an item with a picture: the picture and the label in a box) */
+		GList *l = gtk_container_get_children(GTK_CONTAINER(c));
+		for (GList *i = l; i && !al; i = i->next)
+			if (GTK_IS_ACCEL_LABEL(i->data))
+				al = i->data;
+		g_list_free(l);
+	}
+	return al;
+}
+
+static void gm_keys_mac(GtkWidget *item)
+{
+	GtkAccelLabel *al = gm_accel_label(item);
+	guint key = 0;
+	GdkModifierType mods = 0;
+	if (al)
+		gtk_accel_label_get_accel(al, &key, &mods);
+	const GdkModifierType ours = GDK_SHIFT_MASK | GDK_CONTROL_MASK | GDK_MOD1_MASK;
+	if (!key || !(mods & GDK_MOD1_MASK) || !(mods & (GDK_SHIFT_MASK | GDK_CONTROL_MASK)) || (mods & GDK_MODIFIER_MASK & ~ours))
+		return;
+	const GdkModifierType gtk_order[3] = {GDK_SHIFT_MASK, GDK_CONTROL_MASK, GDK_MOD1_MASK};
+	const GdkModifierType mac_order[3] = {GDK_MOD1_MASK, GDK_SHIFT_MASK, GDK_CONTROL_MASK};
+	const char *mac_names[3] = {"⌥", "⇧", "⌘"};
+	GtkAccelLabelClass *k = GTK_ACCEL_LABEL_GET_CLASS(al);
+	char **place[3] = {&k->mod_name_shift, &k->mod_name_control, &k->mod_name_alt};
+	char *keep[3] = {*place[0], *place[1], *place[2]};
+	for (int i = 0, j = 0; i < 3; i++) {
+		if (!(mods & gtk_order[i]))
+			continue;
+		while (!(mods & mac_order[j]))
+			j++;
+		*place[i] = (char *)mac_names[j++];
+	}
+	gtk_accel_label_refetch(al);
+	for (int i = 0; i < 3; i++)
+		*place[i] = keep[i];
+}
+
+static void gm_keys_changed(GObject *o, GParamSpec *p, gpointer u)
+{
+	(void)p; (void)u;
+	gm_keys_mac(GTK_WIDGET(o));
+}
+
+/* An item of a menu: its shortcut now, and again whenever the program gives it another. */
+static void gm_keys_watch(GtkWidget *item, gpointer u)
+{
+	(void)u;
+	if (!GTK_IS_MENU_ITEM(item) || g_object_get_data(G_OBJECT(item), "g4-keys"))
+		return;
+	g_object_set_data(G_OBJECT(item), "g4-keys", GINT_TO_POINTER(1));
+	if (g_object_class_find_property(G_OBJECT_GET_CLASS(item), "accel"))   /* (GTK's items for a menu model) */
+		g_signal_connect(item, "notify::accel", G_CALLBACK(gm_keys_changed), NULL);
+	gm_keys_mac(item);
+}
+
+static void gm_item_added(GtkMenuShell *m, GtkWidget *item, gint pos, gpointer u)
+{
+	(void)m; (void)pos;
+	gm_keys_watch(item, u);
+}
+
 /* Every GTK menu the shell shows, the programs' included: a window with transparency for
  * its round corners where there's a compositor, and the corners cut where there isn't (as
- * style_menu does for the shell's own). Done as it's first shown, before it's made. */
+ * style_menu does for the shell's own). Done as it's first shown, before it's made. Its
+ * shortcuts in the Mac's order, the items there now and those that come. */
 static gboolean gm_menu_shown(GSignalInvocationHint *h, guint n, const GValue *v, gpointer u)
 {
 	(void)h; (void)n; (void)u;
@@ -446,6 +521,8 @@ static gboolean gm_menu_shown(GSignalInvocationHint *h, guint n, const GValue *v
 	if (!GTK_IS_MENU(w) || g_object_get_data(G_OBJECT(w), "g4-styled"))
 		return TRUE;
 	g_object_set_data(G_OBJECT(w), "g4-styled", GINT_TO_POINTER(1));
+	gtk_container_foreach(GTK_CONTAINER(w), gm_keys_watch, NULL);
+	g_signal_connect_after(w, "insert", G_CALLBACK(gm_item_added), NULL);
 	GdkVisual *rgba = gdk_screen_get_rgba_visual(gtk_widget_get_screen(w));
 	GtkWidget *top = gtk_widget_get_toplevel(w);
 	if (rgba && GTK_IS_WINDOW(top) && !gtk_widget_get_realized(top))
@@ -463,7 +540,8 @@ static void globalmenu_start(GtkWidget *row, GtkWidget *programs, GtkWidget *go,
 	gm_default_appmenu = gtk_menu_item_get_submenu(GTK_MENU_ITEM(app_item));
 	g_object_ref(gm_default_appmenu);
 	g_signal_add_emission_hook(g_signal_lookup("show", GTK_TYPE_WIDGET), 0, gm_menu_shown, NULL, NULL);
-	/* Shortcuts as the Mac writes them: ⌘N, ⇧⌘S, ⌥⌘H (the programs' Primary is Command). */
+	/* Shortcuts as the Mac writes them: ⌘N, ⇧⌘S, ⌥⌘H (the programs' Primary is Command;
+	 * the order where Option goes with another, gm_keys_mac). */
 	GtkAccelLabelClass *k = g_type_class_ref(GTK_TYPE_ACCEL_LABEL);
 	g_free(k->mod_name_shift), k->mod_name_shift = g_strdup("⇧");
 	g_free(k->mod_name_control), k->mod_name_control = g_strdup("⌘");

@@ -5163,6 +5163,8 @@ static const char *CSS =
 	"menu menuitem:hover .g4-keys, menu menuitem:hover accelerator { color: rgba(255,255,255,.75); }"
 	"menu separator { background: @g4_separator; min-height: 1px; margin: 5px 11px; }"
 	"menu menuitem check, menu menuitem radio { color: inherit; background: none; border: none; box-shadow: none; min-width: 13px; min-height: 13px; margin-right: 5px; }"
+	/* the one chosen of several (the front window, View's choices) with a tick, as the Mac marks it: not a dot */
+	"menu menuitem radio:checked { -gtk-icon-source: -gtk-recolor(url('resource:///org/gtk/libgtk/theme/Adwaita/assets/check-symbolic.svg')); }"
 	".g4-pop { background: @g4_menu; border: 1px solid @g4_menu_border; border-radius: 9px; }"
 	".g4-pop calendar { background: @g4_menu; color: @g4_text; border: none; font-family: Inter; font-size: 13px; padding: 8px; }"
 	".g4-pop calendar.header { border: none; font-weight: 600; background: none; }"
