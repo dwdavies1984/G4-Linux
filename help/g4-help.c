@@ -13,6 +13,10 @@
  * It comes from the App Store while G4 Linux is being tuned, model by model.
  *
  *   g4-help                (the menu bar's help-session sign opens it too)
+ *
+ *   G4_HELP_STATE=DIR      read the session from DIR, not /var/lib/g4-help (for tests)
+ *   G4_HELP_NO_UNIQUE=1    a window of its own, beside the one open (for tests)
+ *   G4_HELP_TAB=log        Everything Run in front from the start (for tests)
  */
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
@@ -33,8 +37,14 @@ static GtkWidget *win, *dot, *status_title, *status_detail, *running_label, *vie
 static char *machine_name, *machine_detail, *machine_icon;
 static gboolean busy;           /* starting or stopping */
 static double dot_r = .6, dot_g = .6, dot_b = .6;
-static int notes_shown = -1, commands_shown;
-static gint64 log_size = -1;
+static int notes_shown = -1, commands_shown = -1;
+static const char *state_dir = STATE_DIR;
+
+/* A file the agent writes, in the state directory. */
+static char *state_file(const char *name)
+{
+	return g_build_filename(state_dir, name, NULL);
+}
 
 /* ---- This Mac, from Open Firmware and models.txt ---- */
 
@@ -82,8 +92,8 @@ static GtkWidget *machine_picture(int size)
 static GHashTable *read_state(void)
 {
 	GHashTable *s = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
-	g_autofree char *text = NULL;
-	if (g_file_get_contents(STATE_DIR "/state", &text, NULL, NULL)) {
+	g_autofree char *text = NULL, *f = state_file("state");
+	if (g_file_get_contents(f, &text, NULL, NULL)) {
 		g_auto(GStrv) lines = g_strsplit(text, "\n", -1);
 		for (char **l = lines; *l; l++) {
 			char *eq = strchr(*l, '=');
@@ -103,8 +113,8 @@ static const char *get(GHashTable *s, const char *k)
 /* Is the agent there? (It is root's: kill says "not yours", not "no such process".) */
 static gboolean agent_running(void)
 {
-	g_autofree char *pid = NULL;
-	if (!g_file_get_contents(STATE_DIR "/agent.pid", &pid, NULL, NULL))
+	g_autofree char *pid = NULL, *f = state_file("agent.pid");
+	if (!g_file_get_contents(f, &pid, NULL, NULL))
 		return FALSE;
 	long n = strtol(pid, NULL, 10);
 	return n > 0 && (kill(n, 0) == 0 || errno == EPERM);
@@ -136,7 +146,7 @@ static char *signature(void)
 	GString *g = g_string_new(NULL);
 	const char *files[] = {"state", "notes", "log", "agent.pid"};
 	for (guint i = 0; i < G_N_ELEMENTS(files); i++) {
-		g_autofree char *f = g_build_filename(STATE_DIR, files[i], NULL);
+		g_autofree char *f = state_file(files[i]);
 		GStatBuf st;
 		if (g_stat(f, &st) == 0)
 			g_string_append_printf(g, "%ld.%ld:%ld;", (long)st.st_mtime, (long)st.st_size, (long)st.st_ino);
@@ -165,14 +175,22 @@ static void markup(GtkWidget *label, const char *fmt, ...)
 	va_start(ap, fmt);
 	g_autofree char *m = g_markup_vprintf_escaped(fmt, ap);
 	va_end(ap);
-	gtk_label_set_markup(GTK_LABEL(label), m);
+	/* (Only when it changes: setting a label lays the window out again.) */
+	if (g_strcmp0(gtk_label_get_label(GTK_LABEL(label)), m) || !gtk_label_get_use_markup(GTK_LABEL(label)))
+		gtk_label_set_markup(GTK_LABEL(label), m);
+}
+
+static void text(GtkWidget *label, const char *t)
+{
+	if (g_strcmp0(gtk_label_get_label(GTK_LABEL(label)), t) || gtk_label_get_use_markup(GTK_LABEL(label)))
+		gtk_label_set_text(GTK_LABEL(label), t);
 }
 
 /* What the team found and fixed, newest last. */
 static void show_notes(gboolean *arrived)
 {
-	g_autofree char *text = NULL;
-	g_file_get_contents(STATE_DIR "/notes", &text, NULL, NULL);
+	g_autofree char *text = NULL, *f = state_file("notes");
+	g_file_get_contents(f, &text, NULL, NULL);
 	g_auto(GStrv) lines = g_strsplit(text ? text : "", "\n", -1);
 	int n = 0;
 	for (char **l = lines; *l; l++)
@@ -209,50 +227,181 @@ static void show_notes(gboolean *arrived)
 		gtk_stack_set_visible_child(GTK_STACK(views), notes_page);
 }
 
-/* Every command the team ran, as it ran. */
+/* Every command the team ran, as it ran. The log only grows while a session lasts, so
+ * only what is new is read and added at the end: reading it all and laying it all out
+ * again for each command cost a G4 most of a second each time, 20-30% of its processor
+ * while the team worked. The view keeps the last LOG_KEEP lines or a quarter more (the
+ * count in its title is of them all), and follows the end only if it was showing the end. */
+#define LOG_KEEP 400
+static struct {
+	guint64 ino;            /* which log (a new session writes a new one) */
+	gint64 read;            /* how much of it has been read */
+	GString *partial;       /* the start of a line not yet ended */
+	int count;
+	gboolean refused, any;
+	gboolean follow;        /* following the end, unless its owner has scrolled away from it */
+} lg = {.follow = TRUE};
+
+/* To the end of Everything Run, once what was added is laid out: the scroll bar moved
+ * to its end, when nothing more pressing is left to do. (The text view's own scrolling
+ * to a mark works out where every line is again, and costs a G4 several times more.) */
+static guint to_end_id;
+
+static gboolean to_end_now(gpointer u)
+{
+	(void)u;
+	to_end_id = 0;
+	GtkAdjustment *v = gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(log_view));
+	double end = gtk_adjustment_get_upper(v) - gtk_adjustment_get_page_size(v);
+	if (gtk_adjustment_get_value(v) < end)
+		gtk_adjustment_set_value(v, end);
+	return G_SOURCE_REMOVE;
+}
+
+static void log_to_end(void)
+{
+	if (!to_end_id)
+		to_end_id = g_idle_add_full(G_PRIORITY_LOW, to_end_now, NULL, NULL);
+}
+
+/* Its owner scrolled Everything Run (wheel, scroll bar or keys): it follows the end again
+ * only if they went back to it. (Only their scrolling counts: the view moves by itself
+ * while it lays out what was added, which says nothing of what they want.) */
+static gboolean check_follow(gpointer u)
+{
+	(void)u;
+	GtkAdjustment *v = gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(log_view));
+	lg.follow = gtk_adjustment_get_value(v) + gtk_adjustment_get_page_size(v) >= gtk_adjustment_get_upper(v) - 4;
+	return G_SOURCE_REMOVE;
+}
+
+static gboolean on_log_scrolled(GtkWidget *w, GdkEvent *e, gpointer u)
+{
+	(void)w; (void)e; (void)u;
+	g_timeout_add(150, check_follow, NULL);
+	return FALSE;
+}
+
+/* Everything Run brought to the front: at its end, if it was following it. */
+static void on_view_shown(GObject *o, GParamSpec *p, gpointer u)
+{
+	(void)o; (void)p; (void)u;
+	if (gtk_stack_get_visible_child(GTK_STACK(views)) == log_page && lg.follow)
+		log_to_end();
+}
+
+/* The count in Everything Run's tab: at once the first time, then at most every ten
+ * seconds (a new title makes a new button inside the tabs, and the window is laid out
+ * again: too much to do for every command). */
+static guint title_id;
+static gint64 title_at;
+
+static gboolean log_title_now(gpointer u)
+{
+	(void)u;
+	title_id = 0;
+	title_at = g_get_monotonic_time();
+	g_autofree char *title = g_strdup_printf("Everything Run (%d)", lg.count);
+	gtk_container_child_set(GTK_CONTAINER(views), log_page, "title", title, NULL);
+	return G_SOURCE_REMOVE;
+}
+
+static void log_title(gboolean now)
+{
+	gint64 wait = title_at + 10 * G_USEC_PER_SEC - g_get_monotonic_time();
+	if (now || wait <= 0) {
+		if (title_id)
+			g_source_remove(title_id);
+		log_title_now(NULL);
+	} else if (!title_id)
+		title_id = g_timeout_add_seconds(wait / G_USEC_PER_SEC + 1, log_title_now, NULL);
+}
+
+static void log_add(GString *out, const char *line)
+{
+	g_auto(GStrv) f = g_strsplit(line, "\t", 3);
+	if (!f[0] || !f[1])
+		return;
+	const char *nl = lg.any || out->len ? "\n" : "";
+	if (!strcmp(f[0], "ran")) {
+		g_string_append_printf(out, "%s› %s", nl, f[1]);
+		lg.count++;
+	} else if (!strcmp(f[0], "done") && f[2]) {
+		double sec = g_ascii_strtod(f[2], NULL) / 1000;
+		if (strcmp(f[1], "0"))
+			g_string_append_printf(out, "   (exit %s, %.1f s)", f[1], sec);
+		else
+			g_string_append_printf(out, "   (%.1f s)", sec);
+	} else if (!strcmp(f[0], "put")) {
+		g_string_append_printf(out, "%s› copied a file to %s", nl, f[1]);
+		lg.count++;
+	} else if (!strcmp(f[0], "sent")) {
+		g_string_append_printf(out, "%s› sent %s to the team", nl, f[1]);
+		lg.count++;
+	} else if (!strcmp(f[0], "refused")) {
+		g_string_append_printf(out, "%s✕ refused %s", nl, f[1]);
+		lg.refused = TRUE;
+	}
+}
+
 static void show_log(void)
 {
-	g_autofree char *text = NULL;
-	gsize size = 0;
-	g_file_get_contents(STATE_DIR "/log", &text, &size, NULL);
-	if ((gint64)size == log_size)
-		return;
-	log_size = size;
-	GString *out = g_string_new(NULL);
-	int count = 0;
-	g_auto(GStrv) lines = g_strsplit(text ? text : "", "\n", -1);
-	for (char **l = lines; *l; l++) {
-		g_auto(GStrv) f = g_strsplit(*l, "\t", 3);
-		if (!f[0] || !f[1])
-			continue;
-		if (!strcmp(f[0], "ran")) {
-			g_string_append_printf(out, "%s› %s", out->len ? "\n" : "", f[1]);
-			count++;
-		} else if (!strcmp(f[0], "done") && f[2]) {
-			double s = g_ascii_strtod(f[2], NULL) / 1000;
-			if (strcmp(f[1], "0"))
-				g_string_append_printf(out, "   (exit %s, %.1f s)", f[1], s);
-			else
-				g_string_append_printf(out, "   (%.1f s)", s);
-		} else if (!strcmp(f[0], "put")) {
-			g_string_append_printf(out, "%s› copied a file to %s", out->len ? "\n" : "", f[1]);
-			count++;
-		} else if (!strcmp(f[0], "sent")) {
-			g_string_append_printf(out, "%s› sent %s to the team", out->len ? "\n" : "", f[1]);
-			count++;
-		} else if (!strcmp(f[0], "refused")) {
-			g_string_append_printf(out, "%s✕ refused %s", out->len ? "\n" : "", f[1]);
-		}
-	}
-	gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(log_view)), out->str, -1);
-	g_autofree char *title = g_strdup_printf("Everything Run (%d)", count);
-	gtk_container_child_set(GTK_CONTAINER(views), log_page, "title", title, NULL);
-	commands_shown = count + (strstr(out->str, "refused") != NULL);
-	g_string_free(out, TRUE);
 	GtkTextBuffer *b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(log_view));
-	GtkTextIter end;
-	gtk_text_buffer_get_end_iter(b, &end);
-	gtk_text_view_scroll_to_iter(GTK_TEXT_VIEW(log_view), &end, 0, FALSE, 0, 0);
+	g_autofree char *path = state_file("log");
+	GStatBuf st;
+	gboolean have = g_stat(path, &st) == 0;
+	if (!lg.partial)
+		lg.partial = g_string_new(NULL);
+	if (!have || (guint64)st.st_ino != lg.ino || st.st_size < lg.read) {
+		/* No log, or a new one: start again. */
+		if (lg.read || lg.any)
+			gtk_text_buffer_set_text(b, "", 0);
+		lg.ino = have ? (guint64)st.st_ino : 0;
+		lg.read = 0, lg.count = 0, lg.refused = lg.any = FALSE, lg.follow = TRUE;
+		g_string_truncate(lg.partial, 0);
+	}
+	int before = lg.count;
+	if (have && st.st_size > lg.read) {
+		FILE *fp = g_fopen(path, "rb");
+		if (fp && fseek(fp, lg.read, SEEK_SET) == 0) {
+			char chunk[8192];
+			size_t n;
+			while ((n = fread(chunk, 1, sizeof chunk, fp)) > 0) {
+				g_string_append_len(lg.partial, chunk, n);
+				lg.read += n;
+			}
+		}
+		if (fp)
+			fclose(fp);
+		/* The whole lines, rendered; a line not yet ended waits for the rest. */
+		GString *out = g_string_new(NULL);
+		char *start = lg.partial->str, *nl;
+		while ((nl = strchr(start, '\n'))) {
+			*nl = 0;
+			log_add(out, start);
+			start = nl + 1;
+		}
+		g_string_erase(lg.partial, 0, start - lg.partial->str);
+		if (out->len) {
+			GtkTextIter end;
+			gtk_text_buffer_get_end_iter(b, &end);
+			gtk_text_buffer_insert(b, &end, out->str, out->len);
+			lg.any = TRUE;
+			int lines = gtk_text_buffer_get_line_count(b);
+			if (lines > LOG_KEEP + LOG_KEEP / 4) {      /* (now and then, not every line) */
+				GtkTextIter a, z;
+				gtk_text_buffer_get_start_iter(b, &a);
+				gtk_text_buffer_get_iter_at_line(b, &z, lines - LOG_KEEP);
+				gtk_text_buffer_delete(b, &a, &z);
+			}
+			if (lg.follow)
+				log_to_end();
+		}
+		g_string_free(out, TRUE);
+	}
+	if (lg.count != before || commands_shown < 0)
+		log_title(commands_shown < 0 || before == 0);
+	commands_shown = lg.count + lg.refused;
 }
 
 static gboolean refresh(gpointer u)
@@ -282,7 +431,7 @@ static gboolean refresh(gpointer u)
 	if (!strcmp(status, "connecting")) {
 		set_dot(.92, .66, .13);
 		markup(status_title, "<b>Connecting to G4 Linux…</b>");
-		gtk_label_set_text(GTK_LABEL(status_detail), "");
+		text(status_detail, "");
 	} else if (!strcmp(status, "waiting") || (!strcmp(status, "working") && (ago < 0 || ago > 120))) {
 		set_dot(.20, .72, .29);
 		markup(status_title, "<b>Connected</b>: %s", !strcmp(status, "waiting") ? "waiting for the G4 Linux team"
@@ -307,19 +456,27 @@ static gboolean refresh(gpointer u)
 	} else if (!strcmp(status, "ended")) {
 		set_dot(.6, .6, .6);
 		markup(status_title, "<b>Not connected</b>: the session has ended");
-		gtk_label_set_text(GTK_LABEL(status_detail), notes_shown > 0 ? "What the team found and fixed is below." : "");
+		text(status_detail, notes_shown > 0 ? "What the team found and fixed is below." : "");
 	} else {
 		set_dot(.6, .6, .6);
 		markup(status_title, "<b>Not connected</b>");
-		gtk_label_set_text(GTK_LABEL(status_detail),
+		text(status_detail,
 				   "Start a session and the G4 Linux team can look into and fix problems on this Mac while you watch. "
 				   "Every command they run shows here, and Stop ends it at once. It lasts up to four hours, "
 				   "and carries on if the Mac restarts.");
 	}
+	/* What runs now: its line kept while the session lasts, empty between commands, so
+	 * that the window isn't laid out again twice for every command. */
 	const char *running = get(s, "running");
-	if (active && *running)
-		markup(running_label, "<small>Running now:  <tt>%s</tt></small>", running);
-	gtk_widget_set_visible(running_label, active && *running);
+	if (*running) {
+		/* (No more of it than the line has room for: the rest would be cut off anyway,
+		 * after being laid out.) */
+		g_autofree char *start = g_utf8_strlen(running, -1) > 110 ? g_utf8_substring(running, 0, 110) : NULL;
+		markup(running_label, "<small>Running now:  <tt>%s%s</tt></small>", start ? start : running, start ? "…" : "");
+	}
+	else
+		markup(running_label, "<small> </small>");
+	gtk_widget_set_visible(running_label, active);
 	gtk_widget_set_visible(start_button, !active);
 	gtk_widget_set_visible(stop_button, active);
 	gtk_widget_set_sensitive(start_button, !busy);
@@ -385,7 +542,7 @@ static void on_start(GtkButton *b, gpointer u)
 	gtk_widget_destroy(d);
 	if (r != GTK_RESPONSE_ACCEPT)
 		return;
-	notes_shown = -1, log_size = -1;
+	notes_shown = -1, commands_shown = -1;
 	const char *argv[] = {"pkexec", AGENT, "start", NULL};
 	as_root(argv);
 }
@@ -693,7 +850,9 @@ static void activate(GtkApplication *app, gpointer u)
 	g4_colour_fallback();
 	find_machine();
 	win = gtk_application_window_new(app);
-	gtk_window_set_title(GTK_WINDOW(win), "Help Improve G4 Linux");
+	/* (A test copy, reading a made-up session, says so.) */
+	gtk_window_set_title(GTK_WINDOW(win), strcmp(state_dir, STATE_DIR) ? "Help Improve G4 Linux: a test copy, not your session"
+									  : "Help Improve G4 Linux");
 	gtk_window_set_role(GTK_WINDOW(win), "g4-help");
 	gtk_window_set_icon_name(GTK_WINDOW(win), "help-browser");
 	gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
@@ -749,7 +908,10 @@ static void activate(GtkApplication *app, gpointer u)
 	running_label = gtk_label_new(NULL);
 	gtk_label_set_xalign(GTK_LABEL(running_label), 0);
 	gtk_label_set_ellipsize(GTK_LABEL(running_label), PANGO_ELLIPSIZE_END);
-	gtk_label_set_max_width_chars(GTK_LABEL(running_label), 70);
+	/* Asking for no width of its own: it has the section's, whatever runs. (Asking for the
+	 * command's width, it widened the window with each command and narrowed it after, and
+	 * Everything Run, a window's width of wrapped lines, was laid out again each time.) */
+	gtk_label_set_max_width_chars(GTK_LABEL(running_label), 1);
 	gtk_box_pack_start(GTK_BOX(s), running_label, FALSE, FALSE, 0);
 
 	/* What the team found and fixed, and everything they ran: two tabs, in a fixed
@@ -777,6 +939,11 @@ static void activate(GtkApplication *app, gpointer u)
 	gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(log_page), GTK_SHADOW_IN);
 	gtk_container_add(GTK_CONTAINER(log_page), log_view);
 	gtk_stack_add_titled(GTK_STACK(views), log_page, "log", "Everything Run");
+	g_signal_connect(views, "notify::visible-child", G_CALLBACK(on_view_shown), NULL);
+	g_signal_connect(log_page, "scroll-event", G_CALLBACK(on_log_scrolled), NULL);
+	g_signal_connect(gtk_scrolled_window_get_vscrollbar(GTK_SCROLLED_WINDOW(log_page)), "button-release-event",
+			 G_CALLBACK(on_log_scrolled), NULL);
+	g_signal_connect(log_view, "key-release-event", G_CALLBACK(on_log_scrolled), NULL);
 	gtk_widget_set_size_request(views, -1, 150);
 	gtk_box_pack_start(GTK_BOX(s), switcher, FALSE, FALSE, 4);
 	gtk_box_pack_start(GTK_BOX(s), views, FALSE, FALSE, 0);
@@ -795,12 +962,17 @@ static void activate(GtkApplication *app, gpointer u)
 	gtk_widget_show_all(win);
 	gtk_widget_hide(report_result);
 	refresh(NULL);
+	if (g_getenv("G4_HELP_TAB"))            /* "log": Everything Run in front (for tests) */
+		gtk_stack_set_visible_child_name(GTK_STACK(views), g_getenv("G4_HELP_TAB"));
 	g_timeout_add_seconds(1, refresh, GINT_TO_POINTER(1));     /* 1: skip if nothing changed */
 }
 
 int main(int argc, char **argv)
 {
-	GtkApplication *app = gtk_application_new("org.g4linux.Help", G_APPLICATION_DEFAULT_FLAGS);
+	if (g_getenv("G4_HELP_STATE"))
+		state_dir = g_getenv("G4_HELP_STATE");
+	GtkApplication *app = gtk_application_new("org.g4linux.Help", g_getenv("G4_HELP_NO_UNIQUE") ? G_APPLICATION_NON_UNIQUE
+												     : G_APPLICATION_DEFAULT_FLAGS);
 	g_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
 	int r = g_application_run(G_APPLICATION(app), argc, argv);
 	g_object_unref(app);
