@@ -2005,8 +2005,18 @@ static void read_screen(Desktop *d)
 {
 	GdkDisplay *gd = gdk_display_get_default();
 	Display *x = GDK_DISPLAY_XDISPLAY(gd);
-	d->sw = DisplayWidth(x, DefaultScreen(x));
-	d->sh = DisplayHeight(x, DefaultScreen(x));
+	/* The root window's own size, asked of the server: Xlib's DisplayWidth() lags one
+	 * change behind when a game switches the screen's mode and back. */
+	Window root_ret;
+	int rx, ry;
+	unsigned int rw, rh, rb, rd;
+	if (XGetGeometry(x, DefaultRootWindow(x), &root_ret, &rx, &ry, &rw, &rh, &rb, &rd)) {
+		d->sw = (int)rw;
+		d->sh = (int)rh;
+	} else {
+		d->sw = DisplayWidth(x, DefaultScreen(x));
+		d->sh = DisplayHeight(x, DefaultScreen(x));
+	}
 	GdkMonitor *m = gdk_display_get_primary_monitor(gd);
 	if (!m)
 		m = gdk_display_get_monitor(gd, 0);
