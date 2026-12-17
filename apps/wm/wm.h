@@ -100,7 +100,8 @@ struct Client {
 	unsigned long snap_serial;  /* larger: snapped more recently (the newest wins a tie) */
 	bool squeeze_w, squeeze_h;  /* given less than its minimum (two that don't both fit) */
 	unsigned long desktop;      /* 0..ndesktops-1, or ALL_DESKTOPS */
-	bool visible;               /* its frame is mapped */
+	bool visible;               /* shown: its frame is mapped, on the workspace shown */
+	bool parked;                /* another workspace's, kept mapped for its picture (park_client) */
 
 	/* _NET_WM_STRUT(_PARTIAL): left right top bottom, then the ranges */
 	long strut[12];
@@ -134,6 +135,9 @@ struct Client {
 
 	unsigned title_gen;         /* goes up when its title or icon changes */
 	bool name_dirty;            /* its title changed: to be read again */
+	bool visible_name;          /* _NET_WM_VISIBLE_NAME set on it (its title shown otherwise) */
+	bool user_time_stale;       /* _NET_WM_USER_TIME changed: read when wanted (user_time_fresh) */
+	bool move_said;             /* dragged: _G4_MOVE_TO on its frame, ahead of the real move */
 	int grip_cur;               /* the edges the grip's pointer shows now */
 	int ax, ay, aw, ah;         /* the geometry last given to the X server */
 	Extents aext;
@@ -180,7 +184,7 @@ extern bool dirty_stack, dirty_lists, dirty_workarea, dirty_titles;
 /* ---- Atoms ---- */
 enum {
 	WM_PROTOCOLS, WM_DELETE_WINDOW, WM_TAKE_FOCUS, WM_STATE, WM_CHANGE_STATE, WM_CLIENT_LEADER,
-	UTF8_STRING, MANAGER, MOTIF_WM_HINTS, GTK_FRAME_EXTENTS, G4_FRAME, G4_WM_TIME, G4_SNAP, G4_WM_SNAP, G4_ASSIST, G4_SWITCHER, G4_FORCE_QUIT, G4_APPEARANCE,
+	UTF8_STRING, MANAGER, MOTIF_WM_HINTS, GTK_FRAME_EXTENTS, G4_FRAME, G4_WM_TIME, G4_SNAP, G4_WM_SNAP, G4_ASSIST, G4_SWITCHER, G4_FORCE_QUIT, G4_APPEARANCE, G4_MOVE_TO,
 	NET_SUPPORTED, NET_SUPPORTING_WM_CHECK, NET_WM_NAME, NET_WM_VISIBLE_NAME, NET_WM_ICON_NAME,
 	NET_CLIENT_LIST, NET_CLIENT_LIST_STACKING, NET_NUMBER_OF_DESKTOPS, NET_DESKTOP_GEOMETRY,
 	NET_DESKTOP_VIEWPORT, NET_CURRENT_DESKTOP, NET_DESKTOP_NAMES, NET_ACTIVE_WINDOW, NET_WORKAREA,
@@ -250,6 +254,7 @@ void read_motif(Client *c);
 void read_transient(Client *c);
 void read_strut(Client *c);
 void read_user_time(Client *c);
+void user_time_fresh(Client *c);
 void read_gtk_extents(Client *c);
 void read_icon(Client *c);
 cairo_surface_t *client_icon(Client *c, int size);
@@ -269,6 +274,11 @@ bool wants_decoration(Client *c);
 void update_decoration(Client *c);
 void show_client(Client *c);
 void hide_client(Client *c);
+void park_client(Client *c);
+void move_say(Client *c, int x, int y);
+void move_catch_up(Client *c);
+void move_said_done(Client *c);
+void park_check(Client *c);
 bool is_visible_here(Client *c);
 bool resizable(Client *c);
 Client *owner_of(Client *c);
@@ -353,6 +363,13 @@ void cycle_forget(Client *c);
 
 /* ---- reveal.c ---- */
 void reveal_init(void);
+extern bool census_on;               /* counting what wakes g4-wm (SIGUSR1: log.c) */
+void census_event(XEvent *e);
+void census_wake(int why);           /* 0 X, 1 a timer, 2 a signal */
+void census_toggle(void);
+extern bool compositing;             /* a compositor holds _NET_WM_CM_S (desk.c) */
+void desk_init(void);
+bool desk_selection_event(XEvent *e);
 bool reveal_cursor_event(XEvent *e);
 bool reveal_over_fullscreen(Client *c);
 void reveal_update(void);

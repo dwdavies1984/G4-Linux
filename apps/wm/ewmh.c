@@ -12,7 +12,7 @@ Atom atoms[ATOM_COUNT];
 
 static const char *atom_names[ATOM_COUNT] = {
 	"WM_PROTOCOLS", "WM_DELETE_WINDOW", "WM_TAKE_FOCUS", "WM_STATE", "WM_CHANGE_STATE", "WM_CLIENT_LEADER",
-	"UTF8_STRING", "MANAGER", "_MOTIF_WM_HINTS", "_GTK_FRAME_EXTENTS", "_G4_FRAME", "_G4_WM_TIME", "_G4_SNAP", "_G4_WM_SNAP", "_G4_ASSIST", "_G4_SWITCHER", "_G4_FORCE_QUIT", "_G4_APPEARANCE",
+	"UTF8_STRING", "MANAGER", "_MOTIF_WM_HINTS", "_GTK_FRAME_EXTENTS", "_G4_FRAME", "_G4_WM_TIME", "_G4_SNAP", "_G4_WM_SNAP", "_G4_ASSIST", "_G4_SWITCHER", "_G4_FORCE_QUIT", "_G4_APPEARANCE", "_G4_MOVE_TO",
 	"_NET_SUPPORTED", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "_NET_WM_VISIBLE_NAME", "_NET_WM_ICON_NAME",
 	"_NET_CLIENT_LIST", "_NET_CLIENT_LIST_STACKING", "_NET_NUMBER_OF_DESKTOPS", "_NET_DESKTOP_GEOMETRY",
 	"_NET_DESKTOP_VIEWPORT", "_NET_CURRENT_DESKTOP", "_NET_DESKTOP_NAMES", "_NET_ACTIVE_WINDOW", "_NET_WORKAREA",
@@ -521,6 +521,7 @@ void handle_client_message(XClientMessageEvent *e)
 		/* A program (not a pager) may bring its own window forward only if nothing is
 		 * in front, the one in front is its own, or it asks with a time later than the
 		 * person's last click or key there. */
+		user_time_fresh(active);
 		Time last = last_user_time;
 		if (active && active->has_user_time && active->user_time > last)
 			last = active->user_time;

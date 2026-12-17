@@ -45,9 +45,12 @@ void read_name(Client *c)
 	int fmt;
 	unsigned long n, left;
 	unsigned char *data = NULL;
+	bool as_given = false;      /* (shown just as its _NET_WM_NAME has it) */
 	if (XGetWindowProperty(dpy, c->win, A(NET_WM_NAME), 0, 512, False, A(UTF8_STRING), &type, &fmt, &n, &left,
-			       &data) == Success && data && n && fmt == 8)
+			       &data) == Success && data && n && fmt == 8) {
 		name = clean_text((char *)data, n);
+		as_given = !left && strlen(name) == n && !memcmp(name, data, n);
+	}
 	if (data)
 		XFree(data);
 	if (!name) {
@@ -75,8 +78,17 @@ void read_name(Client *c)
 	g_free(c->name);
 	c->name = name;
 	c->title_gen++;
-	XChangeProperty(dpy, c->win, A(NET_WM_VISIBLE_NAME), A(UTF8_STRING), 8, PropModeReplace,
-			(unsigned char *)name, (int)strlen(name));
+	/* _NET_WM_VISIBLE_NAME only when the title shown isn't the program's own (cleaned,
+	 * cut short, or from a WM_NAME in another encoding), as the EWMH has it: each write
+	 * comes back here as an event, a wake-up for every title change. */
+	if (!as_given) {
+		XChangeProperty(dpy, c->win, A(NET_WM_VISIBLE_NAME), A(UTF8_STRING), 8, PropModeReplace,
+				(unsigned char *)name, (int)strlen(name));
+		c->visible_name = true;
+	} else if (c->visible_name) {
+		XDeleteProperty(dpy, c->win, A(NET_WM_VISIBLE_NAME));
+		c->visible_name = false;
+	}
 }
 
 void read_class(Client *c)
@@ -285,6 +297,19 @@ void read_user_time(Client *c)
 	} else if (!uw && !c->user_time_win) {
 		c->user_time_win = c->win;
 	}
+	c->user_time_stale = true;
+	user_time_fresh(c);
+}
+
+/* Its _NET_WM_USER_TIME as it is now. Read when a decision wants it (a window asking to
+ * come forward, the one in front changing), not each time it changes: a program sets it
+ * at every click and key, and reading it then cost a round trip, two wake-ups, each time,
+ * for nothing most of the time. */
+void user_time_fresh(Client *c)
+{
+	if (!c || !c->user_time_stale)
+		return;
+	c->user_time_stale = false;
 	long t;
 	if (get_long_prop(c->user_time_win ? c->user_time_win : c->win, A(NET_WM_USER_TIME), XA_CARDINAL, &t)) {
 		c->user_time = CARD32(t);
@@ -570,6 +595,37 @@ void move_resize(Client *c, int x, int y, int w, int h)
 	c->aext = c->ext;
 	if (resized || moved)
 		send_configure(c);
+	park_check(c);
+}
+
+/* Dragged with the compositor's jelly on (input.c): where it's going said at once, on
+ * its frame (_G4_MOVE_TO x y: the compositor draws it there), and the real move (a
+ * ConfigureWindow, the program told, every window's clip worked out again: X took 38 ms
+ * a frame on the 12-inch PowerBook at 51 moves a second) made only now and then
+ * (move_catch_up). Let go: the last real move, then the property deleted, in that order,
+ * so nothing jumps (move_said_done). */
+void move_say(Client *c, int x, int y)
+{
+	c->x = CLAMP(x, -32000, 32000);
+	c->y = CLAMP(y, -32000, 32000);
+	long v[2] = {c->x, c->y};
+	XChangeProperty(dpy, c->frame, A(G4_MOVE_TO), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)v, 2);
+	c->move_said = true;
+}
+
+void move_catch_up(Client *c)
+{
+	if (c->x != c->ax || c->y != c->ay)
+		move_resize(c, c->x, c->y, c->w, c->h);
+}
+
+void move_said_done(Client *c)
+{
+	move_catch_up(c);
+	if (c->move_said) {
+		XDeleteProperty(dpy, c->frame, A(G4_MOVE_TO));
+		c->move_said = false;
+	}
 }
 
 /* A program asking for its window to move or change size (ConfigureRequest, or
@@ -777,23 +833,81 @@ void show_client(Client *c)
 	if (c->visible)
 		return;
 	c->visible = true;
-	XMapWindow(dpy, c->win);
-	XMapWindow(dpy, c->frame);
+	if (c->parked) {
+		/* (Mapped all along: back in its place in the stack, the pointer reaching it.) */
+		c->parked = false;
+		frame_shape(c);
+	} else {
+		XMapWindow(dpy, c->win);
+		XMapWindow(dpy, c->frame);
+	}
 	frame_update_grip(c);
 	dirty_stack = true;
 }
 
-/* Unmapped (another workspace, or minimised): the frame first, then the program's
- * window, whose unmapping we expect and don't take for its going. */
+/* Unmapped (minimised; or another workspace's, when it can't be parked): the frame
+ * first, then the program's window, whose unmapping we expect and don't take for its
+ * going. */
 void hide_client(Client *c)
 {
-	if (!c->visible)
+	if (!c->visible && !c->parked)
 		return;
 	c->visible = false;
+	if (c->parked) {
+		c->parked = false;
+		frame_shape(c);         /* (its input shape back, for when it's shown) */
+	}
 	XUnmapWindow(dpy, c->frame);
 	XUnmapWindow(dpy, c->grip);
 	c->ignore_unmap++;
 	XUnmapWindow(dpy, c->win);
+}
+
+/* Another workspace's window, parked rather than unmapped: still mapped, so its picture
+ * lives on (unmapped, X throws it away, and coming back its program drew all of it again
+ * while the cube turned: 19 frames a second on the 12-inch PowerBook, X taking 55 ms a
+ * frame). The compositor draws only the workspace shown (_NET_WM_DESKTOP), and its faces
+ * of the cube and the Spaces bar from these windows. It's kept out of the way: below
+ * everything, the desktop too (restack); the pointer passes it by (an empty input shape:
+ * frame_shape); the keyboard never goes to it (it isn't visible, and taking it itself, it
+ * is given back: FocusIn). WM_STATE stays Normal, _NET_WM_STATE without HIDDEN, as before.
+ * Only with a compositor (nothing else keeps it off the screen), and not minimised (the
+ * Dock's: IconicState, unmapped), full screen or covering the screen (the compositor
+ * would take it for a full-screen game and give the screen to X): those are unmapped. */
+static bool park_ok(Client *c)
+{
+	if (!compositing || !has_shape || c->minimised || c->fullscreen)
+		return false;
+	return !(c->x <= 0 && c->y <= 0 && c->x + frame_width(c) >= sw && c->y + frame_height(c) >= sh);
+}
+
+void park_client(Client *c)
+{
+	if (c->parked)
+		return;
+	if (!park_ok(c)) {
+		hide_client(c);
+		return;
+	}
+	bool mapped = c->visible;
+	c->visible = false;
+	c->parked = true;
+	frame_shape(c);
+	frame_update_grip(c);
+	dirty_stack = true;
+	if (!mapped) {
+		/* (Unmapped till now: mapped below everything.) */
+		restack();
+		XMapWindow(dpy, c->win);
+		XMapWindow(dpy, c->frame);
+	}
+}
+
+/* Parked, and now it can't be (gone full screen; the compositor gone): unmapped. */
+void park_check(Client *c)
+{
+	if (c->parked && !park_ok(c))
+		hide_client(c);
 }
 
 static void minimise_tree(Client *c, bool with_owner)
@@ -1016,7 +1130,7 @@ void manage(Window w, bool adopting)
 		XMapWindow(dpy, c->frame);
 		frame_update_grip(c);
 		if (!is_visible_here(c))
-			hide_client(c);
+			park_client(c);
 	} else if (is_visible_here(c)) {
 		show_client(c);
 	}
@@ -1229,7 +1343,9 @@ void property_changed(Client *c, Atom a, int state)
 	} else if (a == A(NET_WM_STRUT) || a == A(NET_WM_STRUT_PARTIAL)) {
 		read_strut(c);
 		dirty_workarea = true;
-	} else if (a == A(NET_WM_USER_TIME) || a == A(NET_WM_USER_TIME_WINDOW)) {
+	} else if (a == A(NET_WM_USER_TIME)) {
+		c->user_time_stale = true;          /* (read when wanted: user_time_fresh) */
+	} else if (a == A(NET_WM_USER_TIME_WINDOW)) {
 		read_user_time(c);
 	} else if (a == A(NET_WM_ICON)) {
 		if (c->decorated) {

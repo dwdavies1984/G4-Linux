@@ -49,7 +49,7 @@ unsigned long focus_counter;
 bool dirty_stack, dirty_lists, dirty_workarea, dirty_titles;
 Cursor cur_normal, cur_move, cur_resize[16], cur_col, cur_row;
 
-static volatile sig_atomic_t want_quit, want_restart;
+static volatile sig_atomic_t want_quit, want_restart, want_census;
 static bool replaced;           /* another window manager took over (WM_S0) */
 static int sync_major;
 static int wake[2] = {-1, -1};
@@ -111,6 +111,8 @@ static void on_signal(int sig)
 {
 	if (sig == SIGHUP)
 		want_restart = 1;
+	else if (sig == SIGUSR1)
+		want_census = 1;          /* (what wakes g4-wm: log.c) */
 	else
 		want_quit = 1;
 	int saved = errno;
@@ -136,6 +138,7 @@ static void signals_init(void)
 	sigaction(SIGHUP, &sa, NULL);
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGINT, &sa, NULL);
+	sigaction(SIGUSR1, &sa, NULL);
 	signal(SIGPIPE, SIG_IGN);
 	sa.sa_handler = SIG_IGN;
 	sa.sa_flags = SA_NOCLDWAIT;
@@ -323,6 +326,8 @@ static bool trace_on;           /* G4_WM_TRACE: every event about windows coming
 static void handle_event(XEvent *e)
 {
 	Client *c;
+	if (census_on)
+		census_event(e);
 	if (assist_shown() && assist_event(e))
 		return;                 /* (Snap Assist's cards, while they show) */
 	if (switcher_event(e) || fq_event(e))
@@ -416,6 +421,12 @@ static void handle_event(XEvent *e)
 		    e->xfocus.detail == NotifyDetailNone)
 			break;
 		c = client_of(e->xfocus.window);
+		if (c && c->parked && !cycling) {
+			/* (Parked on another workspace, it took the keyboard itself: given back.) */
+			debug("0x%lx (parked) took the focus: given back", c->win);
+			focus_client(active && active->visible ? active : NULL, last_time);
+			break;
+		}
 		if (c && c != active && c->visible && !cycling) {
 			debug("0x%lx took the focus itself (detail %d)", c->win, e->xfocus.detail);
 			set_active(c);
@@ -457,6 +468,8 @@ static void handle_event(XEvent *e)
 	default:
 		if (reveal_cursor_event(e)) {
 			/* (the pointer's picture: a game's full-screen window hiding it) */
+		} else if (desk_selection_event(e)) {
+			/* (a compositor come or gone) */
 		} else if (has_sync && e->type == sync_event + XSyncAlarmNotify) {
 			drag_sync_alarm(e);
 		} else if (has_shape && e->type == shape_event + ShapeNotify) {
@@ -531,6 +544,12 @@ static void run(void)
 		int n = select(top + 1, &rd, NULL, NULL, wait >= 0 ? &tv : NULL);
 		if (n < 0 && errno != EINTR)
 			break;
+		if (census_on)
+			census_wake(n == 0 ? 1 : wake[0] >= 0 && FD_ISSET(wake[0], &rd) && !FD_ISSET(xfd, &rd) ? 2 : 0);
+		if (want_census) {
+			want_census = 0;
+			census_toggle();
+		}
 		if (n == 0)
 			drag_timer();
 		snap_timer();
@@ -679,6 +698,7 @@ int main(int argc, char **argv)
 	frame_init();
 	monitors_init();
 	reveal_init();
+	desk_init();
 	Window was_active = get_window_prop(root, A(NET_ACTIVE_WINDOW));
 	ewmh_init();
 	keys_grab();

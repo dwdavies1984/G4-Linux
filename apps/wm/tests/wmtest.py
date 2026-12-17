@@ -129,7 +129,9 @@ class Session:
 
     def prop(self, w, name, kind=X.AnyPropertyType):
         try:
-            p = w.get_full_property(self.atom(name), kind)
+            # (In one request: read in two, a property g4-wm shrinks in between, as
+            # _NET_WORKAREA when workspaces go, fails the second with BadValue.)
+            p = w.get_full_property(self.atom(name), kind, sizehint=65536)
         except error.BadWindow:
             return None
         if p is None:
@@ -1277,12 +1279,17 @@ def t_screen_resize(s):
         n.stop_wm_only()
 
 
-def t_screen_restore(s):
+def t_screen_restore(s, parked=False):
     """The screen smaller for a while (a game's 800x600) and back: windows fitted to it, every
     Space's (shrunk if too wide, wholly on it if they fit), tiles and zoomed ones following it;
     back at 1024x768, each where it was, but for one moved meanwhile."""
     n = nested(s, ['-screen', '%dx%d' % (SW, SH), '-resizeable'])
     try:
+        if parked:
+            owner = n.root.create_window(-10, -10, 1, 1, 0, n.d.screen().root_depth)
+            owner.set_selection_owner(n.atom('_NET_WM_CM_S0'), X.CurrentTime)
+            n.d.sync()
+        is_parked = lambda w: n.viewable(w) and n.win(n.frame(w)).shape_get_rectangles(shape.SK.Input).rectangles == []
         env = n.env
         xr = lambda *a: subprocess.run(['xrandr'] + list(a), env=env, stdout=subprocess.DEVNULL,
                                        stderr=subprocess.DEVNULL)
@@ -1296,6 +1303,8 @@ def t_screen_restore(s):
         away = at('Away', 300, 200, 650, 450)
         n.message(away, '_NET_WM_DESKTOP', 1, 2)
         check(wait_for(lambda: n.prop(n.win(away), '_NET_WM_DESKTOP') == [1]), 'one on the second Space')
+        if parked:
+            check(wait_for(lambda: is_parked(away)), 'with a compositor: parked')
         zoomed = at('Zoomed', 300, 200, 200, 150)
         n.set_state(zoomed, 1, '_NET_WM_STATE_MAXIMIZED_VERT', '_NET_WM_STATE_MAXIMIZED_HORZ')
         check(wait_for(lambda: n.geom(n.frame(zoomed))[2] == SW), 'zoomed')
@@ -1316,6 +1325,8 @@ def t_screen_restore(s):
                   (what, n.geom(n.frame(w))))
         check(wait_for(lambda: n.geom(n.frame(wide))[2] <= 800 and inside(n.geom(n.frame(wide)))),
               'the 900-wide one shrunk to fit: %r' % (n.geom(n.frame(wide)),))
+        if parked:
+            check(is_parked(away), "the second Space's still parked")
         check(wait_for(lambda: n.geom(n.frame(zoomed))[2] == 800), 'zoomed: the smaller screen: %r' %
               (n.geom(n.frame(zoomed)),))
         check(wait_for(lambda: n.geom(n.frame(tile))[:3] == (0, 24, 400)), 'the tile: the left half of it: %r' %
@@ -1338,9 +1349,20 @@ def t_screen_restore(s):
         check(wait_for(lambda: n.geom(n.frame(tile))[:3] == (0, 24, SW // 2)), 'the tile: the left half again: %r' %
               (n.geom(n.frame(tile)),))
         check(n.prop(n.win(away), '_NET_WM_DESKTOP') == [1], 'still on the second Space')
+        if parked:
+            check(is_parked(away), 'and still parked')
+            n.message(0, '_NET_CURRENT_DESKTOP', 1, 0)
+            check(wait_for(lambda: n.active() == away and not is_parked(away) and
+                           n.geom(n.frame(away)) == before[away]), 'its Space: in front, where it was')
         check(n.wm.poll() is None, 'g4-wm still running')
     finally:
         n.stop_wm_only()
+
+
+def t_screen_restore_parked(s):
+    """The same with a compositor: the second Space's window, parked, fitted and given back
+    the same, and parked all the while."""
+    t_screen_restore(s, parked=True)
 
 
 def t_mpv(s):
@@ -1472,16 +1494,23 @@ def t_sync(s):
 
 def t_titles(s):
     """Titles: a program changing its title thousands of times (the last one shown, g4-wm
-    unbothered); a title 200 KB long (cut short); WM_NAME in Latin-1 (made UTF-8)."""
+    unbothered); a title 200 KB long (cut short); WM_NAME in Latin-1 (made UTF-8).
+    _NET_WM_VISIBLE_NAME only when the title shown differs from the program's own."""
     c = s.make('Busy Title', 300, 200)
     w = s.win(c)
     t0 = time.monotonic()
     for i in range(3000):
         w.change_property(s.atom('_NET_WM_NAME'), s.atom('UTF8_STRING'), 8, ('Progress %d%%' % (i % 101)).encode())
-    w.change_property(s.atom('_NET_WM_NAME'), s.atom('UTF8_STRING'), 8, 'Done \u2014 all of it'.encode())
+    # (The last with a tab in it, which g4-wm shows as a space: shown otherwise than the
+    # program has it, so _NET_WM_VISIBLE_NAME says what it shows.)
+    w.change_property(s.atom('_NET_WM_NAME'), s.atom('UTF8_STRING'), 8, 'Done\t\u2014 all of it'.encode())
     s.d.sync()
     check(wait_for(lambda: s.prop(w, '_NET_WM_VISIBLE_NAME') == 'Done \u2014 all of it', 5),
           'the last title shown: %r' % s.prop(w, '_NET_WM_VISIBLE_NAME'))
+    w.change_property(s.atom('_NET_WM_NAME'), s.atom('UTF8_STRING'), 8, 'Shown as given'.encode())
+    s.d.sync()
+    check(wait_for(lambda: s.prop(w, '_NET_WM_VISIBLE_NAME') is None, 5),
+          'a title shown as the program has it: no _NET_WM_VISIBLE_NAME (EWMH; each write would wake g4-wm)')
     t1 = time.monotonic()
     b = s.make('Quick', 200, 100)
     check(time.monotonic() - t1 < 1, 'still quick')
@@ -1496,6 +1525,79 @@ def t_titles(s):
     check(wait_for(lambda: s.prop(s.win(l), '_NET_WM_VISIBLE_NAME') == 'Caf\xe9 cr\xe8me'),
           'Latin-1 WM_NAME in UTF-8: %r' % s.prop(s.win(l), '_NET_WM_VISIBLE_NAME'))
     check(s.wm.poll() is None, 'g4-wm still running')
+
+
+def wakes_of(pid):
+    """How many times a process has slept and been woken: its voluntary context switches
+    (its main thread), as the performance pass counts wake-ups. (schedstat's count of time
+    slices takes in being pre-empted too.)"""
+    for line in open('/proc/%d/status' % pid):
+        if line.startswith('voluntary_ctxt_switches:'):
+            return int(line.split()[1])
+    return 0
+
+
+def t_rest(s):
+    """At rest g4-wm sleeps: no wake-ups of its own (no timers), with windows open, one
+    parked on another desktop and a compositor; a title change costs two (its event and
+    the title read; no _NET_WM_VISIBLE_NAME written back to wake it a third time), a
+    click's _NET_WM_USER_TIME one (read only when a decision wants it). Its census
+    (SIGUSR1, then again) writes to the log what woke it."""
+    owner = s.root.create_window(-10, -10, 1, 1, 0, s.d.screen().root_depth)
+    owner.set_selection_owner(s.atom('_NET_WM_CM_S0'), X.CurrentTime)
+    s.d.sync()
+    bars(s)
+    a = s.make('Rest One', 300, 200)
+    b = s.make('Rest Two', 300, 200)
+    s.message(b, '_NET_WM_DESKTOP', 1, 2)
+    check(wait_for(lambda: s.prop(s.win(b), '_NET_WM_DESKTOP') == [1]), 'one on desktop 2 (parked)')
+    w = s.win(a)
+    time.sleep(1.5)
+    pid = s.wm.pid
+    if not os.environ.get('G4WM_SLOW'):        # (under qemu, the emulator's own wake-ups count)
+        w0 = wakes_of(pid)
+        time.sleep(4)
+        check(wakes_of(pid) - w0 == 0, 'nothing happening: no wake-ups in 4 s (%d)' % (wakes_of(pid) - w0))
+        w0 = wakes_of(pid)
+        for i in range(10):
+            w.change_property(s.atom('_NET_WM_NAME'), s.atom('UTF8_STRING'), 8, ('Rest One %d' % i).encode())
+            s.d.flush()
+            time.sleep(0.2)
+        time.sleep(0.3)
+        n = wakes_of(pid) - w0
+        check(n <= 21, 'ten title changes: %d wake-ups (two each: its event, the title read)' % n)
+        check(s.prop(w, '_NET_WM_VISIBLE_NAME') is None, 'no _NET_WM_VISIBLE_NAME for a title shown as given')
+        w0 = wakes_of(pid)
+        for i in range(10):
+            w.change_property(s.atom('_NET_WM_USER_TIME'), Xatom.CARDINAL, 32, [5000 + i])
+            s.d.flush()
+            time.sleep(0.2)
+        time.sleep(0.3)
+        n = wakes_of(pid) - w0
+        check(n <= 11, 'ten clicks (_NET_WM_USER_TIME): %d wake-ups (one each)' % n)
+    # The census.
+    cache = os.environ.get('G4WM_CACHE', os.path.join(T, 'home', '.cache'))
+    log = os.path.join(cache, 'g4-wm.log')
+    os.kill(pid, signal.SIGUSR1)
+    check(wait_for(lambda: 'census: counting' in open(log, errors='replace').read()), 'SIGUSR1: counting')
+    for i in range(3):
+        w.change_property(s.atom('_NET_WM_NAME'), s.atom('UTF8_STRING'), 8, ('Counted %d' % i).encode())
+        s.d.flush()
+        time.sleep(0.1)
+    for i in range(2):
+        s.root.change_property(s.atom('_G4_TEST_POKE'), Xatom.CARDINAL, 32, [i])
+        s.d.flush()
+        time.sleep(0.1)
+    time.sleep(0.3)
+    os.kill(pid, signal.SIGUSR1)
+    def counted():
+        t = open(log, errors='replace').read()
+        return 'census: ' in t and re.search(r'census: +3  PropertyNotify _NET_WM_NAME on 0x[0-9a-f]+ \(\w+, "Counted', t) \
+            and re.search(r'census: +2  PropertyNotify _G4_TEST_POKE on the root', t)
+    check(wait_for(counted), 'again: what woke it, counted: %r' %
+          [l for l in open(log, errors='replace').read().splitlines() if 'census' in l][-6:])
+    check(s.wm.poll() is None, 'g4-wm still running')
+    owner.destroy()
 
 
 def t_log(s):
@@ -1622,6 +1724,99 @@ def title_drag(s, c, to, release=True, grab=None):
     if release:
         xdo('mouseup', 1)
 
+
+def effects_file(wobbly):
+    """The compositor's effects settings, as g4-wm reads them at a drag's start (its HOME's
+    .config/g4linux/effects; the G4 build's HOME is in its chroot). None: no file."""
+    cache = os.environ.get('G4WM_CACHE')
+    home = os.path.dirname(cache) if cache else os.environ.get('HOME', os.path.join(T, 'home'))
+    d = os.path.join(home, '.config', 'g4linux')
+    os.makedirs(d, exist_ok=True)
+    f = os.path.join(d, 'effects')
+    if wobbly is None:
+        if os.path.exists(f):
+            os.remove(f)
+    else:
+        open(f, 'w').write('fade=1\ngenie=1\ncube=1\nwobbly=%d\n' % (1 if wobbly else 0))
+
+
+def t_drag_said(s):
+    """With a compositor and its jelly on (wobbly=1), a window dragged by its title bar: where
+    it's going said on its frame at each pointer move (_G4_MOVE_TO x y, for the compositor
+    to draw it there), the real window moved at most 15 times a second, and caught up when
+    the pointer stops; its dialog goes along the same way. Let go: the last real move, then
+    the property gone. Without the jelly, or without a compositor, every move is real."""
+    owner = s.root.create_window(-10, -10, 1, 1, 0, s.d.screen().root_depth)
+    owner.set_selection_owner(s.atom('_NET_WM_CM_S0'), X.CurrentTime)
+    s.d.sync()
+    bars(s)
+    effects_file(True)
+    c = s.make('Jelly', 300, 200, x=200, y=200, hints=dict(flags=Xutil.USPosition, x=200, y=200))
+    dlg = s.make('Jelly Sheet', 200, 100, transient=c)
+    s.set_state(dlg, 1, '_NET_WM_STATE_MODAL')
+    check(wait_for(lambda: '_NET_WM_STATE_MODAL' in s.states(dlg)), 'a sheet of its own')
+    d2 = display.Display(DPY)
+    for w in (c, dlg):
+        d2.create_resource_object('window', w).change_attributes(event_mask=X.StructureNotifyMask)
+    d2.sync()
+
+    def told():                       # (ICCCM move notices: synthetic ConfigureNotify, by window)
+        n = {c: 0, dlg: 0}
+        while d2.pending_events():
+            e = d2.next_event()
+            if e.type == X.ConfigureNotify and e.send_event and e.window.id in n:
+                n[e.window.id] += 1
+        return n
+
+    def drag(steps, release=True, every=0.033):
+        fx, fy, fw, fh = fr(s, c)
+        gx, gy = fx + fw // 2, fy + 12
+        xdo('mousemove', gx, gy)
+        xdo('mousedown', 1)
+        time.sleep(0.2)
+        told()
+        t0 = time.monotonic()
+        for i in range(1, steps + 1):
+            xdo('mousemove', gx + 5 * i, gy + 3 * i)
+            time.sleep(max(0, t0 + every * i - time.monotonic()))     # (about 30 a second)
+        took = time.monotonic() - t0
+        return (fx + 5 * steps, fy + 3 * steps), took
+
+    f0, d0 = fr(s, c), fr(s, dlg)
+    to, took = drag(30)
+    said = s.prop(s.win(s.frame(c)), '_G4_MOVE_TO')
+    check(said == [to[0], to[1]], 'said where the pointer has taken it: %r (to %r)' % (said, to))
+    check(s.prop(s.win(s.frame(dlg)), '_G4_MOVE_TO') == [d0[0] + 150, d0[1] + 90], 'its sheet said to go along: %r' %
+          (s.prop(s.win(s.frame(dlg)), '_G4_MOVE_TO'),))
+    n = told()
+    print('      (jelly on: %d real moves for 30 pointer moves in %.2fs; its sheet %d)' % (n[c], took, n[dlg]))
+    check(0.5 * 15 * took <= n[c] <= 15 * took + 3,
+          'really moved at most 15 times a second, and kept up: %d in %.2fs (30 pointer moves)' % (n[c], took))
+    check(wait_for(lambda: fr(s, c)[:2] == tuple(to), 2), 'the pointer stopped: really there: %r' % (fr(s, c),))
+    xdo('mouseup', 1)
+    check(wait_for(lambda: s.prop(s.win(s.frame(c)), '_G4_MOVE_TO') is None and
+                   s.prop(s.win(s.frame(dlg)), '_G4_MOVE_TO') is None), 'let go: the property gone')
+    check(fr(s, c)[:2] == tuple(to) and fr(s, dlg)[:2] == (d0[0] + 150, d0[1] + 90), 'where they were said to be: %r %r' %
+          (fr(s, c), fr(s, dlg)))
+    # Without the jelly: every move real, nothing said.
+    effects_file(False)
+    to, took = drag(20)
+    n = told()
+    print('      (jelly off: %d real moves for 20 pointer moves in %.2fs)' % (n[c], took))
+    check(s.prop(s.win(s.frame(c)), '_G4_MOVE_TO') is None, 'wobbly off: nothing said')
+    check(n[c] >= 15, 'every move real: %d for 20 pointer moves' % n[c])
+    xdo('mouseup', 1)
+    check(wait_for(lambda: fr(s, c)[:2] == tuple(to)), 'where it was let go')
+    # Without a compositor: the same.
+    effects_file(True)
+    owner.destroy()
+    s.d.sync()
+    time.sleep(0.2)
+    to, took = drag(10)
+    check(s.prop(s.win(s.frame(c)), '_G4_MOVE_TO') is None, 'no compositor: nothing said')
+    xdo('mouseup', 1)
+    effects_file(None)
+    d2.close()
 
 def t_snap_drag(s):
     """Dragged by the title bar to a screen's edge: the left or right half of the work area,
@@ -2803,6 +2998,123 @@ def t_look(s):
     check(wait_for(lambda: all(v > 0xd8 for v in bar_pixel(s, front))), 'the property gone: Light')
 
 
+def toplevel_order(s):
+    """The root's children, bottom to top."""
+    return [k.id for k in s.root.query_tree().children]
+
+
+def input_rects(s, f):
+    return s.win(f).shape_get_rectangles(shape.SK.Input).rectangles
+
+
+def t_desktops_parked(s):
+    """With a compositor, another workspace's windows are parked, not unmapped: still mapped
+    (their pictures kept: nothing for their programs to draw again when they come round,
+    mid-cube), WM_STATE Normal, no _NET_WM_STATE_HIDDEN; below everything, the desktop too;
+    the pointer passes them by (an empty input shape); the keyboard never goes to them, nor
+    Command-Tab. Back again: in their places, the pointer reaching them, never having been
+    unmapped. Minimised and full-screen windows are unmapped as ever; the compositor gone,
+    the parked ones are unmapped; come again, parked again."""
+    owner = s.root.create_window(-10, -10, 1, 1, 0, s.d.screen().root_depth)
+    owner.set_selection_owner(s.atom('_NET_WM_CM_S0'), X.CurrentTime)
+    s.d.sync()
+    pos = lambda x, y: dict(flags=Xutil.USPosition, x=x, y=y)
+    a = s.make('Parked A', 300, 200, x=40, y=120, cls='Parked', hints=pos(40, 120))
+    b = s.make('Two B', 300, 200, x=560, y=380, cls='TwoB', hints=pos(560, 380))
+    b2 = s.make('Two B2', 300, 200, x=600, y=420, cls='TwoBee', hints=pos(600, 420))
+    a_at = fr(s, a)
+    # A second connection, counting the programs' windows' maps and unmaps.
+    d2 = display.Display(DPY)
+    for w in (a, b, b2):
+        d2.create_resource_object('window', w).change_attributes(event_mask=X.StructureNotifyMask)
+    d2.sync()
+    maps = {a: 0, b: 0, b2: 0}
+
+    def count():
+        while d2.pending_events():
+            e = d2.next_event()
+            if e.type in (X.MapNotify, X.UnmapNotify) and e.window.id in maps:
+                maps[e.window.id] += 1
+    for w in (b, b2):
+        s.message(w, '_NET_WM_DESKTOP', 1, 2)
+    check(wait_for(lambda: s.prop(s.win(b2), '_NET_WM_DESKTOP') == [1]), 'two sent to desktop 2')
+    check(wait_for(lambda: input_rects(s, s.frame(b)) == []), 'parked: the pointer passes it by')
+    check(s.viewable(b) and s.wm_state(b) == 1 and '_NET_WM_STATE_HIDDEN' not in s.states(b),
+          'still mapped, WM_STATE Normal, not HIDDEN: %r' % (s.states(b),))
+    s.message(0, '_NET_CURRENT_DESKTOP', 1, 0)
+    check(wait_for(lambda: s.prop(s.root, '_NET_CURRENT_DESKTOP') == [1]), 'desktop 2')
+    check(wait_for(lambda: input_rects(s, s.frame(a)) == [] and input_rects(s, s.frame(b)) != []),
+          'A parked, B in reach again')
+    check(s.viewable(a) and s.wm_state(a) == 1 and s.prop(s.win(a), '_NET_WM_DESKTOP') == [0] and
+          '_NET_WM_STATE_HIDDEN' not in s.states(a), "A mapped, Normal, desktop 1's, not HIDDEN")
+    check(a in s.clients() and a in s.stacking(), 'still in the client lists (for pagers)')
+    order = toplevel_order(s)
+    check(order.index(s.frame(a)) < order.index(s.frame(b)), 'A below the windows shown')
+    check(wait_for(lambda: s.active() in (b, b2)), "desktop 2's window in front")
+    # The pointer: a click where A is reaches the root, not A.
+    xdo('mousemove', a_at[0] + a_at[2] // 2, a_at[1] + a_at[3] // 2)
+    xdo('click', 1)
+    time.sleep(0.3)
+    check(s.active() != a and s.prop(s.root, '_NET_CURRENT_DESKTOP') == [1], 'a click where A is: nothing of A')
+    # The keyboard: A taking it itself is given it back.
+    s.message(b, '_NET_ACTIVE_WINDOW', 2, 0)
+    check(wait_for(lambda: s.active() == b), 'B in front')
+    s.win(a).set_input_focus(X.RevertToParent, X.CurrentTime)
+    s.d.flush()
+    check(wait_for(lambda: s.d.get_input_focus().focus.id != a and s.active() == b),
+          'A took the keyboard itself: given back to B')
+    # Command-Tab: between B and B2, never A.
+    s.message(b2, '_NET_ACTIVE_WINDOW', 2, 0)
+    check(wait_for(lambda: s.active() == b2), 'B2 in front')
+    xdo('key', 'super+Tab')
+    check(wait_for(lambda: s.active() == b), 'Command-Tab: B')
+    xdo('key', 'super+Tab')
+    check(wait_for(lambda: s.active() == b2), 'again: B2, not A')
+    # The desktop's window: parked windows below it too.
+    desk = s.make('Desk', SW, SH, kind='DESKTOP')
+    dt = s.frame(desk) or desk
+    check(wait_for(lambda: toplevel_order(s).index(s.frame(a)) < toplevel_order(s).index(dt)),
+          'A below the desktop')
+    # Back: A in its place, in reach, and never unmapped all along.
+    s.message(0, '_NET_CURRENT_DESKTOP', 0, 0)
+    check(wait_for(lambda: s.prop(s.root, '_NET_CURRENT_DESKTOP') == [0] and input_rects(s, s.frame(a)) != []),
+          'desktop 1: A in reach again')
+    check(wait_for(lambda: s.active() == a), 'A in front again')
+    order = toplevel_order(s)
+    check(order.index(dt) < order.index(s.frame(a)), 'above the desktop again')
+    check(order.index(s.frame(b)) < order.index(dt), "desktop 2's below it now")
+    count()
+    check(maps == {a: 0, b: 0, b2: 0}, 'no window unmapped or mapped on the way: %r' % (maps,))
+    check(fr(s, a) == a_at, 'A where it was: %r %r' % (fr(s, a), a_at))
+    # Minimised (by a pager, there): unmapped, IconicState, as ever.
+    s.message(b, 'WM_CHANGE_STATE', 3)
+    check(wait_for(lambda: not s.viewable(b) and s.wm_state(b) == 3), 'B minimised on desktop 2: unmapped, Iconic')
+    # Full screen, sent elsewhere: unmapped (the compositor would take it for a game).
+    f = s.make('Full C', 300, 200, cls='FullC')
+    s.set_state(f, 1, '_NET_WM_STATE_FULLSCREEN')
+    check(wait_for(lambda: '_NET_WM_STATE_FULLSCREEN' in s.states(f)), 'C full screen')
+    s.message(f, '_NET_WM_DESKTOP', 1, 2)
+    check(wait_for(lambda: not s.viewable(f) and s.wm_state(f) == 1), 'sent to desktop 2: unmapped, Normal')
+    # The compositor gone: the parked unmapped; come again: parked again (not the minimised
+    # one, nor the full-screen one).
+    check(s.viewable(b2) and input_rects(s, s.frame(b2)) == [], 'B2 parked on desktop 2')
+    owner.destroy()
+    s.d.sync()
+    check(wait_for(lambda: not s.viewable(b2)), 'the compositor gone: B2 unmapped')
+    check(s.wm_state(b2) == 1 and s.viewable(a), 'still Normal; A, shown, as it was')
+    owner = s.root.create_window(-10, -10, 1, 1, 0, s.d.screen().root_depth)
+    owner.set_selection_owner(s.atom('_NET_WM_CM_S0'), X.CurrentTime)
+    s.d.sync()
+    check(wait_for(lambda: s.viewable(b2) and input_rects(s, s.frame(b2)) == []), 'a compositor again: B2 parked')
+    check(not s.viewable(b) and not s.viewable(f), 'not the minimised one, nor the full-screen one')
+    check(s.active() == a, 'A still in front')
+    s.message(0, '_NET_CURRENT_DESKTOP', 1, 0)
+    check(wait_for(lambda: s.viewable(f) and input_rects(s, s.frame(a)) == []), 'desktop 2: C full screen, A parked')
+    s.message(0, '_NET_CURRENT_DESKTOP', 0, 0)
+    check(wait_for(lambda: s.active() == a and input_rects(s, s.frame(a)) != []), 'and back: A in front')
+    owner.destroy()
+    d2.close()
+
 # ---------------------------------------------------------------- workspaces that come and go
 
 def desk_props(s):
@@ -2916,10 +3228,10 @@ def t_desktops_dynamic(s):
 TESTS = [t_startup, t_xterm, t_gtk, t_chooser, t_csd, t_tk, t_transient, t_modal, t_override, t_selfresize,
          t_hints, t_fullscreen, t_minimise, t_desktops, t_struts, t_crash, t_stress, t_close, t_focus_stealing,
          t_restart, t_replace, t_exit, t_move, t_keys, t_shaped, t_frame_extents, t_argb, t_zenity, t_adopt,
-         t_moveresize, t_sync, t_click_focus, t_close_focus, t_layers, t_take_focus, t_screen_resize, t_screen_restore, t_fullscreen_game, t_monitors, t_mpv, t_wmaker, t_titles, t_log, t_snap_drag, t_snap_unsnap, t_snap_keys, t_snap_split,
+         t_moveresize, t_sync, t_click_focus, t_close_focus, t_layers, t_take_focus, t_screen_resize, t_screen_restore, t_screen_restore_parked, t_fullscreen_game, t_monitors, t_mpv, t_wmaker, t_titles, t_rest, t_log, t_snap_drag, t_drag_said, t_snap_unsnap, t_snap_keys, t_snap_split,
          t_snap_hints, t_snap_restart, t_fullscreen_reveal, t_reused_ids, t_tile_real, t_tile_minimums,
          t_tile_seam, t_terminal_padding, t_snap_assist,
-         t_switcher, t_switcher_windows, t_force_quit, t_force_quit_menu, t_close_offer, t_look, t_desktops_dynamic, t_looks]
+         t_switcher, t_switcher_windows, t_force_quit, t_force_quit_menu, t_close_offer, t_look, t_desktops_dynamic, t_desktops_parked, t_looks]
 
 
 def sanitizer_reports():

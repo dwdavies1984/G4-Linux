@@ -51,6 +51,36 @@ def main():
         time.sleep(3)
         s.message(0, '_NET_CURRENT_DESKTOP', 0, 0)
         time.sleep(4)
+        # Another workspace's window, parked (still mapped, below everything): not drawn over
+        # this one; back, drawn in its place, its program not asked to draw it again.
+        red = s.make('Parked Red', 200, 150, x=700, y=300, hints=dict(flags=w.Xutil.USPosition, x=700, y=300))
+        s.win(red).change_attributes(background_pixel=0xd02020)
+        s.win(red).clear_area()
+        s.d.flush()
+        rx, ry, rw, rh = s.geom(red)
+        cx, cy = rx + rw // 2, ry + rh // 2
+        is_red = lambda: w.look_px(s, cx, cy) == (0xd0, 0x20, 0x20)
+        check(wait_for(is_red, 5), 'the red window drawn: %r' % (w.look_px(s, cx, cy),))
+        d2 = w.display.Display(w.DPY)
+        d2.create_resource_object('window', red).change_attributes(event_mask=w.X.StructureNotifyMask | w.X.ExposureMask)
+        d2.sync()
+        s.message(0, '_NET_CURRENT_DESKTOP', 1, 0)
+        time.sleep(4)
+        check(s.viewable(red), 'on desktop 2: the red window still mapped (parked)')
+        check(not is_red(), 'and not drawn there: %r' % (w.look_px(s, cx, cy),))
+        s.shot('comp-parked-away')
+        s.message(0, '_NET_CURRENT_DESKTOP', 0, 0)
+        time.sleep(1.2)
+        s.shot('comp-parked-cube-back')
+        time.sleep(3)
+        check(wait_for(is_red, 3), 'back on desktop 1: drawn again: %r' % (w.look_px(s, cx, cy),))
+        seen = []
+        while d2.pending_events():
+            e = d2.next_event()
+            if e.type in (w.X.MapNotify, w.X.UnmapNotify, w.X.Expose):
+                seen.append(e.type)
+        check(not seen, 'no unmapping, mapping or Expose on the way: %r' % (seen,))
+        d2.close()
         subprocess.run(['wmctrl', '-i', '-r', hex(b), '-b', 'add,fullscreen'])
         time.sleep(2)
         subprocess.run(['wmctrl', '-i', '-r', hex(b), '-b', 'remove,fullscreen'])

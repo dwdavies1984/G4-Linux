@@ -202,11 +202,21 @@ void restack(void)
 	Client *below;
 	Window preview = snap_preview_below(&below);
 	for (int i = n - 1; i >= 0; i--) {
+		if (o[i]->parked)
+			continue;
 		w[k++] = o[i]->frame;
 		w[k++] = o[i]->grip;
 		if (preview && o[i] == below)
 			w[k++] = preview;      /* (where a window being dragged will snap to: just below it) */
 	}
+	/* Other workspaces' windows, parked (mapped for their pictures): below everything, the
+	 * desktop too, so nothing of them shows whatever happens (X drawing the screen itself
+	 * for a full-screen game, or the compositor gone). */
+	for (int i = n - 1; i >= 0; i--)
+		if (o[i]->parked) {
+			w[k++] = o[i]->frame;
+			w[k++] = o[i]->grip;
+		}
 	if (k != nlast || !last || memcmp(w, last, sizeof *w * k)) {
 		if (k > 1)
 			XRestackWindows(dpy, w, k);
@@ -251,6 +261,8 @@ void grab_buttons(Client *c, bool focused)
 /* The window in front: its title bar lit, its lights in colour, and the others told. */
 void set_active(Client *c)
 {
+	if (active != c)
+		user_time_fresh(active);    /* (its last click or key, counted before it goes behind) */
 	if (c == active) {
 		if (c && !cycling)
 			c->focus_stamp = ++focus_counter;
@@ -383,6 +395,8 @@ bool focus_allowed(Client *c)
 {
 	if (c->type == T_DESKTOP || c->type == T_DOCK || c->type == T_MENU || c->type == T_NOTIFICATION)
 		return false;
+	user_time_fresh(c);
+	user_time_fresh(active);
 	if (c->has_user_time && c->user_time == 0)
 		return false;
 	if (!active || active == c)

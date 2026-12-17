@@ -18,6 +18,7 @@
  * F11 are the compositor's.) */
 #include "wm.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -341,7 +342,42 @@ static struct {
 	Client before;           /* moving: the window as it was (snapped, zoomed), for Escape */
 	int target;              /* moving: the snap the pointer is at (SNAP_NONE: none) */
 	Rect target_mon;         /* ...on that screen */
+	bool say;                /* moving with the compositor's jelly on: _G4_MOVE_TO (move_say) */
+	double real_at;          /* ...the last real move */
+	bool behind;             /* ...and the real window not where it's said to be yet */
 } drag;
+
+#define REAL_MOVE_MS (1000.0 / 15)      /* (said moves: the real one at most 15 times a second) */
+
+/* The compositor's jelly (wobbly windows) on? As the compositor reads it:
+ * ~/.config/g4linux/effects, wobbly=1. Read as each drag starts. */
+static bool wobbly_on(void)
+{
+	const char *home = getenv("HOME");
+	char path[512], line[128];
+	snprintf(path, sizeof path, "%s/.config/g4linux/effects", home ? home : "");
+	FILE *f = fopen(path, "r");
+	if (!f)
+		return false;
+	bool on = false;
+	while (fgets(line, sizeof line, f))
+		if (!strncmp(line, "wobbly=", 7))
+			on = atoi(line + 7) != 0;
+	fclose(f);
+	return on;
+}
+
+static double now_ms(void);
+
+/* The dragged window, and its dialogs that go with it, really where they're said to be. */
+static void drag_catch_up(void)
+{
+	for (Client *t = clients; t; t = t->next)
+		if (t->move_said)
+			move_catch_up(t);
+	drag.real_at = now_ms();
+	drag.behind = false;
+}
 
 bool dragging(void) { return drag.on; }
 Client *drag_client(void) { return drag.on ? drag.c : NULL; }
@@ -418,6 +454,11 @@ static void sync_request(Client *c)
  * waits). The main loop sleeps no longer than this. */
 long drag_wait_ms(void)
 {
+	if (drag.on && drag.behind) {
+		/* (the pointer stopped: the real window catches up) */
+		double left = drag.real_at + REAL_MOVE_MS - now_ms();
+		return left < 0 ? 0 : (long)left + 1;
+	}
 	if (!drag.on || !sync_state.waiting)
 		return -1;
 	double left = sync_state.sent + SYNC_WAIT_MS - now_ms();
@@ -437,6 +478,8 @@ static void sync_done(void)
 
 void drag_timer(void)
 {
+	if (drag.on && drag.behind && now_ms() - drag.real_at >= REAL_MOVE_MS)
+		drag_catch_up();
 	if (drag.on && sync_state.waiting && now_ms() - sync_state.sent >= SYNC_WAIT_MS)
 		sync_done();
 }
@@ -475,6 +518,10 @@ void drag_forget(Client *c)
 		drag.on = false;
 		drag.c = NULL;
 		drag.target = SNAP_NONE;
+		drag.say = drag.behind = false;
+		for (Client *t = clients; t; t = t->next)
+			if (t != c && t->move_said)
+				move_said_done(t);      /* (its dialogs, said to be going with it) */
 	}
 }
 
@@ -545,6 +592,9 @@ void start_drag(Client *c, int edges, bool move, int x_root, int y_root, unsigne
 	drag.x0 = x_root;
 	drag.y0 = y_root;
 	drag.f = (Rect){c->x, c->y, c->w, c->h};
+	drag.say = move && !by_keyboard && compositing && wobbly_on();
+	drag.real_at = now_ms();
+	drag.behind = false;
 	sync_reset();
 	if (!move && sync_usable(c)) {
 		/* Counting on from where its counter is. */
@@ -613,6 +663,11 @@ void end_drag(bool cancel)
 	} else if (target != SNAP_NONE)
 		snap_to_on(c, target, 0, drag.target_mon);     /* let go at an edge: snapped there */
 	clamp_to_workarea(c);
+	/* Said moves: the last real one, then _G4_MOVE_TO taken off (in that order). */
+	for (Client *t = clients; t; t = t->next)
+		if (t->move_said)
+			move_said_done(t);
+	drag.say = drag.behind = false;
 	frame_update_grip(c);
 	send_configure(c);
 }
@@ -645,11 +700,24 @@ static void drag_to(int dx, int dy)
 		x = vx - c->csd.l;
 		y = vy - c->csd.t;
 		int mx = x - c->x, my = y - c->y;
-		move_resize(c, x, y, c->w, c->h);
-		/* Its dialogs that it waits on go with it. */
-		for (Client *t = clients; t; t = t->next)
-			if (t->visible && t->modal && owner_of(t) == c && (mx || my))
-				move_resize(t, t->x + mx, t->y + my, t->w, t->h);
+		if (drag.say) {
+			/* Said at once; really moved now and then (move_say). */
+			if (mx || my) {
+				move_say(c, x, y);
+				for (Client *t = clients; t; t = t->next)
+					if (t->visible && t->modal && owner_of(t) == c)
+						move_say(t, t->x + mx, t->y + my);
+				drag.behind = true;
+			}
+			if (drag.behind && now_ms() - drag.real_at >= REAL_MOVE_MS)
+				drag_catch_up();
+		} else {
+			move_resize(c, x, y, c->w, c->h);
+			/* Its dialogs that it waits on go with it. */
+			for (Client *t = clients; t; t = t->next)
+				if (t->visible && t->modal && owner_of(t) == c && (mx || my))
+					move_resize(t, t->x + mx, t->y + my, t->w, t->h);
+		}
 		/* Near an edge of the screen: where it will snap to, shown. */
 		if (!drag.keyboard && snappable(c)) {
 			Rect mon;

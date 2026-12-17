@@ -296,6 +296,18 @@ static int inset(int r, int i)
 	return (int)(r - sqrtf((float)(r * r) - (r - i - 0.5f) * (r - i - 0.5f)) + 0.5f);
 }
 
+/* Where the pointer reaches it: the whole frame, or (undecorated) as the program's own
+ * input shape has it; parked, nowhere (that takes in the program's window inside). */
+static void frame_input(Client *c, bool own)
+{
+	if (c->parked)
+		XShapeCombineRectangles(dpy, c->frame, ShapeInput, 0, 0, NULL, 0, ShapeSet, Unsorted);
+	else if (own)
+		XShapeCombineShape(dpy, c->frame, ShapeInput, c->ext.l, c->ext.t, c->win, ShapeInput, ShapeSet);
+	else
+		XShapeCombineMask(dpy, c->frame, ShapeInput, 0, 0, None, ShapeSet);
+}
+
 void frame_shape(Client *c)
 {
 	if (!has_shape)
@@ -307,10 +319,10 @@ void frame_shape(Client *c)
 			XShapeCombineShape(dpy, c->frame, ShapeBounding, c->ext.l, c->ext.t, c->win, ShapeBounding, ShapeSet);
 		else
 			XShapeCombineMask(dpy, c->frame, ShapeBounding, 0, 0, None, ShapeSet);
-		XShapeCombineShape(dpy, c->frame, ShapeInput, c->ext.l, c->ext.t, c->win, ShapeInput, ShapeSet);
+		frame_input(c, true);
 		return;
 	}
-	XShapeCombineMask(dpy, c->frame, ShapeInput, 0, 0, None, ShapeSet);
+	frame_input(c, false);
 	XRectangle rects[RADIUS + 2];
 	int R = frame_radius(c);
 	int n = 0, r = R && fw >= 4 * R && fh >= 2 * R ? R : 0;

@@ -68,7 +68,7 @@ comp)
 	# (Xvfb has no GPU); or COMP_SRC=file for a changed copy (its _G4_FRAME reading).
 	mkdir -p $T/comp
 	sed 's|if (strstr(renderer, "softpipe") \|\| strstr(renderer, "llvmpipe")) {|if (0) {|' "${COMP_SRC:-$REPO/shell/g4-compositor.c}" > $T/comp/g4-compositor.c
-	gcc -O2 -std=gnu11 -o $T/comp/g4-compositor $T/comp/g4-compositor.c $(pkg-config --libs gl x11 xcomposite xdamage xfixes xext) -lm || exit 1
+	gcc -O2 -std=gnu11 -o $T/comp/g4-compositor $T/comp/g4-compositor.c $(pkg-config --cflags --libs gl x11 xcomposite xdamage xfixes xext cairo) -lm || exit 1
 	python3 "$REPO/apps/wm/tests/comptest.py" ;;
 shell)
 	# With the real menu bar and Dock: a copy of shell/g4-shell.c built here, reading
@@ -77,7 +77,7 @@ shell)
 	mkdir -p $T/shell
 	cp "$REPO"/shell/*.h $T/shell/
 	sed "s|#define DATA \"/usr/share/g4linux\"|#define DATA \"$BR/usr/share/g4linux\"|" "$REPO/shell/g4-shell.c" > $T/shell/g4-shell.c
-	gcc -O1 -std=gnu11 -w -o $T/shell/g4-shell $T/shell/g4-shell.c $(pkg-config --cflags --libs gtk+-3.0 alsa x11) -lm || exit 1
+	gcc -O1 -std=gnu11 -w -o $T/shell/g4-shell $T/shell/g4-shell.c $(pkg-config --cflags --libs gtk+-3.0 alsa x11 xcomposite xext) -lm || exit 1
 	python3 "$REPO/apps/wm/tests/shelltest.py" "$@" ;;
 memcheck)
 	# A plain build, as shipped (-O2, no sanitizers): does its memory stay put?

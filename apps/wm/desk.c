@@ -1,8 +1,10 @@
-/* Workspaces (Desktop 1 to 4 at first). Each window stays on its own; switching maps
- * one set and unmaps the other. In the same order Window Maker did it, which the
- * compositor expects: the new workspace's windows mapped, the old one's unmapped
+/* Workspaces (Desktop 1 to 4 at first). Each window stays on its own; switching shows
+ * one set and hides the other: the new workspace's windows shown, the old one's hidden
  * (their WM_STATE left Normal: hidden, not minimised), then _NET_CURRENT_DESKTOP
- * changed, at which the compositor turns the cube.
+ * changed, at which the compositor turns the cube. With a compositor, hidden is parked
+ * (park_client: still mapped, below everything, out of reach), so the windows coming
+ * round keep their pictures and their programs needn't draw them again mid-turn;
+ * without one (or for a full-screen window), unmapped, as Window Maker did it.
  *
  * There may be more or fewer (1 to MAX_DESKTOPS): a pager, Mission Control's Spaces bar,
  * asks with _NET_NUMBER_OF_DESKTOPS (as the EWMH has it). One more: a new one at the
@@ -14,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <X11/extensions/Xfixes.h>
 
 /* The window last in front on each workspace (by its id: it may have gone since). */
 static Window last_on[MAX_DESKTOPS];
@@ -62,7 +65,8 @@ void switch_desktop(unsigned long d, Time t)
 			show_client(o[i]);
 	for (int i = 0; i < n; i++)
 		if (!is_visible_here(o[i]))
-			hide_client(o[i]);
+			park_client(o[i]);
+	restack();      /* (in their places before the cube starts turning) */
 	long v = (long)d;
 	XChangeProperty(dpy, root, A(NET_CURRENT_DESKTOP), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&v, 1);
 	if (!keep)
@@ -86,7 +90,7 @@ void send_to_desktop(Client *c, unsigned long d)
 	if (is_visible_here(c)) {
 		show_client(c);
 	} else {
-		hide_client(c);
+		park_client(c);
 		if (c == active)
 			focus_fallback(c, last_time);
 	}
@@ -188,4 +192,51 @@ void set_desktop_count(unsigned long n, Time t)
 	}
 	desktops_publish();
 	dirty_lists = dirty_stack = true;
+}
+
+/* ---- The compositor ----
+ * Parking needs one: whether a compositor holds _NET_WM_CM_S, followed as it comes and
+ * goes (XFixes). Gone, the parked windows are unmapped at once (nothing would keep them
+ * off the screen); come, the hidden ones are parked, for their pictures. */
+bool compositing;
+static Atom cm_sel;
+static int cm_event = -1;
+
+void desk_init(void)
+{
+	char name[32];
+	snprintf(name, sizeof name, "_NET_WM_CM_S%d", scr);
+	cm_sel = XInternAtom(dpy, name, False);
+	int ev, er;
+	if (XFixesQueryExtension(dpy, &ev, &er)) {
+		cm_event = ev + XFixesSelectionNotify;
+		XFixesSelectSelectionInput(dpy, root, cm_sel, XFixesSetSelectionOwnerNotifyMask |
+					   XFixesSelectionWindowDestroyNotifyMask | XFixesSelectionClientCloseNotifyMask);
+	}
+	compositing = XGetSelectionOwner(dpy, cm_sel) != None;
+}
+
+bool desk_selection_event(XEvent *e)
+{
+	if (cm_event < 0 || e->type != cm_event)
+		return false;
+	XFixesSelectionNotifyEvent *s = (XFixesSelectionNotifyEvent *)e;
+	if (s->selection != cm_sel)
+		return true;
+	/* (Who has it now, asked: not the notice's subtype, which an X server of the other
+	 * byte order didn't copy when it swapped the event, the G4's build tested in the VM.) */
+	bool now = XGetSelectionOwner(dpy, cm_sel) != None;
+	debug("_NET_WM_CM_S: subtype %d, owner 0x%lx: %s", s->subtype, s->owner, now ? "held" : "free");
+	if (now == compositing)
+		return true;
+	compositing = now;
+	say("compositor %s: other workspaces' windows %s", now ? "started" : "gone", now ? "parked" : "unmapped");
+	for (Client *c = clients; c; c = c->next) {
+		if (!now)
+			park_check(c);
+		else if (!c->visible && !c->parked && !c->minimised && !c->managing && !is_visible_here(c))
+			park_client(c);
+	}
+	dirty_stack = true;
+	return true;
 }
