@@ -7,6 +7,9 @@ starts and stops it, with its owner's password.
   g4-help-agent resume    carry a session on after a restart (the g4-help service)
   g4-help-agent status    the session's state, as JSON
 
+  (For tests: G4_HELP_DIR, G4_HELP_KEY and G4_HELP_BASE for its folder, key and website;
+  G4_HELP_MODEL for the model the website is told, such as "TEST forge VM".)
+
 While a session runs it asks G4 Linux's website for messages every few seconds. Each
 must carry the G4 Linux team's signature (Ed25519, checked against the key in
 /usr/share/g4linux/keys/g4linux-help.pub, which the website never has); nothing
@@ -21,7 +24,8 @@ A session ends when its owner presses Stop, when the team ends it, or after four
 until then it carries on if the Mac restarts. What the owner is shown (its state, the
 team's notes, and every command run) stays in /var/lib/g4-help until the next session.
 """
-import base64, hashlib, json, os, re, signal, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import base64, hashlib, http.client, io, json, os, re, select, signal, ssl, subprocess, sys, tempfile, time
+import urllib.error, urllib.parse, urllib.request
 
 KEY = os.environ.get("G4_HELP_KEY", "/usr/share/g4linux/keys/g4linux-help.pub")
 DIR = os.environ.get("G4_HELP_DIR", "/var/lib/g4-help")
@@ -86,20 +90,83 @@ class Gone(Exception):
     """The website no longer knows this session (it expired, or was ended)."""
 
 
+class Link:
+    """One HTTPS connection to the website, kept open from one request to the next. A new
+    connection for each (as urllib makes) costs a TLS handshake: on a G4 most of a poll's
+    processor time, a poll every 2 s, 6% of the processor and 55 wake-ups a second while
+    a session waited. Certificates are checked as urllib checks them (the default context)."""
+
+    IDLE = 25           # seconds: a connection left longer is not trusted to be open still
+
+    def __init__(self):
+        self.conn, self.host, self.used = None, None, 0.0
+
+    def close(self):
+        if self.conn:
+            try:
+                self.conn.close()
+            except OSError:
+                pass
+        self.conn = None
+
+    def send(self, method, url, data, headers):
+        u = urllib.parse.urlsplit(url)
+        path = (u.path or "/") + ("?" + u.query if u.query else "")
+        host = (u.hostname, u.port or 443)
+        for again in (False, True):
+            fresh = self.conn is None or self.host != host or time.time() - self.used > self.IDLE
+            if fresh:
+                self.close()
+                self.conn = http.client.HTTPSConnection(host[0], host[1], timeout=60,
+                                                        context=ssl.create_default_context())
+                self.host = host
+            try:
+                self.conn.request(method, path, body=data, headers=headers)
+                r = self.conn.getresponse()
+                got = r.read()
+            except (ConnectionError, http.client.HTTPException) as e:
+                # The website closed a connection it had kept open (it may, after a while):
+                # once more, on a new one. Anything else, or a new one failing, is an error.
+                self.close()
+                if fresh or again:
+                    raise e if isinstance(e, OSError) else urllib.error.URLError(e)
+                continue
+            except OSError:
+                self.close()
+                raise
+            self.used = time.time()
+            if r.will_close:
+                self.close()
+            return r.status, r.reason, r.headers, got
+
+
+LINK = Link()
+
+
 def request(method, path, body=None, secret=None, raw=None, binary=False):
     data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
-    req = urllib.request.Request(base() + path, data=data, method=method)
-    req.add_header("Content-Type", "application/octet-stream" if raw is not None else "application/json")
-    req.add_header("User-Agent", "g4-help-agent")
+    url = base() + path
+    headers = {"Content-Type": "application/octet-stream" if raw is not None else "application/json",
+               "User-Agent": "g4-help-agent"}
     if secret:
-        req.add_header("Authorization", "Bearer " + secret)
-    try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            got = r.read()
-    except urllib.error.HTTPError as e:
-        if e.code in (403, 404) and secret:
-            raise Gone(e.code) from e
-        raise
+        headers["Authorization"] = "Bearer " + secret
+    if not url.startswith("https://") or any(os.environ.get(v) for v in ("https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY")):
+        # (Not a plain HTTPS website: urllib, a connection each time, as before.)
+        req = urllib.request.Request(url, data=data, method=method, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                got = r.read()
+        except urllib.error.HTTPError as e:
+            if e.code in (403, 404) and secret:
+                raise Gone(e.code) from e
+            raise
+        return got if binary else json.loads(got or b"{}")
+    code, reason, hdrs, got = LINK.send(method, url, data, headers)
+    if code >= 300:
+        e = urllib.error.HTTPError(url, code, reason, hdrs, io.BytesIO(got))
+        if code in (403, 404) and secret:
+            raise Gone(code) from e
+        raise e
     return got if binary else json.loads(got or b"{}")
 
 
@@ -109,6 +176,8 @@ def machine():
         m["model"] = open("/proc/device-tree/model").read().strip("\0\n ")
     except OSError:
         pass
+    if os.environ.get("G4_HELP_MODEL"):     # a test's, so the team sees it is one
+        m["model"] = os.environ["G4_HELP_MODEL"]
     try:
         for line in open("/usr/share/g4linux/models.txt"):
             f = line.rstrip("\n").split("|")
@@ -267,7 +336,12 @@ class Agent:
     def serve(self):
         signal.signal(signal.SIGUSR1, self.on_stop)
         signal.signal(signal.SIGTERM, self.on_shutdown)
+        self.wake, w = os.pipe()         # (a signal writes to it: nap())
+        os.set_blocking(self.wake, False)
+        os.set_blocking(w, False)
+        signal.set_wakeup_fd(w)
         busy, failures, sid = 0.0, 0, self.s["id"]
+        shown, shown_at = None, 0.0      # what the state file last said, and when
         state(status="connecting", error="", running="")
         try:
             while not (self.ending or self.leaving) and time.time() < self.s["expires"]:
@@ -278,15 +352,21 @@ class Agent:
                     break
                 except (urllib.error.URLError, OSError, ValueError) as e:
                     failures += 1
+                    shown = None                 # (so "connected" is written again after)
                     state(status="reconnecting", error=str(getattr(e, "reason", e))[:200])
                     self.nap(min(30, 3 * failures))
                     continue
                 if r.get("ended"):
                     break
-                # How long ago the team last looked, by the website's clock.
+                # How long ago the team last looked, by the website's clock. Written down
+                # for the window when it says something new (the status, or the team
+                # coming or going: 2 minutes away is "stepped away"), else every 30 s;
+                # not at every poll, as each write wakes the window.
                 ago = (r.get("now", 0) - r.get("teamSeen", 0)) / 1000 if r.get("teamSeen") else -1
-                state(status=r.get("status", "waiting"), error="", team_ago=int(ago),
-                      checked=int(time.time()))
+                now = (r.get("status", "waiting"), ago < 0, ago > 120)
+                if now != shown or time.time() - shown_at >= 30:
+                    state(status=now[0], error="", team_ago=int(ago), checked=int(time.time()))
+                    shown, shown_at = now, time.time()
                 for m in r.get("messages", []):
                     # Counted (and saved) before it is acted on: a command that restarts
                     # the Mac is not run again when the session carries on.
@@ -325,9 +405,19 @@ class Agent:
         state(status="ended", running="", ended=int(time.time()))
 
     def nap(self, seconds):
+        # Asleep until the time is up or a signal comes (Stop, a shutdown): a signal
+        # writes to the wake-up pipe, which ends the wait at once. (It used to wake four
+        # times a second to look.)
         end = time.time() + seconds
-        while time.time() < end and not (self.ending or self.leaving):
-            time.sleep(0.25)
+        while not (self.ending or self.leaving):
+            left = end - time.time()
+            if left <= 0:
+                break
+            select.select([self.wake], [], [], left)
+            try:
+                os.read(self.wake, 64)
+            except (BlockingIOError, InterruptedError):
+                pass
 
     def on_stop(self, *_):
         self.ending = True
@@ -352,6 +442,7 @@ def running():
 
 def daemon(s):
     """Carry on in the background; the caller returns at once."""
+    LINK.close()            # (the connection start() used is not to be shared with the child)
     if os.fork():
         return
     os.setsid()

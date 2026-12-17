@@ -404,6 +404,46 @@ static void show_log(void)
 	commands_shown = lg.count + lg.refused;
 }
 
+/* When to look again. When a file of the session changes: the state folder is watched
+ * (inotify, through a GFileMonitor), and a quarter of a second later, once the agent has
+ * finished writing, the window catches up. And every 30 s while a session is on, for the
+ * time left and to see that the agent is still there. With no session nothing wakes the
+ * window at all until something happens. */
+static gboolean refresh(gpointer u);
+static guint soon_id, tick_id;
+
+static gboolean refresh_soon(gpointer u)
+{
+	(void)u;
+	soon_id = 0;
+	refresh(GINT_TO_POINTER(1));
+	return G_SOURCE_REMOVE;
+}
+
+static void on_state_changed(GFileMonitor *m, GFile *f, GFile *other, GFileMonitorEvent e, gpointer u)
+{
+	(void)m; (void)f; (void)other; (void)e; (void)u;
+	if (!soon_id)
+		soon_id = g_timeout_add(250, refresh_soon, NULL);
+}
+
+static gboolean refresh_tick(gpointer u)
+{
+	(void)u;
+	refresh(GINT_TO_POINTER(1));
+	return G_SOURCE_CONTINUE;
+}
+
+static void watch_state(void)
+{
+	g_autoptr(GFile) dir = g_file_new_for_path(state_dir);
+	GFileMonitor *m = g_file_monitor_directory(dir, G_FILE_MONITOR_NONE, NULL, NULL);
+	if (m)
+		g_signal_connect(m, "changed", G_CALLBACK(on_state_changed), NULL);
+	else                    /* (can't be watched: looked at every few seconds instead) */
+		g_timeout_add_seconds(3, refresh_tick, NULL);
+}
+
 static gboolean refresh(gpointer u)
 {
 	static char *last;
@@ -490,6 +530,12 @@ static gboolean refresh(gpointer u)
 	gtk_widget_set_visible(views, any);
 	if (arrived)              /* something found or fixed: show its owner */
 		gtk_window_present(GTK_WINDOW(win));
+	if (active && !tick_id)
+		tick_id = g_timeout_add_seconds(30, refresh_tick, NULL);
+	else if (!active && tick_id) {
+		g_source_remove(tick_id);
+		tick_id = 0;
+	}
 	return G_SOURCE_CONTINUE;
 }
 
@@ -964,7 +1010,7 @@ static void activate(GtkApplication *app, gpointer u)
 	refresh(NULL);
 	if (g_getenv("G4_HELP_TAB"))            /* "log": Everything Run in front (for tests) */
 		gtk_stack_set_visible_child_name(GTK_STACK(views), g_getenv("G4_HELP_TAB"));
-	g_timeout_add_seconds(1, refresh, GINT_TO_POINTER(1));     /* 1: skip if nothing changed */
+	watch_state();
 }
 
 int main(int argc, char **argv)
