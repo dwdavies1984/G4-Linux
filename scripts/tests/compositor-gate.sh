@@ -6,7 +6,8 @@
 # minimising and desktops (compositor-activity.sh); the overview's keys
 # (compositor-keys.sh); and the cube by hand, Control on the desktop and Control-Option
 # anywhere (compositor-cube.sh); screenshots show the windows, also just after the screen
-# wakes (compositor-scrot.sh). Frames keep coming with a refresh that never does
+# wakes (compositor-scrot.sh); a window its program fades shows what's under it, kept up
+# to date (compositor-fade.sh). Frames keep coming with a refresh that never does
 # (G4_FAKE_DEAD_VBLANK=1). Exits 0 only if all pass.
 #   scripts/tests/compositor-gate.sh [COMPOSITOR.c]
 cd "$(dirname "$0")/../.."
@@ -27,5 +28,6 @@ run scripts/tests/compositor-activity.sh "$SRC" G4_PACE=33
 run scripts/tests/compositor-keys.sh "$SRC"
 run scripts/tests/compositor-cube.sh "$SRC"
 run scripts/tests/compositor-scrot.sh "$SRC"
+run scripts/tests/compositor-fade.sh "$SRC"
 [ $fail = 0 ] && echo "GATE: passed" || echo "GATE: FAILED"
 exit $fail

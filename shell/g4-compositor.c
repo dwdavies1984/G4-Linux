@@ -80,6 +80,10 @@ typedef struct Win {
 	int lock_cover;            /* g4-lock's cover: while it's up, nothing is drawn (see locked_over) */
 	int direct;                /* drawn by X straight to the screen, through a hole in the overlay (direct_begin) */
 	int is_dock;               /* a dock (g4-shell's Dock): covers others only where it takes clicks */
+	float opacity, zoom;       /* as its program asks (_NET_WM_WINDOW_OPACITY, _G4_WINDOW_ZOOM): learn_look */
+	int no_bypass;             /* ...and never to be drawn straight to the screen (_NET_WM_BYPASS_COMPOSITOR 2) */
+	long *icons;               /* the desktop's: where Files' icons are (_G4_DESKTOP_ICONS), x y w h each */
+	int nicons, icons_known;
 	long desktop;              /* the client's _NET_WM_DESKTOP; -1 on all */
 	Pixmap pixmap;
 	GLXPixmap glxpm;           /* zero-copy: the pixmap as the GPU's texture */
@@ -123,6 +127,8 @@ static GLuint root_tex, shadow_tex[MAX_CORNER + 1], corner_tex[MAX_CORNER + 1];
 static int multitex;              /* a second texture unit: rounded corners are drawn smooth */
 static int root_full;
 static Atom atom_g4_frame;
+static Atom atom_opacity, atom_zoom, atom_desk_icons, atom_bypass;
+static void learn_icons(struct Win *w);
 static Atom atom_rootpmap, atom_esetroot, atom_wm_state, atom_icon_geom, atom_desktop, atom_cur_desktop, atom_type, atom_type_dock, atom_type_desktop, atom_num_desktops;
 static XShmSegmentInfo shm;
 static XImage *shot24, *shot32; /* shared memory, a screen wide: copies come through it (24- and 32-bit windows) */
@@ -461,6 +467,7 @@ static void learn_client(Win *w)
 		if (type == (long)atom_type_dock || type == (long)atom_type_desktop) w->managed = 0;
 		w->is_desk = type == (long)atom_type_desktop;
 		w->is_dock = type == (long)atom_type_dock;
+		if (w->is_desk) learn_icons(w);
 	}
 	if (w->client) w->desktop = prop_card(w->client, atom_desktop, -1);
 	if ((unsigned long)w->desktop == 0xFFFFFFFFUL) w->desktop = -1;   /* on every workspace */
@@ -542,6 +549,50 @@ static void insert_above(Win *w, Window above)
 
 static void learn_lock_cover(Win *w);
 
+/* How its program asks it to be drawn: its opacity (_NET_WM_WINDOW_OPACITY, the usual
+ * property: 0 to 0xffffffff), its size about its middle (_G4_WINDOW_ZOOM, 65536 for as it
+ * is), and whether it may ever be drawn straight to the screen (_NET_WM_BYPASS_COMPOSITOR:
+ * 2, never). Launchpad fades and zooms in and out this way: drawn once by g4-shell, each
+ * frame of the motion here, at no cost to it or to X. Read from the program's own window
+ * (inside g4-wm's frame), or the window itself when it has no frame. */
+static void learn_look(Win *w)
+{
+	Window c = w->client ? w->client : w->id;
+	unsigned long o = (unsigned long)prop_card(c, atom_opacity, (long)0xffffffffUL);
+	long z = prop_card(c, atom_zoom, 65536);
+	w->opacity = (float)((double)(o & 0xffffffffUL) / 4294967295.0);
+	w->zoom = z > 0 && z < 65536 * 8 ? z / 65536.0f : 1;
+	w->no_bypass = prop_card(c, atom_bypass, 0) == 2;
+}
+
+/* Where the desktop's icons are (Files' _G4_DESKTOP_ICONS), so that the desktop's window,
+ * all but its icons see-through, is drawn as just its icons on the cube's sides. */
+static void learn_icons(Win *w)
+{
+	free(w->icons); w->icons = NULL; w->nicons = 0; w->icons_known = 0;
+	Window c = w->client ? w->client : w->id;
+	Atom type = None; int fmt = 0; unsigned long n = 0, after; unsigned char *data = NULL;
+	if (XGetWindowProperty(dpy, c, atom_desk_icons, 0, 4 * 4096, False, XA_CARDINAL, &type, &fmt, &n, &after, &data) == Success &&
+	    type == XA_CARDINAL && fmt == 32) {
+		w->icons = malloc(sizeof(long) * (n ? n : 1));
+		if (w->icons) { memcpy(w->icons, data, sizeof(long) * n); w->nicons = (int)(n / 4); w->icons_known = 1; }
+	}
+	if (data) XFree(data);
+}
+
+/* Where it's drawn: its place, grown about its middle when it's asked to be. */
+static void damage_look(Win *w)
+{
+	if (w->zoom <= 1.0f) { damage_win(w); return; }
+	float cw = (w->w + 2 * w->bw) * w->zoom, ch = (w->h + 2 * w->bw) * w->zoom;
+	float cx = w->x + (w->w + 2 * w->bw) / 2.0f, cy = w->y + (w->h + 2 * w->bw) / 2.0f;
+	damage_rect((int)floorf(cx - cw / 2) - 1, (int)floorf(cy - ch / 2) - 1, (int)ceilf(cw) + 2, (int)ceilf(ch) + 2);
+}
+
+/* While the windows already there are taken in, at the start: those are on the screen
+ * already, the rest new. */
+static int taking_in;
+
 static void add(Window id, Window above)
 {
 	if (find(id) || id == overlay) return;
@@ -552,8 +603,12 @@ static void add(Window id, Window above)
 	w->id = id; w->x = a.x; w->y = a.y; w->w = a.width; w->h = a.height; w->bw = a.border_width;
 	w->depth = a.depth; w->mapped = a.map_state == IsViewable; w->input_only = a.class == InputOnly;
 	w->argb = a.depth == 32; w->override = a.override_redirect; w->desktop = -1;
+	w->opacity = w->zoom = 1;
 	learn_lock_cover(w);
-	w->full = 1; w->shown_once = w->mapped;
+	/* (Shown before only if it was there before this: a window manager's new frame is
+	 * often mapped by the time its creation is read here, and counted as shown it never
+	 * faded in, nor waited for its program to draw: its MapNotify is still to come.) */
+	w->full = 1; w->shown_once = taking_in && w->mapped;
 	if (!w->input_only) {
 		w->damage = XDamageCreate(dpy, id, XDamageReportNonEmpty);
 		w->pending = XFixesCreateRegion(dpy, NULL, 0);
@@ -561,6 +616,7 @@ static void add(Window id, Window above)
 	XSelectInput(dpy, id, PropertyChangeMask);
 	if (!w->input_only) { XShapeSelectInput(dpy, id, ShapeNotifyMask); learn_shape(w); }
 	if (w->mapped) learn_client(w);
+	if (!w->input_only) learn_look(w);
 	insert_above(w, above);
 	damage_win(w);
 }
@@ -573,6 +629,7 @@ static void forget(Win *w)
 	if (w->damage) XDamageDestroy(dpy, w->damage);
 	if (w->pending) XFixesDestroyRegion(dpy, w->pending);
 	if (w->shape) XFree(w->shape);
+	free(w->icons);
 	free(w);
 }
 
@@ -1109,7 +1166,8 @@ static void draw_win(Win *w, double t)
 	case A_RESTORE: draw_genie(w, 1 - p); return;
 	}
 	if (w->wob) draw_wobbly(w);
-	else draw_plain(w, 1, 1);
+	else if (w->opacity >= 0.999f && w->zoom == 1) draw_plain(w, 1, 1);
+	else if (w->opacity > 0.002f) draw_plain(w, w->opacity, w->zoom);   /* (as its program asks: learn_look) */
 }
 
 /* On the workspace shown, or on all of them. Window Maker maps the next workspace's
@@ -1217,8 +1275,26 @@ static void draw_wallpaper(void)
  * shaded as the wallpaper is (tint, face_alpha). */
 static void draw_desktop_layer(float alpha)
 {
-	for (Win *w = wins; w; w = w->next)
-		if (w->is_desk && showing(w)) draw_at(w, w->x, w->y, 1, alpha);
+	for (Win *w = wins; w; w = w->next) {
+		if (!w->is_desk || !showing(w)) continue;
+		if (!w->icons_known) { draw_at(w, w->x, w->y, 1, alpha); continue; }
+		/* Just its icons (with their names): the rest of it is see-through, and each of
+		 * the cube's sides drew all of it, a blended pass of the whole screen, for them. */
+		textured(w->tex);
+		glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+		glColor4f(alpha * tint, alpha * tint, alpha * tint, alpha);
+		glBegin(GL_QUADS);
+		for (int i = 0; i < w->nicons; i++) {
+			long *r = w->icons + 4 * i;
+			float x0 = (float)MAX(r[0] - w->x, 0), y0 = (float)MAX(r[1] - w->y, 0);
+			float x1 = (float)MIN(r[0] + r[2] - w->x, w->tw), y1 = (float)MIN(r[1] + r[3] - w->y, w->th);
+			if (x1 > x0 && y1 > y0) quad(w->x + x0, w->y + y0, x1 - x0, y1 - y0, x0, y0, x1, y1);
+		}
+		glEnd();
+		glColor4f(1, 1, 1, 1);
+		glDisable(GL_BLEND);
+		glDisable(GL_TEXTURE_RECTANGLE_ARB);
+	}
 }
 
 /* A workspace as it looked: its wallpaper and its windows (desktop d), drawn in
@@ -1382,11 +1458,15 @@ static void draw_spin(double t)
 		spin.pitch = spin.pitch_at * (1 - e);
 	}
 	/* Back from the screen while it's held, so all of it shows; forward as it settles.
-	 * And see-through while it's held (as Compiz's was), solid again as it settles. */
+	 * Solid: see-through while held (as Compiz's was) drew every side and both lids,
+	 * blended, and the 12-inch PowerBook turned it at 18-24 frames a second; solid, only
+	 * the sides facing the eye, 29. (G4_SPIN_SEE=1 for see-through.) */
 	double grip = ease(clamp01((t - spin.t0) / (0.3 * slow)));
 	double hold = grip * (spin.held ? 1 : spin.settled ? 0 : 1 - ease(settle));
 	double back = hold * sw * 0.55;
-	float alpha = (float)(1 - 0.4 * hold);
+	static int see_through = -1;
+	if (see_through < 0) { const char *e = getenv("G4_SPIN_SEE"); see_through = e && atoi(e); }
+	float alpha = see_through ? (float)(1 - 0.4 * hold) : 1;
 	int see = alpha < 0.999f;
 	glClearColor(0.05f, 0.06f, 0.08f, 1);
 	glClear(GL_COLOR_BUFFER_BIT);
@@ -2521,6 +2601,36 @@ static int effects_whole(void)
 }
 
 /* Everything on the screen, back to front, within clip (scissored by the caller). */
+/* ---- What's under a full-screen window its program fades (Launchpad) ----
+ * Each frame of Launchpad fading in or out is all of the screen: the desktop and every
+ * window, then Launchpad over them. On the GeForce FX that was 40 ms a frame, 20 a
+ * second. What's under it doesn't change meanwhile, so it's drawn once into a texture of
+ * the screen's size (through a framebuffer object, as the overview's backdrop), and each
+ * frame is that and Launchpad: two passes, not four or five. Drawn again if anything
+ * under it changes; let go of when nothing is fading. */
+static GLuint under_tex;
+static int under_ok;
+static Win *under_for;
+
+static Win *fading_cover(void)
+{
+	Win *f = NULL;
+	for (Win *w = wins; w; w = w->next)
+		if (showing(w) && here(w) && !w->anim && !w->wob && (w->opacity < 0.999f || w->zoom != 1) &&
+		    w->x <= 0 && w->y <= 0 && w->x + w->tw >= sw && w->y + w->th >= sh)
+			f = w;
+	return f;
+}
+
+/* Below the fading window: anything there that changes means the kept picture is stale. */
+static void under_changed(Win *w)
+{
+	if (!under_ok || w == under_for) return;
+	for (Win *v = under_for ? under_for->next : NULL; v; v = v->next)
+		if (v == w) return;        /* (above it: drawn each frame anyway) */
+	under_ok = 0;
+}
+
 static void draw_scene(double t)
 {
 	if (cube.on || spin.on || expo.on) {
@@ -2532,12 +2642,35 @@ static void draw_scene(double t)
 	} else {
 		/* No glClear: on the GeForce FX a scissored clear of the kept screen clears
 		 * all of it. The wallpaper (or a plain quad) covers everything anyway. */
+		Win *fader = (!effects_light && sp_fbo()) ? fading_cover() : NULL;
+		if (!fader && under_tex) { glDeleteTextures(1, &under_tex); under_tex = 0; under_ok = 0; under_for = NULL; }
+		if (fader) {
+			if (!under_tex) { under_tex = new_texture(sw, sh, 0); under_ok = 0; }
+			if (!under_ok || under_for != fader) {
+				bd_into(under_tex, sw, sh);
+				if (!root_pixmap) {
+					glColor4f(0.12f, 0.14f, 0.2f, 1);
+					glBegin(GL_QUADS); glVertex2f(0, 0); glVertex2f(sw, 0); glVertex2f(sw, sh); glVertex2f(0, sh); glEnd();
+					glColor4f(1, 1, 1, 1);
+				}
+				draw_wallpaper();
+				for (Win *w = wins; w && w != fader; w = w->next)
+					if (!w->direct && showing(w) && here(w) && (w->anim || !(w->x >= sw || w->y >= sh || w->x + w->tw <= 0 || w->y + w->th <= 0)))
+						draw_win(w, t);
+				bd_back();
+				under_ok = 1; under_for = fader;
+			}
+			textured(under_tex);
+			glBegin(GL_QUADS); quad(0, 0, sw, sh, 0, sh, sw, 0); glEnd();
+			glDisable(GL_TEXTURE_RECTANGLE_ARB);
+		} else {
 		if (!root_pixmap) {
 			glColor4f(0.12f, 0.14f, 0.2f, 1);
 			glBegin(GL_QUADS); glVertex2f(0, 0); glVertex2f(sw, 0); glVertex2f(sw, sh); glVertex2f(0, sh); glEnd();
 			glColor4f(1, 1, 1, 1);
 		}
 		draw_wallpaper();
+		}
 		if (debug && getenv("G4_PROBE")) {
 			static int probes;
 			if (probes++ < 8) {
@@ -2550,12 +2683,12 @@ static void draw_scene(double t)
 					if (showing(v)) say("   draws %lx %dx%d+%d+%d depth %d override %d managed %d mapped %d shape %d", v->id, v->tw, v->th, v->x, v->y, v->depth, v->override, v->managed, v->mapped, v->nshape);
 			}
 		}
-		for (Win *w = wins; w; w = w->next) {
+		for (Win *w = fader ? fader : wins; w; w = w->next) {
 			if (w->direct) continue;        /* (X draws it, through the overlay's hole) */
 			/* (Not where it can't show: outside the screen, or this box. A shadow reaches
 			 * SHADOW beyond it, and SHADOW_DROP lower.) */
 			int m = w->managed ? SHADOW : 0;
-			if (!w->anim && (w->x - m >= clip[2] || w->y - m >= clip[3] || w->x + w->tw + m <= clip[0] ||
+			if (!w->anim && w->zoom <= 1.0f && (w->x - m >= clip[2] || w->y - m >= clip[3] || w->x + w->tw + m <= clip[0] ||
 					 w->y + w->th + m + SHADOW_DROP <= clip[1]))
 				continue;
 			if (showing(w) && here(w) && (w->anim || !(w->x >= sw || w->y >= sh || w->x + w->tw <= 0 || w->y + w->th <= 0)))
@@ -2851,6 +2984,7 @@ static void on_map(Win *w)
 	trace("mapped %lx %dx%d%s%s", w->id, w->w, w->h, w->managed ? " managed" : "", w->override ? " override" : "");
 	w->mapped = 1;
 	learn_lock_cover(w);
+	if (!w->input_only) learn_look(w);
 	if (w->is_desk) bd_desk_ok = 0;
 	/* Shown again (back from the Dock, or its workspace come round): X gives it a new,
 	 * empty picture, which the program fills a moment later. Until then its last
@@ -3082,10 +3216,11 @@ static Win *fills_screen(void)
 	for (Win *w = wins; w; w = w->next) {
 		if (w->anim || w->wob) return NULL;
 		if (w->input_only || !w->mapped || x_servers_own(w->id)) continue;
+		int clear = w->argb || w->opacity < 0.999f;    /* (see-through, or faded by its program) */
 		if (w->x <= 0 && w->y <= 0 && w->x + w->w + 2 * w->bw >= sw && w->y + w->h + 2 * w->bw >= sh &&
-		    !w->argb && !w->nshape && (w->managed || (w->override && !w->client)))
+		    !clear && !w->no_bypass && !w->nshape && (w->managed || (w->override && !w->client)))
 			top = w;          /* a program's window, or a game's own full-screen one */
-		else if (top && w->argb)
+		else if (top && clear)
 			top = NULL;       /* see-through, above it */
 	}
 	return top;
@@ -3124,7 +3259,6 @@ static int locked_over(void)
  *   - no lock screen (g4-lock's is in the overlay: never a hole in it), no overview, no
  *     cube.
  * Half a second of that first, so a window passing through changes nothing. */
-static Atom atom_bypass;
 static int direct_check = 1;      /* windows came, went, moved, or the focus changed: look again */
 
 /* Where a window above could cover another: a dock (g4-shell's Dock, as wide as the
@@ -3499,13 +3633,18 @@ int main(int argc, char **argv)
 	atom_shortcuts = XInternAtom(dpy, "_G4_SHORTCUTS", False);
 	atom_overview = XInternAtom(dpy, "_G4_OVERVIEW", False);
 	atom_desktop_icons = XInternAtom(dpy, "_G4_DESKTOP_ICONS", False);
+	atom_desk_icons = atom_desktop_icons;
+	atom_opacity = XInternAtom(dpy, "_NET_WM_WINDOW_OPACITY", False);
+	atom_zoom = XInternAtom(dpy, "_G4_WINDOW_ZOOM", False);
 	read_keys();
 	XSelectInput(dpy, root, SubstructureNotifyMask | ExposureMask | StructureNotifyMask | PropertyChangeMask);
 	/* (The cube by hand's clicks are taken with the keys: read_keys, grab_cube.) */
 	Window r, parent, *kids = NULL;
 	unsigned int nk = 0;
 	if (XQueryTree(dpy, root, &r, &parent, &kids, &nk)) {
+		taking_in = 1;
 		for (unsigned int i = 0; i < nk; i++) add(kids[i], i ? kids[i - 1] : None);
+		taking_in = 0;
 		if (kids) XFree(kids);
 	}
 	XUngrabServer(dpy);
@@ -3527,14 +3666,15 @@ int main(int argc, char **argv)
 			switch (e.type) {
 			/* A new window, or one given to the root, goes on top (menus are made as they open). */
 			case CreateNotify: add(e.xcreatewindow.window, TOP); break;
-			case DestroyNotify: destroy(e.xdestroywindow.window); break;
-			case MapNotify: if ((w = find(e.xmap.window))) on_map(w); direct_check = 1; break;
-			case UnmapNotify: if ((w = find(e.xunmap.window))) on_unmap(w); direct_check = 1; break;
+			case DestroyNotify: under_ok = 0; destroy(e.xdestroywindow.window); break;
+			case MapNotify: if ((w = find(e.xmap.window))) { under_changed(w); on_map(w); } direct_check = 1; break;
+			case UnmapNotify: if ((w = find(e.xunmap.window))) { under_changed(w); on_unmap(w); } direct_check = 1; break;
 			case ReparentNotify:
 				if (e.xreparent.parent == root) add(e.xreparent.window, TOP); else destroy(e.xreparent.window);
 				break;
 			case ConfigureNotify:
 				direct_check = 1;
+				under_ok = 0;
 				if (e.xconfigure.window == root) {
 					if (e.xconfigure.width == sw && e.xconfigure.height == sh) break;
 					/* The screen changed size (a game switching mode as it goes full screen,
@@ -3598,8 +3738,8 @@ int main(int argc, char **argv)
 				break;
 			case PropertyNotify:
 				if (e.xproperty.window == root) {
-					if (e.xproperty.atom == atom_rootpmap || e.xproperty.atom == atom_esetroot) wallpaper();
-					else if (e.xproperty.atom == atom_cur_desktop) { desktop_changed(); direct_check = 1; }
+					if (e.xproperty.atom == atom_rootpmap || e.xproperty.atom == atom_esetroot) { wallpaper(); under_ok = 0; }
+					else if (e.xproperty.atom == atom_cur_desktop) { desktop_changed(); direct_check = 1; under_ok = 0; }
 					else if (e.xproperty.atom == atom_active) direct_check = 1;
 					else if (e.xproperty.atom == atom_shortcuts) read_keys();   /* (g4-shell has read them again) */
 					else if (e.xproperty.atom == atom_overview && e.xproperty.state == PropertyNewValue) overview_asked();   /* (a Hot Corner) */
@@ -3616,6 +3756,15 @@ int main(int argc, char **argv)
 					snapshot(w);     /* going into the Dock: keep its picture while we can */
 				} else if (e.xproperty.atom == atom_bypass) {
 					direct_check = 1;
+					if ((w = find(e.xproperty.window)) || (w = find_by_client(e.xproperty.window))) learn_look(w);
+				} else if ((e.xproperty.atom == atom_opacity || e.xproperty.atom == atom_zoom) &&
+					   ((w = find(e.xproperty.window)) || (w = find_by_client(e.xproperty.window)))) {
+					damage_look(w);      /* (where it was drawn, and where it will be) */
+					learn_look(w);
+					damage_look(w);
+				} else if (e.xproperty.atom == atom_desk_icons &&
+					   ((w = find_by_client(e.xproperty.window)) || (w = find(e.xproperty.window)))) {
+					learn_icons(w);
 				} else if (e.xproperty.atom == XA_WM_CLASS && (w = find(e.xproperty.window))) {
 					learn_lock_cover(w);
 				} else if (e.xproperty.atom == atom_desktop && (w = find_by_client(e.xproperty.window))) {
@@ -3716,6 +3865,7 @@ int main(int argc, char **argv)
 						continue;
 					}
 					if (dw) dw->rebind = 1;     /* (its picture to be attached again: see paint) */
+					if (dw) under_changed(dw);
 					if (dw && dw->is_desk) bd_desk_ok = 0;      /* (Files' icons: in the overview's backdrop) */
 					/* (Without a frame to tell apart: most of the window.) */
 					if (dw && dw->hold_until > 0 && !dw->drawn_at && !dw->hold_damage &&
