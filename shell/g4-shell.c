@@ -588,9 +588,13 @@ static Item *item_for(Window w)
 }
 
 /* The Dock window: the bar's width plus room each side, its height plus room above. */
-static int dock_win_x(void) { return (SW - dock_w) / 2 - dock_bx; }
+/* The Dock's window is as wide as the screen (or as the Dock, if that's wider), the bar in
+ * the middle of it: a program's icon coming or going changes what's drawn in it, never its
+ * size. (Resized, X gives a window a new picture, and the compositor must take it up as
+ * an effect plays: a window closing on the 12-inch PowerBook lost a frame to it, 81 ms.) */
+static int dock_win_x(void) { return dock_w > SW ? (SW - dock_w) / 2 : 0; }
 static int dock_win_y(void) { return SH - DOCK_H - DOCK_UP - dock_head; }
-static int dock_win_w(void) { return dock_w + 2 * dock_bx; }
+static int dock_win_w(void) { return dock_w > SW ? dock_w : SW; }
 static int dock_win_h(void) { return DOCK_H + dock_head; }
 
 static cairo_surface_t *dock_back;   /* the wallpaper behind the whole Dock window */
@@ -898,7 +902,8 @@ static void layout_dock(void)
 	}
 	(void)rules;
 	int w = x - GAP + PAD + 2;
-	int bx = mag_px > ICON ? (int)((mag_px - ICON) * 3.4) : 0, head = (mag_px > ICON ? mag_px - ICON + 4 : 0) + TAG_ROOM;
+	/* (The room either side, for magnifying and the names: the rest of the screen's width.) */
+	int bx = w > SW ? 0 : (SW - w) / 2, head = (mag_px > ICON ? mag_px - ICON + 4 : 0) + TAG_ROOM;
 	gboolean resized = w != dock_w || bx != dock_bx || head != dock_head;
 	dock_w = w; dock_bx = bx; dock_head = head;
 	if (!dock_glass || !dock_back || cairo_image_surface_get_width(dock_glass) != SW ||
