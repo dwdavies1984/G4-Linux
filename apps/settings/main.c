@@ -38,6 +38,9 @@ static Pane panes[] = {
 	 "version release update upgrade about", TRUE, update_build, update_shown, NULL, NULL, NULL},
 	{"wifi", "Wi-Fi", "network-wireless-symbolic", .08, .48, .96, "network internet wireless airport join", TRUE,
 	 wifi_build, wifi_shown, NULL, wifi_activated, NULL},
+	{"bluetooth", "Bluetooth", "bluetooth-active-symbolic", .10, .45, .93,
+	 "wireless headphones headset speaker mouse keyboard trackpad pair devices", TRUE, bluetooth_build, bluetooth_shown,
+	 bluetooth_hidden, NULL, NULL},
 	{"sound", "Sound", "audio-volume-high-symbolic", .96, .26, .36, "volume mute speakers headphones output alert beep",
 	 TRUE, sound_build, sound_shown, sound_hidden, NULL, NULL},
 	{"keyboard", "Keyboard & Trackpad", "input-keyboard-symbolic", .52, .53, .58,
@@ -418,7 +421,7 @@ static Pane *pane_named(const char *id)
 					{"display", "displays"}, {"keyboard-trackpad", "keyboard"}, {"trackpad", "keyboard"},
 					{"mouse", "keyboard"}, {"power", "energy"}, {"battery", "energy"},
 					{"screensaver", "lock"}, {"accounts", "users"}, {"login", "users"},
-					{"network", "wifi"}, {"time", "datetime"}, {"date", "datetime"},
+					{"network", "wifi"}, {"bt", "bluetooth"}, {"time", "datetime"}, {"date", "datetime"},
 					{"about", "update"}, {"software-update", "update"}};
 	for (guint i = 0; id && i < G_N_ELEMENTS(also); i++)
 		if (!strcmp(also[i][0], id))

@@ -31,7 +31,17 @@ set_hostname() {
 	# Some programs want their own name to resolve.
 	sed -i '/# g4-setup$/d' "$R/etc/hosts"
 	printf '127.0.1.1\t%s # g4-setup\n' "$name" >> "$R/etc/hosts"
+	bluetooth_name
 	say "computer name: $name"
+}
+
+# Bluetooth's name for this Mac (what other devices see): the computer's name.
+bluetooth_name() {
+	local host
+	host="$(cat "$R/etc/hostname" 2>/dev/null)"
+	[ -n "$host" ] && [ -f "$R/etc/bluetooth/main.conf" ] &&
+		sed -i "s/^Name = .*/Name = $host/" "$R/etc/bluetooth/main.conf"
+	return 0
 }
 
 set_timezone() {
@@ -212,6 +222,21 @@ settings() {
 	put system/iwd.conf /etc/iwd/main.conf
 	put system/iwd.confd /etc/conf.d/iwd
 	put system/pbbuttonsd.confd /etc/conf.d/pbbuttonsd
+
+	# ---- Bluetooth ----
+	# bluetoothd and bluealsa are in no runlevel: udev starts them as an adapter appears
+	# (the Mac's own module at start-up, or a USB one plugged in), so a Mac without
+	# Bluetooth runs neither. OpenRC lets those two, and no other service, start that way.
+	put system/bluetooth-main.conf /etc/bluetooth/main.conf
+	bluetooth_name
+	put system/bluealsa.confd /etc/conf.d/bluealsa
+	put system/70-g4-bluetooth.rules /etc/udev/rules.d/70-g4-bluetooth.rules
+	unservice bluetooth default
+	unservice bluealsa default
+	if [ -f "$R/etc/rc.conf" ]; then
+		sed -i '/^rc_hotplug=/d' "$R/etc/rc.conf"
+		echo 'rc_hotplug="bluetooth bluealsa !*"   # G4 Linux: Bluetooth starts as an adapter appears' >> "$R/etc/rc.conf"
+	fi
 	if [ -f "$R/etc/dhcpcd.conf" ] && ! grep -q '^# ---- G4 Linux ----' "$R/etc/dhcpcd.conf"; then
 		cat "$S/system/dhcpcd.conf" >> "$R/etc/dhcpcd.conf"
 	fi

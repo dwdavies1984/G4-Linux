@@ -36,6 +36,18 @@ x11-misc/xscreensaver elogind locking pam gtk -ffmpeg -gdm -new-login -offensive
 x11-misc/dunst X dunstify xdg -wayland
 app-laptop/pbbuttonsd alsa -oss -acpi -ibam
 
+# Bluetooth (G4 Linux 27): BlueZ's daemon, its tools and hid2hci (the udev switch for
+# modules that start as a USB keyboard and mouse); bluetoothctl needs readline, which
+# is on the disc already. Not the mesh daemon, OBEX file transfer, printing over
+# Bluetooth or MIDI. Bluetooth support elsewhere stays off (USE=-bluetooth).
+net-wireless/bluez readline udev -mesh -obex -cups -midi -extra-tools -btpclient -deprecated -experimental -test-programs
+# Bluetooth headphones and speakers through ALSA (bluealsa), no sound server: SBC, the
+# codec every A2DP device has, and plain hands-free audio (CVSD) for headset microphones.
+# Not AAC (Fraunhofer's library isn't free software, and its encoder is heavy for a G4),
+# Opus, aptX, LDAC, LC3 or mSBC (wideband speech, which needs a Bluetooth 2.1 module and
+# spandsp); no oFono or UPower.
+media-sound/bluez-alsa -aac -aptx -ldac -lame -mpg123 -msbc -ofono -opus -upower -hcitop -liblc3 -unwind
+
 # Build-order fixes: Pillow's font support closes a dependency loop
 # (docutils, Pillow, HarfBuzz, GLib) and is only needed for drawing text.
 dev-python/pillow -truetype

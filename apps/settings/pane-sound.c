@@ -1,11 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Sound: the output (which sound card), its volume and mute, and the alert volume,
- * through ALSA's mixer as the menu bar's volume does (volume.h).
+/* Sound: the output (which sound card, or Bluetooth headphones or speakers), its volume
+ * and mute, and the alert volume, through ALSA's mixer as the menu bar's volume does
+ * (volume.h).
  *
  * The output is ALSA's default card, which ~/.asoundrc names; System Settings writes
  * that file only when there's none or it's its own (apply.c), and keeps the choice in
  * ~/.config/g4linux/sound (output=CARD) so g4-settingsd can go back to the Mac's own
- * sound while a USB card is unplugged.
+ * sound while a USB card is unplugged. Bluetooth outputs (bluez-alsa's) are listed while
+ * they're connected; the sound goes to one as it connects (g4-settingsd), and the volume
+ * is then the device's own.
  *
  * The alert volume is the sound chip's Beep control where it has one (snd-powermac:
  * the PowerMac's beep plays through the speakers), else X's bell (alert-volume= in
@@ -29,6 +32,7 @@ typedef struct {
 static GArray *cards;
 static GtkWidget *out_group, *out_note, *vol_scale, *mute_check, *alert_scale, *alert_note;
 static GtkWidget *first_radio;
+static guint bt_watch[2];           /* bluealsa's objects and name, watched while the pane is shown */
 static snd_mixer_t *mixer;
 static snd_mixer_elem_t *vol_elem, *beep_elem;
 static gboolean tas_drc, filling;
@@ -224,11 +228,31 @@ static void on_alert(GtkRange *r, gpointer u)
 
 static void fill_outputs(void);
 
+static void bt_keep_free(gpointer p)
+{
+	BtOutput *o = p;
+	g_free(o->address);
+	g_free(o->name);
+	g_free(o);
+}
+
 static void on_output(GtkToggleButton *b, gpointer u)
 {
 	(void)u;
 	if (filling || !gtk_toggle_button_get_active(b))
 		return;
+	BtOutput *bt = g_object_get_data(G_OBJECT(b), "bt");
+	if (bt) {
+		sound_bt_choose(bt->address);
+		if (!sound_bt_write(bt))
+			message("The sound output couldn't be changed.", "~/.asoundrc couldn't be written.");
+		open_mixer();
+		watch();
+		fill_levels();
+		return;
+	}
+	/* A card while Bluetooth is connected: the sound stays here until it reconnects. */
+	sound_bt_choose(NULL);
 	Card *c = g_object_get_data(G_OBJECT(b), "card");
 	/* The Mac's own (the first card): no .asoundrc of ours. Another: named in it. */
 	gboolean own = c->builtin || c->index == 0;
@@ -254,7 +278,7 @@ static void fill_outputs(void)
 	first_radio = NULL;
 	read_cards();
 	gboolean ours = sound_asoundrc_ours();
-	g_autofree char *now = sound_output_current();
+	g_autofree char *now = sound_output_current(), *bt_now = sound_bt_current();
 	for (guint i = 0; i < cards->len; i++) {
 		Card *c = &g_array_index(cards, Card, i);
 		c->radio = first_radio ? gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(first_radio), c->name)
@@ -262,25 +286,69 @@ static void fill_outputs(void)
 		if (!first_radio)
 			first_radio = c->radio;
 		g_object_set_data(G_OBJECT(c->radio), "card", c);
-		gboolean on = now ? !strcmp(now, c->id) : c->index == 0 || (i == 0);
+		gboolean on = !bt_now && (now ? !strcmp(now, c->id) : c->index == 0 || (i == 0));
 		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(c->radio), on);
 		gtk_widget_set_sensitive(c->radio, ours);
 		g_signal_connect(c->radio, "toggled", G_CALLBACK(on_output), NULL);
 		group_add(out_group, c->radio);
 	}
-	if (!cards->len) {
+	/* Bluetooth headphones and speakers, while connected. */
+	g_autoptr(GPtrArray) bts = sound_bt_outputs();
+	for (guint i = 0; i < bts->len; i++) {
+		BtOutput *o = bts->pdata[i];
+		g_autofree char *label = g_strdup_printf("%s (Bluetooth)", o->name);
+		GtkWidget *r = first_radio ? gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(first_radio), label)
+					   : gtk_radio_button_new_with_label(NULL, label);
+		if (!first_radio)
+			first_radio = r;
+		/* (The row keeps its own copy: the list goes when this returns.) */
+		BtOutput *keep = g_new0(BtOutput, 1);
+		keep->address = g_strdup(o->address);
+		keep->name = g_strdup(o->name);
+		keep->profile = o->profile;
+		keep->sequence = o->sequence;
+		g_object_set_data_full(G_OBJECT(r), "bt", keep, bt_keep_free);
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(r), !g_strcmp0(bt_now, o->address));
+		gtk_widget_set_sensitive(r, ours);
+		g_signal_connect(r, "toggled", G_CALLBACK(on_output), NULL);
+		group_add(out_group, r);
+	}
+	if (!cards->len && !bts->len) {
 		GtkWidget *none = gtk_label_new("This Mac has no sound card that Linux can play through.");
 		gtk_label_set_xalign(GTK_LABEL(none), 0);
 		group_add(out_group, none);
 	}
 	gtk_widget_show_all(out_group);
-	gtk_label_set_text(GTK_LABEL(out_note), ours ? "Sound plugged in through USB shows here. While the one chosen is "
-						      "unplugged, sound comes from the Mac's own."
+	gtk_label_set_text(GTK_LABEL(out_note), ours ? "Sound plugged in through USB, and Bluetooth headphones and speakers "
+						      "while they're connected, show here. Sound goes to Bluetooth as it "
+						      "connects; while the output chosen is unplugged, it comes from the Mac's own."
 						    : "Your own ~/.asoundrc chooses the sound output: System Settings leaves it alone.");
 	filling = FALSE;
 }
 
 /* ---- The pane ---- */
+
+/* Bluetooth sound connected or gone (g4-settingsd has the output follow it): the list,
+ * and the volume, again once ~/.asoundrc has followed. */
+static guint bt_refresh;
+static gboolean bt_refresh_now(gpointer u)
+{
+	(void)u;
+	bt_refresh = 0;
+	fill_outputs();
+	open_mixer();
+	watch();
+	fill_levels();
+	return G_SOURCE_REMOVE;
+}
+static void on_bluealsa(GDBusConnection *bus, const char *sender, const char *path, const char *iface,
+			const char *signal, GVariant *params, gpointer u)
+{
+	(void)bus; (void)sender; (void)path; (void)iface; (void)signal; (void)params; (void)u;
+	if (bt_refresh)
+		g_source_remove(bt_refresh);
+	bt_refresh = g_timeout_add(900, bt_refresh_now, NULL);
+}
 
 void sound_shown(void)
 {
@@ -288,11 +356,29 @@ void sound_shown(void)
 	open_mixer();
 	watch();
 	fill_levels();
+	GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, NULL);
+	if (bus && !bt_watch[0]) {
+		bt_watch[0] = g_dbus_connection_signal_subscribe(bus, "org.bluealsa", "org.freedesktop.DBus.ObjectManager", NULL,
+								 "/org/bluealsa", NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_bluealsa, NULL, NULL);
+		bt_watch[1] = g_dbus_connection_signal_subscribe(bus, "org.freedesktop.DBus", "org.freedesktop.DBus",
+								 "NameOwnerChanged", "/org/freedesktop/DBus", "org.bluealsa",
+								 G_DBUS_SIGNAL_FLAGS_NONE, on_bluealsa, NULL, NULL);
+	}
+	g_clear_object(&bus);
 }
 
 void sound_hidden(void)
 {
 	unwatch();
+	GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, NULL);
+	for (int i = 0; i < 2 && bus; i++)
+		if (bt_watch[i])
+			g_dbus_connection_signal_unsubscribe(bus, bt_watch[i]);
+	bt_watch[0] = bt_watch[1] = 0;
+	g_clear_object(&bus);
+	if (bt_refresh)
+		g_source_remove(bt_refresh);
+	bt_refresh = 0;
 }
 
 GtkWidget *sound_build(void)

@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <gio/gio.h>
 #include <glib/gstdio.h>
 
 char *g4_config_file(const char *name)
@@ -496,15 +497,243 @@ gboolean sound_output_write(const char *id)
 	return g_file_set_contents(f, text, -1, NULL);
 }
 
+/* ---- Bluetooth ---- */
+
+static gboolean plain_address(const char *a)
+{
+	if (!a || strlen(a) != 17)
+		return FALSE;
+	for (int i = 0; i < 17; i++)
+		if (i % 3 == 2 ? a[i] != ':' : !g_ascii_isxdigit(a[i]))
+			return FALSE;
+	return TRUE;
+}
+
+static void bt_output_free(gpointer p)
+{
+	BtOutput *o = p;
+	g_free(o->address);
+	g_free(o->name);
+	g_free(o);
+}
+
+static GDBusConnection *system_bus(void)
+{
+	static GDBusConnection *bus;
+	if (!bus)
+		bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, NULL);
+	return bus;
+}
+
+static int bt_latest_first(gconstpointer a, gconstpointer b)
+{
+	const BtOutput *x = *(BtOutput *const *)a, *y = *(BtOutput *const *)b;
+	return x->sequence < y->sequence ? 1 : x->sequence > y->sequence ? -1 : 0;
+}
+
+/* bluealsa's playback PCMs (Mode "sink": the sound goes into the device), one per
+ * device, A2DP before a headset's hands-free line. Nothing when bluealsa isn't running. */
+GPtrArray *sound_bt_outputs(void)
+{
+	GPtrArray *out = g_ptr_array_new_with_free_func(bt_output_free);
+	GDBusConnection *bus = system_bus();
+	if (!bus)
+		return out;
+	g_autoptr(GVariant) r = g_dbus_connection_call_sync(bus, "org.bluealsa", "/org/bluealsa", "org.freedesktop.DBus.ObjectManager",
+							    "GetManagedObjects", NULL, G_VARIANT_TYPE("(a{oa{sa{sv}}})"),
+							    G_DBUS_CALL_FLAGS_NO_AUTO_START, 2000, NULL, NULL);
+	if (!r)
+		return out;
+	g_autoptr(GVariant) objects = g_variant_get_child_value(r, 0);
+	GVariantIter it;
+	const char *path;
+	GVariant *ifaces;
+	g_variant_iter_init(&it, objects);
+	while (g_variant_iter_next(&it, "{&o@a{sa{sv}}}", &path, &ifaces)) {
+		g_autoptr(GVariant) pcm = g_variant_lookup_value(ifaces, "org.bluealsa.PCM1", NULL);
+		g_variant_unref(ifaces);
+		const char *mode = NULL, *transport = NULL, *device = NULL;
+		guint32 seq = 0;
+		if (!pcm || !g_variant_lookup(pcm, "Mode", "&s", &mode) || strcmp(mode, "sink") ||
+		    !g_variant_lookup(pcm, "Transport", "&s", &transport) || !g_variant_lookup(pcm, "Device", "&o", &device))
+			continue;
+		g_variant_lookup(pcm, "Sequence", "u", &seq);
+		guint32 sampling = 0;
+		guint8 channels = 0;
+		g_variant_lookup(pcm, "Sampling", "u", &sampling);
+		g_variant_lookup(pcm, "Channels", "y", &channels);
+		gboolean a2dp = g_str_has_prefix(transport, "A2DP");
+		/* /org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF */
+		const char *dev = strrchr(device, '/');
+		if (!dev || !g_str_has_prefix(dev, "/dev_"))
+			continue;
+		g_autofree char *addr = g_strdup(dev + 5);
+		g_strdelimit(addr, "_", ':');
+		if (!plain_address(addr))
+			continue;
+		BtOutput *have = NULL;
+		for (guint i = 0; i < out->len; i++)
+			if (!strcmp(((BtOutput *)out->pdata[i])->address, addr))
+				have = out->pdata[i];
+		if (have) {
+			if (a2dp && strcmp(have->profile, "a2dp")) {
+				have->profile = "a2dp";
+				have->sequence = seq;
+				have->sampling = sampling;
+				have->channels = channels;
+			}
+			continue;
+		}
+		BtOutput *o = g_new0(BtOutput, 1);
+		o->address = g_steal_pointer(&addr);
+		o->profile = a2dp ? "a2dp" : "sco";
+		o->sequence = seq;
+		o->sampling = sampling;
+		o->channels = channels;
+		g_autoptr(GVariant) alias = g_dbus_connection_call_sync(bus, "org.bluez", device, "org.freedesktop.DBus.Properties", "Get",
+									g_variant_new("(ss)", "org.bluez.Device1", "Alias"),
+									G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 1000,
+									NULL, NULL);
+		g_autoptr(GVariant) v = alias ? g_variant_get_child_value(alias, 0) : NULL;
+		g_autoptr(GVariant) s = v ? g_variant_get_variant(v) : NULL;
+		o->name = s && g_variant_is_of_type(s, G_VARIANT_TYPE_STRING) ? g_variant_dup_string(s, NULL) : g_strdup(o->address);
+		g_ptr_array_add(out, o);
+	}
+	g_ptr_array_sort(out, bt_latest_first);
+	return out;
+}
+
+char *sound_bt_current(void)
+{
+	g_autofree char *f = asoundrc_path(), *text = NULL;
+	if (!g_file_get_contents(f, &text, NULL, NULL) || !g_str_has_prefix(text, ASOUNDRC_MARK))
+		return NULL;
+	const char *p = strstr(text, "\n# bluetooth ");
+	if (!p)
+		return NULL;
+	g_autofree char *addr = g_strndup(p + strlen("\n# bluetooth "), 17);
+	return plain_address(addr) ? g_steal_pointer(&addr) : NULL;
+}
+
+/* What ~/.asoundrc says for a Bluetooth output. The plug in front takes any format and
+ * rate to the link's own: bluealsa would otherwise try to set the link up again at the
+ * rate a program asks for (44.1 kHz music on a link made at 48), and BlueZ refuses that
+ * while the link is up, so the program got no sound at all. */
+static char *bt_asoundrc_text(const BtOutput *o)
+{
+	if (!plain_address(o->address))
+		return NULL;
+	/* Its name only in a comment, and only what can't break out of one. */
+	g_autofree char *name = g_strdup(o->name ? o->name : "");
+	for (char *c = name; *c; c++)
+		if (*c == '\n' || *c == '\r' || *c == '"' || *c == '\\')
+			*c = ' ';
+	const char *profile = !g_strcmp0(o->profile, "sco") ? "sco" : "a2dp";
+	g_autofree char *fixed = o->sampling ? g_strdup_printf("\t\trate %u\n\t\tchannels %u\n\t\tformat S16_LE\n", o->sampling,
+							       o->channels ? o->channels : 2)
+					     : g_strdup("");
+	return g_strdup_printf(ASOUNDRC_MARK " (Sound): Bluetooth, “%s”.\n"
+			       "# g4-settingsd sends the sound here while it's connected, and takes this file\n"
+			       "# away when it isn't; System Settings leaves alone an .asoundrc it didn't write.\n"
+			       "# bluetooth %s\n"
+			       "pcm.!default {\n"
+			       "\ttype plug\n"
+			       "\tslave {\n"
+			       "\t\tpcm {\n"
+			       "\t\t\ttype bluealsa\n"
+			       "\t\t\tdevice \"%s\"\n"
+			       "\t\t\tprofile \"%s\"\n"
+			       "\t\t}\n"
+			       "%s"
+			       "\t}\n"
+			       "\thint.description \"%s (Bluetooth)\"\n"
+			       "}\n"
+			       "ctl.!default {\n"
+			       "\ttype bluealsa\n"
+			       "\tdevice \"%s\"\n"
+			       "}\n",
+			       name, o->address, o->address, profile, fixed, name, o->address);
+}
+
+gboolean sound_bt_write(const BtOutput *o)
+{
+	if (!sound_asoundrc_ours() || !plain_address(o->address))
+		return FALSE;
+	g_autofree char *text = bt_asoundrc_text(o), *f = asoundrc_path(), *now = NULL;
+	if (g_file_get_contents(f, &now, NULL, NULL) && !g_strcmp0(now, text))
+		return TRUE;            /* (as it is: the volume keys' mixer stays put) */
+	return text && g_file_set_contents(f, text, -1, NULL);
+}
+
+static gboolean word_in(const char *list, const char *word)
+{
+	g_auto(GStrv) words = g_strsplit(list ? list : "", " ", -1);
+	return word && g_strv_contains((const char *const *)words, word);
+}
+
+void sound_bt_choose(const char *address)
+{
+	g_autofree char *f = g4_config_file("sound");
+	g_autoptr(KvFile) kv = kv_load(f, "# Sound, from System Settings (g4-settingsd applies these at each login).\n");
+	if (address) {
+		kv_set(kv, "bluetooth", address);
+		kv_set(kv, "bluetooth-skip", "");
+	} else {
+		/* A card chosen while Bluetooth is connected: those connected stay out of it. */
+		g_autoptr(GPtrArray) bts = sound_bt_outputs();
+		GString *skip = g_string_new(NULL);
+		for (guint i = 0; i < bts->len; i++)
+			g_string_append_printf(skip, "%s%s", skip->len ? " " : "", ((BtOutput *)bts->pdata[i])->address);
+		kv_set(kv, "bluetooth-skip", skip->str);
+		g_string_free(skip, TRUE);
+	}
+	kv_save(kv);
+}
+
+/* What ~/.asoundrc should say: a Bluetooth output connected (the one chosen, else the
+ * latest), unless the sound was moved away from it; else the card chosen while it's
+ * plugged in; else nothing (the Mac's own). */
 void sound_output_follow(void)
 {
-	g_autofree char *want = sound_output_wanted(), *now = sound_output_current();
 	if (!sound_asoundrc_ours())
 		return;
-	if (want && sound_card_present(want)) {
-		if (g_strcmp0(want, now))
+	g_autofree char *want = sound_output_wanted(), *now = sound_output_current(), *bt_now = sound_bt_current();
+	g_autoptr(GPtrArray) bts = sound_bt_outputs();
+	g_autofree char *f = g4_config_file("sound");
+	g_autoptr(KvFile) kv = kv_load(f, NULL);
+	const char *chosen = kv_get(kv, "bluetooth"), *skip = kv_get(kv, "bluetooth-skip");
+	/* Those disconnected since leave the skip list: when they come back, the sound follows. */
+	if (skip && *skip) {
+		GString *keep = g_string_new(NULL);
+		g_auto(GStrv) words = g_strsplit(skip, " ", -1);
+		for (char **w = words; *w; w++) {
+			gboolean on = FALSE;
+			for (guint i = 0; i < bts->len; i++)
+				on = on || !strcmp(((BtOutput *)bts->pdata[i])->address, *w);
+			if (on)
+				g_string_append_printf(keep, "%s%s", keep->len ? " " : "", *w);
+		}
+		if (strcmp(keep->str, skip)) {
+			kv_set(kv, "bluetooth-skip", keep->str);
+			kv_save(kv);
+			skip = kv_get(kv, "bluetooth-skip");
+		}
+		g_string_free(keep, TRUE);
+	}
+	const BtOutput *bt = NULL;
+	for (guint i = 0; i < bts->len; i++) {
+		const BtOutput *o = bts->pdata[i];
+		if (word_in(skip, o->address))
+			continue;
+		if (!bt || !g_strcmp0(o->address, chosen))
+			bt = o;
+	}
+	if (bt) {
+		sound_bt_write(bt);     /* (nothing written if it says so already: a new rate, a rewrite) */
+	} else if (want && sound_card_present(want)) {
+		if (g_strcmp0(want, now) || bt_now)
 			sound_output_write(want);
-	} else if (now) {
+	} else if (now || bt_now) {
 		sound_output_write(NULL);
 	}
 }

@@ -13,7 +13,6 @@ USEF="$ROOT/overlay/profiles/g4linux/powerbook-g4/package.use"
 L="$ROOT/out/logs/addons"; mkdir -p "$L"
 ATOMS=("$@")
 [ ${#ATOMS[@]} -gt 0 ] || ATOMS=(
-	net-wireless/bluez media-sound/bluez-alsa
 	app-office/abiword app-office/gnumeric mail-client/claws-mail app-editors/lite-xl
 	media-sound/audacity media-gfx/gimp net-irc/hexchat net-p2p/transmission
 	games-engines/scummvm games-emulation/dosbox-staging games-emulation/dosbox

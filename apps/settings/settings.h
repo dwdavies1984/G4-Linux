@@ -14,6 +14,7 @@
  *   Lock Screen         ~/.config/g4linux/lock (g4-lock), the savers in /usr/libexec/g4linux/savers
  *   Users & Login       ~/.face, the account's name and password, /etc/g4linux/login.conf
  *   Wi-Fi               the menu bar's own Wi-Fi window
+ *   Bluetooth           BlueZ over D-Bus (pairing through btagent.h); ~/.config/g4linux/menubar
  *   Date & Time         the time zone, network time (chronyd), ~/.config/g4linux/clock
  *   Software Update     g4-update: up to date or not, Update Now; AUTO_UPDATE= in /etc/g4linux/update.conf
  *   Printers & Scanners CUPS's printers, and those nearby; ~/.cups/lpoptions; /etc/papersize (a module of its
@@ -25,7 +26,7 @@
  * applied again at login by g4-settingsd (settingsd.c, apply.c).
  *
  *   g4-settings [PANE]    open System Settings (at PANE: general, desktop, displays, sound,
- *                         keyboard, energy, lock, users, wifi, datetime, update, printers)
+ *                         keyboard, energy, lock, users, wifi, bluetooth, datetime, update, printers)
  *   g4-settings --apply   apply the session's settings once (g4-settingsd --once)
  */
 #pragma once
@@ -98,6 +99,9 @@ void account_refresh(void);
 GtkWidget *wifi_build(void);
 void wifi_shown(void);
 void wifi_activated(void);
+GtkWidget *bluetooth_build(void);
+void bluetooth_shown(void);
+void bluetooth_hidden(void);
 GtkWidget *datetime_build(void);
 void datetime_shown(void);
 void datetime_hidden(void);

@@ -17,6 +17,8 @@ L10N="en-GB en"
 # Not on this machine, or too heavy for it: Wayland and Vulkan need a newer
 # GPU, Qt and KDE are left out to keep the desktop on one toolkit (GTK 3),
 # and plain ALSA replaces sound servers to save CPU and memory.
+# (Bluetooth itself is on the disc: BlueZ and bluez-alsa, named in package.use.
+# -bluetooth only keeps other packages from building their own Bluetooth parts.)
 USE="-bluetooth -cups -ppds -pipewire -pulseaudio -jack -qml -qt5 -qt6 -kde -plasma"
 USE="${USE} -wayland -vulkan -screencast -wxwidgets -systemd -acpi -gpm -zeroconf"
 USE="${USE} -gnome-online-accounts -geolocation -llvm -introspection -vala -gtk-doc"

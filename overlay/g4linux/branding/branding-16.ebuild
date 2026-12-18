@@ -1,3 +1,6 @@
+# branding-16 (G4 Linux 27): Bluetooth's settings (BlueZ's main.conf, bluealsa's conf.d, and the
+# udev rule that starts both as an adapter appears; g4-setup puts them in place), and printing's
+# setup: CUPS and Avahi after the login screen, no publishing, mDNS through the firewall, A4.
 # G4 Linux's look and settings: the artwork and wallpapers, the GTK theme,
 # the fetch, Window Maker's settings, and the system's defaults.
 EAPI=8
@@ -50,6 +53,9 @@ src_install() {
 	fi
 	insinto /usr/share/g4linux/system
 	doins system/{os-release,nftables.rules,sudoers,zram-init.conf,dhcpcd.conf,iwd.conf,iwd.confd,pbbuttonsd.confd}
+	# Bluetooth (branding-16): BlueZ's settings, bluealsa's, and the udev rule that starts both
+	# as an adapter appears (g4-setup puts them in place).
+	doins system/{bluetooth-main.conf,bluealsa.confd,70-g4-bluetooth.rules}
 	# Mesa's settings (branding-10): glxgears without waiting for the refresh.
 	insinto /usr/share/drirc.d
 	newins desktop/drirc 90-g4linux.conf

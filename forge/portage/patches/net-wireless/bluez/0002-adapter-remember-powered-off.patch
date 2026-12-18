@@ -1,0 +1,96 @@
+G4 Linux: Bluetooth turned off stays off after a restart, as on the Mac.
+
+bluetoothd's policy plugin turns every adapter on when it appears (AutoEnable,
+the default), whatever was chosen before. An adapter's Powered property set
+over D-Bus (System Settings, the menu bar's Bluetooth menu, bluetoothctl) is
+now kept in its settings file (/var/lib/bluetooth/ADDRESS/settings,
+[General] Powered=false while it's off), and AutoEnable leaves an adapter
+turned off that way off. Turning it on again removes the key. A USB adapter
+plugged in for the first time comes up on, as before.
+
+GPL-2.0-or-later, as BlueZ.
+
+--- a/src/adapter.h
++++ b/src/adapter.h
+@@ -70,6 +70,7 @@
+ 
+ bool btd_adapter_get_pairable(struct btd_adapter *adapter);
+ bool btd_adapter_get_powered(struct btd_adapter *adapter);
++bool btd_adapter_get_stored_powered(struct btd_adapter *adapter);
+ bool btd_adapter_get_connectable(struct btd_adapter *adapter);
+ bool btd_adapter_get_discoverable(struct btd_adapter *adapter);
+ bool btd_adapter_get_bredr(struct btd_adapter *adapter);
+--- a/src/adapter.c
++++ b/src/adapter.c
+@@ -278,6 +278,7 @@
+ 	char *system_name;		/* configured system name */
+ 	char *modalias;			/* device id (modalias) */
+ 	bool stored_discoverable;	/* stored discoverable mode */
++	bool stored_powered_off;	/* turned off over D-Bus: kept off */
+ 	uint32_t discoverable_timeout;	/* discoverable time(sec) */
+ 	uint32_t pairable_timeout;	/* pairable time(sec) */
+ 
+@@ -595,6 +596,9 @@
+ 		g_key_file_set_string(key_file, "General", "Alias",
+ 							adapter->stored_alias);
+ 
++	if (adapter->stored_powered_off)
++		g_key_file_set_boolean(key_file, "General", "Powered", FALSE);
++
+ 	create_filename(filename, PATH_MAX, "/%s/settings",
+ 					btd_adapter_get_storage_dir(adapter));
+ 	create_file(filename, 0600);
+@@ -3099,6 +3103,13 @@
+ 
+ 	g_dbus_pending_property_success(data->id);
+ 
++	/* Remember a Powered set over D-Bus, for AutoEnable at the next start */
++	if (data->setting == MGMT_SETTING_POWERED &&
++			adapter->stored_powered_off != !data->value) {
++		adapter->stored_powered_off = !data->value;
++		store_adapter_info(adapter);
++	}
++
+ 	/*
+ 	 * The parameters are identical and also the task that is
+ 	 * required in both cases. So it is safe to just call the
+@@ -5386,6 +5397,11 @@
+ 	return false;
+ }
+ 
++bool btd_adapter_get_stored_powered(struct btd_adapter *adapter)
++{
++	return !adapter->stored_powered_off;
++}
++
+ bool btd_adapter_get_powered(struct btd_adapter *adapter)
+ {
+ 	if ((adapter->current_settings & MGMT_SETTING_POWERED) &&
+@@ -6994,6 +7010,15 @@
+ 		g_error_free(gerr);
+ 		gerr = NULL;
+ 	}
++
++	/* Turned off over D-Bus before: stays off until turned on again */
++	adapter->stored_powered_off = !g_key_file_get_boolean(key_file,
++					"General", "Powered", &gerr);
++	if (gerr) {
++		adapter->stored_powered_off = false;
++		g_error_free(gerr);
++		gerr = NULL;
++	}
+ 
+ 	/* Get discoverable timeout */
+ 	adapter->discoverable_timeout = g_key_file_get_integer(key_file,
+--- a/plugins/policy.c
++++ b/plugins/policy.c
+@@ -898,7 +898,8 @@
+ {
+ 	DBG("");
+ 
+-	if (auto_enable)
++	/* (Not one last turned off over D-Bus: that is remembered.) */
++	if (auto_enable && btd_adapter_get_stored_powered(adapter))
+ 		btd_adapter_restore_powered(adapter);
+ 
+ 	return 0;

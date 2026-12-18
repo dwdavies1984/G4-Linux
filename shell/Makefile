@@ -9,7 +9,7 @@ override CFLAGS += -std=gnu11 -Wall -Wextra $(shell $(PKG_CONFIG) --cflags gtk+-
 override LDLIBS += $(shell $(PKG_CONFIG) --libs gtk+-3.0 alsa x11 xcomposite xext) -lm
 
 all: g4-shell g4-login g4-welcome g4-store g4-compositor g4-power g4-sysinfo
-g4-shell g4-login g4-store: %: %.c glass.h volume.h stats.h notify.h capture.h search.h stacks.h launchpad.h badges.h shortcuts.h hotcorners.h globalmenu.h
+g4-shell g4-login g4-store: %: %.c glass.h volume.h stats.h notify.h capture.h search.h stacks.h launchpad.h badges.h shortcuts.h hotcorners.h globalmenu.h bluetooth.h btagent.h
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)
 g4-welcome: g4-welcome.c glass.h volume.h
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS) $(shell $(PKG_CONFIG) --libs gl)

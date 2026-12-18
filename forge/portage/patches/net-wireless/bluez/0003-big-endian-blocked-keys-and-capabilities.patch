@@ -1,0 +1,53 @@
+G4 Linux: bluetoothd on a big-endian Mac: two of its messages to the kernel in the right byte order.
+
+Found on the emulated G4 (PowerPC, big-endian), and the same on every G4:
+- The list of known-compromised keys (Set Blocked Keys) went to the kernel with its count
+  in the G4's own byte order; the management interface is little-endian, so the kernel saw
+  a count of 512 for 2 and refused it ("Failed to set blocked keys: Invalid Parameters"),
+  and those keys were never blocked.
+- The controller's capabilities (Read Controller Capabilities, a USB adapter with Bluetooth
+  LE) were measured with their length unconverted: "Controller capabilities malformed,
+  size 2818 != 13", and its LE transmit power was never read.
+Upstreamable as it stands. GPL-2.0-or-later, as BlueZ.
+
+--- a/src/adapter.c
++++ b/src/adapter.c
+@@ -9967,8 +9967,8 @@
+ 				(struct mgmt_cp_set_blocked_keys *)buffer;
+ 	int i;
+ 
+-	cp->key_count = ARRAY_SIZE(blocked_keys);
+-	for (i = 0; i < cp->key_count; ++i) {
++	cp->key_count = htobs(ARRAY_SIZE(blocked_keys));
++	for (i = 0; i < (int) ARRAY_SIZE(blocked_keys); ++i) {
+ 		cp->keys[i].type = blocked_keys[i].type;
+ 		memcpy(cp->keys[i].val, blocked_keys[i].val,
+ 						sizeof(cp->keys[i].val));
+--- a/src/advertising.c
++++ b/src/advertising.c
+@@ -2043,6 +2043,7 @@
+ 	const struct mgmt_rp_read_controller_cap *rp = param;
+ 	const uint8_t *ptr = rp->cap;
+ 	size_t offset = 0;
++	uint16_t cap_len;
+ 	uint8_t tag_len;
+ 	uint8_t tag_type;
+ 
+@@ -2052,13 +2053,14 @@
+ 		return;
+ 	}
+ 
+-	if (sizeof(rp->cap_len) + rp->cap_len != length) {
++	cap_len = le16_to_cpu(rp->cap_len);
++	if (sizeof(rp->cap_len) + cap_len != length) {
+ 		error("Controller capabilities malformed, size %zu != %u",
+-				sizeof(rp->cap_len) + rp->cap_len, length);
++				sizeof(rp->cap_len) + cap_len, length);
+ 		return;
+ 	}
+ 
+-	while (offset < rp->cap_len) {
++	while (offset < cap_len) {
+ 		tag_len = ptr[offset++];
+ 		tag_type = ptr[offset++];
+ 

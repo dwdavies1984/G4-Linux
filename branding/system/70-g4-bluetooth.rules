@@ -1,0 +1,6 @@
+# G4 Linux (/etc/udev/rules.d/70-g4-bluetooth.rules, put by g4-setup): Bluetooth's
+# services start when a Bluetooth adapter appears, and never on a Mac without one.
+# At start-up (the Mac's own module) OpenRC starts them with the next runlevel; an adapter
+# plugged in later starts them then. rc.conf's rc_hotplug allows these two, and no other.
+ACTION=="add", SUBSYSTEM=="bluetooth", ENV{DEVTYPE}=="host", \
+  RUN+="/bin/sh -c 'IN_HOTPLUG=1 /etc/init.d/bluetooth --quiet start; IN_HOTPLUG=1 /etc/init.d/bluealsa --quiet start'"

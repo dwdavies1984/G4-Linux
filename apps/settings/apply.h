@@ -22,6 +22,8 @@
  *
  *   sound     alert-volume=0-100     the alert bell (where the sound chip has no Beep control)
  *             output=CARD            the sound output wanted (an ALSA card's id)
+ *             bluetooth=ADDRESS      of several Bluetooth outputs connected, the one chosen
+ *             bluetooth-skip=ADDRESS...  connected, but the sound was moved away from them
  */
 #pragma once
 
@@ -90,6 +92,24 @@ gboolean sound_asoundrc_ours(void);         /* there's none, or System Settings 
 gboolean sound_card_present(const char *id);
 gboolean sound_output_write(const char *id);  /* NULL: take ours away */
 void sound_output_follow(void);             /* make ~/.asoundrc what's wanted and present */
+
+/* Bluetooth headphones and speakers (bluez-alsa, over D-Bus): as on the Mac, the sound
+ * goes to one as it connects, and comes back when it disconnects. ~/.asoundrc then
+ * sends ALSA's default to it (bluealsa's PCM and mixer, behind plug for any format);
+ * choosing another output in Sound while it's connected leaves it be until it
+ * reconnects (bluetooth-skip=). */
+typedef struct {
+	char *address;          /* AA:BB:CC:DD:EE:FF */
+	char *name;             /* what BlueZ calls it (its alias) */
+	const char *profile;    /* "a2dp", or "sco" for a headset that has only that */
+	guint32 sequence;       /* bluealsa's: higher connected later */
+	guint32 sampling;       /* the link's rate (Hz), as the codec was set up; 0: not known */
+	guint8 channels;
+} BtOutput;
+GPtrArray *sound_bt_outputs(void);          /* those connected now (BtOutput), latest first */
+char *sound_bt_current(void);               /* the one ~/.asoundrc sends sound to, if it's ours */
+gboolean sound_bt_write(const BtOutput *o);  /* (only if it would change: a rate too) */
+void sound_bt_choose(const char *address);  /* Sound's choice: this one; NULL: a card instead */
 
 /* ---- Screens ---- */
 

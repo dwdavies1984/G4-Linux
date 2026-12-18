@@ -9,13 +9,15 @@
  *     unplugged is turned off, with the desktop made the size of those left;
  *   - the night tint, on and off at the hours chosen;
  *   - the alert bell's volume; and the sound output, back to the Mac's own while the
- *     card chosen is unplugged;
+ *     card chosen is unplugged, and to Bluetooth headphones or speakers while they're
+ *     connected (bluez-alsa's PCMs, watched on the system bus);
  *   - the look: it is the session's XSETTINGS manager, so every GTK program takes its
  *     theme, icons, fonts and pointer from here, and follows a change at once: Light,
  *     Dark or Auto (dark from sunset to sunrise) and the accent colour (appearance.h)
  *     become a theme made for them, and the rest comes from settings.ini.
  *
- * Xlib and GLib only, and asleep in poll() between changes.
+ * Xlib and GLib (with its D-Bus, for Bluetooth sound) only, and asleep in poll() between
+ * changes: GLib's main context is polled with the rest.
  *
  *   g4-settingsd          apply, then keep watching (the session's)
  *   g4-settingsd --once   apply and exit (g4-settings --apply)
@@ -26,6 +28,7 @@
 
 #include <X11/extensions/XInput2.h>
 #include <X11/Xatom.h>
+#include <gio/gio.h>
 #include <glib/gstdio.h>
 #include <errno.h>
 #include <poll.h>
@@ -191,6 +194,16 @@ static void apply_sound(void)
 		apply_bell(dpy, v);
 	sound_output_follow();
 	XFlush(dpy);
+}
+
+
+/* Bluetooth sound came or went (a PCM of bluealsa's, or bluealsa itself): the output
+ * follows, once it has settled. */
+static void on_bluealsa(GDBusConnection *bus, const char *sender, const char *path, const char *iface,
+			const char *signal, GVariant *params, gpointer due)
+{
+	(void)bus; (void)sender; (void)path; (void)iface; (void)signal; (void)params;
+	*(double *)due = now_ms() + 400;
 }
 
 
@@ -620,6 +633,19 @@ int main(int argc, char **argv)
 	XSync(dpy, False);
 
 	double input_at = 0, screens_at = 0, sound_at = 0, look_at = 0;   /* when to act, after things settle */
+	/* Bluetooth headphones and speakers coming and going: bluealsa's objects, and bluealsa
+	 * starting or stopping. GLib's D-Bus hands its signals to the main context, which is
+	 * polled below with X and inotify. */
+	GMainContext *ctx = g_main_context_default();
+	g_main_context_acquire(ctx);
+	GDBusConnection *sysbus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, NULL);
+	if (sysbus) {
+		g_dbus_connection_signal_subscribe(sysbus, "org.bluealsa", "org.freedesktop.DBus.ObjectManager", NULL,
+						   "/org/bluealsa", NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_bluealsa, &sound_at, NULL);
+		g_dbus_connection_signal_subscribe(sysbus, "org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
+						   "/org/freedesktop/DBus", "org.bluealsa", G_DBUS_SIGNAL_FLAGS_NONE, on_bluealsa,
+						   &sound_at, NULL);
+	}
 	double wallpaper_at = now_ms() + 20000;   /* (the login window's wallpaper: once the session has settled) */
 	gboolean tint_due = FALSE;
 	time_t tint_minute = time(NULL) / 60;
@@ -685,8 +711,21 @@ int main(int argc, char **argv)
 		for (int i = 0; i < 5; i++)
 			if (due[i])
 				timeout = MIN(timeout, MAX(due[i] - now_ms(), 0));
-		struct pollfd fds[2] = {{.fd = ConnectionNumber(dpy), .events = POLLIN}, {.fd = ino, .events = POLLIN}};
-		if (poll(fds, ino >= 0 ? 2 : 1, (int)timeout) < 0 && errno != EINTR)
+		gint gprio = 0, gtimeout = -1;
+		GPollFD gfds[16];
+		g_main_context_prepare(ctx, &gprio);
+		int ng = MIN(g_main_context_query(ctx, gprio, &gtimeout, gfds, G_N_ELEMENTS(gfds)), (int)G_N_ELEMENTS(gfds));
+		if (gtimeout >= 0)
+			timeout = MIN(timeout, gtimeout);
+		struct pollfd fds[2 + G_N_ELEMENTS(gfds)] = {{.fd = ConnectionNumber(dpy), .events = POLLIN}, {.fd = ino, .events = POLLIN}};
+		for (int i = 0; i < ng; i++)
+			fds[2 + i] = (struct pollfd){.fd = gfds[i].fd, .events = gfds[i].events};
+		int polled = poll(fds, 2 + ng, (int)timeout), poll_error = errno;
+		for (int i = 0; i < ng; i++)
+			gfds[i].revents = polled > 0 ? fds[2 + i].revents : 0;
+		g_main_context_check(ctx, gprio, gfds, ng);
+		g_main_context_dispatch(ctx);
+		if (polled < 0 && poll_error != EINTR)
 			break;
 		if (ino >= 0 && (fds[1].revents & POLLIN)) {
 			char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));

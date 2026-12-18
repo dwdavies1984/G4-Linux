@@ -1772,6 +1772,7 @@ static GtkWidget *bar, *app_item, *app_label, *clock_label, *window_menu, *batte
 static char *help_status;       /* a help session's state, while one runs (g4-help-agent) */
 static GtkWidget *battery_area, *battery_label, *wifi_area, *sound_area;
 static gboolean bar_battery = TRUE, bar_percentage, bar_processor;   /* (the menu bar's options: load_menubar) */
+static gboolean bar_bluetooth = TRUE;   /* Bluetooth's item, on a Mac with Bluetooth (bluetooth.h) */
 static gboolean gm_programs_wanted;   /* (Programs in the menu bar: globalmenu.h) */
 static void gm_rest(void);
 static cairo_surface_t *bar_glass;
@@ -4097,19 +4098,33 @@ static void read_wifi(void)
 }
 
 static gboolean tas3004_drc;    /* the TAS3004's compressor (its DRC Range runs 0-239) */
+static snd_mixer_t *mixer;
+static gboolean mixer_tried;
+static snd_mixer_elem_t *mixer_el;
+/* The sound output changed (~/.asoundrc: a USB card, Bluetooth headphones): the default
+ * mixer is taken again when it's next needed. */
+static void mixer_forget(void)
+{
+	if (mixer)
+		snd_mixer_close(mixer);
+	mixer = NULL;
+	mixer_el = NULL;
+	mixer_tried = FALSE;
+}
 static snd_mixer_elem_t *mixer_elem(void)
 {
-	static snd_mixer_t *mixer;
-	static gboolean tried;
-	static snd_mixer_elem_t *elem;
+	snd_mixer_elem_t *elem = mixer_el;
+	gboolean tried = mixer_tried;
 	if (!tried) {
-		tried = TRUE;
-		if (snd_mixer_open(&mixer, 0) < 0)
+		mixer_tried = TRUE;
+		if (snd_mixer_open(&mixer, 0) < 0) {
+			mixer = NULL;
 			return NULL;
+		}
 		if (snd_mixer_attach(mixer, "default") < 0 || snd_mixer_selem_register(mixer, NULL, NULL) < 0 || snd_mixer_load(mixer) < 0)
 			return NULL;
 		tas3004_drc = volume_has_tas3004_drc(mixer);
-		elem = volume_elem(mixer);
+		elem = mixer_el = volume_elem(mixer);
 	}
 	if (elem)
 		snd_mixer_handle_events(mixer);
@@ -4592,11 +4607,13 @@ static gboolean clock_flash_tick(gpointer u)
  * and Desktop & Dock, and the battery's own menu):
  *   battery=yes               the battery's item (on a Mac with one)
  *   battery-percentage=no     its charge in figures beside it
+ *   bluetooth=yes             Bluetooth's item (on a Mac with Bluetooth: System Settings' Bluetooth)
  *   processor=no              the processor's load and temperature, with Activity
  *                             Monitor and System Information in its window */
 static GtkWidget *stats_item;
 static guint stats_timer;
 static void read_hardware(void);
+static void bt_show(void);
 static gboolean stats_tick(gpointer u);
 
 static void load_menubar(void)
@@ -4606,6 +4623,8 @@ static void load_menubar(void)
 	bar_battery = conf_bool(text, "battery", TRUE);
 	bar_percentage = conf_bool(text, "battery-percentage", FALSE);
 	bar_processor = conf_bool(text, "processor", FALSE);
+	bar_bluetooth = conf_bool(text, "bluetooth", TRUE);
+	bt_show();
 	gm_programs_wanted = conf_bool(text, "programs", FALSE);
 	gm_rest();
 	if (stats_item) {
@@ -4820,6 +4839,7 @@ static GtkWidget *panel(const char *role)
 #include "badges.h"
 #include "hotcorners.h"
 #include "globalmenu.h"
+#include "bluetooth.h"
 
 static void make_bar(void)
 {
@@ -4870,7 +4890,7 @@ static void make_bar(void)
 	globalmenu_start(row, programs, go, win);
 
 	/* The right-hand side, as the Mac's: the extras first (the recording's stop button,
-	 * Help, the processor when it's asked for), then Wi-Fi, Sound, the battery, the clock,
+	 * Help, the processor when it's asked for), then Bluetooth, Wi-Fi, Sound, the battery, the clock,
 	 * Search and the notifications. Each drawing is as wide as what it draws and each
 	 * item has the same padding (.g4-right), so they're all the same distance apart. */
 	gtk_style_context_add_class(gtk_widget_get_style_context(right), "g4-right");
@@ -4886,6 +4906,8 @@ static void make_bar(void)
 	stats_area = drawing(21, G_CALLBACK(draw_stats));   /* the bars; and "35°" where it's known (stats_size) */
 	stats_item = bar_item(right, stats_area, NULL);
 	g_signal_connect(stats_item, "button-press-event", G_CALLBACK(on_stats), NULL);
+
+	bluetooth_bar_item(right);            /* (bluetooth.h: only on a Mac with Bluetooth) */
 
 	GtkWidget *net = gtk_menu_new();
 	g_signal_connect(net, "show", G_CALLBACK(on_wifi_menu), NULL);

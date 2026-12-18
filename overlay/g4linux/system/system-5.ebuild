@@ -5,6 +5,9 @@
 # (ssh to a .local name, Help sessions, a future AirPlay or file sharing). Avahi only looks and
 # says nothing about this Mac (no publishing: g4-setup's printing()); its glib and libevent are
 # on the disc already.
+# system-5 also: Bluetooth. BlueZ (bluetoothd, bluetoothctl) and bluez-alsa (headphones and
+# speakers through ALSA); new with them: media-libs/sbc, the A2DP codec. Both start only on a
+# Mac with an adapter (udev).
 # system-4 (G4 Linux 27, on a CD-R): git (and Perl with it), Vim, tmux, htop, WireGuard's tools
 # and gentoolkit move to the App Store; nano stays the editor, Activity Monitor shows processes.
 # The kernel isn't asked for here: a Mac has one of two (sys-kernel/g4linux-kernel, or
@@ -47,6 +50,8 @@ RDEPEND="
 	app-arch/unzip
 	app-arch/7zip
 	media-sound/alsa-utils
+	net-wireless/bluez
+	media-sound/bluez-alsa
 	dev-util/dialog
 	g4linux/branding
 	g4linux/claude-g4

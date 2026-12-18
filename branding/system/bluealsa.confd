@@ -1,0 +1,9 @@
+# G4 Linux (/etc/conf.d/bluealsa, put by g4-setup): Bluetooth sound through ALSA.
+#   -S                 to syslog
+#   -p a2dp-source     this Mac plays to headphones and speakers (A2DP, SBC)
+#   -p hfp-ag, hsp-ag  and a headset's microphone works (hands-free, CVSD)
+#   --keep-alive=5     a stream stays up 5 s after the last sound: alerts one after
+#                      another don't each wait for the headphones to wake
+# The volume is bluealsa's own (software) on every device, so the keys and the menu bar's
+# slider always change it; --a2dp-volume would hand it to the headphones' own control.
+BLUEALSA_CONF="-S -p a2dp-source -p hfp-ag -p hsp-ag --keep-alive=5"

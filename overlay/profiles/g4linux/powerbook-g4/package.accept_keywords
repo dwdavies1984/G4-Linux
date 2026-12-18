@@ -71,8 +71,9 @@ net-libs/libtorrent-rasterbar ~ppc
 media-libs/libavif ~ppc
 <media-libs/libheif-9999 **
 <media-libs/libde265-9999 **
-# Bluetooth audio: plain C, but no PowerPC keyword at all yet.
-media-sound/bluez-alsa **
+# Bluetooth audio (bluealsa): plain C, but no PowerPC keyword at all yet. Released
+# versions only: its live ebuild (9999) is the next major version, renamed throughout.
+<media-sound/bluez-alsa-9999 **
 app-office/gnumeric ~ppc
 media-sound/audacity ~ppc
 media-gfx/gimp ~ppc

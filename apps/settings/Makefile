@@ -22,7 +22,7 @@ DEFS = -DHELPER='"$(LIBEXECDIR)/g4-settings-helper"' -DSETTINGSD='"$(LIBEXECDIR)
 
 # (gmodule-export: the Printers & Scanners module uses the window's own parts, ui.c's and util.c's)
 APP_PKGS = gtk+-3.0 alsa x11 xrandr xi xkbfile gmodule-export-2.0
-DAEMON_PKGS = glib-2.0 x11 xrandr xi xkbfile
+DAEMON_PKGS = glib-2.0 gio-2.0 x11 xrandr xi xkbfile
 APP_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(APP_PKGS))
 APP_LIBS := $(shell $(PKG_CONFIG) --libs $(APP_PKGS)) -lutil -lm
 DAEMON_LIBS := $(shell $(PKG_CONFIG) --libs $(DAEMON_PKGS)) -lm
@@ -37,7 +37,7 @@ endif
 
 SHARED = apply.c kv.c appearance.c
 APP_SRC = main.c ui.c util.c passwd.c pane-general.c pane-desktop.c pane-displays.c pane-sound.c pane-input.c \
-	pane-energy.c pane-lock.c pane-users.c pane-wifi.c pane-datetime.c pane-update.c printers-module.c
+	pane-energy.c pane-lock.c pane-users.c pane-wifi.c pane-bluetooth.c pane-datetime.c pane-update.c printers-module.c
 APP_OBJ = $(APP_SRC:.c=.o)
 SHARED_OBJ = $(SHARED:.c=.o)
 
@@ -46,7 +46,7 @@ PRINTERS ?= $(shell $(PKG_CONFIG) --exists cups && echo g4-settings-printers.so)
 
 all: g4-settings g4-settingsd g4-settings-helper libg4-appearance.so $(PRINTERS)
 
-$(APP_OBJ) $(SHARED_OBJ) settingsd.o: %.o: %.c settings.h apply.h kv.h volume.h appearance.h Makefile
+$(APP_OBJ) $(SHARED_OBJ) settingsd.o: %.o: %.c settings.h apply.h kv.h volume.h appearance.h btagent.h Makefile
 	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) $(DEFS) $(APP_CFLAGS) -c -o $@ $<
 
 g4-settings: $(APP_OBJ) $(SHARED_OBJ) $(KC_OBJ)

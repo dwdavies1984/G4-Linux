@@ -1,0 +1,78 @@
+G4 Linux: bluetoothd takes /dev/rfkill only if it is the kernel's.
+
+G4 Linux's kernel has no rfkill (with it, b43 reads a hardware Wi-Fi switch no G4
+has as off), and iwd won't start without /dev/rfkill, so a FIFO stands in for it
+(/etc/conf.d/iwd). bluetoothd opened that FIFO too, and read it, blocking, when
+the first adapter appeared (btd_adapter_new -> rfkill_get_blocked): Bluetooth
+never came up. Now anything at /dev/rfkill but a character device counts as no
+rfkill, and the device is never read blocking (on a kernel with rfkill, a read
+past the last event would wait as well). Power goes through the management
+interface, as without rfkill.
+
+Upstreamable as it stands. GPL-2.0-or-later, as BlueZ.
+
+--- a/src/rfkill.c
++++ b/src/rfkill.c
+@@ -21,6 +21,7 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <limits.h>
++#include <sys/stat.h>
+ 
+ #include <glib.h>
+ 
+@@ -57,6 +58,36 @@
+ #define RFKILL_EVENT_SIZE_V1    8
+ #define RFKILL_DEVICE_PATH      "/dev/rfkill"
+ 
++/*
++ * Open the kernel's rfkill control device, without blocking. Anything else
++ * at /dev/rfkill (a FIFO left there for another daemon on a kernel built
++ * without rfkill, say) is taken as no rfkill at all: reading one would
++ * block rfkill_get_blocked(), and with it the adapter's registration,
++ * forever.
++ */
++static int rfkill_open(void)
++{
++	struct stat st;
++	int fd;
++
++	if (stat(RFKILL_DEVICE_PATH, &st) == 0 && !S_ISCHR(st.st_mode)) {
++		errno = ENOENT;
++		return -1;
++	}
++
++	fd = open(RFKILL_DEVICE_PATH, O_RDWR | O_NONBLOCK | O_CLOEXEC);
++	if (fd < 0)
++		return -1;
++
++	if (fstat(fd, &st) < 0 || !S_ISCHR(st.st_mode)) {
++		close(fd);
++		errno = ENOENT;
++		return -1;
++	}
++
++	return fd;
++}
++
+ static int get_adapter_id_for_rfkill(uint32_t rfkill_id)
+ {
+ 	char sysname[PATH_MAX];
+@@ -89,7 +120,7 @@
+ 	int fd;
+ 	int blocked = -1;
+ 
+-	fd = open(RFKILL_DEVICE_PATH, O_RDWR);
++	fd = rfkill_open();
+ 	if (fd < 0) {
+ 		DBG("Failed to open RFKILL control device");
+ 		return -1;
+@@ -180,7 +211,7 @@
+ 	GIOChannel *channel;
+ 
+ 	errno = 0;
+-	fd = open(RFKILL_DEVICE_PATH, O_RDWR);
++	fd = rfkill_open();
+ 	if (fd < 0) {
+ 		if (errno == ENOENT) {
+ 			DBG("No RFKILL device available at '%s'",
