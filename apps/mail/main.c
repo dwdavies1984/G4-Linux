@@ -96,19 +96,17 @@ void set_setting_str(const char *key, const char *v)
 }
 
 /* ---- The look, after Mail in Mac OS X 10.15: a light grey toolbar and favourites
- * bar, a frosted-grey sidebar, a white list and message; or the same in dark. ---- */
+ * bar, a frosted-grey sidebar, a white list and message; or the same in dark. The
+ * toolbar's buttons, the search and the sidebar are the theme's (.g4-toolbar,
+ * .g4-sidebar), as every G4 Linux program's; the rest is Mail's own. ---- */
 
 #define CSS_COMMON \
 	".g4mail label, .g4mail entry, .g4mail button, .g4mail treeview, .g4mail textview, .g4mail menuitem," \
 	" .g4mail-aux label, .g4mail-aux entry, .g4mail-aux button, .g4mail-aux textview, .g4mail-aux treeview" \
 	" { font-family: Inter; font-size: 13px; }" \
-	".g4mail .toolbar { padding: 7px 10px 7px; }" \
-	".g4mail .toolbar button, .g4mail-aux .toolbar button { min-height: 24px; min-width: 30px; padding: 0 9px; border-radius: 5px;" \
-	"  outline: none; box-shadow: 0 1px rgba(0,0,0,.05); }" \
 	".g4mail .linked > button { border-radius: 0; border-right-width: 0; }" \
 	".g4mail .linked > button:first-child { border-radius: 5px 0 0 5px; }" \
 	".g4mail .linked > button:last-child { border-radius: 0 5px 5px 0; border-right-width: 1px; }" \
-	".g4mail .toolbar entry { min-height: 24px; border-radius: 6px; padding: 0 6px; }" \
 	".g4mail .favbar { padding: 3px 10px; }" \
 	".g4mail .favbar button { border: none; background: none; box-shadow: none; padding: 1px 9px; min-height: 20px; border-radius: 5px; }" \
 	".g4mail .favbar button label { font-size: 13px; }" \
@@ -155,21 +153,13 @@ static const char *CSS_COLOURS =
 	"window.g4mail, window.g4mail-aux, .g4mail-aux dialog { background-color: @g4_window; color: @g4_text; }"
 	".g4mail label, .g4mail-aux label { color: @g4_text; }"
 	".g4mail-aux label.problem { color: @g4_destructive; }"
-	".g4mail .toolbar, .g4mail-aux .toolbar { background-image: linear-gradient(@g4_toolbar_top, @g4_toolbar_bottom); border-bottom: 1px solid @g4_toolbar_line; }"
-	".g4mail .toolbar button, .g4mail-aux .toolbar button { background-image: linear-gradient(@g4_control, shade(@g4_control, 0.96)); border: 1px solid @g4_border;"
-	"  color: @g4_text_secondary; }"
-	".g4mail .toolbar button:hover, .g4mail-aux .toolbar button:hover { background-image: linear-gradient(@g4_control_hover, shade(@g4_control_hover, 0.96)); }"
-	".g4mail .toolbar button:active, .g4mail .toolbar button:checked { background-image: linear-gradient(@g4_control_active, shade(@g4_control_active, 1.03)); color: @g4_text; }"
-	".g4mail .toolbar button:disabled, .g4mail-aux .toolbar button:disabled { color: @g4_text_disabled; background-image: linear-gradient(@g4_control_disabled, @g4_control_disabled); }"
-	".g4mail .toolbar entry { background: @g4_content; border: 1px solid @g4_border; box-shadow: inset 0 1px rgba(0,0,0,.04); color: @g4_text; }"
-	".g4mail .toolbar entry:focus { border-color: @g4_accent; box-shadow: 0 0 0 3px alpha(@g4_accent, .28); }"
 	".g4mail .favbar { background-color: mix(@g4_toolbar_bottom, @g4_sidebar, 0.5); border-bottom: 1px solid @g4_toolbar_line; }"
 	".g4mail .favbar button label { color: @g4_text; }"
+	".g4mail .g4-toolbar button { color: @g4_glyph; }"
+	".g4mail .g4-toolbar button:disabled { color: @g4_text_disabled; }"
 	".g4mail .favbar button:hover { background-color: @g4_hover; }"
 	".g4mail .favbar button:checked { background-color: alpha(@g4_text, .12); }"
 	".g4mail .favbar button:checked label { color: @g4_text; }"
-	".g4mail .sidebar, .g4mail .sidebar treeview, .g4mail .sidebar viewport { background-color: @g4_sidebar; }"
-	".g4mail .sidebar { border-right: 1px solid @g4_separator; }"
 	".g4mail .sidebar-head, .g4mail .status { color: @g4_text_secondary; }"
 	".g4mail .listcol, .g4mail .listcol treeview { background-color: @g4_content; }"
 	".g4mail .listcol { border-right: 1px solid @g4_separator; }"

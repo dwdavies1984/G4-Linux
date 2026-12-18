@@ -1,9 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Text's windows: one per document, each with its menus, the find bar and a small
- * status line (where the cursor is, and how the file is written). */
+ * status line (where the cursor is, and how the file is written). A rich text document
+ * (rich.c) has the format bar and the ruler along its top instead of the status line, as
+ * TextEdit's has; Format > Make Plain Text (Shift-Command-T) and back. */
 #include "text.h"
 #define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
 #include "g4menu.h"
+#include "g4glass.h"
 
 #include <stdarg.h>
 #include <stdlib.h>
@@ -46,6 +49,10 @@ typedef struct {
 	Load *pending;                          /* a big file being read */
 	gint64 load_started;
 	int last_line, last_col;
+	Rich *rich;                             /* rich text: its formatting, format bar and ruler; NULL plain */
+	GtkWidget *top;                         /* where the format bar and ruler go */
+	GtkWidget *status;
+	gboolean ruler;                         /* the ruler is shown (Format > Text > Show Ruler) */
 } Doc;
 
 static GtkSourceStyleScheme *scheme;
@@ -57,6 +64,9 @@ static void doc_status(Doc *d);
 static void doc_apply(Doc *d);
 static gboolean doc_save(Doc *d);
 static void cmd_open(Doc *d);
+static void rich_on(Doc *d);
+static void rich_off(Doc *d);
+static void kind_menu(Doc *d);
 
 /* ---- Finding documents ---- */
 
@@ -257,19 +267,29 @@ static char *current_family(void)
 	return *settings.font ? g_strdup(settings.font) : desktop_family();
 }
 
-static void font_css_update(void)
+static char *css_quoted(const char *s)
 {
-	g_autofree char *fam = current_family();
 	GString *q = g_string_new(NULL);
-	for (const char *p = fam; *p; p++) {
+	for (const char *p = s; *p; p++) {
 		if (*p == '"' || *p == '\\')
 			g_string_append_c(q, '\\');
 		g_string_append_c(q, *p);
 	}
+	return g_string_free(q, FALSE);
+}
+
+/* Plain documents in the font chosen (Format > Font…, View > Bigger); rich ones in the
+ * desktop's at 12 points, under their own formatting, as TextEdit's are. */
+static void font_css_update(void)
+{
+	g_autofree char *fam = current_family();
+	g_autofree char *desk = desktop_family();
+	g_autofree char *q = css_quoted(fam);
+	g_autofree char *qd = css_quoted(desk);
 	g_autofree char *css = g_strdup_printf(
-		"textview.g4text-view { font-family: \"%s\", %s; font-size: %dpt; }\n",
-		q->str, settings.mono ? "monospace" : "sans-serif", settings.font_size);
-	g_string_free(q, TRUE);
+		"textview.g4text-view { font-family: \"%s\", %s; font-size: %dpt; }\n"
+		"textview.g4text-view.g4text-rich { font-family: \"%s\", sans-serif; font-size: 12pt; }\n",
+		q, settings.mono ? "monospace" : "sans-serif", settings.font_size, qd);
 	gtk_css_provider_load_from_data(font_css, css, -1, NULL);
 }
 
@@ -309,7 +329,7 @@ static gboolean set_language(gpointer data)
 	Doc *d = data;
 	d->lang_id = 0;
 	GtkSourceLanguage *l = NULL;
-	if (settings.colours && d->path && !d->big)
+	if (settings.colours && d->path && !d->big && !d->rich)
 		l = guess_language(d);
 	gtk_source_buffer_set_language(d->buf, l);
 	gtk_source_buffer_set_highlight_matching_brackets(d->buf, l != NULL);
@@ -326,20 +346,32 @@ static void language_later(Doc *d)
 
 static void doc_apply(Doc *d)
 {
-	/* A big file shows plainly, whatever the settings: its menu items say so. */
-	gboolean wrap = settings.wrap && !d->big, numbers = settings.line_numbers && !d->big;
-	gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(d->view), wrap ? GTK_WRAP_WORD_CHAR : GTK_WRAP_NONE);
+	/* A big file shows plainly, whatever the settings: its menu items say so. A rich one
+	 * wraps to the window, without line numbers, colours or the plain text's settings. */
+	gboolean rich = d->rich != NULL;
+	gboolean wrap = (settings.wrap || rich) && !d->big, numbers = settings.line_numbers && !d->big && !rich;
+	gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(d->view), wrap ? (rich ? GTK_WRAP_WORD : GTK_WRAP_WORD_CHAR) : GTK_WRAP_NONE);
 	gtk_source_view_set_show_line_numbers(d->view, numbers);
-	gtk_source_view_set_tab_width(d->view, (guint)settings.tab_width);
-	set_state(d, "mono", g_variant_new_boolean(settings.mono), TRUE);
-	set_state(d, "wrap", g_variant_new_boolean(wrap), !d->big);
-	set_state(d, "numbers", g_variant_new_boolean(numbers), !d->big);
-	set_state(d, "colours", g_variant_new_boolean(settings.colours && !d->big), !d->big);
+	if (!rich)
+		gtk_source_view_set_tab_width(d->view, (guint)settings.tab_width);
+	set_state(d, "mono", g_variant_new_boolean(settings.mono), !rich);
+	set_state(d, "wrap", g_variant_new_boolean(wrap), !d->big && !rich);
+	set_state(d, "numbers", g_variant_new_boolean(numbers), !d->big && !rich);
+	set_state(d, "colours", g_variant_new_boolean(settings.colours && !d->big && !rich), !d->big && !rich);
 	char tab[4];
 	g_snprintf(tab, sizeof tab, "%d", settings.tab_width);
-	set_state(d, "tab", g_variant_new_string(tab), TRUE);
-	set_state(d, "eol", g_variant_new_int32(d->fmt.eol), TRUE);
-	set_state(d, "enc", g_variant_new_int32(d->fmt.enc == ENC_UTF16BE ? ENC_UTF16LE : d->fmt.enc), TRUE);
+	set_state(d, "tab", g_variant_new_string(tab), !rich);
+	set_state(d, "eol", g_variant_new_int32(d->fmt.eol), !rich);
+	set_state(d, "enc", g_variant_new_int32(d->fmt.enc == ENC_UTF16BE ? ENC_UTF16LE : d->fmt.enc), !rich);
+	set_state(d, "reopen", NULL, !rich);
+	static const char *const rich_only[] = {"bold", "italic", "underline", "strikethrough", "font-bigger",
+						"font-smaller", "align"};
+	for (guint i = 0; i < G_N_ELEMENTS(rich_only); i++)
+		set_state(d, rich_only[i], NULL, rich);
+	set_state(d, "ruler", g_variant_new_boolean(rich && d->ruler), rich);
+	set_state(d, "rich-text", NULL, !d->big && !d->loading);
+	if (d->status)
+		gtk_widget_set_visible(d->status, !rich);
 }
 
 /* The settings changed (in any window): every window follows. */
@@ -351,7 +383,7 @@ static void settings_changed(void)
 	for (GList *l = docs; l; l = l->next) {
 		Doc *d = l->data;
 		doc_apply(d);
-		gboolean want = settings.colours && d->path && !d->big;
+		gboolean want = settings.colours && d->path && !d->big && !d->rich;
 		if (want != (gtk_source_buffer_get_language(d->buf) != NULL))
 			language_later(d);
 	}
@@ -459,9 +491,57 @@ static gboolean is_big(const char *text, gsize len)
 	return FALSE;
 }
 
+/* Is the file rich text (RTF)? By its first bytes. */
+static gboolean file_is_rtf(const char *path)
+{
+	char head[8] = {0};
+	FILE *f = fopen(path, "rb");
+	size_t n = f ? fread(head, 1, 5, f) : 0;
+	if (f)
+		fclose(f);
+	return rich_is_rtf(path, head, n);
+}
+
+static gboolean doc_read_rich(Doc *d, const char *path, GtkWindow *parent)
+{
+	g_autoptr(GError) err = NULL;
+	g_autofree char *data = NULL;
+	gsize len = 0;
+	if (!g_file_get_contents(path, &data, &len, &err)) {
+		g_autofree char *name = g_filename_display_basename(path);
+		g_autofree char *what = g_strdup_printf("The document “%s” couldn't be opened.", name);
+		tell(parent, what, err->message);
+		return FALSE;
+	}
+	rich_on(d);
+	gtk_source_buffer_begin_not_undoable_action(d->buf);
+	gboolean ok = len == 0 || rich_load(d->rich, data, len, &err);
+	if (len == 0)
+		gtk_text_buffer_set_text(tb(d), "", 0);
+	gtk_source_buffer_end_not_undoable_action(d->buf);
+	if (!ok) {
+		g_autofree char *name = g_filename_display_basename(path);
+		g_autofree char *what = g_strdup_printf("The document “%s” couldn't be opened.", name);
+		tell(parent, what, err->message);
+		return FALSE;
+	}
+	gtk_text_buffer_set_modified(tb(d), FALSE);
+	d->fmt.enc = ENC_UTF8;
+	d->fmt.bom = FALSE;
+	d->fmt.eol = EOL_LF;
+	d->big = FALSE;
+	set_path(d, path);
+	d->exists = TRUE;
+	d->mtime = file_mtime(path);
+	d->readonly = access(path, W_OK) != 0;
+	return TRUE;
+}
+
 /* Read the file into the document; FALSE (and a message) if it can't be. */
 static gboolean doc_read(Doc *d, const char *path, Enc force, GtkWindow *parent)
 {
+	if (force == ENC_AUTO && file_is_rtf(path))
+		return doc_read_rich(d, path, parent);
 	g_autoptr(GError) err = NULL;
 	gsize len = 0;
 	Format fmt;
@@ -474,6 +554,7 @@ static gboolean doc_read(Doc *d, const char *path, Enc force, GtkWindow *parent)
 		return FALSE;
 	}
 	gint64 t1 = g_get_monotonic_time();
+	rich_off(d);
 	d->fmt = fmt;
 	d->big = is_big(text, len);
 	set_text(d, text, len);
@@ -639,7 +720,7 @@ static gboolean doc_open(Doc *d, const char *path, Enc force, int line, gboolean
 	if (d->loading)
 		return TRUE;
 	struct stat st;
-	if (stat(path, &st) != 0 || st.st_size < READ_AHEAD) {
+	if (stat(path, &st) != 0 || st.st_size < READ_AHEAD || file_is_rtf(path)) {
 		if (!doc_read(d, path, force, parent))
 			return FALSE;
 		if (line > 0) {
@@ -682,8 +763,19 @@ static gboolean doc_write(Doc *d, const char *path)
 {
 	GtkTextIter s, e;
 	gtk_text_buffer_get_bounds(tb(d), &s, &e);
-	g_autofree char *text = gtk_text_buffer_get_text(tb(d), &s, &e, TRUE);
-	for (;;) {
+	g_autofree char *text = d->rich ? NULL : gtk_text_buffer_get_text(tb(d), &s, &e, TRUE);
+	if (d->rich) {
+		gsize len = 0;
+		g_autofree char *rtf = rich_save(d->rich, &len);
+		g_autoptr(GError) err = NULL;
+		if (!g_file_set_contents(path, rtf, (gssize)len, &err)) {
+			g_autofree char *name = g_filename_display_basename(path);
+			g_autofree char *what = g_strdup_printf("The document “%s” couldn't be saved.", name);
+			tell(d->win, what, err->message);
+			return FALSE;
+		}
+	}
+	while (!d->rich) {
 		g_autoptr(GError) err = NULL;
 		if (file_save(path, text, strlen(text), &d->fmt, &err))
 			break;
@@ -759,7 +851,9 @@ static gboolean doc_save_as(Doc *d)
 	} else {
 		g_autofree char *dir = d->path ? g_path_get_dirname(d->path) : last_dir ? g_strdup(last_dir) : documents_dir();
 		gtk_file_chooser_set_current_folder(fc, dir);
-		g_autofree char *name = d->path ? g_strdup(d->name) : g_strconcat(d->name, ".txt", NULL);
+		/* (a document made rich or plain keeps its name, with the new kind's ending) */
+		g_autofree char *name = d->path || strchr(d->name, '.') ? g_strdup(d->name)
+			: g_strconcat(d->name, d->rich ? ".rtf" : ".txt", NULL);
 		gtk_file_chooser_set_current_name(fc, name);
 	}
 	gboolean ok = FALSE;
@@ -855,6 +949,8 @@ static void on_info(GtkInfoBar *bar, int response, Doc *d)
 static void on_active(GObject *o, GParamSpec *p, Doc *d)
 {
 	(void)o; (void)p;
+	if (gtk_window_is_active(d->win))
+		kind_menu(d);
 	if (!gtk_window_is_active(d->win) || !d->path || !d->exists || d->asking || d->loading)
 		return;
 	gint64 now = file_mtime(d->path);
@@ -867,6 +963,121 @@ static void on_active(GObject *o, GParamSpec *p, Doc *d)
 	g_autofree char *msg = g_strdup_printf("“%s” was changed by another program.", d->name);
 	gtk_label_set_text(GTK_LABEL(d->info_label), msg);
 	gtk_widget_show(d->info);
+}
+
+/* ---- Rich and plain ---- */
+
+/* A window with a toolbar asks g4-wm for a title bar that runs on into it. */
+static void frame_style(Doc *d)
+{
+	GdkWindow *w = gtk_widget_get_window(GTK_WIDGET(d->win));
+	if (!w)
+		return;
+	GdkAtom a = gdk_atom_intern_static_string("_G4_FRAME_STYLE");
+	if (d->rich)
+		gdk_property_change(w, a, gdk_atom_intern_static_string("UTF8_STRING"), 8, GDK_PROP_MODE_REPLACE,
+				    (const guchar *)"unified", 7);
+	else
+		gdk_property_delete(w, a);
+}
+
+static void on_realize(GtkWidget *w, Doc *d) { (void)w; frame_style(d); }
+
+static void rich_on(Doc *d)
+{
+	if (d->rich)
+		return;
+	gtk_source_buffer_set_language(d->buf, NULL);
+	gtk_source_buffer_set_highlight_matching_brackets(d->buf, FALSE);
+	gtk_source_view_set_auto_indent(d->view, FALSE);
+	gtk_style_context_add_class(gtk_widget_get_style_context(GTK_WIDGET(d->view)), "g4text-rich");
+	gint64 t0 = g_get_monotonic_time();
+	d->rich = rich_new(GTK_TEXT_VIEW(d->view), NULL, NULL);
+	if (g_getenv("G4_TEXT_TIMING"))
+		g_printerr("g4-text: the format bar and ruler made in %d ms\n", (int)((g_get_monotonic_time() - t0) / 1000));
+	gtk_box_pack_start(GTK_BOX(d->top), rich_bar(d->rich), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(d->top), rich_ruler(d->rich), FALSE, FALSE, 0);
+	gtk_widget_set_visible(rich_ruler(d->rich), d->ruler);
+	frame_style(d);
+	doc_apply(d);
+}
+
+static void rich_off(Doc *d)
+{
+	if (!d->rich)
+		return;
+	rich_free(d->rich, TRUE);
+	d->rich = NULL;
+	gtk_style_context_remove_class(gtk_widget_get_style_context(GTK_WIDGET(d->view)), "g4text-rich");
+	gtk_source_view_set_auto_indent(d->view, TRUE);
+	frame_style(d);
+	doc_apply(d);
+}
+
+/* Format's Make Plain Text or Make Rich Text, for the window in front. */
+static void kind_menu(Doc *d)
+{
+	static int shown = -1;
+	int rich = d && d->rich;
+	if (rich == shown)
+		return;
+	shown = rich;
+	GMenu *m = g4_menu_part(text_app, "kind");
+	g_menu_remove_all(m);
+	GMenuItem *it = g_menu_item_new(rich ? "Make Plain Text" : "Make Rich Text", "win.rich-text");
+	g_menu_item_set_attribute(it, "accel", "s", "<Primary><Shift>t");
+	g_menu_append_item(m, it);
+	g_object_unref(it);
+}
+
+/* A saved document made rich or plain keeps its folder but not its file: saving asks
+ * where, with the new kind's name (Notes.rtf from Notes.txt). */
+static void rename_for(Doc *d, const char *ending)
+{
+	if (!d->path)
+		return;
+	g_autofree char *base = g_path_get_basename(d->path);
+	char *dot = strrchr(base, '.');
+	if (dot && dot != base)
+		*dot = 0;
+	g_free(last_dir);
+	last_dir = g_path_get_dirname(d->path);
+	g_free(d->name);
+	d->name = g_strconcat(base, ending, NULL);
+	g_clear_pointer(&d->path, g_free);
+	d->exists = FALSE;
+}
+
+static void cmd_rich(Doc *d)
+{
+	if (d->loading || d->big)
+		return;
+	if (d->rich) {
+		if (ask(d->win, "Convert this document to plain text?",
+			"Making it plain loses all its text styles (such as fonts and colours) and its paragraph formats.",
+			"Cancel", GTK_RESPONSE_CANCEL, "OK", GTK_RESPONSE_ACCEPT, NULL) != GTK_RESPONSE_ACCEPT)
+			return;
+		rich_off(d);
+		rename_for(d, ".txt");
+	} else {
+		rich_on(d);
+		rename_for(d, ".rtf");
+	}
+	if (gtk_text_buffer_get_char_count(tb(d)))
+		gtk_text_buffer_set_modified(tb(d), TRUE);
+	doc_title(d);
+	doc_status(d);
+	language_later(d);
+	kind_menu(d);
+}
+
+static void cmd_ruler(Doc *d)
+{
+	if (!d->rich)
+		return;
+	d->ruler = !d->ruler;
+	gtk_widget_set_visible(rich_ruler(d->rich), d->ruler);
+	doc_apply(d);
 }
 
 /* ---- Find and replace ---- */
@@ -1251,8 +1462,33 @@ static gboolean mono_only(const PangoFontFamily *family, const PangoFontFace *fa
 	return pango_font_family_is_monospace((PangoFontFamily *)family);
 }
 
+/* Format > Font…: in a rich document, the selection's (or what's typed next); in a plain
+ * one, every plain window's. */
+static void cmd_font_rich(Doc *d)
+{
+	GtkWidget *dlg = gtk_font_chooser_dialog_new("Font", d->win);
+	GtkFontChooser *fc = GTK_FONT_CHOOSER(dlg);
+	gtk_font_chooser_set_level(fc, GTK_FONT_CHOOSER_LEVEL_FAMILY | GTK_FONT_CHOOSER_LEVEL_SIZE);
+	g_autofree char *fam = desktop_family();
+	g_autofree char *cur = g_strdup_printf("%s 12", fam);
+	gtk_font_chooser_set_font(fc, cur);
+	if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_OK) {
+		PangoFontDescription *fd = gtk_font_chooser_get_font_desc(fc);
+		if (fd) {
+			rich_set_font(d->rich, pango_font_description_get_family(fd),
+				      (double)pango_font_description_get_size(fd) / PANGO_SCALE);
+			pango_font_description_free(fd);
+		}
+	}
+	gtk_widget_destroy(dlg);
+}
+
 static void cmd_font(Doc *d)
 {
+	if (d->rich) {
+		cmd_font_rich(d);
+		return;
+	}
 	GtkWidget *dlg = gtk_font_chooser_dialog_new(settings.mono ? "Fixed-Width Font" : "Font", d->win);
 	GtkFontChooser *fc = GTK_FONT_CHOOSER(dlg);
 	gtk_font_chooser_set_level(fc, GTK_FONT_CHOOSER_LEVEL_FAMILY | GTK_FONT_CHOOSER_LEVEL_SIZE);
@@ -1301,9 +1537,24 @@ static void zoom(int step)
 	}
 }
 
-static void cmd_bigger(Doc *d) { (void)d; zoom(1); }
-static void cmd_smaller(Doc *d) { (void)d; zoom(-1); }
-static void cmd_actual(Doc *d) { (void)d; zoom(0); }
+/* (a rich document's Bigger and Smaller are its words', as TextEdit's) */
+static void cmd_bigger(Doc *d) { if (d->rich) rich_command(d->rich, "bigger"); else zoom(1); }
+static void cmd_smaller(Doc *d) { if (d->rich) rich_command(d->rich, "smaller"); else zoom(-1); }
+static void cmd_actual(Doc *d) { if (!d->rich) zoom(0); }
+static void cmd_bold(Doc *d) { if (d->rich) rich_command(d->rich, "bold"); }
+static void cmd_italic(Doc *d) { if (d->rich) rich_command(d->rich, "italic"); }
+static void cmd_underline(Doc *d) { if (d->rich) rich_command(d->rich, "underline"); }
+static void cmd_strike(Doc *d) { if (d->rich) rich_command(d->rich, "strikethrough"); }
+static void cmd_font_bigger(Doc *d) { if (d->rich) rich_command(d->rich, "bigger"); }
+static void cmd_font_smaller(Doc *d) { if (d->rich) rich_command(d->rich, "smaller"); }
+
+static void act_align(GSimpleAction *a, GVariant *v, gpointer data)
+{
+	(void)a;
+	Doc *d = data;
+	if (d->rich)
+		rich_command(d->rich, g_variant_get_string(v, NULL));
+}
 
 /* Format's and View's ticks: settings, for every window (settings_changed shows them in each). */
 static void act_toggle(GSimpleAction *a, GVariant *v, gpointer data)
@@ -1414,6 +1665,14 @@ DOC_ACTION(font, cmd_font)
 DOC_ACTION(bigger, cmd_bigger)
 DOC_ACTION(smaller, cmd_smaller)
 DOC_ACTION(actual, cmd_actual)
+DOC_ACTION(rich_text, cmd_rich)
+DOC_ACTION(ruler, cmd_ruler)
+DOC_ACTION(bold, cmd_bold)
+DOC_ACTION(italic, cmd_italic)
+DOC_ACTION(underline, cmd_underline)
+DOC_ACTION(strike, cmd_strike)
+DOC_ACTION(font_bigger, cmd_font_bigger)
+DOC_ACTION(font_smaller, cmd_font_smaller)
 
 static const GActionEntry doc_actions[] = {
 	{"new", act_new, NULL, NULL, NULL, {0}}, {"open", act_open, NULL, NULL, NULL, {0}},
@@ -1433,6 +1692,11 @@ static const GActionEntry doc_actions[] = {
 	{"bigger", act_bigger, NULL, NULL, NULL, {0}}, {"smaller", act_smaller, NULL, NULL, NULL, {0}},
 	{"actual-size", act_actual, NULL, NULL, NULL, {0}},
 	{"numbers", NULL, NULL, "false", act_toggle, {0}}, {"colours", NULL, NULL, "false", act_toggle, {0}},
+	{"rich-text", act_rich_text, NULL, NULL, NULL, {0}}, {"ruler", act_ruler, NULL, "true", NULL, {0}},
+	{"bold", act_bold, NULL, NULL, NULL, {0}}, {"italic", act_italic, NULL, NULL, NULL, {0}},
+	{"underline", act_underline, NULL, NULL, NULL, {0}}, {"strikethrough", act_strike, NULL, NULL, NULL, {0}},
+	{"font-bigger", act_font_bigger, NULL, NULL, NULL, {0}}, {"font-smaller", act_font_smaller, NULL, NULL, NULL, {0}},
+	{"align", act_align, "s", NULL, NULL, {0}},
 };
 
 static void act_quit(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; cmd_quit(NULL); }
@@ -1463,7 +1727,19 @@ static const G4Menu menu[] = {
 	{"}", NULL, NULL},
 	{"Go to Line…", "win.go-to-line", "<Primary>l"},
 	{"Format", NULL, NULL},
-	{"Font…", "win.font", "<Primary>t"}, {"Fixed-Width Font", "win.mono", NULL},
+	{"Font…", "win.font", "<Primary>t"},
+	{"{Font", NULL, NULL},
+	{"Bold", "win.bold", "<Primary>b"}, {"Italic", "win.italic", "<Primary>i"}, {"Underline", "win.underline", "<Primary>u"},
+	{"Strikethrough", "win.strikethrough", NULL}, {"-", NULL, NULL},
+	{"Bigger", "win.font-bigger", "<Primary>plus"}, {"Smaller", "win.font-smaller", "<Primary>minus"},
+	{"}", NULL, NULL},
+	{"{Text", NULL, NULL},
+	{"Align Left", "win.align::left", "<Primary>braceleft"}, {"Centre", "win.align::centre", "<Primary>bar"},
+	{"Justify", "win.align::justify", NULL}, {"Align Right", "win.align::right", "<Primary>braceright"},
+	{"-", NULL, NULL}, {"Show Ruler", "win.ruler", "<Primary>r"},
+	{"}", NULL, NULL}, {"-", NULL, NULL},
+	{"=", "kind", NULL}, {"-", NULL, NULL},
+	{"Fixed-Width Font", "win.mono", NULL},
 	{"Wrap to Window", "win.wrap", NULL},
 	{"{Tab Width", NULL, NULL},
 	{"2 Spaces", "win.tab::2", NULL}, {"4 Spaces", "win.tab::4", NULL}, {"8 Spaces", "win.tab::8", NULL},
@@ -1498,6 +1774,7 @@ static void menus_install(void)
 	fill_choices("enc", "win.enc", ENC_UTF16LE + 1, enc_label);
 	fill_choices("reopen", "win.reopen", ENC_MAC_ROMAN + 1, enc_label);
 	g_menu_append(g4_menu_part(text_app, "recent"), "Clear Menu", "app.clear-recent");
+	kind_menu(NULL);
 }
 
 /* ---- Keys: Control, or Command (the Mac's key, Super here), as on the Mac ---- */
@@ -1515,6 +1792,8 @@ static guint plain_key(GdkEventKey *e)
 static gboolean on_key(GtkWidget *wd, GdkEventKey *e, Doc *d)
 {
 	(void)wd;
+	if (d->rich && gtk_window_get_focus(d->win) == GTK_WIDGET(d->view) && rich_key(d->rich, e))
+		return TRUE;    /* Return in a list: the next item */
 	GdkModifierType m = e->state;
 	gboolean cmd = (m & (GDK_SUPER_MASK | GDK_MOD4_MASK)) != 0;
 	gboolean ctrl = (m & GDK_CONTROL_MASK) != 0, shift = (m & GDK_SHIFT_MASK) != 0;
@@ -1532,7 +1811,26 @@ static gboolean on_key(GtkWidget *wd, GdkEventKey *e, Doc *d)
 	else if (e->keyval == GDK_KEY_KP_Subtract)
 		k = GDK_KEY_minus;
 
+	if (d->rich && !in_field) {
+		/* TextEdit's: Command-B, I, U; {, | and } align; R the ruler; + and - the size */
+		switch (k) {
+		case GDK_KEY_b: rich_command(d->rich, "bold"); return TRUE;
+		case GDK_KEY_i: rich_command(d->rich, "italic"); return TRUE;
+		case GDK_KEY_u: rich_command(d->rich, "underline"); return TRUE;
+		case GDK_KEY_bracketleft: if (shift) { rich_command(d->rich, "left"); return TRUE; } break;
+		case GDK_KEY_backslash: if (shift) { rich_command(d->rich, "centre"); return TRUE; } break;
+		case GDK_KEY_bracketright: if (shift) { rich_command(d->rich, "right"); return TRUE; } break;
+		case GDK_KEY_r: if (!shift) { cmd_ruler(d); return TRUE; } break;
+		default: break;
+		}
+	}
 	switch (k) {
+	case GDK_KEY_t:
+		if (shift)
+			cmd_rich(d);
+		else
+			cmd_font(d);
+		break;
 	case GDK_KEY_n: cmd_new(d); break;
 	case GDK_KEY_o: cmd_open(d); break;
 	case GDK_KEY_s: shift ? cmd_save_as(d) : cmd_save(d); break;
@@ -1552,11 +1850,10 @@ static gboolean on_key(GtkWidget *wd, GdkEventKey *e, Doc *d)
 	case GDK_KEY_g: find_next(d, shift); break;
 	case GDK_KEY_e: use_selection(d); break;
 	case GDK_KEY_l: cmd_goto(d); break;
-	case GDK_KEY_t: cmd_font(d); break;
 	case GDK_KEY_equal:
-	case GDK_KEY_plus: zoom(1); break;
-	case GDK_KEY_minus: zoom(-1); break;
-	case GDK_KEY_0: zoom(0); break;
+	case GDK_KEY_plus: cmd_bigger(d); break;
+	case GDK_KEY_minus: cmd_smaller(d); break;
+	case GDK_KEY_0: cmd_actual(d); break;
 	/* Control's own: GTK's. Command's: the same, here. */
 	case GDK_KEY_x:
 	case GDK_KEY_c:
@@ -1591,6 +1888,7 @@ static void doc_free(gpointer data, GObject *gone)
 		g_source_remove(d->feed_id);
 	if (d->pending)
 		d->pending->d = NULL;
+	rich_free(d->rich, FALSE);
 	g_free(d->feed);
 	g_clear_object(&d->search);
 	g_clear_object(&d->buf);
@@ -1622,6 +1920,7 @@ static Doc *doc_new(void)
 	g_action_map_add_action_entries(G_ACTION_MAP(win), doc_actions, G_N_ELEMENTS(doc_actions), d);
 	gtk_style_context_add_class(gtk_widget_get_style_context(win), "g4text");
 	gtk_window_set_default_size(d->win, settings.width, settings.height);
+	g4_glass_attach(d->win, NULL);    /* (no sidebar: its menus) */
 
 	d->buf = gtk_source_buffer_new(NULL);
 	if (scheme)
@@ -1643,6 +1942,9 @@ static Doc *doc_new(void)
 	gtk_source_search_context_set_highlight(d->search, FALSE);
 
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	d->ruler = TRUE;
+	d->top = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	gtk_box_pack_start(GTK_BOX(box), d->top, FALSE, FALSE, 0);
 	d->find = find_bar(d);
 	gtk_box_pack_start(GTK_BOX(box), d->find, FALSE, FALSE, 0);
 
@@ -1661,8 +1963,9 @@ static Doc *doc_new(void)
 	gtk_container_add(GTK_CONTAINER(sw), GTK_WIDGET(d->view));
 	gtk_box_pack_start(GTK_BOX(box), sw, TRUE, TRUE, 0);
 
-	GtkWidget *status = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	GtkWidget *status = d->status = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	gtk_style_context_add_class(gtk_widget_get_style_context(status), "status");
+	gtk_style_context_add_class(gtk_widget_get_style_context(status), "g4-bottombar");
 	d->status_left = gtk_label_new("");
 	d->status_right = gtk_label_new("");
 	gtk_label_set_ellipsize(GTK_LABEL(d->status_left), PANGO_ELLIPSIZE_END);
@@ -1681,6 +1984,7 @@ static Doc *doc_new(void)
 	g_signal_connect(win, "key-press-event", G_CALLBACK(on_key), d);
 	g_signal_connect(win, "delete-event", G_CALLBACK(on_delete), d);
 	g_signal_connect(win, "notify::is-active", G_CALLBACK(on_active), d);
+	g_signal_connect_after(win, "realize", G_CALLBACK(on_realize), d);
 	static gboolean first = TRUE;
 	if (first)
 		g_signal_connect(win, "draw", G_CALLBACK(on_first_draw), NULL);
@@ -1736,7 +2040,10 @@ static void doc_show(Doc *d)
 void text_new_window(void)
 {
 	Doc *d = doc_new();
+	if (settings.rich)
+		rich_on(d);
 	doc_show(d);
+	kind_menu(d);
 }
 
 static void cmd_open(Doc *d)
@@ -1830,6 +2137,8 @@ static gboolean later_open(gpointer path)
 	text_open(f);
 	return G_SOURCE_REMOVE;
 }
+
+static gboolean cmd_rich_later(gpointer d) { cmd_rich(d); return G_SOURCE_REMOVE; }
 
 static void toggle(Doc *d, const char *name) { g_action_group_activate_action(G_ACTION_GROUP(d->win), name, NULL); }
 
@@ -1935,7 +2244,28 @@ static gboolean test_step(gpointer data)
 		g_idle_add(later_open_dialog, d);
 	else if (!strcmp(s, "forget"))
 		on_clear_recent();
-	else if (!strcmp(s, "latin1"))
+	else if (!strcmp(s, "rich") || !strcmp(s, "plain"))
+		g_idle_add(cmd_rich_later, d);
+	else if (d->rich && (!strcmp(s, "bold") || !strcmp(s, "italic") || !strcmp(s, "underline") || !strcmp(s, "left") ||
+			     !strcmp(s, "centre") || !strcmp(s, "right") || !strcmp(s, "justify") || !strcmp(s, "fontbigger") ||
+			     !strcmp(s, "fontsmaller") || !strcmp(s, "bullets") || !strcmp(s, "numbers")))
+		rich_command(d->rich, !strcmp(s, "fontbigger") ? "bigger" : !strcmp(s, "fontsmaller") ? "smaller" : s);
+	else if (!strcmp(s, "ruler"))
+		cmd_ruler(d);
+	else if (!strcmp(s, "selectall"))
+		cmd_select_all(d);
+	else if (g_str_has_prefix(s, "line=")) {
+		/* line=N: select the Nth line (from 1), its newline not included */
+		GtkTextIter a, z;
+		gtk_text_buffer_get_iter_at_line(tb(d), &a, atoi(s + 5) - 1);
+		z = a;
+		if (!gtk_text_iter_ends_line(&z))
+			gtk_text_iter_forward_to_line_end(&z);
+		gtk_text_buffer_select_range(tb(d), &z, &a);
+	} else if (g_str_has_prefix(s, "font=") && d->rich) {
+		g_auto(GStrv) f = g_strsplit(s + 5, ":", 2);
+		rich_set_font(d->rich, f[0], f[1] ? g_ascii_strtod(f[1], NULL) : 0);
+	} else if (!strcmp(s, "latin1"))
 		g_action_group_activate_action(G_ACTION_GROUP(d->win), "enc", g_variant_new_int32(ENC_WIN_LATIN1));
 	return G_SOURCE_CONTINUE;
 }
@@ -1949,8 +2279,13 @@ static const char base_css[] =
 	".g4text .find-bar { padding: 5px 8px; background-color: @g4_window; border-bottom: 1px solid @g4_toolbar_line; }\n"
 	".g4text .find-bar entry.error { color: @g4_destructive; }\n"
 	".g4text .find-count { color: @g4_text_secondary; }\n"
-	".g4text .status { padding: 2px 10px 3px; background-color: @g4_window; border-top: 1px solid @g4_separator; }\n"
-	".g4text .status label { color: @g4_text_secondary; font-size: 8.5pt; }\n";
+	".g4text .status { padding: 2px 10px 3px; }\n"
+	/* the ruler, under the format bar */
+	".g4text .ruler { background-color: @g4_toolbar; border-bottom: 1px solid @g4_toolbar_line; }\n"
+	".g4text .format-bar { padding: 0 8px; }\n"
+	".g4text .format-bar button { padding: 0 6px; }\n"
+	".g4text .format-bar combobox button.combo { padding: 0 4px 0 8px; }\n"
+	".g4text .format-bar combobox entry { min-height: 20px; padding: 0 4px; border-radius: 5px 0 0 5px; font-size: 13px; }\n";
 
 /* Is the desktop dark now? (The theme's window colour, darker than half grey.) */
 static gboolean desktop_dark(void)

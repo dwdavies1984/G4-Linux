@@ -216,7 +216,7 @@ gboolean undo_possible(void);
 /* For the daemon: a fresh look at everything. */
 void store_free_all(void);
 
-/* Calendar colours, as Catalina's. */
+/* Calendar colours, as the Mac's. */
 extern const guint32 palette[7];
 extern const char *const palette_names[7];
 char *color_hex(guint32 c);

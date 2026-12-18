@@ -9,11 +9,11 @@ PKG_CONFIG ?= pkg-config
 CFLAGS ?= -O2 -pipe
 LDFLAGS ?=
 
-PKGS = gtk+-3.0 gtksourceview-4
+PKGS = gtk+-3.0 gtksourceview-4 x11
 override CFLAGS += -std=gnu11 -Wall -Wextra $(shell $(PKG_CONFIG) --cflags $(PKGS))
-LDLIBS += $(shell $(PKG_CONFIG) --libs $(PKGS))
+LDLIBS += $(shell $(PKG_CONFIG) --libs $(PKGS)) -lm
 
-SRC = main.c doc.c settings.c window.c
+SRC = main.c doc.c settings.c rich.c window.c
 OBJ = $(SRC:.c=.o)
 
 all: g4-text
@@ -22,6 +22,7 @@ g4-text: $(OBJ)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) $(LDLIBS)
 
 $(OBJ): text.h Makefile
+window.o: g4menu.h g4glass.h
 main.o: linger.h
 
 install: g4-text

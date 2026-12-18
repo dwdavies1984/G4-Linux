@@ -48,6 +48,7 @@ void settings_load(void)
 	settings.wrap = TRUE;
 	settings.line_numbers = FALSE;
 	settings.colours = TRUE;
+	settings.rich = TRUE;
 	settings.tab_width = 4;
 	settings.width = 660;
 	settings.height = 560;
@@ -67,6 +68,7 @@ void settings_load(void)
 	get_bool(k, "wrap", &settings.wrap);
 	get_bool(k, "line-numbers", &settings.line_numbers);
 	get_bool(k, "syntax-colours", &settings.colours);
+	get_bool(k, "rich-text", &settings.rich);
 	get_int(k, "tab-width", 1, 16, &settings.tab_width);
 	get_int(k, "width", 300, 4000, &settings.width);
 	get_int(k, "height", 200, 4000, &settings.height);
@@ -86,6 +88,7 @@ void settings_save(void)
 	g_key_file_set_boolean(k, "Text", "wrap", settings.wrap);
 	g_key_file_set_boolean(k, "Text", "line-numbers", settings.line_numbers);
 	g_key_file_set_boolean(k, "Text", "syntax-colours", settings.colours);
+	g_key_file_set_boolean(k, "Text", "rich-text", settings.rich);
 	g_key_file_set_integer(k, "Text", "tab-width", settings.tab_width);
 	g_key_file_set_integer(k, "Text", "width", settings.width);
 	g_key_file_set_integer(k, "Text", "height", settings.height);

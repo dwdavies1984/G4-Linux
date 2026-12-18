@@ -11,6 +11,8 @@
  * view is in fixed-height mode, so it never measures rows it doesn't show. */
 #include "mail.h"
 #include "g4menu.h"
+#include "g4glass.h"
+#include "g4frame.h"
 
 GtkWindow *main_window;
 sqlite3 *ui_db;
@@ -491,7 +493,7 @@ static void sc_render(GtkCellRenderer *cell, cairo_t *cr, GtkWidget *w, const Gd
 	unsigned text = theme_rgb(w, "g4_text", 0x1d1d1f), grey = theme_rgb(w, "g4_text_secondary", 0x86868b), ic = grey,
 		 accent = theme_rgb(w, "g4_accent", 0x0a78f0);
 	if (sel) {
-		set_rgb(cr, focus ? accent : theme_rgb(w, "g4_unfocused_selection", 0xd9d9dd), 1);
+		set_rgb(cr, focus ? accent : theme_rgb(w, "g4_sidebar_selection", 0xcfcfd2), 1);
 		cairo_rectangle(cr, bg->x, bg->y, bg->width, bg->height);
 		cairo_fill(cr);
 		if (focus)
@@ -515,9 +517,12 @@ static void sc_render(GtkCellRenderer *cell, cairo_t *cr, GtkWidget *w, const Gd
 		return;
 	}
 	GdkRGBA icol = {((ic >> 16) & 255) / 255.0, ((ic >> 8) & 255) / 255.0, (ic & 255) / 255.0, 1};
-	if (!focus && (c->icon == IC_INBOX || c->icon == IC_FLAG))
-		icol = c->icon == IC_FLAG ? (GdkRGBA){1, .58, 0, 1}
-					  : (GdkRGBA){((accent >> 16) & 255) / 255.0, ((accent >> 8) & 255) / 255.0, (accent & 255) / 255.0, 1};
+	if (!focus && c->icon == IC_FLAG)
+		icol = (GdkRGBA){1, .58, 0, 1};
+	else if (!focus) {
+		unsigned g = theme_rgb(w, "g4_glyph", 0x6b6b70);
+		icol = (GdkRGBA){((g >> 16) & 255) / 255.0, ((g >> 8) & 255) / 255.0, (g & 255) / 255.0, 1};
+	}
 	icon_draw(cr, c->icon, area->x + 2, bg->y + 4, 18, &icol);
 	int right = bg->x + bg->width - 10;
 	if (c->count > 0) {
@@ -1858,9 +1863,25 @@ static void add_class(GtkWidget *w, const char *c)
 	gtk_style_context_add_class(gtk_widget_get_style_context(w), c);
 }
 
+/* A new message's window: no title row, its lights in the toolbar's (g4frame.h), and glass menus. */
+void window_dress_compose(GtkWindow *w, GtkWidget *toolbar)
+{
+	g4_glass_attach(w, NULL);
+	g4_frame_integrate(w, toolbar, 38);
+}
+
+/* The title and the toolbar as one band, as the Mac's Mail (g4-wm's frame style "unified"). */
+static void frame_unified(GtkWidget *w, gpointer u)
+{
+	(void)u;
+	gdk_property_change(gtk_widget_get_window(w), gdk_atom_intern_static_string("_G4_FRAME_STYLE"),
+			    gdk_atom_intern_static_string("UTF8_STRING"), 8, GDK_PROP_MODE_REPLACE, (const guchar *)"unified", 7);
+}
+
 static GtkWidget *tb(GtkWidget *box, IconId icon, const char *tip, void (*fn)(void))
 {
 	GtkWidget *b = icon_button(icon, tip);
+	gtk_widget_set_valign(b, GTK_ALIGN_CENTER);
 	if (fn)
 		g_signal_connect_swapped(b, "clicked", G_CALLBACK(fn), NULL);
 	gtk_box_pack_start(GTK_BOX(box), b, FALSE, FALSE, 0);
@@ -1871,6 +1892,7 @@ static GtkWidget *linked(GtkWidget *bar)
 {
 	GtkWidget *l = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	add_class(l, "linked");
+	gtk_widget_set_valign(l, GTK_ALIGN_CENTER);
 	gtk_box_pack_start(GTK_BOX(bar), l, FALSE, FALSE, 0);
 	return l;
 }
@@ -1963,25 +1985,6 @@ static void act_conversations(void)
 	set_setting_bool("conversations", conversations);
 	list_rebuild(TRUE);
 	menus_update(-1);
-}
-
-static void on_gear(GtkButton *b, gpointer u)
-{
-	(void)u;
-	GtkWidget *m = gtk_menu_new();
-	mi(m, "Add Account…", act_add_account);
-	mi(m, "Get All New Mail", act_get_mail);
-	gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
-	GtkWidget *mar = mi(m, "Mark All as Read", act_mark_all_read);
-	gtk_widget_set_sensitive(mar, order && order->len);
-	GtkWidget *conv = gtk_check_menu_item_new_with_label("Organise by Conversation");
-	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(conv), conversations);
-	g_signal_connect_swapped(conv, "toggled", G_CALLBACK(act_conversations), NULL);
-	gtk_menu_shell_append(GTK_MENU_SHELL(m), conv);
-	gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
-	mi(m, "Preferences…", act_prefs);
-	gtk_widget_show_all(m);
-	gtk_menu_popup_at_widget(GTK_MENU(m), GTK_WIDGET(b), GDK_GRAVITY_SOUTH_EAST, GDK_GRAVITY_NORTH_EAST, NULL);
 }
 
 static void on_status_clicked(GtkButton *b, gpointer u)
@@ -2257,9 +2260,9 @@ GtkWindow *window_new(void)
 	GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_add(GTK_CONTAINER(win), vbox);
 
-	/* the toolbar */
+	/* the toolbar, under the title as one band (g4-wm's "unified"), as the Mac's */
 	GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	add_class(bar, "toolbar");
+	add_class(bar, "g4-toolbar");
 	gtk_box_pack_start(GTK_BOX(vbox), bar, FALSE, FALSE, 0);
 	tb(bar, IC_GET_MAIL, "Get Mail", act_get_mail);
 	tb(bar, IC_COMPOSE, "New Message", act_compose);
@@ -2282,11 +2285,13 @@ GtkWindow *window_new(void)
 	gtk_box_pack_start(GTK_BOX(mvbox), mvl, FALSE, FALSE, 0);
 	gtk_container_add(GTK_CONTAINER(b_move), mvbox);
 	gtk_widget_set_can_focus(b_move, FALSE);
+	gtk_widget_set_valign(b_move, GTK_ALIGN_CENTER);
 	g_signal_connect(b_move, "clicked", G_CALLBACK(on_move_button), NULL);
 	gtk_box_pack_start(GTK_BOX(bar), b_move, FALSE, FALSE, 0);
 	search = gtk_search_entry_new();
 	gtk_entry_set_placeholder_text(GTK_ENTRY(search), "Search");
 	gtk_widget_set_size_request(search, 180, -1);
+	gtk_widget_set_valign(search, GTK_ALIGN_CENTER);
 	g_signal_connect(search, "search-changed", G_CALLBACK(on_search), NULL);
 	gtk_box_pack_end(GTK_BOX(bar), search, TRUE, TRUE, 0);
 	gtk_widget_set_margin_start(search, 10);
@@ -2313,18 +2318,13 @@ GtkWindow *window_new(void)
 		g_signal_connect(favs[i], "toggled", G_CALLBACK(on_fav), (gpointer)keys[i]);
 		gtk_box_pack_start(GTK_BOX(fav), favs[i], FALSE, FALSE, 0);
 	}
-	GtkWidget *gear = gtk_button_new();
-	gtk_container_add(GTK_CONTAINER(gear), icon_widget(IC_GEAR, 16));
-	gtk_widget_set_tooltip_text(gear, "Accounts, Preferences and more");
-	gtk_widget_set_can_focus(gear, FALSE);
-	g_signal_connect(gear, "clicked", G_CALLBACK(on_gear), NULL);
-	gtk_box_pack_end(GTK_BOX(fav), gear, FALSE, FALSE, 0);
+	/* (Add Account, Mark All as Read, Organise by Conversation and Preferences are the menu bar's) */
 
 	/* three columns */
 	outer_pane = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
 	gtk_box_pack_start(GTK_BOX(vbox), outer_pane, TRUE, TRUE, 0);
 	side_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-	add_class(side_box, "sidebar");
+	add_class(side_box, "g4-sidebar");      /* (the one widget that paints it: glass may frost it) */
 	gtk_paned_pack1(GTK_PANED(outer_pane), side_box, FALSE, FALSE);
 	side_store = gtk_tree_store_new(S_N, G_TYPE_INT, G_TYPE_INT, G_TYPE_STRING, G_TYPE_INT, G_TYPE_STRING, G_TYPE_STRING,
 					G_TYPE_INT, G_TYPE_STRING);
@@ -2415,6 +2415,8 @@ GtkWindow *window_new(void)
 	gtk_paned_set_position(GTK_PANED(inner_pane), setting_int("list-width", 330));
 	g_signal_connect(win, "focus-in-event", G_CALLBACK(on_focus_change), NULL);
 	g_signal_connect(win, "focus-out-event", G_CALLBACK(on_focus_change), NULL);
+	g_signal_connect_after(win, "realize", G_CALLBACK(frame_unified), NULL);
+	g4_glass_attach(main_window, side_box);
 
 	gtk_widget_show_all(win);
 	gtk_widget_set_visible(side_box, setting_bool("show-mailboxes", TRUE));

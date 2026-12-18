@@ -21,7 +21,7 @@ WEBKIT ?= $(shell $(PKG_CONFIG) --exists webkit2gtk-4.1 && echo 1 || echo 0)
 LIBSECRET ?= 0
 
 BASE = glib-2.0 gio-2.0 sqlite3 openssl libcurl
-PKGS = gtk+-3.0 $(BASE)
+PKGS = gtk+-3.0 x11 $(BASE)
 DEFS = -DMAIL_OAUTH_CONF='"$(PREFIX)/share/g4linux/mail/oauth.conf"'
 ifeq ($(WEBKIT),1)
 PKGS += gmodule-2.0

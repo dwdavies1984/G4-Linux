@@ -14,7 +14,7 @@ CFLAGS ?= -O2 -pipe
 LDFLAGS ?=
 LIBSECRET ?= $(shell $(PKG_CONFIG) --exists libsecret-1 2>/dev/null && echo 1 || echo 0)
 
-PKGS = gtk+-3.0 libsoup-3.0 libxml-2.0
+PKGS = gtk+-3.0 libsoup-3.0 libxml-2.0 x11
 ifeq ($(LIBSECRET),1)
 PKGS += libsecret-1
 override CFLAGS += -DHAVE_LIBSECRET

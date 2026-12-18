@@ -161,7 +161,6 @@ void window_new_group(void);
 void window_reload_books(void);
 gboolean window_is_dark(void);
 GtkWidget *window_add_menu(void);      /* the card's + button: New Contact, New Group */
-GtkWidget *window_more_menu(void);     /* Import, Export, Settings... */
 
 /* ---- The card: card.c ---- */
 

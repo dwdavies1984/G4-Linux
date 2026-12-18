@@ -160,6 +160,36 @@ static void on_attach(Compose *c)
 	g_object_unref(fc);
 }
 
+/* Pictures to attach, as the Mac's photo button offers them (the Pictures folder first). */
+static void on_attach_pictures(Compose *c)
+{
+	GtkFileChooserNative *fc = gtk_file_chooser_native_new("Attach Pictures", GTK_WINDOW(c->win), GTK_FILE_CHOOSER_ACTION_OPEN,
+							       "Attach", "Cancel");
+	gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(fc), TRUE);
+	GtkFileFilter *f = gtk_file_filter_new();
+	gtk_file_filter_set_name(f, "Pictures");
+	gtk_file_filter_add_mime_type(f, "image/*");
+	gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(fc), f);
+	const char *pics = g_get_user_special_dir(G_USER_DIRECTORY_PICTURES);
+	if (pics && g_file_test(pics, G_FILE_TEST_IS_DIR))
+		gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(fc), pics);
+	if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(fc)) == GTK_RESPONSE_ACCEPT) {
+		GSList *files = gtk_file_chooser_get_filenames(GTK_FILE_CHOOSER(fc));
+		for (GSList *l = files; l; l = l->next)
+			add_file(c, l->data);
+		g_slist_free_full(files, g_free);
+		refresh_attachments(c);
+	}
+	g_object_unref(fc);
+}
+
+/* GTK's own emoji chooser, at the cursor in the message. */
+static void on_emoji(Compose *c)
+{
+	gtk_widget_grab_focus(c->body);
+	g_signal_emit_by_name(c->body, "insert-emoji");
+}
+
 static void on_drop(GtkWidget *w, GdkDragContext *ctx, int x, int y, GtkSelectionData *sd, guint info, guint time, Compose *c)
 {
 	(void)w;
@@ -704,10 +734,16 @@ static Compose *compose_window(Account *a)
 	GtkWidget *vb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_add(GTK_CONTAINER(c->win), vb);
 
+	/* The toolbar, the window's lights at its left (no title row: g4frame.h): Send and the
+	 * header fields; Attach, Emoji and a picture. */
 	GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	add_class(bar, "toolbar");
+	add_class(bar, "g4-toolbar");
 	gtk_box_pack_start(GTK_BOX(vb), bar, FALSE, FALSE, 0);
+	GtkWidget *lights = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	gtk_widget_set_size_request(lights, 74 - 8, -1);     /* (the lights' room: g4frame.h) */
+	gtk_box_pack_start(GTK_BOX(bar), lights, FALSE, FALSE, 0);
 	c->send_btn = icon_button(IC_SEND, "Send (Ctrl-Shift-D)");
+	gtk_widget_set_valign(c->send_btn, GTK_ALIGN_CENTER);
 	g_signal_connect_swapped(c->send_btn, "clicked", G_CALLBACK(on_send), c);
 	gtk_box_pack_start(GTK_BOX(bar), c->send_btn, FALSE, FALSE, 0);
 	GtkWidget *fields_btn = gtk_button_new();
@@ -717,11 +753,21 @@ static Compose *compose_window(Account *a)
 	gtk_container_add(GTK_CONTAINER(fields_btn), fb);
 	gtk_widget_set_tooltip_text(fields_btn, "Header fields");
 	gtk_widget_set_can_focus(fields_btn, FALSE);
+	gtk_widget_set_valign(fields_btn, GTK_ALIGN_CENTER);
 	g_signal_connect(fields_btn, "clicked", G_CALLBACK(on_fields), c);
 	gtk_box_pack_start(GTK_BOX(bar), fields_btn, FALSE, FALSE, 0);
+	GtkWidget *photo = icon_button(IC_PHOTO, "Attach pictures");
+	g_signal_connect_swapped(photo, "clicked", G_CALLBACK(on_attach_pictures), c);
+	GtkWidget *emoji = icon_button(IC_EMOJI, "Emoji");
+	g_signal_connect_swapped(emoji, "clicked", G_CALLBACK(on_emoji), c);
 	GtkWidget *att = icon_button(IC_ATTACH, "Attach files (Ctrl-Shift-A)");
 	g_signal_connect_swapped(att, "clicked", G_CALLBACK(on_attach), c);
-	gtk_box_pack_end(GTK_BOX(bar), att, FALSE, FALSE, 0);
+	GtkWidget *right[] = {photo, emoji, att};
+	for (guint i = 0; i < G_N_ELEMENTS(right); i++) {
+		gtk_widget_set_valign(right[i], GTK_ALIGN_CENTER);
+		gtk_box_pack_end(GTK_BOX(bar), right[i], FALSE, FALSE, 0);
+	}
+	window_dress_compose(GTK_WINDOW(c->win), bar);
 
 	GtkWidget *fields = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	add_class(fields, "fields");

@@ -9,7 +9,7 @@ PKG_CONFIG ?= pkg-config
 CFLAGS ?= -O2 -pipe
 LDFLAGS ?=
 
-PKGS = gtk+-3.0 sqlite3
+PKGS = gtk+-3.0 sqlite3 x11
 override CFLAGS += -std=gnu11 -Wall -Wextra $(shell $(PKG_CONFIG) --cflags $(PKGS))
 LDLIBS += $(shell $(PKG_CONFIG) --libs $(PKGS))
 
@@ -22,6 +22,7 @@ g4-notes: $(OBJ)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) $(LDLIBS)
 
 $(OBJ): notes.h Makefile
+window.o: g4menu.h g4glass.h
 main.o: linger.h
 
 install: g4-notes

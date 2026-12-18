@@ -10,6 +10,10 @@
 #include "reminders.h"
 #define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
 #include "g4menu.h"
+#include "g4glass.h"
+#include "g4frame.h"
+
+#define FRAME_ROW 40            /* the top row: the lights over the sidebar, + over the list (g4frame.h) */
 
 #include <gtk/gtk.h>
 #include <stdlib.h>
@@ -1606,46 +1610,66 @@ static gboolean on_delete_event(GtkWidget *wd, GdkEvent *e, gpointer u)
 
 /* ---- Building it ---- */
 
+/* Reminders' own looks; the sidebar, its headings and its foot are the theme's (.g4-sidebar...). */
 static const char css[] =
-	".rem-window .sidebar { border-right: 1px solid @borders; padding: 10px 0 0; }\n"
-	".rem-window .sidebar list { background-color: transparent; }\n"
-	".rem-window .sidebar list row { padding: 4px 8px; margin: 0 10px; border-radius: 6px; }\n"
-	".rem-window .sidebar list row:selected { background-color: alpha(@theme_fg_color, .12); color: @theme_fg_color; }\n"
-	".rem-window .sidebar entry { margin: 0 12px; }\n"
-	".rem-window .rem-tile { background-color: alpha(@theme_fg_color, .07); background-image: none; border: none;"
+	".rem-window .g4-sidebar list row { min-height: 32px; padding: 0 10px 0 16px; }\n"
+	".rem-window .g4-sidebar entry.search { margin: 0 12px; }\n"
+	".rem-window .rem-tile { background-color: alpha(@g4_text, .07); background-image: none; border: none;"
 	"  border-radius: 9px; padding: 6px 9px 5px; box-shadow: none; }\n"
-	".rem-window .rem-tile:hover { background-color: alpha(@theme_fg_color, .11); }\n"
+	".rem-window .rem-tile:hover { background-color: alpha(@g4_text, .11); }\n"
 	".rem-window .rem-tile .tile-count { font-size: 155%; font-weight: bold; }\n"
-	".rem-window .rem-tile .tile-name { font-weight: 600; opacity: .7; }\n"
-	".rem-window .rem-tile.selected label { color: #ffffff; opacity: 1; }\n"
+	".rem-window .rem-tile .tile-name { font-weight: 600; color: @g4_text_secondary; }\n"
+	".rem-window .rem-tile.selected label { color: #ffffff; }\n"
 	".rem-window .tile-0.selected { background-color: #009ddc; }\n"
 	".rem-window .tile-1.selected { background-color: #e03a3e; }\n"
 	".rem-window .tile-2.selected { background-color: #5b6470; }\n"
 	".rem-window .tile-3.selected { background-color: #f5821f; }\n"
-	".rem-window .list-heading { font-size: 85%; font-weight: bold; opacity: .55; padding: 14px 20px 4px; }\n"
-	".rem-window .list-count { opacity: .55; }\n"
-	".rem-window .add-list { margin: 6px 8px; }\n"
-	".rem-window .rem-pane { background-color: @theme_base_color; }\n"
+	".rem-window .g4-sidebar-heading.list-heading { padding: 14px 20px 4px; }\n"
+	".rem-window .list-count { color: @g4_text_secondary; }\n"
+	".rem-window .g4-sidebar-footer { padding: 6px 10px 8px; }\n"
 	".rem-window .rem-title { font-size: 210%; font-weight: bold; }\n"
 	".rem-window .rem-count { font-size: 210%; }\n"
 	".rem-window .rem-header { padding: 0 20px 4px 24px; }\n"
 	".rem-window .rem-items { background-color: transparent; }\n"
 	".rem-window .rem-items row { padding: 0; }\n"
 	".rem-window .rem-items row:hover { background-color: transparent; }\n"
-	".rem-window .rem-items row:selected { background-color: alpha(@theme_fg_color, .06); color: @theme_fg_color; }\n"
-	".rem-window .rem-line { border-bottom: 1px solid alpha(@borders, .8); padding: 5px 10px 6px 2px; }\n"
+	".rem-window .rem-items row:selected, .rem-window .rem-items row:selected:backdrop { background-color: alpha(@g4_text, .06); color: @g4_text; }\n"
+	".rem-window .rem-line { border-bottom: 1px solid @g4_separator; padding: 5px 10px 6px 2px; }\n"
 	".rem-window entry.rem-entry { border: none; background: transparent; box-shadow: none; padding: 0; min-height: 20px; }\n"
-	".rem-window .rem-sub { font-size: 90%; opacity: .62; }\n"
+	".rem-window .rem-sub { font-size: 90%; color: @g4_text_secondary; }\n"
 	".rem-window .rem-info { opacity: 0; padding: 0 3px; min-height: 16px; }\n"
 	".rem-window .rem-items row:hover .rem-info, .rem-window .rem-items row:selected .rem-info { opacity: 1; }\n"
-	".rem-window .rem-info image { color: @theme_selected_bg_color; }\n"
+	".rem-window .rem-info image { color: @g4_accent; }\n"
 	".rem-window .group-heading { font-weight: bold; font-size: 112%; padding: 16px 24px 4px; }\n"
-	".rem-window .rem-empty { opacity: .4; font-size: 140%; }\n"
-	".rem-window menubar { padding: 0; box-shadow: none; border-bottom: 1px solid @borders; }\n"
+	".rem-window .rem-empty { color: @g4_text_tertiary; font-size: 140%; }\n"
+	".rem-window menubar { padding: 0; box-shadow: none; border-bottom: 1px solid @g4_separator; }\n"
 	".rem-window menubar > menuitem { padding: 2px 9px; }\n"
 	".rem-info-pop .info-title { font-weight: bold; font-size: 115%; }\n"
-	".rem-info-pop .info-label { opacity: .6; }\n"
+	".rem-info-pop .info-label { color: @g4_text_secondary; }\n"
 	".swatch { padding: 3px; border-radius: 50%; }\n";
+
+/* Add List's glyph, as the Mac's: a plus in a grey disc. */
+static gboolean draw_add_glyph(GtkWidget *wd, cairo_t *cr, gpointer u)
+{
+	(void)u;
+	GtkStyleContext *sc = gtk_widget_get_style_context(wd);
+	GdkRGBA c;
+	gtk_style_context_get_color(sc, gtk_style_context_get_state(sc), &c);
+	gdk_cairo_set_source_rgba(cr, &c);
+	cairo_arc(cr, 8, 8, 7.5, 0, 2 * G_PI);
+	cairo_fill(cr);
+	GdkRGBA bg;
+	if (!gtk_style_context_lookup_color(sc, "g4_sidebar", &bg))
+		bg = (GdkRGBA){1, 1, 1, 1};
+	gdk_cairo_set_source_rgba(cr, &bg);
+	cairo_set_line_width(cr, 1.6);
+	cairo_move_to(cr, 8, 4);
+	cairo_line_to(cr, 8, 12);
+	cairo_move_to(cr, 4, 8);
+	cairo_line_to(cr, 12, 8);
+	cairo_stroke(cr);
+	return TRUE;
+}
 
 static GtkWidget *tile(int i)
 {
@@ -1685,8 +1709,9 @@ static void build(void)
 
 	/* The sidebar: search, the smart lists, My Lists, Add List. */
 	GtkWidget *side = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-	add_class(side, "sidebar");
+	add_class(side, "g4-sidebar");      /* (the one widget that paints it: glass may frost it) */
 	gtk_widget_set_size_request(side, 236, -1);
+	gtk_box_pack_start(GTK_BOX(side), g4_frame_lights_space(FRAME_ROW), FALSE, FALSE, 0);
 	w.search = gtk_search_entry_new();
 	gtk_entry_set_placeholder_text(GTK_ENTRY(w.search), "Search");
 	g_signal_connect(w.search, "search-changed", G_CALLBACK(on_search), NULL);
@@ -1706,6 +1731,7 @@ static void build(void)
 	GtkWidget *mine = gtk_label_new("My Lists");
 	gtk_label_set_xalign(GTK_LABEL(mine), 0);
 	add_class(mine, "list-heading");
+	add_class(mine, "g4-sidebar-heading");
 	gtk_box_pack_start(GTK_BOX(side), mine, FALSE, FALSE, 0);
 	w.lists = gtk_list_box_new();
 	g_signal_connect(w.lists, "row-selected", G_CALLBACK(on_list_row), NULL);
@@ -1715,22 +1741,29 @@ static void build(void)
 	gtk_container_add(GTK_CONTAINER(lsw), w.lists);
 	gtk_box_pack_start(GTK_BOX(side), lsw, TRUE, TRUE, 0);
 	GtkWidget *add = gtk_button_new_with_label("Add List");
-	gtk_button_set_image(GTK_BUTTON(add), gtk_image_new_from_icon_name("list-add-symbolic", GTK_ICON_SIZE_MENU));
+	GtkWidget *glyph = gtk_drawing_area_new();
+	gtk_widget_set_size_request(glyph, 16, 16);
+	g_signal_connect(glyph, "draw", G_CALLBACK(draw_add_glyph), NULL);
+	gtk_button_set_image(GTK_BUTTON(add), glyph);
 	gtk_button_set_always_show_image(GTK_BUTTON(add), TRUE);
 	gtk_button_set_relief(GTK_BUTTON(add), GTK_RELIEF_NONE);
 	gtk_widget_set_halign(add, GTK_ALIGN_START);
-	add_class(add, "add-list");
 	g_signal_connect_swapped(add, "clicked", G_CALLBACK(cmd_new_list), NULL);
-	gtk_box_pack_end(GTK_BOX(side), add, FALSE, FALSE, 0);
+	GtkWidget *foot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	add_class(foot, "g4-sidebar-footer");
+	gtk_box_pack_start(GTK_BOX(foot), add, FALSE, FALSE, 0);
+	gtk_box_pack_end(GTK_BOX(side), foot, FALSE, FALSE, 0);
 
 	/* The reminders: a + at the top, the heading, the list. */
 	GtkWidget *pane = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	add_class(pane, "rem-pane");
+	add_class(pane, "g4-content");
 	GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	gtk_widget_set_size_request(top, -1, FRAME_ROW);
 	GtkWidget *plus = gtk_button_new_from_icon_name("list-add-symbolic", GTK_ICON_SIZE_BUTTON);
 	gtk_widget_set_tooltip_text(plus, "New reminder");
 	gtk_widget_set_focus_on_click(plus, FALSE);
-	gtk_widget_set_margin_top(plus, 8);
+	gtk_widget_set_valign(plus, GTK_ALIGN_CENTER);
 	gtk_widget_set_margin_end(plus, 14);
 	g_signal_connect_swapped(plus, "clicked", G_CALLBACK(cmd_new_reminder), NULL);
 	gtk_box_pack_end(GTK_BOX(top), plus, FALSE, FALSE, 0);
@@ -1777,6 +1810,8 @@ static void build(void)
 	gtk_container_add(GTK_CONTAINER(win), box);
 	g_signal_connect(win, "key-press-event", G_CALLBACK(on_key), NULL);
 	g_signal_connect(win, "delete-event", G_CALLBACK(on_delete_event), NULL);
+	g4_glass_attach(w.win, side);
+	g4_frame_integrate(w.win, side, FRAME_ROW);
 	gtk_widget_show_all(box);
 }
 

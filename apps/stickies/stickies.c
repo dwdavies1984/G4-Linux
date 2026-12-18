@@ -50,6 +50,7 @@ typedef struct {
 	GtkWidget *win, *bar, *title, *scroll, *view, *grip;
 	GtkCssProvider *font;
 	gboolean over_bar;
+	int unzoomed;           /* the height before Zoom fitted the note to its words; 0 if not zoomed */
 } Note;
 
 static GtkApplication *app;
@@ -200,18 +201,22 @@ static gboolean on_draw(GtkWidget *wd, cairo_t *cr, Note *n)
 	cairo_paint(cr);
 	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 	int bh = n->folded ? h : BAR;
-	cairo_set_source_rgba(cr, bar.red, bar.green, bar.blue, a);
-	cairo_rectangle(cr, 0, 0, w, bh);
-	cairo_fill(cr);
+	/* The bar's shade and its boxes on the note in front (or under the pointer), as the
+	 * Mac's: behind, a note is paper to its top. */
+	gboolean front = gtk_window_is_active(GTK_WINDOW(wd)) || n->over_bar;
+	if (front || n->folded) {
+		cairo_set_source_rgba(cr, bar.red, bar.green, bar.blue, a);
+		cairo_rectangle(cr, 0, 0, w, bh);
+		cairo_fill(cr);
+	}
 	/* A hairline round the paper, so a note shows against one of its own colour. */
 	cairo_set_source_rgba(cr, 0, 0, 0, .16);
 	cairo_set_line_width(cr, 1);
 	cairo_rectangle(cr, .5, .5, w - 1, h - 1);
 	cairo_stroke(cr);
-	/* The close box (left) and the fold box (right), when it's the active note or the
-	 * pointer is on the bar. */
-	if (gtk_window_is_active(GTK_WINDOW(wd)) || n->over_bar) {
-		double y = (bh - 8) / 2.0;
+	/* The close box (left); the zoom triangle and the fold box (right). */
+	if (front) {
+		double y = (MIN(bh, BAR) - 8) / 2.0;
 		cairo_set_source_rgba(cr, 0, 0, 0, .45);
 		cairo_rectangle(cr, 4.5, y + .5, 7, 7);
 		cairo_stroke(cr);
@@ -220,8 +225,15 @@ static gboolean on_draw(GtkWidget *wd, cairo_t *cr, Note *n)
 		cairo_move_to(cr, w - 11.5, y + 4);
 		cairo_line_to(cr, w - 4.5, y + 4);
 		cairo_stroke(cr);
+		if (!n->folded) {
+			cairo_move_to(cr, w - 15.5, y + .5);
+			cairo_line_to(cr, w - 15.5, y + 7.5);
+			cairo_line_to(cr, w - 22.5, y + 7.5);
+			cairo_close_path(cr);
+			cairo_stroke(cr);
+		}
 	}
-	if (!n->folded) {
+	if (!n->folded && front) {
 		cairo_set_source_rgba(cr, 0, 0, 0, .3);
 		for (int i = 1; i <= 3; i++) {
 			cairo_move_to(cr, w - 3 - i * 3.5, h - 3);
@@ -507,6 +519,34 @@ static void menus_install(void)
 
 /* ---- The bar, the corner, the keys ---- */
 
+/* Zoom, as the Mac's: the note as tall as its words (to most of the screen), and back. */
+static void zoom(Note *n)
+{
+	int w, h;
+	gtk_window_get_size(GTK_WINDOW(n->win), &w, &h);
+	if (n->unzoomed) {
+		gtk_window_resize(GTK_WINDOW(n->win), w, n->unzoomed);
+		n->unzoomed = 0;
+		save_later();
+		return;
+	}
+	GtkTextBuffer *b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(n->view));
+	GtkTextIter end;
+	gtk_text_buffer_get_end_iter(b, &end);
+	int y, lh;
+	gtk_text_view_get_line_yrange(GTK_TEXT_VIEW(n->view), &end, &y, &lh);
+	GdkRectangle wa;
+	gdk_monitor_get_workarea(gdk_display_get_monitor_at_window(gtk_widget_get_display(n->win),
+								   gtk_widget_get_window(n->win)), &wa);
+	int want = CLAMP(y + lh + BAR + 24, 80, wa.height * 9 / 10);
+	if (want == h)
+		return;
+	n->unzoomed = h;
+	gtk_window_resize(GTK_WINDOW(n->win), w, want);
+	save_later();
+}
+
+
 static gboolean on_bar_press(GtkWidget *bar, GdkEventButton *e, Note *n)
 {
 	int w = gtk_widget_get_allocated_width(bar);
@@ -528,6 +568,10 @@ static gboolean on_bar_press(GtkWidget *bar, GdkEventButton *e, Note *n)
 	}
 	if (e->x > w - 15) {
 		set_folded(n, !n->folded);
+		return TRUE;
+	}
+	if (e->x > w - 27 && !n->folded) {
+		zoom(n);
 		return TRUE;
 	}
 	gtk_window_present(GTK_WINDOW(n->win));

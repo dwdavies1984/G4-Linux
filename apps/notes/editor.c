@@ -3,13 +3,15 @@
  * and italic, and pictures, and keeps them in a small XML of its own:
  *
  *   <note><p s="title">Shopping</p><p s="check" d="1">Milk <r f="b">today</r></p>
- *   <p s="bullet" l="1">…</p><p><img src="ab12.jpg"/></p></note>
+ *   <p s="bullet" l="1">…</p><p><img src="ab12.jpg"/></p>
+ *   <p><table><tr><td>Flour</td><td>500 g</td></tr>…</table></p></note>
  *
  * Each line (paragraph) has one style, kept as a tag on every character of it, its
  * newline too, so the view lays it out (size, weight, how far in). Bullets, numbers
  * and the round checkboxes aren't text: they're drawn in the space a list leaves on
  * the left, so the words copy, search and export cleanly. An empty last line has no
- * character to carry a tag, so its style is kept aside (the "tail").
+ * character to carry a tag, so its style is kept aside (the "tail"). A table is a
+ * grid of cells (words only) on a line of its own, in the text where it stands.
  *
  * Undo keeps whole copies of the note (small, and quick to make) at the start of
  * each burst of typing and before each change of style. */
@@ -230,7 +232,8 @@ GdkPixbuf *picture_thumbnail(const char *name, int size)
 typedef struct {
 	int flags;
 	char *text;             /* or */
-	char *picture;
+	char *picture;          /* or */
+	GPtrArray *table;       /* rows: GPtrArray of char* (a cell's words) */
 } Item;
 
 typedef struct {
@@ -242,6 +245,8 @@ static void item_free(Item *i)
 {
 	g_free(i->text);
 	g_free(i->picture);
+	if (i->table)
+		g_ptr_array_free(i->table, TRUE);
 	g_free(i);
 }
 
@@ -262,6 +267,8 @@ typedef struct {
 	GPtrArray *lines;       /* Line* */
 	Line *cur;
 	int flags;
+	GPtrArray *table, *row; /* a table being read, and its row */
+	GString *cell;          /* ...and the cell: NULL outside one */
 } Reader;
 
 static Para para_named(const char *s)
@@ -300,6 +307,15 @@ static void rd_start(GMarkupParseContext *c, const char *el, const char **names,
 					for (int k = 0; k < 4; k++)
 						if (*f == inl_letters[k])
 							r->flags |= 1 << k;
+	} else if (!strcmp(el, "table") && r->cur) {
+		Item *it = g_new0(Item, 1);
+		it->table = r->table = g_ptr_array_new_with_free_func((GDestroyNotify)g_ptr_array_unref);
+		g_ptr_array_add(r->cur->items, it);
+	} else if (!strcmp(el, "tr") && r->table) {
+		r->row = g_ptr_array_new_with_free_func(g_free);
+		g_ptr_array_add(r->table, r->row);
+	} else if (!strcmp(el, "td") && r->row) {
+		r->cell = g_string_new(NULL);
 	} else if (!strcmp(el, "img") && r->cur) {
 		for (int i = 0; names[i]; i++)
 			if (!strcmp(names[i], "src") && *values[i] && !strchr(values[i], '/')) {
@@ -316,6 +332,12 @@ static void rd_end(GMarkupParseContext *c, const char *el, gpointer data, GError
 	Reader *r = data;
 	if (!strcmp(el, "r"))
 		r->flags = 0;
+	else if (!strcmp(el, "td") && r->cell)
+		g_ptr_array_add(r->row, g_string_free(g_steal_pointer(&r->cell), FALSE));
+	else if (!strcmp(el, "tr"))
+		r->row = NULL;
+	else if (!strcmp(el, "table"))
+		r->table = NULL;
 	else if (!strcmp(el, "p"))
 		r->cur = NULL;
 }
@@ -324,7 +346,11 @@ static void rd_text(GMarkupParseContext *c, const char *text, gsize len, gpointe
 {
 	(void)c; (void)error;
 	Reader *r = data;
-	if (!r->cur || !len)
+	if (r->cell) {
+		g_string_append_len(r->cell, text, (gssize)len);
+		return;
+	}
+	if (!r->cur || !len || r->table)
 		return;
 	Item *last = r->cur->items->len ? g_ptr_array_index(r->cur->items, r->cur->items->len - 1) : NULL;
 	if (last && last->text && last->flags == r->flags) {
@@ -361,7 +387,7 @@ static GPtrArray *read_body(const char *body)
 		return lines;
 	}
 	static const GMarkupParser parser = {rd_start, rd_end, rd_text, NULL, NULL};
-	Reader r = {lines, NULL, 0};
+	Reader r = {lines, NULL, 0, NULL, NULL, NULL};
 	GMarkupParseContext *c = g_markup_parse_context_new(&parser, 0, &r, NULL);
 	GError *e = NULL;
 	if (!g_markup_parse_context_parse(c, body, -1, &e) || !g_markup_parse_context_end_parse(c, &e)) {
@@ -369,7 +395,323 @@ static GPtrArray *read_body(const char *body)
 		g_clear_error(&e);
 	}
 	g_markup_parse_context_free(c);
+	if (r.cell)
+		g_string_free(r.cell, TRUE);
 	return lines;
+}
+
+/* ---- Tables ---- */
+
+/* A grid of cells, each a line of words: Tab and Shift-Tab go from cell to cell (Tab in the
+ * last one adds a row), Return and the arrow keys go up and down, and a right-click adds and
+ * takes away rows and columns. Changing a cell changes the note. */
+typedef struct {
+	NotesView *v;
+	GtkWidget *grid;
+	GtkTextChildAnchor *anchor;
+	int rows, cols;
+} Table;
+
+static void pend(NotesView *v, const GtkTextIter *a, const GtkTextIter *b);
+
+static GtkWidget *cell_at(Table *t, int r, int c) { return gtk_grid_get_child_at(GTK_GRID(t->grid), c, r); }
+
+static void cell_place(Table *t, GtkWidget *cell, int *r, int *c)
+{
+	gtk_container_child_get(GTK_CONTAINER(t->grid), cell, "top-attach", r, "left-attach", c, NULL);
+}
+
+/* (the note's words changed, as a change to its text would say: the window saves) */
+static void table_changed(Table *t)
+{
+	if (t->v->loading)
+		return;
+	gtk_text_buffer_set_modified(t->v->buf, TRUE);
+	g_signal_emit_by_name(t->v->buf, "changed");
+}
+
+/* A column as wide as its longest words (10 to 40 characters). */
+static void fit_column(Table *t, int c)
+{
+	int most = 10;
+	for (int r = 0; r < t->rows; r++) {
+		GtkWidget *cell = cell_at(t, r, c);
+		if (cell)
+			most = MAX(most, (int)g_utf8_strlen(gtk_entry_get_text(GTK_ENTRY(cell)), -1) + 1);
+	}
+	most = MIN(most, 40);
+	for (int r = 0; r < t->rows; r++) {
+		GtkWidget *cell = cell_at(t, r, c);
+		if (cell && gtk_entry_get_width_chars(GTK_ENTRY(cell)) != most)
+			gtk_entry_set_width_chars(GTK_ENTRY(cell), most);
+	}
+}
+
+static void on_cell_changed(GtkEditable *e, Table *t)
+{
+	int r, c;
+	cell_place(t, GTK_WIDGET(e), &r, &c);
+	fit_column(t, c);
+	table_changed(t);
+}
+static gboolean on_cell_key(GtkWidget *cell, GdkEventKey *e, Table *t);
+static void on_cell_popup(GtkEntry *cell, GtkWidget *menu, Table *t);
+
+static GtkWidget *cell_new(Table *t, const char *words)
+{
+	GtkWidget *e = gtk_entry_new();
+	gtk_entry_set_has_frame(GTK_ENTRY(e), FALSE);
+	gtk_entry_set_width_chars(GTK_ENTRY(e), 12);
+	gtk_entry_set_text(GTK_ENTRY(e), words ? words : "");
+	gtk_style_context_add_class(gtk_widget_get_style_context(e), "cell");
+	g_signal_connect(e, "changed", G_CALLBACK(on_cell_changed), t);
+	g_signal_connect(e, "key-press-event", G_CALLBACK(on_cell_key), t);
+	g_signal_connect(e, "populate-popup", G_CALLBACK(on_cell_popup), t);
+	gtk_widget_show(e);
+	return e;
+}
+
+static void table_add_row(Table *t, int at)
+{
+	gtk_grid_insert_row(GTK_GRID(t->grid), at);
+	for (int c = 0; c < t->cols; c++)
+		gtk_grid_attach(GTK_GRID(t->grid), cell_new(t, ""), c, at, 1, 1);
+	t->rows++;
+	table_changed(t);
+}
+
+static void table_add_col(Table *t, int at)
+{
+	gtk_grid_insert_column(GTK_GRID(t->grid), at);
+	for (int r = 0; r < t->rows; r++)
+		gtk_grid_attach(GTK_GRID(t->grid), cell_new(t, ""), at, r, 1, 1);
+	t->cols++;
+	table_changed(t);
+}
+
+static void table_remove(Table *t)
+{
+	NotesView *v = t->v;
+	GtkTextIter a, z;
+	gtk_text_buffer_get_iter_at_child_anchor(v->buf, &a, t->anchor);
+	z = a;
+	gtk_text_iter_forward_char(&z);
+	gtk_widget_grab_focus(GTK_WIDGET(v));
+	gtk_text_buffer_begin_user_action(v->buf);
+	gtk_text_buffer_delete(v->buf, &a, &z);
+	gtk_text_buffer_end_user_action(v->buf);
+}
+
+static void table_drop_row(Table *t, int r)
+{
+	if (t->rows <= 1) {
+		table_remove(t);
+		return;
+	}
+	gtk_grid_remove_row(GTK_GRID(t->grid), r);
+	t->rows--;
+	table_changed(t);
+}
+
+static void table_drop_col(Table *t, int c)
+{
+	if (t->cols <= 1) {
+		table_remove(t);
+		return;
+	}
+	gtk_grid_remove_column(GTK_GRID(t->grid), c);
+	t->cols--;
+	table_changed(t);
+}
+
+/* Out of the table, into the note's words: after it (or before). */
+static void table_leave(Table *t, gboolean after)
+{
+	GtkTextIter at;
+	gtk_text_buffer_get_iter_at_child_anchor(t->v->buf, &at, t->anchor);
+	if (after)
+		gtk_text_iter_forward_char(&at);
+	gtk_text_buffer_place_cursor(t->v->buf, &at);
+	gtk_widget_grab_focus(GTK_WIDGET(t->v));
+}
+
+static void cell_focus(Table *t, int r, int c)
+{
+	GtkWidget *cell = cell_at(t, r, c);
+	if (cell)
+		gtk_widget_grab_focus(cell);
+}
+
+static gboolean on_cell_key(GtkWidget *cell, GdkEventKey *e, Table *t)
+{
+	int r, c;
+	cell_place(t, cell, &r, &c);
+	if (e->state & (GDK_CONTROL_MASK | GDK_MOD1_MASK | GDK_SUPER_MASK | GDK_MOD4_MASK))
+		return FALSE;
+	switch (e->keyval) {
+	case GDK_KEY_Tab:
+		if (c + 1 < t->cols)
+			cell_focus(t, r, c + 1);
+		else if (r + 1 < t->rows)
+			cell_focus(t, r + 1, 0);
+		else {
+			table_add_row(t, t->rows);
+			cell_focus(t, t->rows - 1, 0);
+		}
+		return TRUE;
+	case GDK_KEY_ISO_Left_Tab:
+		if (c > 0)
+			cell_focus(t, r, c - 1);
+		else if (r > 0)
+			cell_focus(t, r - 1, t->cols - 1);
+		return TRUE;
+	case GDK_KEY_Return:
+	case GDK_KEY_KP_Enter:
+		if (r + 1 < t->rows)
+			cell_focus(t, r + 1, c);
+		else {
+			table_add_row(t, t->rows);
+			cell_focus(t, t->rows - 1, c);
+		}
+		return TRUE;
+	case GDK_KEY_Down:
+		if (r + 1 < t->rows)
+			cell_focus(t, r + 1, c);
+		else
+			table_leave(t, TRUE);
+		return TRUE;
+	case GDK_KEY_Up:
+		if (r > 0)
+			cell_focus(t, r - 1, c);
+		else
+			table_leave(t, FALSE);
+		return TRUE;
+	case GDK_KEY_Escape:
+		table_leave(t, TRUE);
+		return TRUE;
+	default:
+		return FALSE;
+	}
+}
+
+typedef struct {
+	Table *t;
+	int r, c, what;
+} CellCmd;
+
+static void on_cell_cmd(GtkMenuItem *i, CellCmd *k)
+{
+	(void)i;
+	switch (k->what) {
+	case 0: table_add_row(k->t, k->r); break;
+	case 1: table_add_row(k->t, k->r + 1); break;
+	case 2: table_add_col(k->t, k->c); break;
+	case 3: table_add_col(k->t, k->c + 1); break;
+	case 4: table_drop_row(k->t, k->r); break;
+	case 5: table_drop_col(k->t, k->c); break;
+	default: table_remove(k->t); break;
+	}
+}
+
+/* A cell's right-click menu: the table's own commands above the words' (Cut, Copy, Paste). */
+static void on_cell_popup(GtkEntry *cell, GtkWidget *menu, Table *t)
+{
+	if (!GTK_IS_MENU(menu))
+		return;
+	int r, c;
+	cell_place(t, GTK_WIDGET(cell), &r, &c);
+	static const char *const names[] = {"Add Row Above", "Add Row Below", "Add Column Before", "Add Column After",
+					    "Delete Row", "Delete Column", "Delete Table"};
+	GtkWidget *sep = gtk_separator_menu_item_new();
+	gtk_widget_show(sep);
+	gtk_menu_shell_prepend(GTK_MENU_SHELL(menu), sep);
+	for (int i = G_N_ELEMENTS(names) - 1; i >= 0; i--) {
+		GtkWidget *it = gtk_menu_item_new_with_label(names[i]);
+		CellCmd *k = g_new(CellCmd, 1);
+		*k = (CellCmd){t, r, c, i};
+		g_signal_connect_data(it, "activate", G_CALLBACK(on_cell_cmd), k, (GClosureNotify)(void (*)(void))g_free, 0);
+		gtk_widget_show(it);
+		gtk_menu_shell_prepend(GTK_MENU_SHELL(menu), it);
+		if (i == 4 || i == 2) {
+			GtkWidget *s2 = gtk_separator_menu_item_new();
+			gtk_widget_show(s2);
+			gtk_menu_shell_prepend(GTK_MENU_SHELL(menu), s2);
+		}
+	}
+}
+
+/* A table in at the iter (moved past it), with these rows of words. */
+static Table *put_table(NotesView *v, GtkTextIter *at, GPtrArray *rows)
+{
+	Table *t = g_new0(Table, 1);
+	t->v = v;
+	t->grid = gtk_grid_new();
+	gtk_style_context_add_class(gtk_widget_get_style_context(t->grid), "notes-table");
+	t->rows = (int)rows->len;
+	for (guint r = 0; r < rows->len; r++)
+		t->cols = MAX(t->cols, (int)((GPtrArray *)rows->pdata[r])->len);
+	t->cols = MAX(t->cols, 1);
+	t->rows = MAX(t->rows, 1);
+	for (int r = 0; r < t->rows; r++) {
+		GPtrArray *row = (guint)r < rows->len ? rows->pdata[r] : NULL;
+		for (int c = 0; c < t->cols; c++)
+			gtk_grid_attach(GTK_GRID(t->grid), cell_new(t, row && (guint)c < row->len ? row->pdata[c] : ""), c, r, 1, 1);
+	}
+	for (int c = 0; c < t->cols; c++)
+		fit_column(t, c);
+	t->anchor = gtk_text_buffer_create_child_anchor(v->buf, at);
+	g_object_set_data_full(G_OBJECT(t->anchor), "notes-table", t, g_free);
+	gtk_widget_show(t->grid);
+	gtk_text_view_add_child_at_anchor(GTK_TEXT_VIEW(v), t->grid, t->anchor);
+	return t;
+}
+
+/* Format > Table: two columns of two rows on a line of their own at the cursor, the first
+ * cell ready for words. */
+void editor_insert_table(GtkWidget *view)
+{
+	NotesView *v = NV(view);
+	GPtrArray *rows = g_ptr_array_new_with_free_func((GDestroyNotify)g_ptr_array_unref);
+	for (int r = 0; r < 2; r++) {
+		GPtrArray *row = g_ptr_array_new_with_free_func(g_free);
+		g_ptr_array_add(row, g_strdup(""));
+		g_ptr_array_add(row, g_strdup(""));
+		g_ptr_array_add(rows, row);
+	}
+	gtk_text_buffer_begin_user_action(v->buf);
+	gtk_text_buffer_delete_selection(v->buf, TRUE, TRUE);
+	GtkTextIter c;
+	gtk_text_buffer_get_iter_at_mark(v->buf, &c, gtk_text_buffer_get_insert(v->buf));
+	if (!gtk_text_iter_starts_line(&c))
+		gtk_text_buffer_insert(v->buf, &c, "\n", 1);
+	Table *t = put_table(v, &c, rows);
+	if (gtk_text_iter_is_end(&c) || !gtk_text_iter_ends_line(&c)) {
+		gtk_text_buffer_insert(v->buf, &c, "\n", 1);
+		gtk_text_iter_backward_char(&c);
+	}
+	gtk_text_buffer_place_cursor(v->buf, &c);
+	gtk_text_buffer_end_user_action(v->buf);
+	g_ptr_array_free(rows, TRUE);
+	cell_focus(t, 0, 0);
+}
+
+static void on_anchor_before(GtkTextBuffer *b, GtkTextIter *at, GtkTextChildAnchor *a, NotesView *v)
+{
+	(void)b; (void)a;
+	if (!v->loading && !v->pending)
+		v->src = line_style(v, gtk_text_iter_get_line(at));
+}
+
+static void on_anchor_after(GtkTextBuffer *b, GtkTextIter *at, GtkTextChildAnchor *a, NotesView *v)
+{
+	(void)a;
+	if (v->loading)
+		return;
+	int off = gtk_text_iter_get_offset(at);
+	GtkTextIter s;
+	gtk_text_buffer_get_iter_at_offset(b, &s, off - 1);
+	pend(v, &s, at);
+	gtk_text_buffer_get_iter_at_offset(b, at, off);
 }
 
 /* ---- Into the view ---- */
@@ -407,6 +749,10 @@ static void fill(NotesView *v, const char *body)
 				g_object_set_data_full(G_OBJECT(p), "notes-picture", g_strdup(it->picture), g_free);
 				gtk_text_buffer_insert_pixbuf(v->buf, &end, p);
 				g_object_unref(p);
+				continue;
+			}
+			if (it->table) {
+				put_table(v, &end, it->table);
 				continue;
 			}
 			int at = gtk_text_iter_get_offset(&end);
@@ -488,6 +834,28 @@ char *editor_save(GtkWidget *view, char **plain, char **title, char **snippet, G
 		if (!gtk_text_iter_ends_line(&end))
 			gtk_text_iter_forward_to_line_end(&end);
 		while (gtk_text_iter_compare(&it, &end) < 0) {
+			GtkTextChildAnchor *anchor = gtk_text_iter_get_child_anchor(&it);
+			if (anchor) {
+				Table *t = g_object_get_data(G_OBJECT(anchor), "notes-table");
+				if (t) {
+					g_string_append(x, "<table>");
+					for (int r = 0; r < t->rows; r++) {
+						g_string_append(x, "<tr>");
+						for (int c = 0; c < t->cols; c++) {
+							const char *words = gtk_entry_get_text(GTK_ENTRY(cell_at(t, r, c)));
+							g_string_append(x, "<td>");
+							escape_into(x, words, -1);
+							g_string_append(x, "</td>");
+							g_string_append(ltext, words);
+							g_string_append_c(ltext, c + 1 < t->cols ? '\t' : '\n');
+						}
+						g_string_append(x, "</tr>");
+					}
+					g_string_append(x, "</table>");
+				}
+				gtk_text_iter_forward_char(&it);
+				continue;
+			}
 			GdkPixbuf *pb = gtk_text_iter_get_pixbuf(&it);
 			if (pb) {
 				const char *name = g_object_get_data(G_OBJECT(pb), "notes-picture");
@@ -1285,6 +1653,8 @@ static void notes_view_init(NotesView *v)
 	g_signal_connect_after(b, "insert-text", G_CALLBACK(on_insert_after), v);
 	g_signal_connect(b, "insert-pixbuf", G_CALLBACK(on_pixbuf_before), v);
 	g_signal_connect_after(b, "insert-pixbuf", G_CALLBACK(on_pixbuf_after), v);
+	g_signal_connect(b, "insert-child-anchor", G_CALLBACK(on_anchor_before), v);
+	g_signal_connect_after(b, "insert-child-anchor", G_CALLBACK(on_anchor_after), v);
 	g_signal_connect(b, "delete-range", G_CALLBACK(on_delete_before), v);
 	g_signal_connect_after(b, "delete-range", G_CALLBACK(on_delete_after), v);
 	g_signal_connect(b, "begin-user-action", G_CALLBACK(on_begin_action), v);
@@ -1317,6 +1687,29 @@ static void line_words(GString *g, Line *l, gboolean html)
 {
 	for (guint k = 0; k < l->items->len; k++) {
 		Item *it = l->items->pdata[k];
+		if (it->table) {
+			if (html)
+				g_string_append(g, "<table>");
+			for (guint r = 0; r < it->table->len; r++) {
+				GPtrArray *row = it->table->pdata[r];
+				if (html)
+					g_string_append(g, "<tr>");
+				for (guint c = 0; c < row->len; c++) {
+					if (html) {
+						g_autofree char *esc = g_markup_escape_text(row->pdata[c], -1);
+						g_string_append_printf(g, "<td>%s</td>", esc);
+					} else {
+						g_string_append(g, row->pdata[c]);
+						g_string_append_c(g, c + 1 < row->len ? '\t' : '\n');
+					}
+				}
+				if (html)
+					g_string_append(g, "</tr>");
+			}
+			if (html)
+				g_string_append(g, "</table>");
+			continue;
+		}
 		if (it->picture) {
 			if (!html)
 				continue;

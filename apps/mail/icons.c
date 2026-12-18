@@ -320,6 +320,27 @@ void icon_draw(cairo_t *cr, IconId id, double x, double y, double s, const GdkRG
 		line(cr, .2, .7, .6, .7);
 		cairo_stroke(cr);
 		break;
+	case IC_EMOJI:
+		cairo_arc(cr, .5, .5, .38, 0, 2 * M_PI);
+		cairo_stroke(cr);
+		cairo_arc(cr, .37, .42, .045, 0, 2 * M_PI);
+		cairo_arc(cr, .63, .42, .045, 0, 2 * M_PI);
+		cairo_fill(cr);
+		cairo_arc(cr, .5, .52, .2, .15 * M_PI, .85 * M_PI);
+		cairo_stroke(cr);
+		break;
+	case IC_PHOTO:
+		rrect(cr, .12, .22, .76, .58, .06);
+		cairo_stroke(cr);
+		cairo_move_to(cr, .2, .72);
+		cairo_line_to(cr, .42, .46);
+		cairo_line_to(cr, .56, .6);
+		cairo_line_to(cr, .66, .5);
+		cairo_line_to(cr, .8, .72);
+		cairo_stroke(cr);
+		cairo_arc(cr, .66, .36, .06, 0, 2 * M_PI);
+		cairo_fill(cr);
+		break;
 	default:
 		break;
 	}

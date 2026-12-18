@@ -1,10 +1,15 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Calendar's window, laid out as Catalina's: a toolbar (Calendars, +, Day Week Month Year,
+/* Calendar's window, laid out as the Mac's: a toolbar (Calendars, +, Day Week Month Year,
  * search), the calendars down the side with a little month under them, and the view
  * with its title ("December 2026") and the arrows and Today beside it. */
 #include "cal.h"
 #define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
 #include "g4menu.h"
+#include "g4glass.h"
+#include "g4frame.h"
+
+#define FRAME_ROW 38            /* the toolbar's row, which the window's lights share (g4frame.h) */
+#define FRAME_LIGHTS 74         /* ...and the room they take at its left */
 
 #include <string.h>
 
@@ -238,12 +243,12 @@ static void side_header(GtkListBoxRow *row, GtkListBoxRow *before, gpointer u)
 	if (!h || strcmp(gtk_label_get_text(GTK_LABEL(h)), g)) {
 		h = gtk_label_new(g);
 		gtk_label_set_xalign(GTK_LABEL(h), 0);
-		gtk_style_context_add_class(gtk_widget_get_style_context(h), "heading");
+		gtk_style_context_add_class(gtk_widget_get_style_context(h), "g4-sidebar-heading");
 		gtk_list_box_row_set_header(row, h);
 	}
 }
 
-/* The coloured tick box, as Catalina's. */
+/* The coloured tick box, as the Mac's. */
 static gboolean draw_tick(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)u;
@@ -862,18 +867,11 @@ void window_show_event(const char *uid, gint64 when)
 	}
 }
 
-static void act_new_event(GtkMenuItem *i, gpointer u) { (void)i; (void)u; window_new_event(); }
-static void act_new_cal(GtkMenuItem *i, gpointer u) { (void)i; (void)u; new_calendar(); }
-static void act_import(GtkMenuItem *i, gpointer u) { (void)i; (void)u; import_dialog(GTK_WINDOW(main_window), NULL); }
 static void act_export(GtkMenuItem *i, gpointer u)
 {
 	(void)i; (void)u;
 	export_dialog(GTK_WINDOW(main_window), current_cal ? current_cal : store_default_calendar());
 }
-static void act_refresh(GtkMenuItem *i, gpointer u) { (void)i; (void)u; window_sync(TRUE); }
-static void act_today(GtkMenuItem *i, gpointer u) { (void)i; (void)u; on_today(NULL, NULL); }
-static void act_prefs(GtkMenuItem *i, gpointer u) { (void)i; prefs_open(GTK_WINDOW(main_window), GPOINTER_TO_INT(u)); }
-static void act_quit(GtkMenuItem *i, gpointer u) { (void)i; (void)u; gtk_widget_destroy(main_window); }
 
 static void go_to_date(void)
 {
@@ -896,7 +894,6 @@ static void go_to_date(void)
 	gtk_widget_destroy(d);
 }
 
-static void act_goto(GtkMenuItem *i, gpointer u) { (void)i; (void)u; go_to_date(); }
 
 static void act_about(GtkMenuItem *i, gpointer u)
 {
@@ -905,46 +902,6 @@ static void act_about(GtkMenuItem *i, gpointer u)
 			      "comments", "G4 Linux's calendar: local, or kept in step with iCloud, Fastmail and other CalDAV servers.",
 			      "logo-icon-name", "g4-calendar", "license-type", GTK_LICENSE_GPL_2_0,
 			      "website", "https://g4linux.com", NULL);
-}
-
-static GtkWidget *menu_item(GtkWidget *menu, const char *label, guint key, GdkModifierType mods, GCallback cb, gpointer u)
-{
-	GtkWidget *i = gtk_menu_item_new_with_label(label);
-	if (key) {
-		GtkWidget *l = gtk_bin_get_child(GTK_BIN(i));
-		gtk_accel_label_set_accel(GTK_ACCEL_LABEL(l), key, mods);
-	}
-	if (cb)
-		g_signal_connect(i, "activate", cb, u);
-	gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
-	return i;
-}
-
-static void menu_line(GtkWidget *menu)
-{
-	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-}
-
-static GtkWidget *make_menu(void)
-{
-	GtkWidget *m = gtk_menu_new();
-	menu_item(m, "New Event", GDK_KEY_n, GDK_CONTROL_MASK, G_CALLBACK(act_new_event), NULL);
-	menu_item(m, "New Calendar…", GDK_KEY_n, GDK_CONTROL_MASK | GDK_SHIFT_MASK, G_CALLBACK(act_new_cal), NULL);
-	menu_line(m);
-	menu_item(m, "Import…", GDK_KEY_o, GDK_CONTROL_MASK, G_CALLBACK(act_import), NULL);
-	menu_item(m, "Export Calendar…", 0, 0, G_CALLBACK(act_export), NULL);
-	menu_line(m);
-	menu_item(m, "Refresh Calendars", GDK_KEY_r, GDK_CONTROL_MASK, G_CALLBACK(act_refresh), NULL);
-	menu_item(m, "Go to Today", GDK_KEY_t, GDK_CONTROL_MASK, G_CALLBACK(act_today), NULL);
-	menu_item(m, "Go to Date…", GDK_KEY_t, GDK_CONTROL_MASK | GDK_SHIFT_MASK, G_CALLBACK(act_goto), NULL);
-	menu_line(m);
-	menu_item(m, "Settings…", GDK_KEY_comma, GDK_CONTROL_MASK, G_CALLBACK(act_prefs), GINT_TO_POINTER(0));
-	menu_item(m, "Accounts…", 0, 0, G_CALLBACK(act_prefs), GINT_TO_POINTER(1));
-	menu_line(m);
-	menu_item(m, "About Calendar", 0, 0, G_CALLBACK(act_about), NULL);
-	menu_item(m, "Quit Calendar", GDK_KEY_q, GDK_CONTROL_MASK, G_CALLBACK(act_quit), NULL);
-	gtk_widget_show_all(m);
-	return m;
 }
 
 /* ---- Keys: Control, or Command (Super), as on the Mac ---- */
@@ -1145,36 +1102,24 @@ static void menus_install(void)
 
 /* ---- The window ---- */
 
+/* Calendar's own looks; the toolbar, the Day/Week/Month/Year segments and the sidebar are the
+ * theme's (.g4-toolbar, .g4-segmented, .g4-sidebar), as every program's. */
 static const char CSS[] =
-	".g4cal .g4toolbar { padding: 6px 10px; background: shade(@theme_bg_color, 0.97); border-bottom: 1px solid alpha(@theme_fg_color, 0.14); }"
-	".g4cal .g4toolbar button { padding: 2px 12px; min-height: 20px; }"
-	".g4cal .views button { padding: 2px 16px; border-radius: 0; }"
-	".g4cal .views button:first-child { border-radius: 6px 0 0 6px; }"
-	".g4cal .views button:last-child { border-radius: 0 6px 6px 0; }"
-	".g4cal .views button:checked { background: alpha(@theme_fg_color, 0.62); color: @theme_base_color; border-color: alpha(@theme_fg_color, 0.62); }"
-	".g4cal .views button:checked label { color: @theme_base_color; }"
-	".g4cal .sidebar, .g4cal .sidebar list, .g4cal .sidebar viewport { background: mix(@theme_bg_color, @theme_fg_color, 0.055); }"
-	".g4cal .sidebar { border-right: 1px solid alpha(@theme_fg_color, 0.12); }"
-	".g4cal .sidebar row { padding: 3px 10px 3px 16px; background: none; outline: none; box-shadow: none; }"
-	".g4cal .sidebar row:selected { background: alpha(@theme_fg_color, 0.13); }"
-	".g4cal .sidebar row:selected label { color: @theme_fg_color; }"
-	".g4cal .sidebar .heading { font-size: 11px; font-weight: 700; color: alpha(@theme_fg_color, 0.48); padding: 10px 12px 3px; }"
-	".g4cal .sidebar .status { font-size: 11px; color: alpha(@theme_fg_color, 0.55); padding: 2px 12px; }"
-	".g4cal .sidebar .status.error { color: #d70015; }"
-	".g4cal .sidebar .mini { border-top: 1px solid alpha(@theme_fg_color, 0.10); }"
-	".g4cal .main { background: @theme_base_color; }"
-	".g4cal .title { font-size: 24px; color: @theme_fg_color; }"
-	".g4cal .subtitle { font-size: 13px; color: alpha(@theme_fg_color, 0.55); }"
-	".g4cal .nav button { padding: 1px 10px; min-height: 20px; }"
-	".g4cal .results row { border-bottom: 1px solid alpha(@theme_fg_color, 0.08); }"
+	".g4cal .g4-sidebar row { padding: 2px 10px 2px 16px; }"
+	".g4cal .sidebar-status { font-size: 11px; color: @g4_text_secondary; padding: 2px 12px; }"
+	".g4cal .sidebar-status.error { color: @g4_destructive; }"
+	".g4cal .mini { border-top: 1px solid @g4_separator; }"
+	".g4cal .title { font-size: 26px; color: @g4_text; }"
+	".g4cal .subtitle { font-size: 13px; color: @g4_text_secondary; }"
+	".g4cal .results row { border-bottom: 1px solid @g4_separator; }"
 	".g4cal popover.editor { padding: 0; }"
 	".g4cal popover.editor .title-entry { font-size: 17px; font-weight: 600; }"
 	".g4cal popover.editor entry.plain { border-color: transparent; background: transparent; box-shadow: none; }"
-	".g4cal popover.editor entry.plain:focus { border-color: alpha(@theme_selected_bg_color, 0.6); background: @theme_base_color; }"
-	".g4cal popover.editor .section { border-top: 1px solid alpha(@theme_fg_color, 0.10); padding: 8px 14px; }"
-	".g4cal popover.editor .key { color: alpha(@theme_fg_color, 0.55); }"
+	".g4cal popover.editor entry.plain:focus { border-color: alpha(@g4_accent, 0.6); background: @g4_content; }"
+	".g4cal popover.editor .section { border-top: 1px solid @g4_separator; padding: 8px 14px; }"
+	".g4cal popover.editor .key { color: @g4_text_secondary; }"
 	".g4cal popover.editor textview, .g4cal popover.editor textview text { background: transparent; }"
-	".g4cal .error { color: #d70015; }";
+	".g4cal .error { color: @g4_destructive; }";
 
 static void on_style(GtkWidget *w, gpointer u)
 {
@@ -1184,10 +1129,11 @@ static void on_style(GtkWidget *w, gpointer u)
 	gtk_widget_queue_draw(mini);
 }
 
-static void on_toggle_side(GtkToggleButton *b, gpointer u)
+/* (a plain button, as the Mac's: it doesn't stay in) */
+static void on_toggle_side(GtkButton *b, gpointer u)
 {
-	(void)u;
-	settings.sidebar = gtk_toggle_button_get_active(b);
+	(void)b; (void)u;
+	settings.sidebar = !settings.sidebar;
 	gtk_widget_set_visible(side, settings.sidebar);
 }
 
@@ -1323,21 +1269,27 @@ void window_new(void)
 	GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_add(GTK_CONTAINER(main_window), outer);
 
-	/* The toolbar. */
-	GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-	gtk_style_context_add_class(gtk_widget_get_style_context(bar), "g4toolbar");
-	cal_toggle = gtk_toggle_button_new_with_label("Calendars");
+	/* The toolbar, as the Mac's: Calendars and +, the views in the middle, the search. (Every
+	 * command is in the menu bar.) */
+	GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_style_context_add_class(gtk_widget_get_style_context(bar), "g4-toolbar");
+	/* no title bar: g4-wm's lights sit at the toolbar's left, in this room */
+	GtkWidget *lights = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	gtk_widget_set_size_request(lights, FRAME_LIGHTS - 8, -1);
+	gtk_box_pack_start(GTK_BOX(bar), lights, FALSE, FALSE, 0);
+	cal_toggle = gtk_button_new_with_label("Calendars");
 	gtk_widget_set_tooltip_text(cal_toggle, "Show or hide the calendar list");
 	gtk_widget_set_can_focus(cal_toggle, FALSE);
-	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(cal_toggle), settings.sidebar);
-	g_signal_connect(cal_toggle, "toggled", G_CALLBACK(on_toggle_side), NULL);
+	gtk_widget_set_valign(cal_toggle, GTK_ALIGN_CENTER);
+	g_signal_connect(cal_toggle, "clicked", G_CALLBACK(on_toggle_side), NULL);
 	gtk_box_pack_start(GTK_BOX(bar), cal_toggle, FALSE, FALSE, 0);
 	GtkWidget *plus = tool_button("+", "New event");
 	g_signal_connect(plus, "clicked", G_CALLBACK(on_plus), NULL);
 	gtk_box_pack_start(GTK_BOX(bar), plus, FALSE, FALSE, 0);
 	GtkWidget *views = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(views), "linked");
-	gtk_style_context_add_class(gtk_widget_get_style_context(views), "views");
+	gtk_style_context_add_class(gtk_widget_get_style_context(views), "g4-segmented");
+	gtk_widget_set_valign(views, GTK_ALIGN_CENTER);
 	static const char *const names[VIEW_COUNT] = {"Day", "Week", "Month", "Year"};
 	GSList *group = NULL;
 	for (int i = 0; i < VIEW_COUNT; i++) {
@@ -1351,13 +1303,6 @@ void window_new(void)
 	for (int i = 0; i < VIEW_COUNT; i++)
 		g_signal_connect(view_btn[i], "toggled", G_CALLBACK(on_view), GINT_TO_POINTER(i));
 	gtk_box_set_center_widget(GTK_BOX(bar), views);
-	GtkWidget *mb = gtk_menu_button_new();
-	gtk_button_set_image(GTK_BUTTON(mb), gtk_image_new_from_icon_name("open-menu-symbolic", GTK_ICON_SIZE_MENU));
-	gtk_widget_set_tooltip_text(mb, "More");
-	gtk_widget_set_can_focus(mb, FALSE);
-	gtk_widget_set_valign(mb, GTK_ALIGN_CENTER);
-	gtk_menu_button_set_popup(GTK_MENU_BUTTON(mb), make_menu());
-	gtk_box_pack_end(GTK_BOX(bar), mb, FALSE, FALSE, 0);
 	search = gtk_search_entry_new();
 	gtk_entry_set_placeholder_text(GTK_ENTRY(search), "Search");
 	gtk_entry_set_width_chars(GTK_ENTRY(search), 18);
@@ -1371,7 +1316,7 @@ void window_new(void)
 
 	/* The sidebar. */
 	side = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-	gtk_style_context_add_class(gtk_widget_get_style_context(side), "sidebar");
+	gtk_style_context_add_class(gtk_widget_get_style_context(side), "g4-sidebar");
 	gtk_widget_set_size_request(side, 196, -1);
 	cal_list = gtk_list_box_new();
 	gtk_list_box_set_header_func(GTK_LIST_BOX(cal_list), side_header, NULL, NULL);
@@ -1386,7 +1331,7 @@ void window_new(void)
 	status_label = gtk_label_new("");
 	gtk_label_set_xalign(GTK_LABEL(status_label), 0);
 	gtk_label_set_ellipsize(GTK_LABEL(status_label), PANGO_ELLIPSIZE_END);
-	gtk_style_context_add_class(gtk_widget_get_style_context(status_label), "status");
+	gtk_style_context_add_class(gtk_widget_get_style_context(status_label), "sidebar-status");
 	gtk_box_pack_start(GTK_BOX(st), status_spin, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(st), status_label, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(side), st, FALSE, FALSE, 0);
@@ -1397,7 +1342,7 @@ void window_new(void)
 
 	/* The view, with its title. */
 	GtkWidget *main = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-	gtk_style_context_add_class(gtk_widget_get_style_context(main), "main");
+	gtk_style_context_add_class(gtk_widget_get_style_context(main), "g4-content");
 	GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	gtk_widget_set_margin_start(head, 18);
 	gtk_widget_set_margin_end(head, 14);
@@ -1447,6 +1392,8 @@ void window_new(void)
 	gtk_box_pack_start(GTK_BOX(main), stack, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(body), main, TRUE, TRUE, 0);
 
+	g4_glass_attach(GTK_WINDOW(main_window), side);
+	g4_frame_integrate(GTK_WINDOW(main_window), bar, FRAME_ROW);
 	gtk_widget_show_all(outer);
 	gtk_widget_set_visible(side, settings.sidebar);
 	update_dark();

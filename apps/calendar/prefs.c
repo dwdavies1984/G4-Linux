@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Calendar's settings window, as Catalina's: General, Accounts, Alerts and Advanced
+/* Calendar's settings window, as the Mac's: General, Accounts, Alerts and Advanced
  * along the top. Changes take effect at once. */
 #include "cal.h"
 

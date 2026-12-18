@@ -1,11 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Notes' window: the folders on the left, the folder's notes in the middle (pinned
- * first), and the note on the right, with a toolbar over them as the Mac has it. A
+ * first), and the note on the right, with a toolbar over them as the Mac has it; or,
+ * in the gallery, the folder's notes as cards, a note opening across the window. A
  * note is saved a moment after each change, and when another is chosen or Notes
  * closes. */
 #include "notes.h"
 #define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
 #include "g4menu.h"
+#include "g4glass.h"
+#include "g4frame.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -16,19 +19,27 @@ typedef struct {
 	GtkWidget *side, *outer, *inner;
 	GtkWidget *folders, *notes, *list_stack, *list_empty;
 	GtkWidget *search, *date, *editor, *editor_stack;
-	GtkWidget *b_sidebar, *b_delete, *b_new, *b_style, *b_check, *b_picture;
+	GtkWidget *b_sidebar, *b_delete, *b_new, *b_style, *b_check, *b_picture, *b_table, *b_share;
+	GtkWidget *b_list, *b_gallery, *main_stack, *gallery;
 	gint64 folder;          /* the folder shown, or FOLDER_DELETED */
 	gint64 note;            /* the note shown, or 0 */
 	gboolean dirty, filling, sidebar;
+	gboolean as_gallery;    /* the notes as cards (View > as Gallery) */
+	gboolean opened;        /* ...and one of them open across the window */
 	guint save_id;
 	Sort sort;
 } Win;
 
 static Win w;
+
+#define FRAME_ROW 38            /* the toolbar's row, which the window's lights share (g4frame.h) */
+#define FRAME_LIGHTS 74         /* ...and the room they take at its left */
 GtkApplication *notes_app;
 
 static void show_note(gint64 id);
 static void fill_notes(gint64 select);
+static void fill_gallery(void);
+static void set_view(gboolean gallery, gboolean opened);
 static void fill_folders(void);
 static void menus_note(void);
 static void menus_undo(void);
@@ -163,6 +174,9 @@ static void settings_load(void)
 	get_int(k, "list-width", 150, 800, &set_list);
 	get_int(k, "sort", 0, 2, &sort);
 	get_int(k, "show-folders", 0, 1, &side);
+	int gallery = 0;
+	get_int(k, "gallery", 0, 1, &gallery);
+	w.as_gallery = gallery;
 	w.sort = sort;
 	w.sidebar = side;
 	set_folder = g_key_file_get_int64(k, "Notes", "folder", NULL);
@@ -188,6 +202,7 @@ static void settings_save(void)
 	g_key_file_set_integer(k, "Notes", "list-width", gtk_paned_get_position(GTK_PANED(w.inner)));
 	g_key_file_set_integer(k, "Notes", "sort", w.sort);
 	g_key_file_set_integer(k, "Notes", "show-folders", w.sidebar);
+	g_key_file_set_integer(k, "Notes", "gallery", w.as_gallery);
 	g_key_file_set_int64(k, "Notes", "folder", w.folder);
 	g_key_file_set_int64(k, "Notes", "note", w.note);
 	g_key_file_save_to_file(k, path, NULL);
@@ -274,6 +289,7 @@ static void row_fill(GtkListBoxRow *row, NoteInfo *n)
 		gtk_widget_destroy(old);
 	g_object_set_data(G_OBJECT(row), "pinned", GINT_TO_POINTER(n->pinned && !n->deleted));
 	GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	add_class(h, "g4-inset-line");      /* (the line under it starts at the words, as the Mac's) */
 	GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
 	GtkWidget *t = gtk_label_new(*n->title ? n->title : "New Note");
 	gtk_label_set_xalign(GTK_LABEL(t), 0);
@@ -335,6 +351,7 @@ static void notes_header(GtkListBoxRow *row, GtkListBoxRow *before, gpointer u)
 	GtkWidget *l = gtk_label_new(want);
 	gtk_label_set_xalign(GTK_LABEL(l), 0);
 	add_class(l, "list-heading");
+	add_class(l, "g4-sidebar-heading");
 	gtk_list_box_row_set_header(row, l);
 }
 
@@ -366,6 +383,8 @@ static void fill_notes(gint64 select)
 		gtk_list_box_select_row(GTK_LIST_BOX(w.notes), pick);
 	w.filling = FALSE;
 	show_note(pick ? get_id(pick) : 0);
+	if (w.as_gallery && !w.opened)
+		fill_gallery();
 }
 
 static void on_note_selected(GtkListBox *lb, GtkListBoxRow *row, gpointer u)
@@ -386,7 +405,16 @@ static void update_buttons(void)
 	gtk_widget_set_sensitive(w.b_style, have && !deleted);
 	gtk_widget_set_sensitive(w.b_check, have && !deleted);
 	gtk_widget_set_sensitive(w.b_picture, have && !deleted);
+	gtk_widget_set_sensitive(w.b_table, have && !deleted);
+	gtk_widget_set_sensitive(w.b_share, have);
 	gtk_widget_set_sensitive(w.b_new, TRUE);
+	if (w.as_gallery && !w.opened) {
+		/* (in the gallery the note's own buttons wait for a note to open) */
+		gtk_widget_set_sensitive(w.b_style, FALSE);
+		gtk_widget_set_sensitive(w.b_check, FALSE);
+		gtk_widget_set_sensitive(w.b_table, FALSE);
+		gtk_widget_set_sensitive(w.b_picture, FALSE);
+	}
 	menus_note();
 }
 
@@ -423,9 +451,8 @@ static GtkWidget *folder_row(gint64 id, const char *name, int count, const char 
 {
 	GtkWidget *row = gtk_list_box_row_new();
 	set_id(row, id);
+	(void)icon;     /* (the Mac's source list names its folders without pictures) */
 	GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 7);
-	GtkWidget *img = gtk_image_new_from_icon_name(icon, GTK_ICON_SIZE_MENU);
-	add_class(img, "folder-icon");
 	GtkWidget *l = gtk_label_new(name);
 	gtk_label_set_xalign(GTK_LABEL(l), 0);
 	gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
@@ -433,7 +460,6 @@ static GtkWidget *folder_row(gint64 id, const char *name, int count, const char 
 	g_snprintf(num, sizeof num, "%d", count);
 	GtkWidget *c = gtk_label_new(num);
 	add_class(c, "folder-count");
-	gtk_box_pack_start(GTK_BOX(h), img, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(h), l, TRUE, TRUE, 0);
 	gtk_box_pack_end(GTK_BOX(h), c, FALSE, FALSE, 0);
 	gtk_container_add(GTK_CONTAINER(row), h);
@@ -480,7 +506,7 @@ static void folder_heading(GtkListBoxRow *row, GtkListBoxRow *before, gpointer u
 		return;
 	GtkWidget *l = gtk_label_new("On My Mac");
 	gtk_label_set_xalign(GTK_LABEL(l), 0);
-	add_class(l, "list-heading");
+	add_class(l, "g4-sidebar-heading");
 	gtk_list_box_row_set_header(row, l);
 }
 
@@ -515,7 +541,11 @@ static void cmd_new_note(void)
 	gtk_entry_set_text(GTK_ENTRY(w.search), "");
 	w.filling = FALSE;
 	fill_folders();
+	if (w.as_gallery)
+		w.opened = TRUE;
 	fill_notes(id);
+	if (w.as_gallery)
+		set_view(TRUE, TRUE);
 	gtk_widget_grab_focus(w.editor);
 }
 
@@ -839,6 +869,204 @@ void notes_quit(void)
 	g_application_quit(G_APPLICATION(notes_app));
 }
 
+static void cmd_table(void)
+{
+	if (editing())
+		editor_insert_table(w.editor);
+}
+
+/* Share: the note in a new message (Mail), or as a file. */
+static void cmd_mail(void)
+{
+	if (!w.note)
+		return;
+	save_now();
+	NoteInfo *n = store_note_info(w.note);
+	g_autofree char *body = store_note_body(w.note);
+	g_autofree char *text = export_text(body);
+	g_autofree char *subj = g_uri_escape_string(n && *n->title ? n->title : "Note", NULL, FALSE);
+	g_autofree char *words = g_uri_escape_string(text, NULL, FALSE);
+	g_autofree char *uri = g_strdup_printf("mailto:?subject=%s&body=%s", subj, words);
+	note_info_free(n);
+	g_autoptr(GError) e = NULL;
+	if (!g_app_info_launch_default_for_uri(uri, NULL, &e))
+		tell("The note couldn't be put in a message.", e ? e->message : "");
+}
+
+/* ---- The gallery: the folder's notes as cards ---- */
+
+typedef struct {
+	char *title, *snippet, *picture;
+	GdkPixbuf *thumb;
+	gboolean tried;
+} Card;
+
+static void card_free(gpointer data)
+{
+	Card *c = data;
+	g_free(c->title);
+	g_free(c->snippet);
+	g_free(c->picture);
+	g_clear_object(&c->thumb);
+	g_free(c);
+}
+
+/* A card's paper: the note's first lines in small type, and its first picture under them. */
+static gboolean draw_card(GtkWidget *wd, cairo_t *cr, Card *c)
+{
+	int W = gtk_widget_get_allocated_width(wd), H = gtk_widget_get_allocated_height(wd);
+	GtkStyleContext *sc = gtk_widget_get_style_context(wd);
+	gtk_render_background(sc, cr, 0, 0, W, H);
+	gtk_render_frame(sc, cr, 0, 0, W, H);
+	GdkRGBA ink, soft;
+	if (!gtk_style_context_lookup_color(sc, "g4_text", &ink))
+		gtk_style_context_get_color(sc, gtk_style_context_get_state(sc), &ink);
+	if (!gtk_style_context_lookup_color(sc, "g4_text_secondary", &soft))
+		soft = ink;
+	PangoLayout *pl = gtk_widget_create_pango_layout(wd, NULL);
+	PangoFontDescription *fd = pango_font_description_from_string("Sans Bold");
+	pango_font_description_set_absolute_size(fd, 8 * PANGO_SCALE);
+	pango_layout_set_font_description(pl, fd);
+	pango_layout_set_width(pl, (W - 16) * PANGO_SCALE);
+	pango_layout_set_ellipsize(pl, PANGO_ELLIPSIZE_END);
+	pango_layout_set_text(pl, *c->title ? c->title : "New Note", -1);
+	gdk_cairo_set_source_rgba(cr, &ink);
+	cairo_move_to(cr, 8, 8);
+	pango_cairo_show_layout(cr, pl);
+	int y = 8 + 12;
+	if (*c->snippet) {
+		pango_font_description_set_weight(fd, PANGO_WEIGHT_NORMAL);
+		pango_font_description_set_absolute_size(fd, 7 * PANGO_SCALE);
+		pango_layout_set_font_description(pl, fd);
+		pango_layout_set_wrap(pl, PANGO_WRAP_WORD_CHAR);
+		pango_layout_set_height(pl, -2);
+		pango_layout_set_text(pl, c->snippet, -1);
+		gdk_cairo_set_source_rgba(cr, &soft);
+		cairo_move_to(cr, 8, y);
+		pango_cairo_show_layout(cr, pl);
+		int lh;
+		pango_layout_get_pixel_size(pl, NULL, &lh);
+		y += lh + 4;
+	}
+	pango_font_description_free(fd);
+	g_object_unref(pl);
+	if (c->picture && !c->tried) {
+		c->tried = TRUE;
+		c->thumb = picture_thumbnail(c->picture, 64);
+	}
+	if (c->thumb && y + 20 < H) {
+		int side = MIN(H - y - 6, W - 16);
+		cairo_save(cr);
+		cairo_translate(cr, (W - side) / 2.0, y);
+		double k = (double)side / gdk_pixbuf_get_width(c->thumb);
+		cairo_scale(cr, k, k);
+		gdk_cairo_set_source_pixbuf(cr, c->thumb, 0, 0);
+		cairo_paint(cr);
+		cairo_restore(cr);
+	}
+	return TRUE;
+}
+
+static GtkWidget *card_new(NoteInfo *n)
+{
+	Card *c = g_new0(Card, 1);
+	c->title = g_strdup(n->title);
+	c->snippet = g_strdup(n->snippet);
+	c->picture = g_strdup(n->picture);
+	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
+	add_class(box, "card");
+	GtkWidget *paper = gtk_drawing_area_new();
+	add_class(paper, "card-paper");
+	gtk_widget_set_size_request(paper, 140, 104);
+	g_object_set_data_full(G_OBJECT(paper), "card", c, card_free);
+	g_signal_connect(paper, "draw", G_CALLBACK(draw_card), c);
+	GtkWidget *t = gtk_label_new(*n->title ? n->title : "New Note");
+	gtk_label_set_ellipsize(GTK_LABEL(t), PANGO_ELLIPSIZE_END);
+	gtk_label_set_max_width_chars(GTK_LABEL(t), 18);
+	add_class(t, "card-title");
+	g_autofree char *when = short_date(w.sort == SORT_CREATED ? n->created : n->modified);
+	GtkWidget *d = gtk_label_new(when);
+	add_class(d, "card-date");
+	gtk_box_pack_start(GTK_BOX(box), paper, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(box), t, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(box), d, FALSE, FALSE, 0);
+	GtkWidget *child = gtk_flow_box_child_new();
+	set_id(child, n->id);
+	gtk_container_add(GTK_CONTAINER(child), box);
+	gtk_widget_show_all(child);
+	return child;
+}
+
+static void fill_gallery(void)
+{
+	GList *kids = gtk_container_get_children(GTK_CONTAINER(w.gallery));
+	for (GList *l = kids; l; l = l->next)
+		gtk_widget_destroy(l->data);
+	g_list_free(kids);
+	const char *q = gtk_entry_get_text(GTK_ENTRY(w.search));
+	g_autoptr(GPtrArray) notes = store_notes(w.folder, q, w.sort);
+	for (guint i = 0; i < notes->len; i++) {
+		GtkWidget *card = card_new(notes->pdata[i]);
+		gtk_flow_box_insert(GTK_FLOW_BOX(w.gallery), card, -1);
+		if (get_id(card) == w.note)
+			gtk_flow_box_select_child(GTK_FLOW_BOX(w.gallery), GTK_FLOW_BOX_CHILD(card));
+	}
+}
+
+static void on_card_selected(GtkFlowBox *fb, gpointer u)
+{
+	(void)u;
+	GList *sel = gtk_flow_box_get_selected_children(fb);
+	if (sel && get_id(sel->data) != w.note) {
+		GtkListBoxRow *row = row_of_note(get_id(sel->data));
+		if (row)
+			gtk_list_box_select_row(GTK_LIST_BOX(w.notes), row);
+	}
+	g_list_free(sel);
+}
+
+static void on_card_open(GtkFlowBox *fb, GtkFlowBoxChild *child, gpointer u)
+{
+	(void)fb; (void)u;
+	GtkListBoxRow *row = row_of_note(get_id(child));
+	if (row)
+		gtk_list_box_select_row(GTK_LIST_BOX(w.notes), row);
+	set_view(TRUE, TRUE);
+	gtk_widget_grab_focus(w.editor);
+}
+
+/* The list (the notes beside the note) or the gallery (cards; a note opened from it
+ * across the window, the gallery's button taking it back to the cards). */
+static void set_view(gboolean gallery, gboolean opened)
+{
+	save_now();
+	w.as_gallery = gallery;
+	w.opened = gallery && opened;
+	w.filling = TRUE;
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w.b_list), !gallery);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w.b_gallery), gallery);
+	w.filling = FALSE;
+	gtk_widget_set_visible(w.list_stack, !gallery);
+	if (gallery && !opened) {
+		fill_gallery();
+		gtk_stack_set_visible_child_name(GTK_STACK(w.main_stack), "gallery");
+	} else
+		gtk_stack_set_visible_child_name(GTK_STACK(w.main_stack), "panes");
+	update_buttons();
+}
+
+static void on_view_button(GtkButton *b, gpointer u)
+{
+	(void)u;
+	if (w.filling)
+		return;
+	/* (a click on either is that view, whichever way the button went) */
+	set_view(GTK_WIDGET(b) == w.b_gallery, FALSE);
+}
+
+static void cmd_as_list(void) { set_view(FALSE, FALSE); }
+static void cmd_as_gallery(void) { set_view(TRUE, FALSE); }
+
 /* ---- Menus: the menu bar's (g4menu.h), each item an action of Notes' ---- */
 
 typedef void (*Cmd)(void);
@@ -901,6 +1129,10 @@ ACTION(strike, cmd_strike)
 ACTION(indent, cmd_indent)
 ACTION(outdent, cmd_outdent)
 ACTION(sidebar, cmd_sidebar)
+ACTION(table, cmd_table)
+ACTION(as_list, cmd_as_list)
+ACTION(as_gallery, cmd_as_gallery)
+ACTION(mail, cmd_mail)
 
 static void act_sort(GSimpleAction *a, GVariant *v, gpointer u)
 {
@@ -931,6 +1163,8 @@ static const GActionEntry actions[] = {
 	{"underline", act_underline, NULL, NULL, NULL, {0}}, {"strikethrough", act_strike, NULL, NULL, NULL, {0}},
 	{"indent", act_indent, NULL, NULL, NULL, {0}}, {"outdent", act_outdent, NULL, NULL, NULL, {0}},
 	{"sort", NULL, "i", "0", act_sort, {0}}, {"folders", act_sidebar, NULL, NULL, NULL, {0}},
+	{"table", act_table, NULL, NULL, NULL, {0}}, {"as-list", act_as_list, NULL, NULL, NULL, {0}},
+	{"as-gallery", act_as_gallery, NULL, NULL, NULL, {0}}, {"mail-note", act_mail, NULL, NULL, NULL, {0}},
 };
 
 static const G4Menu menu[] = {
@@ -940,6 +1174,7 @@ static const G4Menu menu[] = {
 	{"New Note", "app.new-note", "<Primary>n"}, {"New Folder", "app.new-folder", "<Primary><Shift>n"},
 	{"-", NULL, NULL}, {"Close", "app.close", "<Primary>w"}, {"-", NULL, NULL},
 	{"Export as Text…", "app.export-text", NULL}, {"Export as Web Page…", "app.export-html", NULL},
+	{"Send in a Message", "app.mail-note", NULL},
 	{"-", NULL, NULL}, {"=", "pin", NULL},
 	{"Edit", NULL, NULL},
 	{"Undo", "app.undo", "<Primary>z"}, {"Redo", "app.redo", "<Primary><Shift>z"}, {"-", NULL, NULL},
@@ -954,7 +1189,7 @@ static const G4Menu menu[] = {
 	{"Bulleted List", "app.bulleted-list", "<Primary><Shift>7"}, {"Dashed List", "app.dashed-list", "<Primary><Shift>8"},
 	{"Numbered List", "app.numbered-list", "<Primary><Shift>9"}, {"-", NULL, NULL},
 	{"Checklist", "app.checklist", "<Primary><Shift>l"}, {"Mark as Checked", "app.mark-checked", "<Primary><Shift>u"},
-	{"-", NULL, NULL},
+	{"-", NULL, NULL}, {"Table", "app.table", "<Primary><Alt>t"}, {"-", NULL, NULL},
 	{"{Font", NULL, NULL},
 	{"Bold", "app.bold", "<Primary>b"}, {"Italic", "app.italic", "<Primary>i"},
 	{"Underline", "app.underline", "<Primary>u"}, {"Strikethrough", "app.strikethrough", NULL},
@@ -963,6 +1198,7 @@ static const G4Menu menu[] = {
 	{"Increase", "app.indent", "<Primary>bracketright"}, {"Decrease", "app.outdent", "<Primary>bracketleft"},
 	{"}", NULL, NULL},
 	{"View", NULL, NULL},
+	{"as List", "app.as-list", "<Primary>1"}, {"as Gallery", "app.as-gallery", "<Primary>2"}, {"-", NULL, NULL},
 	{"{Sort Notes By", NULL, NULL},
 	{"Date Edited", "app.sort(0)", NULL}, {"Date Created", "app.sort(1)", NULL}, {"Title", "app.sort(2)", NULL},
 	{"}", NULL, NULL},
@@ -998,6 +1234,8 @@ static void menus_note(void)
 	set_enabled("pin", n && !n->deleted);
 	set_enabled("export-text", w.note != 0);
 	set_enabled("export-html", w.note != 0);
+	set_enabled("mail-note", w.note != 0);
+	set_enabled("table", n && !n->deleted);
 	note_info_free(n);
 	menus_undo();
 }
@@ -1226,7 +1464,7 @@ static gboolean on_key(GtkWidget *wd, GdkEventKey *e, gpointer u)
 
 static GtkWidget *tool(const char *icon, const char *tip, Cmd cmd)
 {
-	GtkWidget *b = gtk_button_new_from_icon_name(icon, GTK_ICON_SIZE_BUTTON);
+	GtkWidget *b = icon ? gtk_button_new_from_icon_name(icon, GTK_ICON_SIZE_BUTTON) : gtk_button_new();
 	gtk_widget_set_tooltip_text(b, tip);
 	gtk_widget_set_focus_on_click(b, FALSE);
 	gtk_widget_set_valign(b, GTK_ALIGN_CENTER);
@@ -1235,13 +1473,47 @@ static GtkWidget *tool(const char *icon, const char *tip, Cmd cmd)
 	return b;
 }
 
+/* The table button's glyph, as the Mac's: a grid of cells, in the button's ink (no icon
+ * theme has one that says "table"). */
+static gboolean draw_table_glyph(GtkWidget *wd, cairo_t *cr, gpointer u)
+{
+	(void)u;
+	GtkStyleContext *sc = gtk_widget_get_style_context(wd);
+	GdkRGBA c;
+	gtk_style_context_get_color(sc, gtk_style_context_get_state(sc), &c);
+	gdk_cairo_set_source_rgba(cr, &c);
+	cairo_set_line_width(cr, 1.2);
+	double x = 1.5, y = 2.5, W = 13, H = 11;
+	cairo_rectangle(cr, x, y, W, H);
+	cairo_move_to(cr, x, y + H / 3);
+	cairo_line_to(cr, x + W, y + H / 3);
+	cairo_move_to(cr, x, y + 2 * H / 3);
+	cairo_line_to(cr, x + W, y + 2 * H / 3);
+	cairo_move_to(cr, x + W / 2, y);
+	cairo_line_to(cr, x + W / 2, y + H);
+	cairo_stroke(cr);
+	return TRUE;
+}
+
+static GtkWidget *table_glyph(void)
+{
+	GtkWidget *d = gtk_drawing_area_new();
+	gtk_widget_set_size_request(d, 16, 16);
+	g_signal_connect(d, "draw", G_CALLBACK(draw_table_glyph), NULL);
+	return d;
+}
+
 static void on_search(GtkSearchEntry *e, gpointer u)
 {
 	(void)e; (void)u;
 	if (w.filling)
 		return;
+	if (w.opened)
+		set_view(TRUE, FALSE);
 	fill_notes(searching() ? -1 : 0);
 }
+
+
 
 /* The window has gone, and Notes may stay running a while (linger.h): save what is
  * left to save (its parts are still there while "destroy" runs), then forget it all, so
@@ -1262,34 +1534,35 @@ static gboolean on_delete_event(GtkWidget *wd, GdkEvent *e, gpointer u)
 	return FALSE;
 }
 
+/* Notes' own looks (the shared ones, toolbar, sidebar and lists, are the theme's .g4-*) */
 static const char css[] =
-	".notes-window .sidebar { border-right: 1px solid @borders; }\n"
-	".notes-window .sidebar list { background-color: transparent; }\n"
-	".notes-window .sidebar list row { padding: 4px 10px 4px 14px; margin: 0 6px; border-radius: 6px; }\n"
-	".notes-window .sidebar list row:selected { background-color: alpha(@theme_fg_color, .13); color: @theme_fg_color; }\n"
-	".notes-window .sidebar list row:selected:focus { background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; }\n"
-	".notes-window .folder-icon { color: @theme_selected_bg_color; }\n"
-	".notes-window row:selected:focus .folder-icon { color: @theme_selected_fg_color; }\n"
-	".notes-window .folder-count { opacity: .55; }\n"
-	".notes-window .list-heading { font-size: 85%; font-weight: bold; opacity: .55; padding: 10px 14px 3px; }\n"
-	".notes-window .new-folder { margin: 6px; }\n"
-	".notes-window .notes-list row { padding: 8px 12px 8px 20px; border-bottom: 1px solid alpha(@borders, .8); }\n"
-	".notes-window .notes-list row:selected { background-color: alpha(@theme_fg_color, .1); color: @theme_fg_color; }\n"
-	".notes-window .notes-list row:selected:focus { background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; }\n"
+	".notes-window .folder-count { color: @g4_text_secondary; }\n"
+	".notes-window .notes-list row { padding: 0 0 0 20px; }\n"
+	".notes-window .notes-list row > box { padding: 8px 12px 8px 0; }\n"
+	".notes-window .notes-list .list-heading { padding: 10px 20px 3px; }\n"
+	".notes-window .notes-list row:selected .g4-inset-line, .notes-window .notes-list row:selected:backdrop .g4-inset-line { border-bottom-color: transparent; }\n"
 	".notes-window .note-title { font-weight: bold; }\n"
-	".notes-window .note-date { font-weight: 500; opacity: .85; }\n"
-	".notes-window .note-snippet, .notes-window .note-folder { opacity: .6; }\n"
+	".notes-window .note-date { font-weight: 500; }\n"
+	".notes-window .note-snippet, .notes-window .note-folder { color: @g4_text_secondary; }\n"
+	".notes-window row:selected .note-snippet, .notes-window row:selected .note-folder { color: inherit; }\n"
 	".notes-window .note-folder { font-size: 90%; }\n"
-	".notes-window .note-thumb { border-radius: 4px; }\n"
-	".notes-window .list-empty { opacity: .45; font-size: 120%; }\n"
-	".notes-window .note-pane, .notes-window .note-pane textview text { background-color: @theme_base_color; color: @theme_text_color; }\n"
-	".notes-window .note-when { opacity: .5; font-size: 90%; padding: 8px 0 2px; }\n"
-	".notes-window .notes-list-pane { border-right: 1px solid @borders; }\n"
-	".notes-window .tools { padding: 5px 8px; }\n"
-	".notes-window .tools button { min-width: 18px; padding: 3px 9px; }\n"
-	".notes-window .tools .style-button > label { font-weight: 600; }\n"
-	".notes-window menubar { padding: 0; box-shadow: none; border-bottom: 1px solid @borders; }\n"
-	".notes-window menubar > menuitem { padding: 2px 9px; }\n";
+	".notes-window .list-empty { color: @g4_text_tertiary; font-size: 120%; }\n"
+	".notes-window .note-pane textview text { background-color: @g4_content; color: @g4_text; }\n"
+	".notes-window .note-when { color: @g4_text_secondary; font-size: 90%; padding: 8px 0 2px; }\n"
+	".notes-window .style-button > label { font-weight: 600; }\n"
+	/* tables: hairlines between the cells */
+	".notes-window .notes-table { border: 1px solid @g4_separator; margin: 4px 0; }\n"
+	".notes-window .notes-table entry.cell { min-height: 24px; padding: 2px 6px; border: none; border-radius: 0;\n"
+	"  border-right: 1px solid @g4_separator; border-bottom: 1px solid @g4_separator; background-color: @g4_content; box-shadow: none; }\n"
+	".notes-window .notes-table entry.cell:focus { box-shadow: inset 0 0 0 2px @g4_focus_ring; }\n"
+	/* the gallery: paper cards, the chosen one ringed in the accent */
+	".notes-window .gallery { background-color: @g4_content; padding: 16px; }\n"
+	".notes-window .gallery flowboxchild { padding: 6px; border-radius: 8px; background: none; }\n"
+	".notes-window .gallery flowboxchild:selected { background: none; }\n"
+	".notes-window .card-paper { background-color: @g4_content; border: 1px solid @g4_separator; border-radius: 6px; }\n"
+	".notes-window .gallery flowboxchild:selected .card-paper { border: 2px solid @g4_accent; }\n"
+	".notes-window .card-title { font-size: 11px; color: @g4_text; }\n"
+	".notes-window .card-date { font-size: 10px; color: @g4_text_secondary; }\n";
 
 static void build(void)
 {
@@ -1301,39 +1574,70 @@ static void build(void)
 
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 
-	/* The toolbar: the folders, then delete and new, then the note's styles, then
-	 * the search. */
-	GtkWidget *tb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-	add_class(tb, "primary-toolbar");
-	add_class(tb, "tools");
+	/* The toolbar, as the Mac's: list or gallery, the folders, delete and new; the
+	 * note's table, checklist and styles; a picture and sharing; the search. */
+	GtkWidget *tb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	add_class(tb, "g4-toolbar");
+	/* no title bar: g4-wm's lights sit at the toolbar's left, in this room */
+	GtkWidget *lights = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	gtk_widget_set_size_request(lights, FRAME_LIGHTS - 8, -1);
+	gtk_box_pack_start(GTK_BOX(tb), lights, FALSE, FALSE, 0);
+	GtkWidget *views = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	add_class(views, "linked");
+	add_class(views, "g4-segmented");
+	w.b_list = gtk_toggle_button_new();
+	gtk_container_add(GTK_CONTAINER(w.b_list), gtk_image_new_from_icon_name("view-list-symbolic", GTK_ICON_SIZE_MENU));
+	gtk_widget_set_tooltip_text(w.b_list, "Show the notes in a list");
+	w.b_gallery = gtk_toggle_button_new();
+	gtk_container_add(GTK_CONTAINER(w.b_gallery), gtk_image_new_from_icon_name("view-grid-symbolic", GTK_ICON_SIZE_MENU));
+	gtk_widget_set_tooltip_text(w.b_gallery, "Show the notes as a gallery");
+	for (int i = 0; i < 2; i++) {
+		GtkWidget *b = i ? w.b_gallery : w.b_list;
+		gtk_widget_set_focus_on_click(b, FALSE);
+		g_signal_connect(b, "clicked", G_CALLBACK(on_view_button), NULL);
+		gtk_box_pack_start(GTK_BOX(views), b, FALSE, FALSE, 0);
+	}
+	gtk_widget_set_valign(views, GTK_ALIGN_CENTER);
 	w.b_sidebar = tool("sidebar-show-symbolic", "Show or hide the folders", cmd_sidebar);
 	w.b_delete = tool("user-trash-symbolic", "Delete the note", cmd_delete_note);
 	w.b_new = tool("document-edit-symbolic", "New note", cmd_new_note);
+	w.b_table = tool(NULL, "Add a table", cmd_table);
+	gtk_container_add(GTK_CONTAINER(w.b_table), table_glyph());
+	w.b_check = tool("checkbox-checked-symbolic", "Make a checklist", cmd_checklist);
 	w.b_style = gtk_button_new_with_label("Aa");
 	gtk_widget_set_tooltip_text(w.b_style, "Title, headings and lists");
 	gtk_widget_set_focus_on_click(w.b_style, FALSE);
+	gtk_widget_set_valign(w.b_style, GTK_ALIGN_CENTER);
 	add_class(w.b_style, "style-button");
 	g_signal_connect(w.b_style, "clicked", G_CALLBACK(on_style_button), NULL);
-	w.b_check = tool("checkbox-checked-symbolic", "Make a checklist", cmd_checklist);
 	w.b_picture = tool("image-x-generic-symbolic", "Add a picture", cmd_picture);
+	w.b_share = gtk_menu_button_new();
+	gtk_container_add(GTK_CONTAINER(w.b_share), gtk_image_new_from_icon_name("document-send-symbolic", GTK_ICON_SIZE_MENU));
+	gtk_widget_set_tooltip_text(w.b_share, "Share the note");
+	gtk_widget_set_focus_on_click(w.b_share, FALSE);
+	gtk_widget_set_valign(w.b_share, GTK_ALIGN_CENTER);
+	GMenu *share = g_menu_new();
+	g_menu_append(share, "Mail", "app.mail-note");
+	g_menu_append(share, "Export as Text…", "app.export-text");
+	g_menu_append(share, "Export as Web Page…", "app.export-html");
+	gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(w.b_share), G_MENU_MODEL(share));
+	g_object_unref(share);
 	w.search = gtk_search_entry_new();
 	gtk_entry_set_placeholder_text(GTK_ENTRY(w.search), "Search");
 	gtk_entry_set_width_chars(GTK_ENTRY(w.search), 18);
+	gtk_widget_set_valign(w.search, GTK_ALIGN_CENTER);
 	g_signal_connect(w.search, "search-changed", G_CALLBACK(on_search), NULL);
-	gtk_box_pack_start(GTK_BOX(tb), w.b_sidebar, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(tb), gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0), FALSE, FALSE, 6);
-	gtk_box_pack_start(GTK_BOX(tb), w.b_delete, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(tb), w.b_new, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(tb), gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0), FALSE, FALSE, 6);
-	gtk_box_pack_start(GTK_BOX(tb), w.b_style, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(tb), w.b_check, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(tb), w.b_picture, FALSE, FALSE, 0);
+	GtkWidget *order[] = {views, w.b_sidebar, NULL, w.b_delete, w.b_new, NULL, w.b_table, w.b_check, w.b_style,
+			      NULL, w.b_picture, w.b_share};
+	for (guint i = 0; i < G_N_ELEMENTS(order); i++)
+		gtk_box_pack_start(GTK_BOX(tb), order[i] ? order[i] : gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0), FALSE,
+				   FALSE, order[i] ? 0 : 6);
 	gtk_box_pack_end(GTK_BOX(tb), w.search, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), tb, FALSE, FALSE, 0);
 
-	/* The folders. */
+	/* The folders: the sidebar (the one widget that paints it: glass may frost it). */
 	w.side = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-	add_class(w.side, "sidebar");
+	add_class(w.side, "g4-sidebar");
 	w.folders = gtk_list_box_new();
 	gtk_list_box_set_header_func(GTK_LIST_BOX(w.folders), folder_heading, NULL, NULL);
 	g_signal_connect(w.folders, "row-selected", G_CALLBACK(on_folder_selected), NULL);
@@ -1347,9 +1651,11 @@ static void build(void)
 	gtk_button_set_always_show_image(GTK_BUTTON(nf), TRUE);
 	gtk_button_set_relief(GTK_BUTTON(nf), GTK_RELIEF_NONE);
 	gtk_widget_set_halign(nf, GTK_ALIGN_START);
-	add_class(nf, "new-folder");
 	g_signal_connect_swapped(nf, "clicked", G_CALLBACK(cmd_new_folder), NULL);
-	gtk_box_pack_end(GTK_BOX(w.side), nf, FALSE, FALSE, 0);
+	GtkWidget *foot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	add_class(foot, "g4-sidebar-footer");
+	gtk_box_pack_start(GTK_BOX(foot), nf, FALSE, FALSE, 0);
+	gtk_box_pack_end(GTK_BOX(w.side), foot, FALSE, FALSE, 0);
 
 	/* The notes. */
 	w.notes = gtk_list_box_new();
@@ -1364,6 +1670,8 @@ static void build(void)
 	add_class(w.list_empty, "list-empty");
 	w.list_stack = gtk_stack_new();
 	add_class(w.list_stack, "notes-list-pane");
+	add_class(w.list_stack, "g4-content");
+	add_class(w.notes, "g4-inset-list");
 	gtk_stack_add_named(GTK_STACK(w.list_stack), nsw, "list");
 	GtkWidget *empty_bg = gtk_event_box_new();
 	add_class(empty_bg, "view");
@@ -1373,6 +1681,7 @@ static void build(void)
 	/* The note. */
 	GtkWidget *pane = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	add_class(pane, "note-pane");
+	add_class(pane, "g4-content");
 	w.date = gtk_label_new("");
 	add_class(w.date, "note-when");
 	w.editor = editor_new();
@@ -1386,15 +1695,35 @@ static void build(void)
 	gtk_stack_add_named(GTK_STACK(w.editor_stack), pane, "note");
 	GtkWidget *none = gtk_event_box_new();
 	add_class(none, "note-pane");
+	add_class(none, "g4-content");
 	gtk_stack_add_named(GTK_STACK(w.editor_stack), none, "none");
 
 	w.inner = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
 	gtk_paned_pack1(GTK_PANED(w.inner), w.list_stack, FALSE, FALSE);
 	gtk_paned_pack2(GTK_PANED(w.inner), w.editor_stack, TRUE, FALSE);
 	gtk_paned_set_position(GTK_PANED(w.inner), set_list);
+	/* the gallery: the cards, in place of the list and the note */
+	w.gallery = gtk_flow_box_new();
+	add_class(w.gallery, "gallery");
+	gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(w.gallery), GTK_SELECTION_SINGLE);
+	gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(w.gallery), TRUE);
+	gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(w.gallery), 12);
+	gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(w.gallery), 18);
+	gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(w.gallery), 14);
+	gtk_widget_set_valign(w.gallery, GTK_ALIGN_START);
+	g_signal_connect(w.gallery, "selected-children-changed", G_CALLBACK(on_card_selected), NULL);
+	g_signal_connect(w.gallery, "child-activated", G_CALLBACK(on_card_open), NULL);
+	GtkWidget *gsw = gtk_scrolled_window_new(NULL, NULL);
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(gsw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+	add_class(gsw, "g4-content");
+	gtk_container_add(GTK_CONTAINER(gsw), w.gallery);
+	w.main_stack = gtk_stack_new();
+	gtk_stack_add_named(GTK_STACK(w.main_stack), w.inner, "panes");
+	gtk_stack_add_named(GTK_STACK(w.main_stack), gsw, "gallery");
+
 	w.outer = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
 	gtk_paned_pack1(GTK_PANED(w.outer), w.side, FALSE, FALSE);
-	gtk_paned_pack2(GTK_PANED(w.outer), w.inner, TRUE, FALSE);
+	gtk_paned_pack2(GTK_PANED(w.outer), w.main_stack, TRUE, FALSE);
 	gtk_paned_set_position(GTK_PANED(w.outer), set_side);
 	gtk_box_pack_start(GTK_BOX(box), w.outer, TRUE, TRUE, 0);
 	gtk_container_add(GTK_CONTAINER(win), box);
@@ -1402,8 +1731,11 @@ static void build(void)
 	g_signal_connect(win, "key-press-event", G_CALLBACK(on_key), NULL);
 	g_signal_connect(win, "delete-event", G_CALLBACK(on_delete_event), NULL);
 	g_signal_connect(win, "destroy", G_CALLBACK(on_win_destroy), NULL);
+	g4_glass_attach(w.win, w.side);
+	g4_frame_integrate(w.win, tb, FRAME_ROW);
 	gtk_widget_show_all(box);
 	gtk_widget_set_visible(w.side, w.sidebar);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w.b_list), TRUE);
 }
 
 /* ---- Tests: G4_NOTES_TEST="step,step,..." a step every 0.7 s ---- */
@@ -1477,6 +1809,29 @@ static gboolean test_step(gpointer u)
 	else if (!strcmp(s, "quit")) cmd_quit();
 	else if (!strcmp(s, "stylemenu")) gtk_button_clicked(GTK_BUTTON(w.b_style));
 	else if (!strcmp(s, "sidebar")) cmd_sidebar();
+	else if (!strcmp(s, "table")) cmd_table();
+	else if (!strcmp(s, "gallery")) set_view(TRUE, FALSE);
+	else if (!strcmp(s, "list")) set_view(FALSE, FALSE);
+	else if (g_str_has_prefix(s, "lastcell=")) {
+		GtkWidget *f = gtk_window_get_focus(w.win);
+		if (GTK_IS_ENTRY(f))
+			gtk_entry_set_text(GTK_ENTRY(f), s + 9);
+	} else if (g_str_has_prefix(s, "cell=")) {
+		/* cell=WORDS: into the cell with the focus, then to the next (Tab) */
+		GtkWidget *f = gtk_window_get_focus(w.win);
+		if (GTK_IS_ENTRY(f)) {
+			gtk_entry_set_text(GTK_ENTRY(f), s + 5);
+			GdkEvent *ev = gdk_event_new(GDK_KEY_PRESS);
+			ev->key.window = g_object_ref(gtk_widget_get_window(f));
+			ev->key.keyval = GDK_KEY_Tab;
+			gtk_widget_event(f, ev);
+			gdk_event_free(ev);
+		}
+	} else if (g_str_has_prefix(s, "open=")) {
+		GtkFlowBoxChild *c = gtk_flow_box_get_child_at_index(GTK_FLOW_BOX(w.gallery), atoi(s + 5));
+		if (c)
+			on_card_open(GTK_FLOW_BOX(w.gallery), c, NULL);
+	}
 	else if (g_str_has_prefix(s, "search=")) gtk_entry_set_text(GTK_ENTRY(w.search), s + 7);
 	else if (g_str_has_prefix(s, "newfolder=")) {
 		w.folder = store_folder_new(s + 10);
@@ -1573,6 +1928,8 @@ void notes_startup(void)
 	w.folder = set_folder;
 	fill_folders();
 	fill_notes(set_note ? set_note : 0);
+	if (w.as_gallery)
+		set_view(TRUE, FALSE);
 	const char *test = g_getenv("G4_NOTES_TEST");
 	if (test && *test) {
 		test_steps = g_strsplit(test, ",", -1);
@@ -1590,6 +1947,8 @@ void notes_activate(void)
 		w.folder = set_folder;
 		fill_folders();
 		fill_notes(set_note ? set_note : 0);
+		if (w.as_gallery)
+			set_view(TRUE, FALSE);
 	}
 	gtk_window_present(w.win);
 }

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* The card, as Catalina's: the picture in a circle (or the initials), the name large and
+/* The card, as the Mac's: the picture in a circle (or the initials), the name large and
  * the company under it, then each phone, email, address and web page with its label,
  * the birthday and the notes. Edit turns it into fields where it stands: a red minus
  * takes a line away, "add phone" (and so on) adds one, and the labels can be any word. */
@@ -471,11 +471,16 @@ static void build(void)
 		gtk_widget_set_sensitive(edit_btn, FALSE);
 		gtk_widget_set_sensitive(share_btn, FALSE);
 		gtk_button_set_label(GTK_BUTTON(edit_btn), "Edit");
+		gtk_style_context_remove_class(gtk_widget_get_style_context(edit_btn), "done");
 		return;
 	}
 	gtk_widget_set_sensitive(edit_btn, book_writable(cur->book));
 	gtk_widget_set_sensitive(share_btn, TRUE);
 	gtk_button_set_label(GTK_BUTTON(edit_btn), editing ? "Done" : "Edit");
+	if (editing)
+		gtk_style_context_add_class(gtk_widget_get_style_context(edit_btn), "done");
+	else
+		gtk_style_context_remove_class(gtk_widget_get_style_context(edit_btn), "done");
 	gtk_box_pack_start(GTK_BOX(content), header(), FALSE, FALSE, 0);
 	rule(content);
 	static const char *const urls[F_KINDS] = {"tel:", "mailto:", NULL, ""};
@@ -691,6 +696,7 @@ GtkWidget *card_new(void)
 	frows = g_ptr_array_new_with_free_func((GDestroyNotify)frow_free);
 	root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(root), "card");
+	gtk_style_context_add_class(gtk_widget_get_style_context(root), "g4-content");
 	GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
@@ -704,11 +710,6 @@ GtkWidget *card_new(void)
 	gtk_widget_set_tooltip_text(add, "New contact or group");
 	gtk_menu_button_set_popup(GTK_MENU_BUTTON(add), window_add_menu());
 	gtk_box_pack_start(GTK_BOX(bar), add, FALSE, FALSE, 0);
-	GtkWidget *more = gtk_menu_button_new();
-	gtk_button_set_image(GTK_BUTTON(more), gtk_image_new_from_icon_name("open-menu-symbolic", GTK_ICON_SIZE_MENU));
-	gtk_widget_set_tooltip_text(more, "More");
-	gtk_menu_button_set_popup(GTK_MENU_BUTTON(more), window_more_menu());
-	gtk_box_pack_end(GTK_BOX(bar), more, FALSE, FALSE, 0);
 	share_btn = gtk_button_new_from_icon_name("document-send-symbolic", GTK_ICON_SIZE_MENU);
 	gtk_widget_set_tooltip_text(share_btn, "Export this card");
 	g_signal_connect(share_btn, "clicked", G_CALLBACK(on_share), NULL);

@@ -55,6 +55,7 @@ typedef struct {
 	int font_size;          /* points */
 	gboolean mono;          /* use the fixed-width font */
 	gboolean wrap, line_numbers, colours;
+	gboolean rich;          /* new documents are rich text, as TextEdit's are */
 	int tab_width;
 	int width, height;      /* new windows' size */
 } Settings;
@@ -62,6 +63,30 @@ typedef struct {
 extern Settings settings;
 void settings_load(void);
 void settings_save(void);
+
+/* ---- Rich text: rich.c (fonts, sizes, styles, colours, alignment, spacing, indents and
+ * lists on a document's text, read and written as RTF; the format bar and the ruler) ---- */
+
+typedef struct Rich Rich;
+
+/* A rich document's view: its tags, the format bar and the ruler (rich_bar, rich_ruler, for
+ * the window to place). changed(data) is called when the formatting changes. */
+Rich *rich_new(GtkTextView *view, void (*changed)(gpointer), gpointer data);
+GtkWidget *rich_bar(Rich *r);
+GtkWidget *rich_ruler(Rich *r);
+/* Done with it: plain, to take the formatting off and the bar and ruler away (Make Plain
+ * Text); otherwise the window has gone. */
+void rich_free(Rich *r, gboolean plain);
+/* Is it RTF? By its first bytes, or with none read, its name. */
+gboolean rich_is_rtf(const char *path, const char *head, gsize len);
+gboolean rich_load(Rich *r, const char *data, gsize len, GError **error);
+char *rich_save(Rich *r, gsize *len);
+/* "bold", "italic", "underline", "strikethrough", "bigger", "smaller" (on the selection, or
+ * what's typed next), "left", "centre", "right", "justify", "bullets", "numbers", "no-list"
+ * (on the selection's paragraphs) */
+void rich_command(Rich *r, const char *what);
+void rich_set_font(Rich *r, const char *family, double size);
+gboolean rich_key(Rich *r, GdkEventKey *e);       /* Return in a list */
 
 /* ---- Windows: window.c ---- */
 

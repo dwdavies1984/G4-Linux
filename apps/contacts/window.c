@@ -1,10 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Contacts' window, laid out as Catalina's: the groups down the side (All Contacts, then
+/* Contacts' window, laid out as the Mac's: the groups down the side (All Contacts, then
  * each account's and On My Mac's), the people in the middle with search above them, and
  * the card on the right. Drag a person onto a group to add them to it. */
 #include "contacts.h"
 #define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
 #include "g4menu.h"
+#include "g4glass.h"
+#include "g4frame.h"
+
+#define FRAME_ROW 30            /* the top row: the lights over the sidebar (g4frame.h) */
 
 #include <string.h>
 
@@ -317,7 +321,7 @@ static void side_header(GtkListBoxRow *row, GtkListBoxRow *before, gpointer u)
 	}
 	GtkWidget *l = gtk_label_new(h);
 	gtk_label_set_xalign(GTK_LABEL(l), 0);
-	gtk_style_context_add_class(gtk_widget_get_style_context(l), "heading");
+	gtk_style_context_add_class(gtk_widget_get_style_context(l), "g4-sidebar-heading");
 	gtk_list_box_row_set_header(row, l);
 }
 
@@ -702,16 +706,12 @@ static gboolean sync_tick(gpointer u)
 
 static void act_new(GtkMenuItem *i, gpointer u) { (void)i; window_new_contact(GPOINTER_TO_INT(u)); }
 static void act_new_group(GtkMenuItem *i, gpointer u) { (void)i; (void)u; window_new_group(); }
-static void act_import(GtkMenuItem *i, gpointer u) { (void)i; (void)u; window_import(NULL); }
 static void act_export_all(GtkMenuItem *i, gpointer u)
 {
 	(void)i; (void)u;
 	g_autoptr(GPtrArray) list = store_people(cur_book, cur_group, gtk_entry_get_text(GTK_ENTRY(search)));
 	export_cards(list, cur_group ? cur_group->display : "Contacts");
 }
-static void act_refresh(GtkMenuItem *i, gpointer u) { (void)i; (void)u; window_sync(TRUE); }
-static void act_prefs(GtkMenuItem *i, gpointer u) { (void)i; prefs_open(GTK_WINDOW(main_window), GPOINTER_TO_INT(u)); }
-static void act_quit(GtkMenuItem *i, gpointer u) { (void)i; (void)u; gtk_widget_destroy(main_window); }
 static void act_about(GtkMenuItem *i, gpointer u)
 {
 	(void)i; (void)u;
@@ -736,22 +736,6 @@ GtkWidget *window_add_menu(void)
 	mitem(m, "New Contact", GDK_KEY_n, GDK_CONTROL_MASK, G_CALLBACK(act_new), GINT_TO_POINTER(0));
 	mitem(m, "New Company", 0, 0, G_CALLBACK(act_new), GINT_TO_POINTER(1));
 	mitem(m, "New Group", GDK_KEY_n, GDK_CONTROL_MASK | GDK_SHIFT_MASK, G_CALLBACK(act_new_group), NULL);
-	gtk_widget_show_all(m);
-	return m;
-}
-
-GtkWidget *window_more_menu(void)
-{
-	GtkWidget *m = gtk_menu_new();
-	mitem(m, "Import…", GDK_KEY_o, GDK_CONTROL_MASK, G_CALLBACK(act_import), NULL);
-	mitem(m, "Export vCards…", 0, 0, G_CALLBACK(act_export_all), NULL);
-	gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
-	mitem(m, "Refresh", GDK_KEY_r, GDK_CONTROL_MASK, G_CALLBACK(act_refresh), NULL);
-	mitem(m, "Settings…", GDK_KEY_comma, GDK_CONTROL_MASK, G_CALLBACK(act_prefs), GINT_TO_POINTER(0));
-	mitem(m, "Accounts…", 0, 0, G_CALLBACK(act_prefs), GINT_TO_POINTER(1));
-	gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
-	mitem(m, "About Contacts", 0, 0, G_CALLBACK(act_about), NULL);
-	mitem(m, "Quit Contacts", GDK_KEY_q, GDK_CONTROL_MASK, G_CALLBACK(act_quit), NULL);
 	gtk_widget_show_all(m);
 	return m;
 }
@@ -858,32 +842,34 @@ static void menus_install(void)
 
 /* ---- The window ---- */
 
+/* Contacts' own looks; the sidebar and its headings are the theme's (.g4-sidebar...). */
 static const char CSS[] =
-	".g4contacts .sidebar, .g4contacts .sidebar list { background: mix(@theme_bg_color, @theme_fg_color, 0.055); }"
-	".g4contacts .sidebar { border-right: 1px solid alpha(@theme_fg_color, 0.12); }"
-	".g4contacts .sidebar row { padding: 4px 10px 4px 22px; background: none; }"
-	".g4contacts .sidebar row.all { padding-left: 12px; }"
-	".g4contacts .sidebar row:selected { background: alpha(@theme_fg_color, 0.16); }"
-	".g4contacts .sidebar row:selected label { color: @theme_fg_color; }"
-	".g4contacts .sidebar .heading { font-size: 11px; font-weight: 700; color: alpha(@theme_fg_color, 0.48); padding: 12px 12px 3px; }"
-	".g4contacts .sidebar .status { font-size: 11px; color: alpha(@theme_fg_color, 0.55); padding: 2px 12px 6px; }"
-	".g4contacts .sidebar .status.error, .g4contacts .error { color: #d70015; }"
-	".g4contacts .people-pane { background: @theme_base_color; border-right: 1px solid alpha(@theme_fg_color, 0.12); }"
+	".g4contacts .g4-sidebar row { padding: 0 10px 0 22px; }"
+	".g4contacts .g4-sidebar row.all { padding-left: 12px; }"
+	".g4contacts .sidebar-status { font-size: 11px; color: @g4_text_secondary; padding: 2px 12px 6px; }"
+	".g4contacts .sidebar-status.error, .g4contacts .error { color: @g4_destructive; }"
+	".g4contacts .people-pane { border-right: 1px solid @g4_separator; }"
 	".g4contacts .people row { padding: 5px 14px; }"
-	".g4contacts .people row:selected { background: alpha(@theme_fg_color, 0.14); }"
-	".g4contacts .people row:selected label { color: @theme_fg_color; }"
-	".g4contacts .people-pane .count { font-size: 11px; color: alpha(@theme_fg_color, 0.5); padding: 4px; }"
-	".g4contacts .card { background: @theme_base_color; }"
+	".g4contacts .people row:selected, .g4contacts .people row:selected:backdrop { background: @g4_sidebar_selection; }"
+	".g4contacts .people row:selected label { color: @g4_text; }"
+	".g4contacts .people-pane .count { font-size: 11px; color: @g4_text_secondary; padding: 4px; }"
 	".g4contacts .card .name { font-size: 22px; }"
-	".g4contacts .card .company { color: alpha(@theme_fg_color, 0.55); font-size: 14px; }"
-	".g4contacts .card .key { color: alpha(@theme_fg_color, 0.5); font-size: 12px; }"
-	".g4contacts .card .key-edit { color: @theme_selected_bg_color; font-size: 12px; }"
-	".g4contacts .card .rule { background: alpha(@theme_fg_color, 0.09); min-height: 1px; }"
-	".g4contacts .card .add-link { padding: 0 4px; min-height: 0; color: @theme_selected_bg_color; }"
+	".g4contacts .card .company { color: @g4_text_secondary; font-size: 14px; }"
+	".g4contacts .card .key { color: @g4_text_secondary; font-size: 12px; }"
+	".g4contacts .card .key-edit { color: @g4_accent; font-size: 12px; }"
+	".g4contacts .card .rule { background: @g4_separator; min-height: 1px; }"
+	".g4contacts .card .add-link { padding: 0 4px; min-height: 0; color: @g4_accent; }"
 	".g4contacts .card .minus { min-height: 16px; min-width: 16px; padding: 0; border-radius: 9px; background: #ff3b30;"
 	"  color: white; border: none; font-weight: 700; }"
-	".g4contacts .card .bottom { border-top: 1px solid alpha(@theme_fg_color, 0.10); padding: 8px 12px; }"
-	".g4contacts .card .empty { color: alpha(@theme_fg_color, 0.4); font-size: 16px; }";
+	".g4contacts .card .bottom { border-top: 1px solid @g4_separator; padding: 8px 12px; }"
+	".g4contacts .card .empty { color: @g4_text_tertiary; font-size: 16px; }"
+	/* editing, as the Mac's card: the labels blue words with a chevron, the fields bare until chosen, Done in the accent */
+	".g4contacts .card combobox button.combo, .g4contacts .card combobox entry { border-color: transparent; background: transparent; box-shadow: none; }"
+	".g4contacts .card combobox entry { color: @g4_accent; }"
+	".g4contacts .card combobox button.combo arrow { background: none; color: @g4_accent; margin: 0; }"
+	".g4contacts .card entry { border-color: transparent; background-color: transparent; box-shadow: none; }"
+	".g4contacts .card entry:focus { border-color: @g4_accent; background-color: @g4_content; box-shadow: 0 0 0 2px @g4_focus_ring inset; }"
+	".g4contacts .card button.done label { color: @g4_accent; font-weight: 600; }";
 
 static void on_style(GtkWidget *w, gpointer u)
 {
@@ -982,8 +968,9 @@ void window_new(void)
 
 	/* Groups. */
 	GtkWidget *sbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-	gtk_style_context_add_class(gtk_widget_get_style_context(sbox), "sidebar");
+	gtk_style_context_add_class(gtk_widget_get_style_context(sbox), "g4-sidebar");   /* (glass may frost it) */
 	gtk_widget_set_size_request(sbox, 180, -1);
+	gtk_box_pack_start(GTK_BOX(sbox), g4_frame_lights_space(FRAME_ROW), FALSE, FALSE, 0);
 	side = gtk_list_box_new();
 	gtk_list_box_set_header_func(GTK_LIST_BOX(side), side_header, NULL, NULL);
 	g_signal_connect(side, "row-selected", G_CALLBACK(on_side), NULL);
@@ -997,7 +984,7 @@ void window_new(void)
 	status_label = gtk_label_new("");
 	gtk_label_set_xalign(GTK_LABEL(status_label), 0);
 	gtk_label_set_ellipsize(GTK_LABEL(status_label), PANGO_ELLIPSIZE_END);
-	gtk_style_context_add_class(gtk_widget_get_style_context(status_label), "status");
+	gtk_style_context_add_class(gtk_widget_get_style_context(status_label), "sidebar-status");
 	gtk_box_pack_start(GTK_BOX(st), status_spin, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(st), status_label, TRUE, TRUE, 0);
 	gtk_box_pack_end(GTK_BOX(sbox), st, FALSE, FALSE, 0);
@@ -1006,6 +993,7 @@ void window_new(void)
 	/* People. */
 	GtkWidget *pbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(pbox), "people-pane");
+	gtk_style_context_add_class(gtk_widget_get_style_context(pbox), "g4-content");
 	gtk_widget_set_size_request(pbox, 230, -1);
 	search = gtk_search_entry_new();
 	gtk_entry_set_placeholder_text(GTK_ENTRY(search), "Search");
@@ -1030,6 +1018,8 @@ void window_new(void)
 	/* The card. */
 	gtk_box_pack_start(GTK_BOX(body), card_new(), TRUE, TRUE, 0);
 
+	g4_glass_attach(GTK_WINDOW(main_window), sbox);
+	g4_frame_integrate(GTK_WINDOW(main_window), sbox, FRAME_ROW);
 	gtk_widget_show_all(body);
 	gtk_widget_hide(status_spin);
 	update_dark();

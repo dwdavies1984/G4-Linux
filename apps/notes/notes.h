@@ -89,6 +89,7 @@ void editor_toggle_inline(GtkWidget *view, int flag);
 void editor_indent(GtkWidget *view, int by);
 gboolean editor_insert_picture(GtkWidget *view, const char *file, GError **error);
 void editor_insert_pixbuf(GtkWidget *view, GdkPixbuf *pixbuf);
+void editor_insert_table(GtkWidget *view);              /* two by two, on a line of its own */
 gboolean editor_can_undo(GtkWidget *view);
 gboolean editor_can_redo(GtkWidget *view);
 void editor_undo(GtkWidget *view);

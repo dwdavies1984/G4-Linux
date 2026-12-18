@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * Mail: G4 Linux's email program, in the spirit of the Mac's Mail (laid out as
- * Catalina's: mailboxes, the message list and the message, side by side).
+ * Mail: G4 Linux's email program, in the spirit of the Mac's Mail (in the modern
+ * layout: mailboxes, the message list and the message, side by side).
  * Shared declarations for its parts:
  *
  *   main.c      starting, the look (CSS, light and dark), keys, the command line
@@ -462,13 +462,15 @@ void sync_search(Account *a, gint64 folder, const char *text, guint serial);
 void sync_send(Account *a, GPtrArray *rcpts, GBytes *msg, JobDone done, gpointer user);
 /* the main thread's handler for events from the workers (window.c) */
 void ui_event(Event *e);
+/* a new message's window: its toolbar shares the lights' row (no title row), glass menus (window.c) */
+void window_dress_compose(GtkWindow *w, GtkWidget *toolbar);
 
 /* ---- icons.c ---- */
 typedef enum {
 	IC_GET_MAIL, IC_COMPOSE, IC_ARCHIVE, IC_TRASH, IC_JUNK, IC_REPLY, IC_REPLY_ALL, IC_FORWARD,
 	IC_FLAG, IC_MOVE, IC_SIDEBAR, IC_FILTER, IC_SEND, IC_ATTACH, IC_INBOX, IC_DRAFTS, IC_SENT,
 	IC_FOLDER, IC_CHEVRON, IC_GEAR, IC_WARNING, IC_REPLIED, IC_FORWARDED, IC_SEARCH, IC_HEADER,
-	IC_LOCK, IC_ALL, IC_ACCOUNTS, IC_GENERAL, IC_VIEWING, IC_COMPOSING, IC_SIGNATURE, IC_COUNT
+	IC_LOCK, IC_ALL, IC_ACCOUNTS, IC_GENERAL, IC_VIEWING, IC_COMPOSING, IC_SIGNATURE, IC_EMOJI, IC_PHOTO, IC_COUNT
 } IconId;
 void icon_draw(cairo_t *cr, IconId id, double x, double y, double size, const GdkRGBA *c);
 GtkWidget *icon_widget(IconId id, int size);          /* draws in its style's colour */
