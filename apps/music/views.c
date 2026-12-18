@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * The Songs list (columns to sort by, rows in white and pale blue, the song playing
+ * The Songs list (columns to sort by, rows striped in the theme's colours, the song playing
  * in bold with a speaker beside it) and the Albums grid (each album's cover, title
  * and artist; covers load a few at a time, so a big library opens at once).
  */
@@ -8,7 +8,28 @@
 
 enum { C_NOW, C_NUM, C_NAME, C_TIME, C_ARTIST, C_ALBUM, C_GENRE, C_PLAYS };
 
-static GdkRGBA stripe_a = {1, 1, 1, 1}, stripe_b = {0xf3 / 255.0, 0xf6 / 255.0, 0xfa / 255.0, 1};
+/* The rows' two colours: the theme's content and every-other-row colours (g4_content,
+ * g4_row_alt), Light or Dark, read again whenever the theme changes. (Until then, Light's.) */
+static GdkRGBA stripe_a = {1, 1, 1, 1}, stripe_b = {0xf4 / 255.0, 0xf5 / 255.0, 0xf5 / 255.0, 1};
+
+static void on_songs_style(GtkWidget *v, gpointer u)
+{
+	(void)u;
+	GtkStyleContext *sc = gtk_widget_get_style_context(v);
+	GdkRGBA a, b;
+	if (gtk_style_context_lookup_color(sc, "g4_content", &a) || gtk_style_context_lookup_color(sc, "theme_base_color", &a))
+		stripe_a = a;
+	if (gtk_style_context_lookup_color(sc, "g4_row_alt", &b))
+		stripe_b = b;
+	else {
+		/* (another theme: a touch of its text colour over its base) */
+		GdkRGBA fg;
+		gtk_style_context_get_color(sc, GTK_STATE_FLAG_NORMAL, &fg);
+		stripe_b = (GdkRGBA){stripe_a.red * .96 + fg.red * .04, stripe_a.green * .96 + fg.green * .04,
+				     stripe_a.blue * .96 + fg.blue * .04, 1};
+	}
+	gtk_widget_queue_draw(v);
+}
 static GdkPixbuf *speaker;
 
 static Track *row_track(GtkTreeModel *m, GtkTreeIter *it)
@@ -157,6 +178,8 @@ GtkWidget *songs_view_new(gboolean full)
 	GtkWidget *v = gtk_tree_view_new_with_model(GTK_TREE_MODEL(store));
 	g_object_unref(store);
 	gtk_style_context_add_class(gtk_widget_get_style_context(v), "songs");
+	g_signal_connect(v, "realize", G_CALLBACK(on_songs_style), NULL);
+	g_signal_connect(v, "style-updated", G_CALLBACK(on_songs_style), NULL);
 	column(v, "", C_NOW, 24, FALSE, 0);
 	if (full) {
 		column(v, "Name", C_NAME, 200, TRUE, 0);

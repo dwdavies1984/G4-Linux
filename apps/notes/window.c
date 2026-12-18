@@ -1282,7 +1282,7 @@ static const char css[] =
 	".notes-window .note-folder { font-size: 90%; }\n"
 	".notes-window .note-thumb { border-radius: 4px; }\n"
 	".notes-window .list-empty { opacity: .45; font-size: 120%; }\n"
-	".notes-window .note-pane { background-color: @theme_base_color; }\n"
+	".notes-window .note-pane, .notes-window .note-pane textview text { background-color: @theme_base_color; color: @theme_text_color; }\n"
 	".notes-window .note-when { opacity: .5; font-size: 90%; padding: 8px 0 2px; }\n"
 	".notes-window .notes-list-pane { border-right: 1px solid @borders; }\n"
 	".notes-window .tools { padding: 5px 8px; }\n"

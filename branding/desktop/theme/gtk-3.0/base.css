@@ -37,6 +37,11 @@
 * { text-shadow: none; -gtk-icon-shadow: none; outline-color: @g4_focus_ring; }
 window, .background, dialog, messagedialog { background-color: @g4_window; color: @g4_text; }
 .view, iconview, treeview.view, textview text, list, flowbox { background-color: @g4_content; color: @g4_text; }
+/* A text view's text is ".view text" too, which Adwaita's rules (widgets.css) set to white on black, and which
+ * outranks "textview text": said again here, as specific and later, so it follows Light and Dark (as it
+ * already did only in a window behind others). */
+.view text, iconview text { background-color: @g4_content; color: @g4_text; caret-color: @g4_text; }
+.view text:disabled, iconview text:disabled, textview text:disabled { background-color: @g4_content; color: @g4_text_disabled; }
 label { color: inherit; }
 label:disabled { color: @g4_text_disabled; }
 separator, paned > separator { background-color: @g4_separator; background-image: none; }

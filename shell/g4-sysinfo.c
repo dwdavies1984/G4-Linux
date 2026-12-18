@@ -44,18 +44,17 @@
 #define CPU0 "/sys/devices/system/cpu/cpu0"
 #define THERM "/sys/devices/platform/temperatures"
 
-#define C_TEXT   0x1d1d1f
-#define C_GREY   0x77777d
+/* The words, track and line colours of what's drawn by hand (meters, graphs, the battery):
+ * the theme's (g4_text, g4_text_secondary, g4_trough, g4_separator, g4_window), read at the
+ * start and again when Light and Dark switch (theme_colours); until then, Light's. */
+static guint32 C_TEXT = 0x1d1d1f, C_GREY = 0x77777d, C_TRACK = 0xe5e5ea, C_LINE = 0xd1d1d6, C_BG = 0xf6f6f8;
 #define C_ACCENT 0x0a78f0
 #define C_LIGHT  0x9ccbfa
-#define C_TRACK  0xe5e5ea
-#define C_LINE   0xd1d1d6
 #define C_GREEN  0x34c759
 #define C_ORANGE 0xff9f0a
 #define C_RED    0xff3b30
 #define C_PURPLE 0xaf52de
 #define C_YELLOW 0xffcc00
-#define C_BG     0xf6f6f8
 
 /* --private: what identifies this one Mac stays off the screen. */
 static gboolean private_mode;
@@ -3335,32 +3334,56 @@ static gboolean paint_bg(GtkWidget *w, cairo_t *cr, gpointer u)
 	return FALSE;
 }
 
+/* What's drawn by hand takes the theme's colours too (see C_TEXT): read them, and draw again. */
+static guint32 rgb_of(const GdkRGBA *c)
+{
+	return (guint32)(CLAMP(c->red, 0, 1) * 255 + .5) << 16 | (guint32)(CLAMP(c->green, 0, 1) * 255 + .5) << 8 |
+	       (guint32)(CLAMP(c->blue, 0, 1) * 255 + .5);
+}
+
+static void theme_colours(GtkWidget *w, gpointer u)
+{
+	(void)u;
+	GtkStyleContext *sc = gtk_widget_get_style_context(w);
+	struct { const char *name; guint32 *to; } want[] = {
+		{"g4_text", &C_TEXT}, {"g4_text_secondary", &C_GREY}, {"g4_trough", &C_TRACK},
+		{"g4_separator", &C_LINE}, {"g4_window", &C_BG},
+	};
+	for (guint i = 0; i < G_N_ELEMENTS(want); i++) {
+		GdkRGBA c;
+		if (gtk_style_context_lookup_color(sc, want[i].name, &c))
+			*want[i].to = rgb_of(&c);
+	}
+	gtk_widget_queue_draw(w);
+}
+
+/* In the theme's colours (g4_*), so it follows Light and Dark, and a switch between them. */
 static const char *CSS =
-	"window.g4-si { background: #f6f6f8; }"
-	".g4-si label { font-family: Inter; font-size: 13px; color: #1d1d1f; }"
-	".g4-si .side, .g4-si .side list, .g4-si .side viewport { background: #ebebef; border: none; }"
-	".g4-si .side { border-right: 1px solid #d9d9de; }"
+	"window.g4-si { background: @g4_window; }"
+	".g4-si label { font-family: Inter; font-size: 13px; color: @g4_text; }"
+	".g4-si .side, .g4-si .side list, .g4-si .side viewport { background: @g4_sidebar; border: none; }"
+	".g4-si .side { border-right: 1px solid @g4_separator; }"
 	".g4-si .side list { padding: 8px 0; }"
 	".g4-si .side row { padding: 5px 12px; margin: 1px 8px; border-radius: 6px; background: none; outline: none; box-shadow: none; }"
-	".g4-si .side row:hover { background: rgba(0,0,0,.05); }"
-	".g4-si .side row:selected { background: #0a78f0; }"
+	".g4-si .side row:hover { background: @g4_hover; }"
+	".g4-si .side row:selected { background: @g4_accent; }"
 	".g4-si .side row:selected label { color: #ffffff; }"
-	".g4-si .side .group { font-size: 11px; font-weight: 600; color: #8a8a90; padding: 12px 20px 3px; }"
-	".g4-si stack, .g4-si .page { background-color: #f6f6f8; }"
+	".g4-si .side .group { font-size: 11px; font-weight: 600; color: @g4_text_secondary; padding: 12px 20px 3px; }"
+	".g4-si stack, .g4-si .page { background-color: @g4_window; }"
 	".g4-si .page { padding: 22px; }"
 	".g4-si .title { font-size: 21px; font-weight: 600; }"
 	".g4-si .name { font-size: 22px; font-weight: 600; }"
-	".g4-si .sub, .g4-si .key { color: #77777d; }"
-	".g4-si .colhead { color: #77777d; font-size: 12px; font-weight: 600; }"
+	".g4-si .sub, .g4-si .key { color: @g4_text_secondary; }"
+	".g4-si .colhead { color: @g4_text_secondary; font-size: 12px; font-weight: 600; }"
 	".g4-si .heading { font-weight: 600; margin-top: 6px; }"
-	".g4-si .card { background: #ffffff; border: 1px solid #e1e1e6; border-radius: 10px; padding: 14px 16px; }"
+	".g4-si .card { background: @g4_content; border: 1px solid @g4_separator; border-radius: 10px; padding: 14px 16px; }"
 	".g4-si .card.flush { padding: 4px 0; }"
-	".g4-si treeview.view { background: #ffffff; color: #1d1d1f; font-family: Inter; font-size: 13px; }"
-	".g4-si treeview.view:selected { background: #0a78f0; color: #ffffff; }"
-	".g4-si treeview.view header button { background: #ffffff; border: none; border-bottom: 1px solid #e1e1e6;"
+	".g4-si treeview.view { background: @g4_content; color: @g4_text; font-family: Inter; font-size: 13px; }"
+	".g4-si treeview.view:selected { background: @g4_accent; color: #ffffff; }"
+	".g4-si treeview.view header button { background: @g4_content; border: none; border-bottom: 1px solid @g4_separator;"
 	"  box-shadow: none; padding: 2px 8px; }"
-	".g4-si treeview.view header button label { color: #77777d; font-size: 12px; font-weight: 600; }"
-	".g4-si scrolledwindow, .g4-si viewport { background: #f6f6f8; border: none; }";
+	".g4-si treeview.view header button label { color: @g4_text_secondary; font-size: 12px; font-weight: 600; }"
+	".g4-si scrolledwindow, .g4-si viewport { background: @g4_window; border: none; }";
 
 int main(int argc, char **argv)
 {
@@ -3401,6 +3424,8 @@ int main(int argc, char **argv)
 	gtk_window_set_position(GTK_WINDOW(window), GTK_WIN_POS_CENTER);
 	gtk_window_set_icon_name(GTK_WINDOW(window), g_str_has_prefix(machine.id, "PowerBook") ? "computer-laptop" : "computer");
 	gtk_style_context_add_class(gtk_widget_get_style_context(window), "g4-si");
+	g_signal_connect(window, "style-updated", G_CALLBACK(theme_colours), NULL);
+	g_signal_connect(window, "realize", G_CALLBACK(theme_colours), NULL);
 	g_signal_connect(window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
 	g_signal_connect(window, "key-press-event", G_CALLBACK(on_key), NULL);
 
