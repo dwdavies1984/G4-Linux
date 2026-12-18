@@ -1,0 +1,968 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# g4-major: a year's release (27 to 28) in place, for Software Update. g4-update runs it
+# when the release it offers says so (a major: update.json's "offline"), and the
+# g4-update-boot service runs it at each start-up. Installed as /usr/libexec/g4linux/g4-major.
+#
+#   g4-major prepare    as the Mac runs: download everything, check every signature and
+#                       the space on the disk, and work out what will change; then it is
+#                       ready to install at the next restart. Nothing is changed yet.
+#   g4-major cancel     forget a prepared update, and free its space
+#   g4-major boot       at start-up, before the desktop: put the previous system aside
+#                       (a copy that costs almost no space), install, migrate, restart
+#                       into the new system; or, if anything went wrong, put the
+#                       previous system back
+#   g4-major confirm    the new system started and works: keep it (the start-up check does this)
+#   g4-major restore    put the previous system back at the next restart
+#   g4-major forget     delete the previous system's copy (done by itself after GRACE_DAYS)
+#   g4-major status     what stage it is at, as key=value lines (System Settings reads them)
+#   g4-major check      the checks the new system must pass before it is kept
+#   g4-major watch      (the start-up check, run by boot: waits for the login window)
+#
+# The person's files are never touched: /home, /root and /var's data stay as they are
+# throughout; only the system (/usr, /etc, /Applications, the package database) is
+# changed, and put back. Every step can be interrupted (a power cut, a crash) and is taken
+# up again, or undone, at the next start-up. See docs/park/major-updates.md.
+#
+# prepare takes what g4-update picked from update.json: U_VERSION U_REVISION U_NAME
+# U_SHOWN U_BINHOST U_REPOS U_NOTES U_DOWNLOAD U_INSTALLED (in the environment).
+set -uo pipefail
+export LC_ALL=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+STATE=/var/lib/g4linux/major          # where it is up to (state), its plan; never put back
+STAGE=/var/cache/g4linux/major        # the new release's package settings, until installed
+SNAP=/.g4linux-previous               # the previous system (hard links: almost no space)
+FAILED=/.g4linux-replaced             # a system put aside by a restore, deleted after
+PROGRESS=/run/g4linux/update-progress # "FRACTION TEXT": g4-splash fills the G4 with it
+LOG=/var/log/g4-update.log
+KEYRING=/usr/share/g4linux/keys/g4linux-release.gpg
+CONF=/etc/g4linux/update.conf
+GRACE_DAYS=14            # how long the previous system can be put back after an update
+WATCH_SECONDS=900        # how long a new system has to reach its login window
+STEADY_SECONDS=60        # ...and to keep it, before it counts as working
+[ -r "$CONF" ] && . "$CONF"
+# What the snapshot holds: whole trees, swapped back as they are by a restore.
+TREES="usr etc Applications opt var/db/pkg var/lib/portage var/cache/edb var/lib/g4linux/migrated"
+# Hard links for the big ones; copies of what Portage may change in place.
+LINKED="usr Applications opt"
+KEEP_LOCAL="--exclude g4linux/personal --exclude sys-firmware/b43-firmware"
+export BINPKG_GPG_VERIFY_GPG_HOME=/etc/portage/g4linux-gnupg PORTAGE_TRUST_HELPER=
+export FEATURES="${FEATURES:-} binpkg-request-signature"
+
+say() { printf '%s\n' "$@"; }   # (each argument a line)
+note() { printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; sync -f "$LOG" 2>/dev/null; }   # (on the disk at once: restarts follow)
+fail() { say "Software Update: $*" >&2; note "failed: $*"; exit 1; }
+need_root() { [ "$(id -u)" = 0 ] || fail "this needs an administrator (sudo)."; }
+
+# ---- Where it is up to: $STATE/state, key=value lines, written whole and synced ----
+declare -A S
+load() {
+	S=()
+	local k v
+	[ -f "$STATE/state" ] || return 0
+	while IFS='=' read -r k v; do [ -n "$k" ] && S[$k]="$v"; done < "$STATE/state"
+}
+get() { printf '%s' "${S[$1]:-${2:-}}"; }
+put() {   # put KEY=VALUE...: change them, and write the file again (atomically)
+	local kv
+	for kv in "$@"; do S[${kv%%=*}]="${kv#*=}"; done
+	mkdir -p "$STATE"
+	# (Never a half-written file in its place, as on a full disk: the old one stays.)
+	{ for kv in "${!S[@]}"; do printf '%s=%s\n' "$kv" "${S[$kv]}"; done; } | sort > "$STATE/state.new" &&
+		sync -f "$STATE/state.new" 2>/dev/null &&
+		mv -f "$STATE/state.new" "$STATE/state" &&
+		sync -f "$STATE" 2>/dev/null || { rm -f "$STATE/state.new"; note "could not record: $*"; return 1; }
+}
+# A little room kept aside from the preparation on, given up if the disk fills, so the
+# way back always has space to work in (and to write down where it is up to).
+SPARE="$STATE/spare"
+spare_keep() { [ -f "$SPARE" ] || fallocate -l 64M "$SPARE" 2>/dev/null || dd if=/dev/zero of="$SPARE" bs=1M count=64 status=none 2>/dev/null; }
+spare_free() { rm -f "$SPARE"; }
+stage() { get state none; }
+
+# progress FRACTION TEXT: for the boot screen (g4-splash), the log and whoever watches.
+progress() {
+	mkdir -p "$(dirname "$PROGRESS")"
+	printf '%s %s\n' "$1" "$2" > "$PROGRESS.new" && mv -f "$PROGRESS.new" "$PROGRESS"
+	say "$2"
+}
+
+on_battery_low() {   # a PowerBook unplugged with under 40% left
+	local s cap=100 mains=1
+	for s in /sys/class/power_supply/*; do
+		[ "$(cat "$s/type" 2>/dev/null)" = Mains ] && [ "$(cat "$s/online" 2>/dev/null)" = 0 ] && mains=0
+		[ "$(cat "$s/type" 2>/dev/null)" = Battery ] && cap=$(cat "$s/capacity" 2>/dev/null || echo 100)
+	done
+	[ "$mains" = 0 ] && [ "$cap" -lt 40 ]
+}
+
+free_bytes() { df -PB1 "${1:-/}" | awk 'NR == 2 { print $4 }'; }
+mb() { awk -v b="$1" 'BEGIN { printf "%.0f MB", b / 1e6 }'; }
+gb() { awk -v b="$1" 'BEGIN { printf "%.1f GB", b / 1e9 }'; }
+
+# The trees as they are on this Mac (opt and the like only if present).
+present() { local t; for t in $TREES; do [ -e "/$t" ] && printf '%s\n' "$t"; done; }
+
+# ---- prepare: everything downloaded and checked, nothing changed ----
+prepare() {
+	need_root
+	load
+	case "$(stage)" in
+		none|preparing|ready|cancelled|failed|rolled-back|confirmed) ;;
+		*) fail "the update to $(get name) is still under way ($(stage)): restart to finish it." ;;
+	esac
+	[ "$(stage)" = confirmed ] && [ -d "$SNAP" ] && forget_now quiet
+	local v="${U_VERSION:?no release}" name="${U_NAME:-G4 Linux ${U_SHOWN:-$U_VERSION}}"
+	note "preparing $name ($v) from $(. /etc/os-release; echo "$VERSION_ID")"
+	say "Preparing $name..."
+	if on_battery_low; then fail "connect the power adapter first: installing $name takes a while."; fi
+	# A first look at the space, from what the release says, before downloading anything:
+	# its packages, and room for the new system beside the old until it has started.
+	local want=$(( ${U_DOWNLOAD:-0} + ${U_INSTALLED:-0} + 500000000 )) have
+	have=$(free_bytes /)
+	if [ "${U_INSTALLED:-0}" -gt 0 ] && [ "$have" -lt "$want" ]; then
+		fail "$name needs about $(gb "$want") free on the disk, and there is $(gb "$have"). Empty the Trash, or move some files elsewhere, and try again."
+	fi
+	mkdir -p "$STAGE" "$STATE"
+	S=()     # (a new update: nothing carried over from the last one's record)
+	put state=preparing version="$v" revision="${U_REVISION:-0}" name="$name" shown="${U_SHOWN:-$v}" \
+		binhost="$U_BINHOST" from="$(. /etc/os-release; echo "$VERSION_ID")" from_kernel="$(uname -r)"
+
+	# 1. The package settings it was built with, signed.
+	say "Fetching the package settings..."
+	local tarball="$STAGE/repos.tar.xz"
+	curl -fsSL --retry 3 --max-time 1800 -o "$tarball" "$U_REPOS" &&
+		curl -fsSL --retry 3 -o "$tarball.sig" "$U_REPOS.sig" || fail "could not fetch the package settings. Is this Mac online?"
+	gpgv --keyring "$KEYRING" "$tarball.sig" "$tarball" >/dev/null 2>&1 || fail "the package settings are not signed with G4 Linux's key."
+	rm -rf "$STAGE/repos" "$STAGE/repos.new" && mkdir -p "$STAGE/repos.new" &&
+		tar -xJf "$tarball" -C "$STAGE/repos.new" && mv "$STAGE/repos.new" "$STAGE/repos" || fail "could not unpack the package settings."
+	rm -f "$tarball" "$tarball.sig"
+	local r; for r in gentoo g4linux; do [ -d "$STAGE/repos/$r" ] || fail "the settings have no $r repository."; done
+	read_release_rules
+
+	# 2. Portage's settings for the new release, beside this Mac's own (which stay as
+	#    they are until the restart): its repositories, profile and packages.
+	rm -rf "$STAGE/config" && mkdir -p "$STAGE/config/etc"
+	cp -a /etc/portage "$STAGE/config/etc/portage"
+	rm -rf "$STAGE/config/etc/portage/repos.conf" "$STAGE/config/etc/portage/binrepos.conf" "$STAGE/config/etc/portage/make.profile"
+	mkdir -p "$STAGE/config/etc/portage/repos.conf" "$STAGE/config/etc/portage/binrepos.conf"
+	cat > "$STAGE/config/etc/portage/repos.conf/g4-major.conf" <<-EOF
+	[DEFAULT]
+	main-repo = gentoo
+	[gentoo]
+	location = $STAGE/repos/gentoo
+	auto-sync = no
+	[g4linux]
+	location = $STAGE/repos/g4linux
+	auto-sync = no
+	priority = 100
+	EOF
+	binrepo > "$STAGE/config/etc/portage/binrepos.conf/g4linux.conf"
+	ln -s "$STAGE/repos/g4linux/profiles/$PROFILE" "$STAGE/config/etc/portage/make.profile"
+	# G4 Linux's own keyring checks the packages; Gentoo's trust helper (getuto) has no
+	# part in it, and would fail here anyway, on a ROOT with no /etc/portage of its own.
+	printf '\n# (g4-major)\nPORTAGE_TRUST_HELPER=""\nBINPKG_GPG_VERIFY_GPG_HOME="/etc/portage/g4linux-gnupg"\n' \
+		>> "$STAGE/config/etc/portage/make.conf"
+	[ -d "$STAGE/config/etc/portage/make.profile/" ] || fail "the new release has no profile $PROFILE."
+
+	# 3. What will change. (Portage's renames, profiles/updates, are applied to this list
+	#    as it is worked out; to the Mac's own records only at the restart.)
+	say "Working out what changes..."
+	[ -d /etc/portage/g4linux-gnupg ] || fail "this Mac has no keyring for G4 Linux's signatures (/etc/portage/g4linux-gnupg)."
+	shadow_root || fail "could not copy the package database to work the plan out on."
+	local plan="$STAGE/plan.txt"
+	emerge_new --pretend --verbose --getbinpkgonly > "$plan" 2>&1 && whole_plan "$plan" ||
+		{ grep -v '^/var/cache' "$plan" | tail -n 60 >> "$LOG"; fail "$name can't be installed on this Mac as it is (see $LOG)."; }
+	parse_plan "$plan" > "$STAGE/plan.list" || fail "could not read what would change."
+	local count; count=$(grep -c . "$STAGE/plan.list")
+	cp "$plan" "$STATE/plan.txt"
+
+	# 4. Everything downloaded now, while the Mac is online, so the installation needs
+	#    no network. (Portage takes up a download that broke off where it was.)
+	local size; size=$(awk -F'\t' '{ s += $2 } END { printf "%.0f", s }' "$STAGE/plan.list")
+	say "Downloading $count packages ($(mb "$size"))..."
+	fetch_plan "$STAGE/plan.list" 2>&1 | tee -a "$LOG" | grep --line-buffered -E '^(>>> Fetching|!!!)' || true
+	missing=$(check_fetched "$STAGE/plan.list")
+	[ -z "$missing" ] || fail "the download didn't finish ($missing): try again to carry on where it stopped."
+
+	# 5. Every package signed with G4 Linux's key, checked now (and again by Portage).
+	say "Checking the packages' signatures..."
+	verify_signatures "$STAGE/plan.list" || fail "a package is not signed with G4 Linux's key: not installing $name."
+
+	# 6. Room for the new system beside the previous one until it has started.
+	say "Checking the space on the disk..."
+	local need; need=$(space_needed "$STAGE/plan.list")
+	have=$(free_bytes /)
+	[ "$have" -ge "$need" ] ||
+		fail "installing $name needs $(gb "$need") free on the disk, and there is $(gb "$have"). Empty the Trash, or move some files elsewhere, and try again (what was downloaded is kept)."
+
+	# Ready: the next start-up installs it.
+	spare_keep
+	put state=ready installed_then="$(installed_now)" packages="$count" download="$size" needs="$need" prepared="$(date +%s)" attempts=0 \
+		minutes="$(estimate "$count")"
+	note "ready: $count packages, $(mb "$size"), needs $(gb "$need") (has $(gb "$have"))"
+	say "" "$name is ready to install. It takes about $(estimate "$count") minutes, at the next restart; the Mac restarts twice." \
+		"Restart to finish: $name"
+}
+
+# The new release's own rules for Macs coming from the year before
+# (g4linux/metadata/g4linux-major.conf, all optional):
+#   retire=ATOM...   taken off the list of what this Mac wants (programs G4 Linux dropped)
+#   adopt=ATOM...    put on it (new sets)
+#   profile=PATH     the profile, if it moved (else g4linux/powerbook-g4, as before)
+read_release_rules() {
+	RETIRE="" ADOPT="" PROFILE=""
+	local f="$STAGE/repos/g4linux/metadata/g4linux-major.conf" k v
+	[ -f "$f" ] || f=/var/db/repos/g4linux/metadata/g4linux-major.conf
+	if [ -f "$f" ]; then
+		while IFS='=' read -r k v; do
+			case "$k" in retire) RETIRE="$v" ;; adopt) ADOPT="$v" ;; profile) PROFILE="$v" ;; esac
+		done < <(sed 's/[[:space:]]*#.*//' "$f" | grep '=')
+	fi
+	if [ -z "$PROFILE" ]; then
+		PROFILE=$(readlink /etc/portage/make.profile | sed 's|.*/profiles/||')
+		[ -n "$PROFILE" ] || PROFILE=g4linux/powerbook-g4
+	fi
+}
+
+binrepo() {
+	cat <<-EOF
+	# Written by g4-update: $(get name)'s ready-built packages.
+	[g4linux]
+	priority = 10
+	sync-uri = $(get binhost)
+	verify-signature = true
+	EOF
+}
+
+# This Mac as it will be, to work the plan out on, while its own records stay as they are
+# until the restart: a copy of its package database ($STAGE/root) with the release's renames
+# applied (its profiles/updates), and its list of what it wants as the release names it.
+shadow_root() {
+	local R="$STAGE/root"
+	rm -rf "$R" && mkdir -p "$R/var/db" "$R/var/lib/portage" "$R/var/cache/edb" || return 1
+	cp -a /var/db/pkg "$R/var/db/pkg" || return 1
+	wanted > "$R/var/lib/portage/world" || return 1
+	[ -f /var/lib/portage/world_sets ] && cp /var/lib/portage/world_sets "$R/var/lib/portage/"
+	ROOT="$R" PORTAGE_CONFIGROOT="$STAGE/config" emaint --fix moveinst >> "$LOG" 2>&1
+	return 0
+}
+
+# emerge, as the new release has it (its settings in $STAGE), on that copy: the same plan
+# the installation will follow at the restart. (--package-moves=n: emerge would otherwise
+# apply the new release's renames to this Mac's own records too, "/" being the root it
+# runs from; the copy has them already.)
+emerge_new() {
+	ROOT="$STAGE/root" PORTAGE_CONFIGROOT="$STAGE/config" emerge --package-moves=n --update --deep --newuse --rebuilt-binaries \
+		--with-bdeps=n --binpkg-respect-user-patches=n $KEEP_LOCAL --ask=n --color=n --nospinner "$@" @world
+}
+
+# The plan's packages, downloaded into this Mac's own package cache (PKGDIR), where Portage
+# finds them at the restart with no network (--usepkgonly; what Portage itself fetches from
+# a binhost stays in that binhost's cache, which --usepkgonly doesn't read). Each file is
+# checked against the release's index (size and checksums), and a download cut short is
+# taken up where it stopped (curl -C -).
+fetch_plan() {
+	local pkgdir
+	pkgdir=$(PORTAGE_CONFIGROOT="$STAGE/config" portageq envvar PKGDIR 2>/dev/null)
+	python3 - "$1" "$(get binhost)" "${pkgdir:-/var/cache/binpkgs}" "$STAGE/Packages" <<-'PY' || return 1
+	import hashlib, os, subprocess, sys
+	from portage.versions import catpkgsplit
+	plan, binhost, pkgdir, index = sys.argv[1:]
+	if subprocess.call(["curl", "-fsSL", "--retry", "3", "-o", index, binhost.rstrip("/") + "/Packages"]) != 0:
+	    sys.exit("could not fetch the release's index")
+	blocks = [dict(l.split(": ", 1) for l in b.splitlines() if ": " in l) for b in open(index).read().split("\n\n") if b.strip()]
+	header, entries = blocks[0], blocks[1:]
+	base = header.get("URI", binhost).rstrip("/")
+	want = [l.split("\t")[0] for l in open(plan) if l.strip()]
+	bad = 0
+	for n, cpv in enumerate(want, 1):
+	    cands = [e for e in entries if e.get("CPV") == cpv]
+	    if not cands:
+	        print(f"!!! {cpv} is not in the release's index", flush=True); bad += 1; continue
+	    e = max(cands, key=lambda e: int(e.get("BUILD_ID", "0") or 0))
+	    cat, pf = cpv.split("/", 1)
+	    pn = catpkgsplit(cpv)[1]
+	    ext = ".gpkg.tar" if e["PATH"].endswith(".gpkg.tar") else ".tbz2"
+	    dest = os.path.join(pkgdir, cat, pn, f"{pf}-{e.get('BUILD_ID', '1')}{ext}")
+	    size = int(e.get("SIZE", 0) or 0)
+	    print(f">>> Fetching ({n} of {len(want)}) {cpv}", flush=True)
+	    def good(path):
+	        if not os.path.exists(path) or (size and os.path.getsize(path) != size):
+	            return False
+	        data = open(path, "rb").read()
+	        for k, h in (("SHA1", hashlib.sha1), ("MD5", hashlib.md5)):
+	            if e.get(k) and h(data).hexdigest() != e[k]:
+	                return False
+	        return True
+	    if good(dest):
+	        continue
+	    os.makedirs(os.path.dirname(dest), exist_ok=True)
+	    part = dest + ".partial"
+	    url = f"{base}/{e['PATH']}"
+	    rc = subprocess.call(["curl", "-fsSL", "--retry", "3", "-C", "-", "-o", part, url])
+	    if rc == 33:                   # (a server that can't take up a download: from the start)
+	        os.unlink(part)
+	        rc = subprocess.call(["curl", "-fsSL", "--retry", "3", "-o", part, url])
+	    if rc != 0 or not good(part):
+	        if os.path.exists(part) and size and os.path.getsize(part) >= size:
+	            os.unlink(part)        # (whole but wrong: fetched afresh next time)
+	        print(f"!!! {cpv}: the download didn't finish", flush=True); bad += 1; continue
+	    os.rename(part, dest)
+	sys.exit(1 if bad else 0)
+	PY
+	# Portage's index of the cache, with the new ones in it.
+	PKGDIR="${pkgdir:-/var/cache/binpkgs}" FEATURES="${FEATURES:-} binpkg-ignore-signature" emaint binhost --fix >/dev/null 2>&1
+}
+
+# This Mac's list of what it wants (/var/lib/portage/world), with the new release's
+# renames (its profiles/updates "move" lines), less what it retires, plus what it adopts.
+wanted() {
+	python3 - "$STAGE/repos" "$RETIRE" "$ADOPT" <<-'PY'
+	import glob, os, re, sys
+	repos, retire, adopt = sys.argv[1], sys.argv[2].split(), sys.argv[3].split()
+	moves = {}
+	for f in sorted(glob.glob(os.path.join(repos, "*", "profiles", "updates", "*"))):
+	    for line in open(f, errors="replace"):
+	        w = line.split()
+	        if len(w) == 3 and w[0] == "move":
+	            moves[w[1]] = w[2]
+	def cp(atom):
+	    return re.sub(r"(-[0-9][^:]*)?(:.*)?$", "", re.sub(r"^[<>=~!]+", "", atom))
+	out = []
+	for line in open("/var/lib/portage/world"):
+	    a = line.strip()
+	    if not a or a.startswith("#"):
+	        continue
+	    old = cp(a)
+	    seen = set()
+	    while old in moves and old not in seen:      # (a chain of renames)
+	        seen.add(old)
+	        a = a.replace(old, moves[old], 1)
+	        old = moves[old]
+	    if cp(a) not in [cp(r) for r in retire]:
+	        out.append(a)
+	for a in adopt:
+	    if a not in out:
+	        out.append(a)
+	print("\n".join(dict.fromkeys(out)))
+	PY
+}
+
+# Whether a plan is whole: Portage leaves an update out with only a warning when what it
+# needs isn't in the release, and a year's release half-installed is no use.
+whole_plan() {
+	! grep -qE 'skipped due to unsatisfied dependencies|there are no (binary packages|ebuilds) to satisfy|Problems have been detected with your world file|cannot be installed at the same time' "$1"
+}
+
+# The packages a plan installs: CPV<TAB>bytes to download<TAB>installed bytes it replaces.
+parse_plan() {
+	python3 - "$1" "$STAGE/config" <<-'PY'
+	import glob, os, re, sys
+	plan, config = sys.argv[1:]
+	os.environ["PORTAGE_CONFIGROOT"] = config
+	os.environ["ROOT"] = os.path.join(os.path.dirname(config), "root")
+	import portage
+	bt = portage.db[portage.root]["bintree"]
+	bt.populate(getbinpkgs=True)
+	vardb = portage.db[portage.root]["vartree"].dbapi
+	n = 0
+	for line in open(plan):
+	    m = re.match(r"\[binary[^\]]*\]\s+(\S+?)(::\S+)?(\s|$)", line)
+	    if not m:
+	        continue
+	    cpv = m.group(1)
+	    size = 0
+	    try:
+	        size = int(bt.dbapi.aux_get(cpv, ["SIZE"])[0] or 0)
+	    except Exception:
+	        pass
+	    # The installed package it replaces (same name and slot), and how much it holds.
+	    cp = portage.cpv_getkey(cpv)
+	    old = 0
+	    for inst in vardb.match(cp):
+	        try:
+	            old = max(old, int(vardb.aux_get(inst, ["SIZE"])[0] or 0))
+	        except Exception:
+	            pass
+	    print(f"{cpv}\t{size}\t{old}")
+	    n += 1
+	sys.exit(0 if n or "Total: 0 packages" in open(plan).read() else 1)
+	PY
+}
+
+# Whether every package the plan needs is here: the ones that aren't, on one line.
+check_fetched() {
+	python3 - "$1" "$STAGE/config" <<-'PY'
+	import os, sys
+	os.environ["PORTAGE_CONFIGROOT"] = sys.argv[2]
+	os.environ["ROOT"] = os.path.join(os.path.dirname(sys.argv[2]), "root")
+	import portage
+	bt = portage.db[portage.root]["bintree"]
+	bt.populate(getbinpkgs=False)
+	gone = []
+	for line in open(sys.argv[1]):
+	    cpv = line.split("\t")[0]
+	    here = [p for p in map(bt.getname, bt.dbapi.match("=" + cpv)) if p and os.path.exists(p)]
+	    if not here:
+	        gone.append(cpv)
+	print(", ".join(gone[:5]) + (f" and {len(gone) - 5} more" if len(gone) > 5 else ""))
+	PY
+}
+
+# Each package's signature, against G4 Linux's key only (as Portage checks it).
+verify_signatures() {
+	python3 - "$1" "$STAGE/config" <<-'PY'
+	import os, sys
+	os.environ["PORTAGE_CONFIGROOT"] = sys.argv[2]
+	os.environ["ROOT"] = os.path.join(os.path.dirname(sys.argv[2]), "root")
+	import portage
+	from portage import gpkg
+	portage._internal_caller = True
+	settings = portage.config(clone=portage.settings)
+	settings.features.add("binpkg-request-signature")
+	bt = portage.db[portage.root]["bintree"]
+	bt.populate(getbinpkgs=False)
+	bad = []
+	for line in open(sys.argv[1]):
+	    cpv = line.split("\t")[0]
+	    paths = [bt.getname(m) for m in bt.dbapi.match("=" + cpv)]
+	    if not paths:
+	        bad.append(cpv + " (not downloaded)")
+	        continue
+	    for path in paths:
+	        if not path.endswith(".gpkg.tar"):
+	            bad.append(cpv + " (not a signed package)")
+	            continue
+	        try:
+	            g = gpkg.gpkg(settings=settings, gpkg_file=path, verify_signature=True)
+	            g._verify_binpkg()
+	            if not g.signature_exist:
+	                raise Exception("unsigned")
+	        except BaseException as e:
+	            bad.append(f"{cpv} ({type(e).__name__}: {e})")
+	for b in bad:
+	    print("   not usable:", b)
+	sys.exit(1 if bad else 0)
+	PY
+}
+
+# The space the installation needs: each package it brings, while the one it replaces
+# is kept for the previous system (its installed size, or three times the download for
+# a new one), the copy of /etc and the package database, and half a gigabyte to spare.
+space_needed() {
+	local new copies dirs
+	new=$(awk -F'\t' '{ s += ($3 > 0 ? $3 : 3 * $2) } END { printf "%.0f", s }' "$1")
+	copies=$(du -sB1 /etc /var/db/pkg /var/lib/portage 2>/dev/null | awk '{ s += $1 } END { printf "%.0f", s }')
+	dirs=$(find /usr /Applications -xdev -type d 2>/dev/null | wc -l)
+	echo $(( new + copies + dirs * 4096 + 500000000 ))
+}
+
+# Minutes, roughly, on a G4: the copy, then about eight seconds a package.
+estimate() { echo $(( 5 + ($1 * 8 + 59) / 60 )); }
+
+# ---- At start-up ----
+boot() {
+	need_root
+	load
+	# GRUB's "as before the update" entry asks for the previous system back.
+	if grep -qw 'g4linux.restore=1' /proc/cmdline && [ -d "$SNAP" ] &&
+	   [[ "$(stage)" =~ ^(trial|confirmed)$ ]]; then
+		note "restore asked for at start-up"
+		put state=restore why="asked at start-up"
+	fi
+	case "$(stage)" in
+		ready|snapshot)
+			if on_battery_low; then
+				note "not installing: on battery, under 40%"
+				say "Software Update: connect the power adapter to install $(get name) (it waits until then)."
+				return 0
+			fi
+			if [ "$(stage)" = ready ] && ! still_ready; then return 0; fi
+			snapshot && apply ;;
+		applying) apply ;;
+		trial) trial ;;
+		restore|restoring) restore ;;
+		restored)
+			# The system that didn't work goes, in the background.
+			put state=rolled-back
+			( nice -n 19 ionice -c 3 rm -rf "$FAILED" 2>/dev/null || rm -rf "$FAILED" ) </dev/null >/dev/null 2>&1 &
+			;;
+		confirmed)
+			# The previous system is kept for GRACE_DAYS, then its space comes back.
+			local at; at=$(get confirmed 0)
+			if [ -d "$SNAP" ] && [ $(( $(date +%s) - at )) -gt $(( GRACE_DAYS * 86400 )) ]; then
+				( forget_now quiet ) </dev/null >/dev/null 2>&1 &
+			fi ;;
+	esac
+	# Migrations that didn't finish last time (each says when it has).
+	[ -x /usr/libexec/g4linux/g4-migrate ] && /usr/libexec/g4linux/g4-migrate --system --quiet
+	return 0
+}
+
+# Before anything changes: everything the installation needs is still here (programs
+# installed since the download can change what it needs). If not, nothing is touched,
+# and Software Update asks for the download again.
+still_ready() {
+	progress 0.005 "Preparing to install $(get name)..."
+	read_release_rules
+	[ -d "$STAGE/repos/g4linux" ] || { put state=failed why="its download is gone: download it again"; return 1; }
+	# Nothing installed or taken away since: the plan stands (and a G4 saves working it out).
+	[ "$(installed_now)" = "$(get installed_then)" ] && return 0
+	if shadow_root && emerge_new --pretend --usepkgonly > "$STATE/precheck.txt" 2>&1 && whole_plan "$STATE/precheck.txt"; then
+		return 0
+	fi
+	note "not installing $(get name): what it needs has changed since the download ($STATE/precheck.txt)"
+	put state=failed why="what it needs changed since it was downloaded: download it again"
+	rm -f "$PROGRESS"
+	say "Software Update: $(get name) needs downloading again; nothing was changed."
+	return 1
+}
+
+# The previous system, aside: hard links to every file under /usr and /Applications
+# (a file the update replaces keeps its old contents there, as Portage puts each new
+# file in place of the old one rather than writing into it), and copies of /etc and the
+# package database. Made at start-up, while nothing else is running.
+snapshot() {
+	put state=snapshot
+	progress 0.01 "Preparing to install $(get name)..."
+	rm -rf "$SNAP.partial"
+	if [ -d "$SNAP" ]; then
+		# Left from an earlier update: this one replaces it.
+		rm -rf "$SNAP"
+	fi
+	local t
+	# Trees this Mac hasn't (opt, say): if the update makes them, a restore takes them away.
+	mkdir -p "$SNAP.partial"
+	for t in $TREES; do [ -e "/$t" ] || echo "$t"; done > "$SNAP.partial/absent"
+	for t in $(present); do
+		mkdir -p "$SNAP.partial/$(dirname "$t")"
+		case " $LINKED " in
+			*" $t "*) cp -al --one-file-system "/$t" "$SNAP.partial/$t" ;;
+			*) cp -a --one-file-system "/$t" "$SNAP.partial/$t" ;;
+		esac || { note "snapshot of /$t failed"; rm -rf "$SNAP.partial"; rm -f "$PROGRESS"
+			put state=failed why="there wasn't room to keep the previous system aside: nothing was changed"
+			fail "could not put the previous system aside (/$t): nothing was changed."; }
+		# Each tree knows it is the previous system's: a restore swaps them one by one.
+		: > "$SNAP.partial/$t/.g4linux-previous"
+		progress 0.03 "Preparing to install $(get name)..."
+	done
+	# The kernels and GRUB's menu: /boot's files, linked, with the menu copied.
+	mkdir -p "$SNAP.partial/boot/grub"
+	find /boot -maxdepth 1 -type f -exec cp -al {} "$SNAP.partial/boot/" \;
+	cp -a /boot/grub/grub.cfg /boot/grub/grubenv "$SNAP.partial/boot/grub/" 2>/dev/null
+	( . /etc/os-release; printf 'version=%s\nname=%s\nkernel=%s\ntaken=%s\n' "$VERSION_ID" "$PRETTY_NAME" "$(uname -r)" "$(date +%s)" ) \
+		> "$SNAP.partial/info"
+	sync
+	mv "$SNAP.partial" "$SNAP" && sync
+	note "previous system put aside in $SNAP"
+	put state=applying attempts=0 steps=
+}
+
+# What is installed, and wanted, in one word: changes when any package or the list does.
+installed_now() {
+	{ ls -d /var/db/pkg/*/* 2>/dev/null; cat /var/db/pkg/*/*/BUILD_TIME 2>/dev/null; cat /var/lib/portage/world 2>/dev/null; } |
+		md5sum | cut -d' ' -f1
+}
+
+done_step() { [[ " $(get steps) " == *" $1 "* ]]; }
+mark() { put steps="$(get steps) $1"; }
+
+apply() {
+	put state=applying
+	read_release_rules
+	local name; name=$(get name)
+	note "installing $name (attempt $(( $(get attempts 0) + 1 )))"
+	# 1. Its package settings in place of this Mac's.
+	if ! done_step repos; then
+		local r
+		# (A .old left by an earlier update that stopped isn't this Mac's: it goes first.)
+		if [ -z "$(get repos_started)" ]; then
+			rm -rf /var/db/repos/gentoo.old /var/db/repos/g4linux.old
+			put repos_started=1
+		fi
+		for r in gentoo g4linux; do
+			if [ -d "$STAGE/repos/$r" ]; then
+				if [ -d "/var/db/repos/$r" ] && [ ! -e "/var/db/repos/$r.old" ]; then
+					mv "/var/db/repos/$r" "/var/db/repos/$r.old" && : > "/var/db/repos/$r.old/.g4linux-previous"
+				fi
+				rm -rf "/var/db/repos/$r"; mv "$STAGE/repos/$r" "/var/db/repos/$r"
+			fi
+		done
+		[ -d /var/db/repos/gentoo ] && [ -d /var/db/repos/g4linux ] || { restore_soon "its package settings went missing"; return; }
+		mkdir -p /etc/portage/binrepos.conf && rm -f /etc/portage/binrepos.conf/gentoo.conf
+		binrepo > /etc/portage/binrepos.conf/g4linux.conf
+		ln -sfn "../../var/db/repos/g4linux/profiles/$PROFILE" /etc/portage/make.profile
+		sync; mark repos
+	fi
+	# 2. What this Mac wants, as the new release names it: Portage's renames
+	#    (profiles/updates) to its records, then the release's own retire/adopt.
+	if ! done_step world; then
+		# (Any emerge applies the renames, to the package database and the world file.)
+		emerge --pretend --quiet --color=n --oneshot sys-apps/portage >> "$LOG" 2>&1
+		emaint --fix moveinst >> "$LOG" 2>&1
+		local a
+		for a in $RETIRE; do emerge --deselect --ask=n --quiet "$a" >> "$LOG" 2>&1; done
+		for a in $ADOPT; do grep -qxF "$a" /var/lib/portage/world || echo "$a" >> /var/lib/portage/world; done
+		# The running kernel stays (in its own slot), as with every update.
+		local running slot
+		running="$(uname -r)"; slot="${running%%-*}"
+		case "$running" in *-g4linux-r[0-9]*) slot="$slot-${running##*-g4linux-}" ;; esac
+		grep -qsxF "$slot" /var/db/pkg/sys-kernel/g4linux-kernel-*/SLOT &&
+			{ emerge --deselect sys-kernel/g4linux-kernel >/dev/null 2>&1; emerge --noreplace --quiet "sys-kernel/g4linux-kernel:$slot" >> "$LOG" 2>&1; }
+		sync; mark world
+	fi
+	# 3. The packages: from what was downloaded, without the network.
+	if ! done_step packages; then
+		local total; total=$(get packages 1)
+		progress 0.05 "Installing $name..."
+		emerge --usepkgonly --update --deep --newuse --rebuilt-binaries --with-bdeps=n --binpkg-respect-user-patches=n \
+			$KEEP_LOCAL --ask=n --color=n --nospinner --quiet-build=y @world 2>&1 |
+			tee "$STATE/apply.txt" | tee -a "$LOG" | count_progress "$total" "$name"
+		if [ "${PIPESTATUS[0]}" != 0 ] || ! whole_plan "$STATE/apply.txt"; then
+			local n=$(( $(get attempts 0) + 1 ))
+			put attempts=$n
+			if [ "$n" -lt 2 ]; then
+				note "the installation stopped; trying once more"
+				apply; return
+			fi
+			restore_soon "the packages didn't install (see $LOG)"; return
+		fi
+		sync; mark packages
+	fi
+	# 4. What nothing needs any more (programs the new sets dropped), and libraries kept
+	#    for programs that now have new ones.
+	if ! done_step tidy; then
+		progress 0.92 "Tidying up..."
+		emerge --depclean --with-bdeps=n --ask=n --quiet --color=n >> "$LOG" 2>&1
+		emerge --usepkgonly --binpkg-respect-user-patches=n $KEEP_LOCAL --ask=n --quiet --color=n @preserved-rebuild >> "$LOG" 2>&1
+		# G4 Linux's settings in other packages' files win over their plain defaults (as
+		# g4-update does); a person's own changes to /etc stay, the new file beside them.
+		local c t
+		for c in $(find /etc -name '._cfg[0-9][0-9][0-9][0-9]_*' 2>/dev/null); do
+			t="$(dirname "$c")/$(basename "$c" | sed 's/^\._cfg[0-9]*_//')"
+			if grep -qs "^obj $t " /var/db/pkg/g4linux/branding-*/CONTENTS; then rm -f "$c"; else note "kept your $t (the new one is $c)"; fi
+		done
+		mark tidy
+	fi
+	# 5. G4 Linux's settings, and the migrations the new release brings.
+	if ! done_step settings; then
+		progress 0.94 "Bringing your settings across..."
+		/usr/libexec/g4linux/g4-setup --update >> "$LOG" 2>&1 || note "g4-setup --update failed"
+		[ -x /usr/libexec/g4linux/g4-migrate ] && /usr/libexec/g4linux/g4-migrate --system >> "$LOG" 2>&1
+		mark settings
+	fi
+	# 6. The menus, the Applications folder, and the other caches programs read.
+	if ! done_step caches; then
+		progress 0.96 "Updating the menus and the Applications folder..."
+		rebuild_caches
+		mark caches
+	fi
+	# 7. The new system, on trial: GRUB starts its kernel; the start-up check keeps it.
+	(. /etc/os-release; echo "${VERSION_ID}") > "$STATE/installed-version"
+	put state=trial trial=0 installed="$(date +%s)" new_kernel="$(newest_kernel)" revision_now="$(get revision 0)"
+	mkdir -p /etc/g4linux && get revision 0 > /etc/g4linux/revision
+	grub_menu
+	rm -rf "$STAGE"
+	progress 1 "Restarting into $name..."
+	note "installed $name; restarting into it"
+	sync
+	reboot_now
+}
+
+# emerge's lines, as progress: each package it installs is a step.
+count_progress() {
+	local total="$1" name="$2" line n of
+	while IFS= read -r line; do
+		if [[ "$line" =~ \>\>\>\ (Emerging|Installing)\ (binary\ )?\(([0-9]+)\ of\ ([0-9]+)\)\ ([^ :]+) ]]; then
+			n=${BASH_REMATCH[3]}; of=${BASH_REMATCH[4]}
+			progress "$(awk -v n="$n" -v o="$of" 'BEGIN { printf "%.3f", 0.05 + 0.85 * (n - 0.5) / o }')" \
+				"Installing $n of $of: ${BASH_REMATCH[5]#*/}"
+		fi
+	done
+}
+
+newest_kernel() { ls /boot/vmlinux-* 2>/dev/null | sed 's|.*/vmlinux-||' | sort -V | tail -n 1; }
+
+rebuild_caches() {
+	ldconfig 2>/dev/null
+	command -v update-desktop-database >/dev/null && update-desktop-database -q /usr/share/applications
+	command -v update-mime-database >/dev/null && update-mime-database /usr/share/mime >/dev/null 2>&1
+	command -v glib-compile-schemas >/dev/null && glib-compile-schemas /usr/share/glib-2.0/schemas 2>/dev/null
+	command -v gdk-pixbuf-query-loaders >/dev/null && gdk-pixbuf-query-loaders --update-cache 2>/dev/null
+	command -v gio-querymodules >/dev/null && gio-querymodules /usr/lib/gio/modules 2>/dev/null
+	local d
+	for d in /usr/share/icons/*/; do
+		[ -f "$d/index.theme" ] && gtk-update-icon-cache -qf "$d" 2>/dev/null
+	done
+	command -v fc-cache >/dev/null && nice fc-cache -s >/dev/null 2>&1
+	[ -x /usr/libexec/g4linux/g4-applications-sync ] && /usr/libexec/g4linux/g4-applications-sync >/dev/null 2>&1
+}
+
+# GRUB's menu, from the stage it is at (/etc/grub.d/45_g4linux_update reads it). Only on an
+# installed Mac (the live CD and the system image have none).
+grub_menu() {
+	[ -f /boot/grub/grub.cfg ] || return 0
+	# (Never a menu that can't start the Mac in place of one that can: each kernel entry
+	# must name a root device GRUB's own way, as the installer wrote it.)
+	if grub-mkconfig -o /boot/grub/grub.cfg.new >> "$LOG" 2>&1 &&
+	   grep -qE '^[[:space:]]*linux[[:space:]].* root=(/dev/|UUID=|PARTUUID=)' /boot/grub/grub.cfg.new &&
+	   ! grep -qE '^[[:space:]]*linux[[:space:]].* root=([^/UP]|/[^d])' /boot/grub/grub.cfg.new; then
+		sync && mv -f /boot/grub/grub.cfg.new /boot/grub/grub.cfg
+	else
+		rm -f /boot/grub/grub.cfg.new
+		note "could not write GRUB's menu (kept the one it had)"
+	fi
+	sync
+}
+
+reboot_now() {
+	[ -n "${G4_MAJOR_NO_REBOOT:-}" ] && { say "(not restarting: G4_MAJOR_NO_REBOOT)"; return 0; }
+	sync
+	reboot -f
+}
+
+# Something went wrong: the previous system comes back, now.
+restore_soon() {
+	spare_free
+	note "putting the previous system back: $1"
+	put state=restore why="$1"
+	restore
+}
+
+# ---- The new system's first start-ups ----
+# Start 1 and 2: its own kernel. If neither reaches a working login window, start 3 uses
+# the previous kernel with the new system; if that doesn't either, start 4 puts the
+# previous system back. Each start arms the next before it can fail, as nothing can be
+# written at the moment one fails.
+trial() {
+	local n=$(( $(get trial 0) + 1 ))
+	if [ "$n" -ge 4 ]; then restore_soon "the new system didn't start properly three times"; return; fi
+	put trial="$n" "trial_kernel_$n=$(uname -r)"
+	note "start-up $n of the new system (kernel $(uname -r))"
+	grub_menu        # (45_g4linux_update: from the 2nd start, the next uses the previous kernel)
+	# The check runs beside the start-up, and keeps the new system once it works.
+	setsid "$0" watch </dev/null >>"$LOG" 2>&1 &
+}
+
+# Whether the login window (or a desktop) has been up for STEADY_SECONDS: G4 Linux's
+# (g4-login, g4-shell), or the one before it (WDM's), whichever the release has.
+GREETERS="g4-login g4-shell wdmLogin"
+desktop_up() {
+	local p started g
+	for p in $(for g in $GREETERS; do pgrep -x "$g"; done); do
+		started=$(ps -o etimes= -p "$p" 2>/dev/null | tr -d ' ')
+		[ -n "$started" ] && [ "$started" -ge "$STEADY_SECONDS" ] && return 0
+	done
+	return 1
+}
+
+health() {
+	local want problems=()
+	want=$(get version)
+	[ "$(. /etc/os-release; echo "$VERSION_ID")" = "$want" ] || problems+=("this is not $want")
+	compgen -G '/var/db/pkg/*/-MERGING-*' >/dev/null && problems+=("a package is half installed")
+	local b
+	for b in /usr/bin/X /usr/bin/g4-shell /usr/bin/g4-login /usr/sbin/g4-dm /usr/bin/python3 /usr/bin/emerge; do
+		[ -e "$b" ] || continue
+		ldd "$(readlink -f "$b")" 2>/dev/null | grep -q 'not found' && problems+=("$b is missing a library")
+	done
+	python3 - <<-'PY' || problems+=("something this Mac wants isn't installed")
+	import sys, portage
+	vardb = portage.db[portage.root]["vartree"].dbapi
+	world = [l.strip() for l in open("/var/lib/portage/world") if l.strip() and not l.startswith("#")]
+	gone = [a for a in world if not vardb.match(a)]
+	if gone:
+	    print("not installed:", " ".join(gone))
+	sys.exit(1 if gone else 0)
+	PY
+	[ ${#problems[@]} = 0 ] && return 0
+	note "check: ${problems[*]}"
+	return 1
+}
+
+watch() {
+	load
+	[ "$(stage)" = trial ] || exit 0
+	local start; start=$(date +%s)
+	while [ $(( $(date +%s) - start )) -lt "$WATCH_SECONDS" ]; do
+		sleep 10
+		load; [ "$(stage)" = trial ] || exit 0
+		if desktop_up; then
+			if health; then confirm; exit 0; fi
+			break
+		fi
+	done
+	# Not working. Nobody logged in: start again, the next way (trial's ladder).
+	note "the new system didn't reach a working login window in $WATCH_SECONDS seconds"
+	if ! pgrep -x g4-shell >/dev/null && [ -z "$(who 2>/dev/null)" ]; then
+		note "restarting to try the next way"
+		reboot_soft
+	fi
+}
+
+reboot_soft() { [ -n "${G4_MAJOR_NO_REBOOT:-}" ] && return 0; reboot; }
+
+confirm() {
+	need_root
+	load
+	[ "$(stage)" = trial ] || { say "Nothing to confirm (the stage is $(stage))."; return 0; }
+	local n; n=$(get trial 1)
+	local k=""
+	# Kept on the previous kernel (start 3): GRUB goes on starting that one.
+	[ "$n" -ge 3 ] && [ "$(uname -r)" != "$(get new_kernel)" ] && k="kernel_fallback=$(uname -r)"
+	put state=confirmed confirmed="$(date +%s)" $k
+	spare_free
+	grub_menu
+	rm -f "$PROGRESS"
+	note "the new system works (start-up $n, kernel $(uname -r)): kept; the previous one can come back for $GRACE_DAYS days"
+	say "G4 Linux $(get shown) is installed and working."
+}
+
+# ---- Putting the previous system back ----
+# Each tree is swapped with its copy in one step (renameat2's exchange), so every moment
+# leaves a whole system in each place; a start-up after a power cut finishes the rest.
+restore() {
+	load
+	spare_free
+	# (Cut short after the trees were back and the copy set aside: only the record is left.)
+	if [ ! -f "$SNAP/info" ] && [ -f "$FAILED/tree/info" ] && [ "$(stage)" = restoring ]; then
+		put state=restored restored="$(date +%s)"; rm -f "$PROGRESS"; reboot_now; return
+	fi
+	[ -f "$SNAP/info" ] || { put state=failed why="no previous system to put back"; fail "there is no previous system to put back."; }
+	put state=restoring
+	progress 0.5 "Putting back $(sed -n 's/^name=//p' "$SNAP/info")..."
+	mkdir -p "$FAILED"
+	python3 - "$SNAP" "$FAILED" $TREES <<-'PY' || { note "the restore stopped"; exit 1; }
+	import ctypes, os, shutil, sys
+	snap, failed, trees = sys.argv[1], sys.argv[2], sys.argv[3:]
+	libc = ctypes.CDLL(None, use_errno=True)
+	AT_FDCWD, RENAME_EXCHANGE = -100, 2
+	def exchange(a, b):
+	    if libc.renameat2(AT_FDCWD, a.encode(), AT_FDCWD, b.encode(), RENAME_EXCHANGE) != 0:
+	        e = ctypes.get_errno()
+	        raise OSError(e, os.strerror(e), a)
+	absent = set(open(os.path.join(snap, "absent")).read().split()) if os.path.exists(os.path.join(snap, "absent")) else set()
+	for t in sorted(absent):
+	    live = "/" + t
+	    if os.path.lexists(live):
+	        dest = os.path.join(failed, "absent", t)
+	        os.makedirs(os.path.dirname(dest), exist_ok=True)
+	        os.rename(live, dest)          # (made by the update: the previous system hadn't it)
+	for t in trees:
+	    if t in absent:
+	        continue
+	    live, old = "/" + t, os.path.join(snap, t)
+	    if os.path.exists(os.path.join(live, ".g4linux-previous")):
+	        continue                     # put back already (before a power cut)
+	    if not os.path.isdir(old):
+	        continue                     # (not in the copy: the Mac hadn't one)
+	    if os.path.isdir(live):
+	        exchange(live, old)          # the previous in place, the new one in its copy's
+	    else:
+	        os.makedirs(os.path.dirname(live), exist_ok=True)
+	        os.rename(old, live)
+	    os.sync()
+	# The package settings it had.
+	for r in ("gentoo", "g4linux"):
+	    live, old = f"/var/db/repos/{r}", f"/var/db/repos/{r}.old"
+	    if os.path.isdir(old) and not os.path.exists(os.path.join(live, ".g4linux-previous")):
+	        if os.path.isdir(live):
+	            exchange(live, old)
+	        else:
+	            os.rename(old, live)
+	        os.sync()
+	    if os.path.isdir(old):           # (the new release's, aside)
+	        os.makedirs(failed, exist_ok=True)
+	        shutil.rmtree(os.path.join(failed, "repos-" + r), ignore_errors=True)
+	        os.rename(old, os.path.join(failed, "repos-" + r))
+	    if os.path.exists(os.path.join(live, ".g4linux-previous")):
+	        os.unlink(os.path.join(live, ".g4linux-previous"))
+	# /boot: the kernels it had (the new ones aside), and its GRUB menu.
+	had = set(os.listdir(os.path.join(snap, "boot")))
+	os.makedirs(os.path.join(failed, "boot"), exist_ok=True)
+	for f in os.listdir("/boot"):
+	    p = os.path.join("/boot", f)
+	    if os.path.isfile(p) and f not in had:
+	        os.rename(p, os.path.join(failed, "boot", f))
+	for f in had:
+	    p, o = os.path.join("/boot", f), os.path.join(snap, "boot", f)
+	    if os.path.isfile(o) and not os.path.exists(p):
+	        os.link(o, p)
+	for f in ("grub.cfg", "grubenv"):
+	    o = os.path.join(snap, "boot", "grub", f)
+	    if os.path.exists(o) and os.path.isdir("/boot/grub"):
+	        shutil.copy2(o, os.path.join("/boot/grub", f + ".restore"))
+	        os.rename(os.path.join("/boot/grub", f + ".restore"), os.path.join("/boot/grub", f))
+	os.sync()
+	PY
+	# What was the new system now sits in the copy's place: aside, to be deleted.
+	local t
+	for t in $TREES; do rm -f "/$t/.g4linux-previous"; done
+	rm -rf "$FAILED/tree" && mv "$SNAP" "$FAILED/tree"
+	rm -rf "$STAGE"
+	# On a full disk, the system that didn't work goes now, not at the next start-up.
+	[ "$(free_bytes /)" -lt 200000000 ] && rm -rf "$FAILED"
+	echo "$(get from)" > "$STATE/installed-version"
+	put state=restored restored="$(date +%s)"
+	rm -f "$PROGRESS"
+	note "the previous system is back ($(get from)); restarting into it"
+	sync
+	reboot_now
+}
+
+# Asked for by the person (Software Update), within GRACE_DAYS: at the next restart.
+restore_request() {
+	need_root
+	load
+	[[ "$(stage)" =~ ^(trial|confirmed)$ ]] && [ -f "$SNAP/info" ] ||
+		fail "there is no previous system to put back."
+	put state=restore why="asked for"
+	say "$(sed -n 's/^name=//p' "$SNAP/info") comes back at the next restart. Your files stay as they are; programs you installed since the update will need installing again."
+}
+
+cancel() {
+	need_root
+	load
+	[[ "$(stage)" =~ ^(preparing|ready|failed)$ ]] || fail "there is no prepared update to cancel (the stage is $(stage))."
+	rm -rf "$STAGE"
+	put state=cancelled
+	say "Cancelled: $(get name) won't be installed. (Its downloaded packages stay in Portage's cache until an update replaces them.)"
+}
+
+forget_now() {
+	load
+	[ -d "$SNAP" ] || return 0
+	rm -rf "$SNAP" /var/db/repos/gentoo.old /var/db/repos/g4linux.old
+	note "the previous system's copy is deleted"
+	[ "${1:-}" = quiet ] || say "The previous system's copy is deleted."
+}
+
+status() {
+	load
+	printf 'stage=%s\n' "$(stage)"
+	local k
+	for k in version name shown packages download needs minutes confirmed trial why kernel_fallback attempts; do
+		[ -n "$(get "$k")" ] && printf '%s=%s\n' "$k" "$(get "$k")"
+	done
+	if [ -f "$SNAP/info" ]; then
+		printf 'previous=%s\n' "$(sed -n 's/^name=//p' "$SNAP/info")"
+		[ "$(stage)" = confirmed ] && printf 'previous_until=%s\n' $(( $(get confirmed 0) + GRACE_DAYS * 86400 ))
+	fi
+	[ -f "$PROGRESS" ] && printf 'progress=%s\n' "$(cat "$PROGRESS")"
+	return 0
+}
+
+case "${1:-}" in
+	prepare) prepare ;;
+	cancel) cancel ;;
+	boot) boot ;;
+	confirm) confirm ;;
+	restore) restore_request ;;
+	forget) need_root; forget_now ;;
+	status) status ;;
+	check) load; if health; then say "The system is whole."; else say "Problems: see $LOG"; exit 1; fi ;;
+	watch) watch ;;
+	-h|--help|"") sed -n '3,24p' "$0" | sed 's/^# \{0,1\}//' ;;
+	*) fail "unknown command $1 (try --help)" ;;
+esac

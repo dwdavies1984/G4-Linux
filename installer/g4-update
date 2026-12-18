@@ -3,12 +3,27 @@
 # g4-update: Software Update for G4 Linux. Each release on GitHub
 # carries the system's packages ready-built for the G4 and signed with G4
 # Linux's release key, and the package settings they were built with. This
-# brings the machine up to the newest release with them: nothing is compiled
-# on the G4, and nothing unsigned is installed.
+# brings the machine up to the newest release it may take in place: nothing is
+# compiled on the G4, and nothing unsigned is installed.
 #
 #   g4-update            update to the newest release (asks first)
-#   g4-update --check    say whether there is a newer release (exit 0: there is)
+#   g4-update --check    say whether there is a newer release (exit 0: there is;
+#                        1: up to date, or only a new install reaches it; 2: offline;
+#                        3: not signed)
+#   g4-update --status   the same, as a [Status] key file for System Settings, with how
+#                        far a year's release has got (prepared, installing, on trial)
+#   g4-update --status --local   only the latter (no network)
 #   g4-update --yes      update without asking
+#   g4-update --yes --auto       the daily automatic update: a year's release is not
+#                        prepared by itself, only offered
+#   g4-update --cancel   forget a year's release that was prepared
+#   g4-update --restore-previous   put the previous release back at the next restart
+#
+# Updates within a year (27.1, 27.1.1, package updates) install as the Mac runs. A year's
+# release (27 to 28) is downloaded and checked as it runs, then installed at a restart,
+# with the previous system kept aside to go back to (/usr/libexec/g4linux/g4-major).
+# update.json says which Macs may take each release in place (g4-update-pick); a newer one
+# this Mac can't is offered as a new install, with the download page.
 #
 # /etc/g4linux/update.conf may set REPO=owner/name, or BASE= another server
 # laid out as GitHub's releases are (for testing).
@@ -19,6 +34,10 @@ BASE=""
 [ -r /etc/g4linux/update.conf ] && . /etc/g4linux/update.conf
 BASE="${G4_UPDATE_BASE:-${BASE:-https://github.com/$REPO/releases}}"
 KEYRING=/usr/share/g4linux/keys/g4linux-release.gpg
+LIBEXEC=/usr/libexec/g4linux
+# (Beside this script when it runs from the source tree, as in the tests.)
+[ -x "$LIBEXEC/g4-update-pick" ] || LIBEXEC="$(dirname "$(readlink -f "$0")")"
+MAJOR="$LIBEXEC/g4-major"
 # Portage checks each package's signature against this keyring, and only it.
 export BINPKG_GPG_VERIFY_GPG_HOME=/etc/portage/g4linux-gnupg PORTAGE_TRUST_HELPER=
 export FEATURES="${FEATURES:-} binpkg-request-signature"
@@ -33,22 +52,20 @@ CACHE=/var/cache/g4linux/update
 say() { printf '%s\n' "$*"; }
 fail() { printf 'Software Update: %s\n' "$*" >&2; exit 1; }
 current() { ( . /etc/os-release 2>/dev/null; echo "${VERSION_ID:-0}" ); }
-newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; }
 # Package updates between CDs: the same version, a higher revision (update.json's).
 REVISION_FILE=/etc/g4linux/revision
 revision() { cat "$REVISION_FILE" 2>/dev/null || echo 0; }
-pending() { newer "$U_VERSION" "$(current)" || { [ "$U_VERSION" = "$(current)" ] && [ "$U_REVISION" -gt "$(revision)" ]; }; }
+pending() { [ "$U_STATE" = available ]; }
 offer() {
-	if [ "$U_VERSION" = "$(current)" ]; then
-		say "G4 Linux $U_VERSION update $U_REVISION is available: updated packages."
-	else
-		say "G4 Linux $U_VERSION is available. (This is $(current).)"
-	fi
+	case "$U_KIND" in
+		packages) say "G4 Linux $U_SHOWN update $U_REVISION is available: updated packages." ;;
+		*) say "$U_NAME is available. (This is $U_THIS_SHOWN.)" ;;
+	esac
 }
 fetch() { curl -fsSL --retry 2 --max-time 1800 -o "$2" "$1"; }
 signed() { gpgv --keyring "$KEYRING" "$1.sig" "$1" >/dev/null 2>&1; }
 
-# The newest release's description: version, where its packages are, notes.
+# The release this Mac may update to: version, where its packages are, notes (U_*).
 describe() {
 	# Only root keeps a cache; a check by anyone else uses a temporary one.
 	if [ "$(id -u)" != 0 ]; then CACHE=$(mktemp -d); trap 'rm -rf "$CACHE"' EXIT; fi
@@ -57,34 +74,82 @@ describe() {
 		fetch "$BASE/latest/download/update.json.sig" "$CACHE/update.json.sig" ||
 		{ say "Could not reach G4 Linux's releases. Is this machine online?" >&2; return 2; }
 	signed "$CACHE/update.json" || { say "The newest release is not signed with G4 Linux's key: not using it." >&2; return 3; }
-	eval "$(python3 - "$CACHE/update.json" <<'PY'
-import json, shlex, sys
-d = json.load(open(sys.argv[1]))
-for k in ("version", "binhost", "repos", "notes"):
-    print("U_%s=%s" % (k.upper(), shlex.quote(str(d.get(k, "")))))
-print("U_REVISION=%d" % int(d.get("revision", 0)))
-PY
-	)"
+	local picked
+	picked="$(python3 "$LIBEXEC/g4-update-pick" "$CACHE/update.json" "$(current)" "$(revision)")" ||
+		{ say "Software Update couldn't read the newest release's description." >&2; return 4; }
+	eval "$picked"
 }
 
-yes=0
-case "${1:-}" in
-	-h|--help) sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-	--check)
+# Where a year's release is up to on this Mac (g4-major's stage: none, ready, trial...).
+major_stage() { [ -x "$MAJOR" ] && "$MAJOR" status 2>/dev/null | sed -n 's/^stage=//p' || echo none; }
+major_busy() { case "$(major_stage)" in ready|snapshot|applying|trial|restore|restoring) return 0 ;; esac; return 1; }
+
+# --status: a key file System Settings reads ([Status]; GLib unescapes \n and \\).
+status() {
+	local local_only="$1" code=0
+	esc() { printf '%s' "$1" | sed 's/\\/\\\\/g' | awk 'NR > 1 { printf "\\n" } { printf "%s", $0 }'; }
+	printf '[Status]\n'
+	if [ "$local_only" != 1 ]; then
+		describe; code=$?
+		case $code in
+			0) printf 'state=%s\n' "$U_STATE"
+			   [ "$U_STATE" = available ] || code=1
+			   if [ "$U_STATE" = available ]; then
+				printf 'kind=%s\nversion=%s\nshown=%s\nrevision=%s\nrestart=%s\ndownload=%s\ninstalled=%s\n' \
+					"$U_KIND" "$U_VERSION" "$U_SHOWN" "$U_REVISION" "$U_OFFLINE" "$U_DOWNLOAD" "$U_INSTALLED"
+				printf 'name=%s\nnotes=%s\n' "$(esc "$U_NAME")" "$(esc "$U_NOTES")"
+			   fi
+			   [ -n "$U_INSTALL_VERSION" ] && printf 'install_version=%s\ninstall_name=%s\ninstall_url=%s\n' \
+				"$U_INSTALL_VERSION" "$(esc "$U_INSTALL_NAME")" "$U_INSTALL_URL" ;;
+			2) printf 'state=offline\n' ;;
+			3) printf 'state=unsigned\n' ;;
+			*) printf 'state=error\n' ;;
+		esac
+	fi
+	printf 'this=%s\nfree=%s\n' "$(. /etc/os-release; echo "${VERSION:-$VERSION_ID}")" "$(df -PB1 / | awk 'NR == 2 { print $4 }')"
+	# A year's release under way: its own keys, as major_*.
+	[ -x "$MAJOR" ] && "$MAJOR" status 2>/dev/null | while IFS='=' read -r k v; do printf 'major_%s=%s\n' "$k" "$(esc "$v")"; done
+	return $code
+}
+
+yes=0 auto=0 local_only=0 action=update
+for a in "$@"; do
+	case "$a" in
+		-h|--help) sed -n '3,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+		--check) action=check ;;
+		--status) action=status ;;
+		--local) local_only=1 ;;
+		--where) action=where ;;
+		-y|--yes) yes=1 ;;
+		--auto) auto=1 ;;
+		--cancel) action=cancel ;;
+		--restore-previous) action=restore ;;
+		*) fail "unknown option $a (try --help)" ;;
+	esac
+done
+case "$action" in
+	status) status "$local_only"; exit $? ;;
+	check)
 		describe || exit $?
+		case "$(major_stage)" in
+			ready) say "$("$MAJOR" status | sed -n 's/^name=//p') is ready to install: restart to install it."; exit 0 ;;
+		esac
 		if pending; then
 			offer
 			[ -n "$U_NOTES" ] && say "$U_NOTES"
+			[ "$U_OFFLINE" = 1 ] && say "" "It installs at a restart, with the previous system kept to go back to."
 			exit 0
 		fi
-		say "G4 Linux is up to date ($(current))."; exit 1 ;;
-	--where)
-		# Where the newest release's packages are (for g4, before Software Update has run).
+		say "G4 Linux is up to date ($U_THIS_SHOWN)."
+		[ -n "$U_INSTALL_VERSION" ] && say "$U_INSTALL_NAME is available as a new install: $U_INSTALL_URL"
+		exit 1 ;;
+	where)
+		# Where this Mac's release's packages are (for g4, before Software Update has run).
 		describe || exit $?
-		say "$U_BINHOST"; exit 0 ;;
-	-y|--yes) yes=1 ;;
-	"") ;;
-	*) fail "unknown option $1 (try --help)" ;;
+		[ -n "$U_HERE_BINHOST" ] || exit 1
+		say "$U_HERE_BINHOST"; exit 0 ;;
+	cancel) [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"; exec "$MAJOR" cancel ;;
+	restore) [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"; exec "$MAJOR" restore ;;
 esac
 [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
 exec 9>/run/g4-update.lock
@@ -100,10 +165,30 @@ TEE=$!
 # Everything said reaches the window before it hears that the update has ended.
 trap 'exec >&- 2>&-; wait "$TEE" 2>/dev/null' EXIT
 
+if major_busy; then
+	case "$(major_stage)" in
+		ready) say "$("$MAJOR" status | sed -n 's/^name=//p') is ready to install." "Restart to finish: it installs as the Mac starts." ;;
+		trial) say "The new release is being checked as the Mac starts: Software Update waits until it has." ;;
+		*) say "A release is being installed or put back ($(major_stage)): restart to finish." ;;
+	esac
+	exit 0
+fi
 describe || exit $?
-pending || { say "G4 Linux is up to date ($(current))."; exit 0; }
+pending || { say "G4 Linux is up to date ($U_THIS_SHOWN)."; [ -n "$U_INSTALL_VERSION" ] && say "$U_INSTALL_NAME is available as a new install: $U_INSTALL_URL"; exit 0; }
 offer
 [ -n "$U_NOTES" ] && say "" "$U_NOTES" ""
+# A year's release: downloaded and checked now, installed at a restart (g4-major). The
+# daily automatic update leaves it for the person to choose.
+if [ "$U_OFFLINE" = 1 ]; then
+	if [ "$auto" = 1 ]; then say "(Not installed automatically: $U_NAME is for you to choose, in Software Update.)"; exit 0; fi
+	if [ "$yes" != 1 ]; then
+		read -r -p "Download $U_NAME now, to install at the next restart? [Y/n] " answer
+		case "$answer" in [nN]*) say "Not updating."; exit 0 ;; esac
+	fi
+	export U_VERSION U_REVISION U_NAME U_SHOWN U_BINHOST U_REPOS U_NOTES U_DOWNLOAD U_INSTALLED
+	"$MAJOR" prepare
+	exit $?
+fi
 if [ "$yes" != 1 ]; then
 	read -r -p "Update now? [Y/n] " answer
 	case "$answer" in [nN]*) say "Not updating."; exit 0 ;; esac
@@ -163,6 +248,8 @@ for c in $(find /etc -name '._cfg[0-9][0-9][0-9][0-9]_*' 2>/dev/null); do
 	grep -qs "^obj $t " /var/db/pkg/g4linux/branding-*/CONTENTS && rm -f "$c"
 done
 /usr/libexec/g4linux/g4-setup --update >/dev/null || say "(could not reapply G4 Linux's settings: run sudo /usr/libexec/g4linux/g4-setup --update)"
+# Settings a release moves (its migrate.d scripts), once each.
+[ -x "$LIBEXEC/g4-migrate" ] && "$LIBEXEC/g4-migrate" --system --quiet
 
 # Which package update this machine now has.
 mkdir -p "$(dirname "$REVISION_FILE")" && echo "$U_REVISION" > "$REVISION_FILE"

@@ -49,7 +49,12 @@ fi
 have="$(. "$IMG/etc/os-release"; echo "$VERSION_ID")"
 [ "$have" = "$VERSION" ] || { echo "the image is G4 Linux $have, not $VERSION: set VERSION_ID in branding/system/os-release" >&2; exit 1; }
 pretty="$(. "$IMG/etc/os-release"; echo "$PRETTY_NAME")"
-[ "$pretty" = "G4 Linux $VERSION" ] || { echo "PRETTY_NAME is \"$pretty\", not \"G4 Linux $VERSION\": set it in branding/system/os-release" >&2; exit 1; }
+# As people see it: 27 for VERSION_ID 2027 ("G4 Linux 27 Tasman"); 2026.12.x as it was.
+shown="$(. "$IMG/etc/os-release"; echo "${VERSION:-$VERSION_ID}")"
+case "$pretty" in
+  "G4 Linux $VERSION"|"G4 Linux $shown"|"G4 Linux $shown "*) ;;
+  *) echo "PRETTY_NAME is \"$pretty\", not \"G4 Linux $shown ...\": set it in branding/system/os-release" >&2; exit 1 ;;
+esac
 fpr="$(GNUPGHOME="$KEYHOME" gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr/ {print $10; exit}')"
 sign() { GNUPGHOME="$KEYHOME" gpg --batch --yes --local-user "$fpr" --detach-sign --output "$1.sig" "$1"; }
 rm -rf "$OUT"; mkdir -p "$OUT/packages"
@@ -300,14 +305,34 @@ sign "$OUT/$REPOS"
 # ---- 4. What Software Update reads ----
 notes="$ROOT/release-notes/$VERSION.md"
 [ -n "$UPDATE" ] && notes="$ROOT/release-notes/$VERSION.$UPDATE.md"
-python3 - "$OUT/update.json" "$VERSION" "$BASE" "$notes" "$TAG" "$REPOS" "${UPDATE:-0}" <<'PY'
-import json, os, sys
-out, version, base, notes, tag, repos, revision = sys.argv[1:]
-text = open(notes).read().strip().split("\n\n")[0] if os.path.exists(notes) else ""
-where = tag if revision != "0" else f"v{version}"
-json.dump({"version": version, "revision": int(revision), "binhost": f"{base}/{tag}",
-           "repos": f"{base}/{where}/{repos}", "notes": text}, open(out, "w"), indent=1)
+text="$(python3 -c 'import os, sys; p = sys.argv[1]; print(open(p).read().strip().split("\n\n")[0] if os.path.exists(p) else "")' "$notes")"
+where="v$VERSION"; [ -n "$UPDATE" ] && where="$TAG"
+# Each line's newest release (forge/update-meta.py, forge/update-policy.conf): this one, and
+# the others' from the update.json published now. Its top stays the 2026.12 line's, the
+# only part Software Update as 2026.12.x reads, so those Macs are never offered another
+# year's release in place; 27 onward read which versions may come to each ("from").
+previous="$OUT/published-update.json"
+if [ -n "${G4_PUBLISHED_UPDATE_JSON:-}" ]; then cp "$G4_PUBLISHED_UPDATE_JSON" "$previous"
+else curl -fsSL --retry 2 -o "$previous" "${BASE%/download}/latest/download/update.json" ||
+  { echo "could not fetch the update.json published now (${BASE%/download}/latest/download/update.json)" >&2; exit 1; }
+fi
+# The space a Mac needs: the system's packages (the download; not the App Store's add-ons,
+# which only the Macs that have them fetch), and the system installed (vdb SIZEs).
+download=$(python3 - "$OUT/packages/Packages" "$IMG/var/db/pkg" <<'PY'
+import os, sys
+index, vdb = sys.argv[1:]
+total = 0
+for block in open(index).read().split("\n\n"):
+    f = dict(l.split(": ", 1) for l in block.splitlines() if ": " in l)
+    if f.get("CPV") and os.path.isdir(os.path.join(vdb, f["CPV"])):
+        total += int(f.get("SIZE", 0) or 0)
+print(total)
 PY
+)
+installed=$(cat "$IMG"/var/db/pkg/*/*/SIZE 2>/dev/null | awk '{ s += $1 } END { printf "%.0f", s }')
+python3 "$ROOT/forge/update-meta.py" "$OUT/update.json" "$ROOT/forge/update-policy.conf" "$previous" \
+  "$VERSION" "${UPDATE:-0}" "$BASE/$TAG" "$BASE/$where/$REPOS" "$text" "$pretty" "$shown" "$download" "$installed" ||
+  { echo "update.json was not written (see above)" >&2; exit 1; }
 sign "$OUT/update.json"
 
 # What this release ships that is rotting in Gentoo, for us (not published): masked for

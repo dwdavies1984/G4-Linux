@@ -1,0 +1,23 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Software Update at start-up (g4-major boot): a year's release that was downloaded and
+# checked is installed here, before the desktop starts and while nothing else runs; the
+# new system's first starts are checked; and if anything went wrong, the previous system
+# is put back. Usually it has nothing to do, and takes a moment.
+
+description="Software Update at start-up: installs a prepared release, or puts the previous one back"
+
+depend() {
+	need localmount
+	after root fsck modules swap zram-init
+	before elogind dbus g4-graphics g4-sound alsasound display-manager
+	keyword -timeout -prefix
+}
+
+start() {
+	[ -x /usr/libexec/g4linux/g4-major ] || return 0
+	grep -qs 'g4linux.live' /proc/cmdline && return 0
+	# (Its own words go to the first console, under the boot screen: Esc shows them.)
+	/usr/libexec/g4linux/g4-major boot
+	return 0
+}

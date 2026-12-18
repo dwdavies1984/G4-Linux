@@ -150,6 +150,10 @@ programs="g4-session g4-install g4-splash g4-get g4-run g4-update g4-wifi-firmwa
           nft sudo grub-install grub-mkconfig parted hformat rsync dialog ntfs-3g udisksctl gcc openssl gpgv
           b43-fwcutter aplay curl"
 files="/etc/skel/.config/audacious/plugin-registry /etc/skel/.config/gtk-3.0/bookmarks"
+# Software Update's year's releases in place (docs/park/major-updates.md).
+files="$files /usr/libexec/g4linux/g4-major /usr/libexec/g4linux/g4-update-pick /usr/libexec/g4linux/g4-migrate
+       /usr/libexec/g4linux/migrate-lib.sh /etc/init.d/g4-update-boot /etc/runlevels/boot/g4-update-boot
+       /etc/grub.d/45_g4linux_update"
 if has_set apps; then
   programs="$programs g4-music audacious mpv cmus weechat mupdf netsurf-gtk3 qjs qbittorrent"
 fi

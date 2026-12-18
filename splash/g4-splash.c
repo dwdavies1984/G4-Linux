@@ -290,8 +290,29 @@ static int count_dir(const char *path)
 
 static int planned;
 
+/* Software Update installing a year's release at start-up (g4-major) says how far it has
+ * got in /run/g4linux/update-progress ("FRACTION TEXT"): the G4 fills with that instead,
+ * for as long as it takes. 1 if it is installing (*frac set), else 0. */
+static int update_progress(double *frac)
+{
+	FILE *f = fopen("/run/g4linux/update-progress", "r");
+	if (!f)
+		return 0;
+	double v = 0;
+	int ok = fscanf(f, "%lf", &v) == 1;
+	fclose(f);
+	if (ok)
+		*frac = clampd(v, 0, 1);
+	return ok;
+}
+
 static double boot_progress(int *done)
 {
+	double installing;
+	if (update_progress(&installing)) {
+		*done = 0;
+		return installing;
+	}
 	int started = count_dir("/run/openrc/started");
 	char level[32] = "";
 	FILE *f = fopen("/run/openrc/softlevel", "r");
@@ -407,8 +428,12 @@ int main(int argc, char **argv)
 			if (c == 27) { show_text = 1; stop = 1; }
 		if (demo && finished_at && now() - finished_at > 1.5)
 			break;
-		/* Nothing took over: show the text console's login prompt. */
-		if ((finished_at && now() - finished_at > 45) || now() - start > 300) {
+		/* Nothing took over: show the text console's login prompt. (Not while
+		 * Software Update installs: that takes as long as it takes.) */
+		double frac;
+		if (update_progress(&frac))
+			start = now();
+		else if ((finished_at && now() - finished_at > 45) || now() - start > 300) {
 			show_text = 1;
 			break;
 		}

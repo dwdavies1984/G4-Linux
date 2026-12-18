@@ -1,0 +1,62 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# /etc/grub.d/45_g4linux_update (G4 Linux): GRUB's menu while a year's release is new on
+# this Mac (g4-major, docs/park/major-updates.md). grub-mkconfig runs it after 10_linux;
+# g4-major runs grub-mkconfig at each step, so the menu always says what the next start
+# should do. Nothing at all once an update is settled.
+#
+# While the new system is on trial (its first start-ups, until its login window has
+# worked for a minute), the menu shows for 10 seconds with two more entries:
+#   "... with the previous kernel"   the new system on the kernel it had before
+#   "..., as before the update"      puts the previous system back (g4linux.restore=1)
+# From the second start without success, the previous kernel is the default (a start
+# can't record that it failed, so each start arms the next). Kept on the previous kernel,
+# GRUB goes on starting that one until an update brings a newer kernel.
+set -e
+prefix="/usr"
+exec_prefix="/usr"
+datarootdir="/usr/share"
+. "${pkgdatadir:-/usr/share/grub}/grub-mkconfig_lib"
+
+# (G4_MAJOR_STATE, G4_BOOT: another state file and /boot, for the tests.)
+state_file="${G4_MAJOR_STATE:-/var/lib/g4linux/major/state}"
+boot="${G4_BOOT:-/boot}"
+[ -f "$state_file" ] || exit 0
+val() { sed -n "s/^$1=//p" "$state_file" | head -n 1; }
+stage=$(val state)
+from_kernel=$(val from_kernel)
+fallback=$(val kernel_fallback)
+case "$stage" in trial|confirmed) ;; *) exit 0 ;; esac
+newest=$(for f in "$boot"/vmlinux-*; do [ -f "$f" ] && echo "${f##*/vmlinux-}"; done | version_sort -r | head -n 1)
+
+args="root=${GRUB_DEVICE} ro ${GRUB_CMDLINE_LINUX:-} ${GRUB_CMDLINE_LINUX_DEFAULT:-}"
+prep=$(prepare_grub_to_access_device "${GRUB_DEVICE_BOOT}" | sed 's/^/\t/')
+entry() {   # title, id, kernel version, more of the kernel's arguments
+	[ -f "$boot/vmlinux-$3" ] || return 0
+	echo "menuentry '$(echo "$1" | grub_quote)' --class gnu-linux --class os \$menuentry_id_option '$2' {"
+	[ -n "$prep" ] && printf '%s\n' "$prep"
+	echo "	echo '$(echo "Loading Linux $3 ..." | grub_quote)'"
+	echo "	linux $(make_system_path_relative_to_its_root "$boot/vmlinux-$3") $args $4"
+	echo "}"
+}
+
+name=$(val name)
+# As people see it: 27 for 2027 (2026.12.5 as it was).
+before=$(val from); first=${before%%.*}
+if [ "$first" -ge 2027 ] 2>/dev/null; then before="$((first - 2000))${before#"$first"}"; fi
+
+if [ "$stage" = trial ]; then
+	n=$(val trial); n=${n:-0}
+	echo "set timeout_style=menu"
+	echo "set timeout=10"
+	if [ "$from_kernel" != "$newest" ]; then
+		entry "${name:-G4 Linux} with the previous kernel ($from_kernel)" g4linux-previous-kernel "$from_kernel" ""
+		# The second start of the new system didn't make it: the third uses the previous kernel.
+		[ "$n" -ge 2 ] && echo "set default='g4linux-previous-kernel'"
+	fi
+	entry "G4 Linux $before, as before the update" g4linux-restore "$from_kernel" "g4linux.restore=1"
+elif [ -n "$fallback" ] && [ "$fallback" != "$newest" ] && [ "$(val new_kernel)" = "$newest" ]; then
+	# Confirmed on the previous kernel: that one, until a newer kernel than the update's comes.
+	entry "${name:-G4 Linux} with kernel $fallback" g4linux-previous-kernel "$fallback" ""
+	echo "set default='g4linux-previous-kernel'"
+fi

@@ -16,6 +16,10 @@ fi
 # The desktop's name, Minerale: what fastfetch and other programs report.
 export XDG_CURRENT_DESKTOP=Minerale XDG_SESSION_DESKTOP=minerale DESKTOP_SESSION=minerale
 
+# Settings a new release keeps elsewhere, brought across once (g4-migrate: each release's
+# migrate.d/user scripts), before anything reads them.
+[ -x /usr/libexec/g4linux/g4-migrate ] && /usr/libexec/g4linux/g4-migrate --user --quiet
+
 # Documents, Music, Pictures... on first login.
 command -v xdg-user-dirs-update >/dev/null && xdg-user-dirs-update
 

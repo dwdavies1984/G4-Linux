@@ -2864,6 +2864,7 @@ static struct {
 	gboolean restart;
 	gboolean running;        /* g4-update is running, its output coming through a pipe */
 	char *last;              /* the update's last line, for when it fails */
+	char *ready;             /* a year's release downloaded, to install at a restart: its name */
 } upd;
 /* A reload (on_reload) asked for while an update runs: done once it has ended. */
 static gboolean reload_pending;
@@ -2920,7 +2921,13 @@ static void upd_checked(GObject *src, GAsyncResult *res, gpointer u)
 		rest = nl ? nl + 1 : "";
 	}
 	g_strstrip(first ? first : (first = g_strdup("")));
-	if (code == 0) {
+	if (code == 0 && strstr(first, " is ready to install")) {
+		/* A year's release, downloaded and checked: it installs at a restart. */
+		gtk_widget_hide(upd.notes);
+		upd.restart = TRUE;
+		upd_show(UPD_DONE, first, "Restart to install it: your Mac restarts twice on the way. Your files stay as they are.",
+			 "Restart…");
+	} else if (code == 0) {
 		g_auto(GStrv) w = g_strsplit(first, " ", 4);
 		g_free(update_ready);
 		update_ready = g_strdup(g_strv_length(w) >= 3 ? w[2] : "");
@@ -2992,6 +2999,12 @@ static void upd_line(GObject *src, GAsyncResult *res, gpointer u)
 		}
 		if (strstr(line, "A new kernel"))
 			upd.restart = TRUE;
+		if (g_str_has_prefix(line, "Restart to finish: ")) {
+			g_free(upd.ready);
+			upd.ready = g_strdup(line + strlen("Restart to finish: "));
+		} else if (g_str_has_prefix(line, "Downloading") || g_str_has_prefix(line, "Checking")) {
+			gtk_label_set_text(GTK_LABEL(upd.detail), line);
+		}
 		if (*g_strstrip(line)) {
 			g_free(upd.last);
 			upd.last = g_strdup(line);
@@ -3021,7 +3034,12 @@ static void upd_done(GObject *src, GAsyncResult *res, gpointer u)
 	}
 	if (!upd.win)
 		return;
-	if (code == 0) {
+	if (code == 0 && upd.ready) {
+		g_autofree char *title = g_strdup_printf("%s is ready to install", upd.ready);
+		upd.restart = TRUE;
+		upd_show(UPD_DONE, title, "Restart to install it: your Mac restarts twice on the way. Your files stay as they are.",
+			 "Restart…");
+	} else if (code == 0) {
 		g_clear_pointer(&update_ready, g_free);
 		g_autofree char *os = os_version();
 		g_autofree char *detail = g_strdup_printf("This Mac now has %s.%s", os,
@@ -3042,6 +3060,7 @@ static void upd_start(void)
 {
 	upd.restart = FALSE;
 	g_clear_pointer(&upd.last, g_free);
+	g_clear_pointer(&upd.ready, g_free);
 	g_autofree char *title = g_strdup_printf("Updating to G4 Linux %s…", update_ready ? update_ready : "");
 	upd_show(UPD_UPDATING, title, "Asking for an administrator's password…", NULL);
 	upd_busy();

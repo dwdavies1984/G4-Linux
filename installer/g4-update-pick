@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""g4-update-pick: which release this Mac may update to, from update.json.
+
+  g4-update-pick UPDATE.JSON VERSION REVISION      shell assignments (U_*), for g4-update
+
+update.json, format 2 (forge/update-meta.py writes it), lists the newest release of each
+line still offered, and for each the oldest version that may come to it in place ("from"):
+
+  {"format": 2,
+   "version": ..., "revision": ..., "binhost": ..., "repos": ..., "notes": ...,
+   "releases": [{"version": "2028", "revision": 0, "name": "G4 Linux 28 Central",
+                 "shown": "28", "from": "2027", "binhost": ..., "repos": ..., "notes": ...,
+                 "offline": true, "size": {"download": N, "installed": N}}, ...],
+   "install": {"version": "2028", "name": "G4 Linux 28 Central", "url": "https://..."}}
+
+The top-level version, binhost, repos and notes are for Software Update as 2026.12.x has it
+(format 1, which reads nothing else): they describe that line's own newest release, so those
+Macs are never offered a release they can't take in place.
+
+The release chosen is the newest that is newer than this Mac (or the same version with a
+higher revision: a package update) and whose "from" this Mac has reached. Crossing to
+another year's release (a major: 2027 to 2028) needs a format-2 entry that says so with
+"from"; a format-1 file never takes a Mac across. A newer release this Mac may not take in
+place is offered as a new install (U_INSTALL_*), with the download page.
+
+Output (shell-quoted):
+  U_STATE      available | current | new-install
+  U_VERSION U_REVISION U_NAME U_SHOWN U_BINHOST U_REPOS U_NOTES U_FROM
+  U_KIND       major | feature | fix | packages
+  U_OFFLINE    1: installed at a restart, with a snapshot to go back to (majors); 0: as it runs
+  U_DOWNLOAD U_INSTALLED   bytes, as the release says (0: not said)
+  U_INSTALL_VERSION U_INSTALL_NAME U_INSTALL_URL   a release only a new install reaches
+  U_THIS_SHOWN this Mac's version as people see it (27, 27.1; 2026.12.5)
+  U_HERE_BINHOST   where this Mac's own release's packages are
+"""
+import json
+import re
+import shlex
+import sys
+
+DOWNLOAD_PAGE = "https://g4linux.com/#download"
+
+
+def key(v):
+    """A version as sort -V orders these: numbers by value, dot by dot."""
+    return tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in re.split(r"[.]", str(v)))
+
+
+def newer(a, b):
+    return key(a) > key(b)
+
+
+def major(v):
+    return str(v).split(".")[0]
+
+
+def shown(v):
+    """2027.1 is shown as 27.1; 2026.12.5 stays as it is (it was never shown otherwise)."""
+    first, _, rest = str(v).partition(".")
+    if first.isdigit() and int(first) >= 2027:
+        return str(int(first) - 2000) + ("." + rest if rest else "")
+    return str(v)
+
+
+def kind(v, r, cur, rev):
+    if key(v) == key(cur):
+        return "packages"
+    if major(v) != major(cur):
+        return "major"
+    # 27.1 -> 27.2 is a feature release; 27.1 -> 27.1.1 a fix. (2026.12.x, dated by
+    # month, had only releases: 2026.12.4 -> 2026.12.5 is one.)
+    if int(major(v)) >= 2027 and str(v).split(".")[:2] == str(cur).split(".")[:2]:
+        return "fix"
+    return "feature"
+
+
+def entries(d):
+    """Every release the file describes, each with its "from" (format 1: just its top)."""
+    out = []
+    if int(d.get("format", 1) or 1) >= 2:
+        for e in d.get("releases", []):
+            if isinstance(e, dict) and e.get("version"):
+                out.append(dict(e, _format=2))
+    top = {k: d.get(k) for k in ("version", "revision", "binhost", "repos", "notes")}
+    if top.get("version") and not any(key(e["version"]) == key(top["version"]) for e in out):
+        top["_format"] = 1
+        out.append(top)
+    return out
+
+
+def eligible(e, at, rev):
+    """Whether a Mac at version AT (package update REV) may take release E in place."""
+    v, r = str(e["version"]), int(e.get("revision", 0) or 0)
+    if not (newer(v, at) or (key(v) == key(at) and r > rev)):
+        return False
+    if newer(str(e.get("from", "0") or "0"), at):
+        return False
+    # Across a year's releases only where a format-2 entry says so ("from").
+    return major(v) == major(at) or (e["_format"] >= 2 and "from" in e)
+
+
+def newest(es):
+    return max(es, key=lambda e: (key(e["version"]), int(e.get("revision", 0) or 0)), default=None)
+
+
+def main(path, cur, rev):
+    d = json.load(open(path))
+    rev = int(rev or 0)
+    every = entries(d)
+    out = {"STATE": "current", "THIS_SHOWN": shown(cur)}
+    # Where this Mac's own release's packages are (g4 install, before Software Update has
+    # written binrepos.conf): its version's entry, else its year's newest.
+    here = newest([e for e in every if key(e["version"]) == key(cur)]) or \
+        newest([e for e in every if major(e["version"]) == major(cur) and not newer(e["version"], cur)])
+    out["HERE_BINHOST"] = here.get("binhost", "") if here else ""
+    best = newest([e for e in every if eligible(e, cur, rev)])
+    if best:
+        v, r = str(best["version"]), int(best.get("revision", 0) or 0)
+        k = kind(v, r, cur, rev)
+        size = best.get("size") or {}
+        out.update(STATE="available", VERSION=v, REVISION=r, KIND=k,
+                   NAME=best.get("name") or "G4 Linux " + shown(v),
+                   SHOWN=best.get("shown") or shown(v),
+                   BINHOST=best.get("binhost", ""), REPOS=best.get("repos", ""),
+                   NOTES=best.get("notes", ""), FROM=best.get("from", "0"),
+                   OFFLINE=1 if best.get("offline", k == "major") else 0,
+                   DOWNLOAD=int(size.get("download", 0) or 0), INSTALLED=int(size.get("installed", 0) or 0))
+    # How far updates in place can take this Mac, one release after another (28 may
+    # take 27's Macs and 29 only 28's): anything newer than that is a new install.
+    at, at_rev = cur, rev
+    for _ in range(len(every) + 1):
+        step = newest([e for e in every if eligible(e, at, at_rev)])
+        if not step:
+            break
+        at, at_rev = str(step["version"]), int(step.get("revision", 0) or 0)
+    inst = d.get("install") if isinstance(d.get("install"), dict) else {}
+    far = [e for e in every if newer(e["version"], at)]
+    if inst.get("version") and newer(inst["version"], at):
+        far.append(dict(inst))
+    if far:
+        f = max(far, key=lambda e: key(e["version"]))
+        same = inst.get("version") and key(inst["version"]) == key(f["version"])
+        out.update(INSTALL_VERSION=str(f["version"]),
+                   INSTALL_NAME=f.get("name") or (same and inst.get("name")) or "G4 Linux " + shown(f["version"]),
+                   INSTALL_URL=inst.get("url") or DOWNLOAD_PAGE)
+        if not best:
+            out["STATE"] = "new-install"
+    for k in ("VERSION", "NAME", "SHOWN", "BINHOST", "REPOS", "NOTES", "FROM", "KIND",
+              "INSTALL_VERSION", "INSTALL_NAME", "INSTALL_URL"):
+        out.setdefault(k, "")
+    for k in ("REVISION", "OFFLINE", "DOWNLOAD", "INSTALLED"):
+        out.setdefault(k, 0)
+    for k, v in out.items():
+        print("U_%s=%s" % (k, shlex.quote(str(v))))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 4:
+        sys.exit("usage: g4-update-pick UPDATE.JSON VERSION REVISION")
+    main(*sys.argv[1:])

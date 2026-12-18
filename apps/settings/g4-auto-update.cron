@@ -4,7 +4,8 @@
 # keep my Mac up to date" is on (/etc/g4linux/update.conf: AUTO_UPDATE=yes). It runs
 # g4-update as Software Update does: G4 Linux's signed releases only. Never from the
 # disc, never on battery (a PowerBook unplugged waits for another day), and at the
-# lowest priority, so whoever is using the Mac hardly notices.
+# lowest priority, so whoever is using the Mac hardly notices. A year's release (27 to 28)
+# is never installed by itself: Software Update offers it, and the person chooses (--auto).
 conf=/etc/g4linux/update.conf
 grep -qsx 'AUTO_UPDATE=yes' "$conf" || exit 0
 grep -qs 'g4linux.live' /proc/cmdline && exit 0
@@ -12,6 +13,6 @@ for s in /sys/class/power_supply/*; do
 	[ "$(cat "$s/type" 2>/dev/null)" = Mains ] && [ "$(cat "$s/online" 2>/dev/null)" = 0 ] && exit 0
 done
 if command -v ionice > /dev/null 2>&1; then
-	exec nice -n 19 ionice -c 3 /usr/bin/g4-update --yes > /dev/null 2>&1
+	exec nice -n 19 ionice -c 3 /usr/bin/g4-update --yes --auto > /dev/null 2>&1
 fi
-exec nice -n 19 /usr/bin/g4-update --yes > /dev/null 2>&1
+exec nice -n 19 /usr/bin/g4-update --yes --auto > /dev/null 2>&1

@@ -27,6 +27,12 @@ if [ "${2:-}" = --update ]; then
   (cd "$D/packages" && ls | xargs -n 40 gh release upload "$T" -R "$REPO" --clobber)
   gh release upload "$T" -R "$REPO" --clobber "$D/repos-$V.$N.tar.xz" "$D/repos-$V.$N.tar.xz.sig"
   gh release upload "v$V" -R "$REPO" --clobber "$D/update.json" "$D/update.json.sig"
+  # Macs read update.json from whichever release is "latest": after Tasman, a 2026.12.5
+  # hotfix's file (which lists every line) goes there too.
+  latest=$(gh release view -R "$REPO" --json tagName -q .tagName 2>/dev/null || true)
+  if [ -n "$latest" ] && [ "$latest" != "v$V" ]; then
+    gh release upload "$latest" -R "$REPO" --clobber "$D/update.json" "$D/update.json.sig"
+  fi
   echo "Published: https://github.com/$REPO/releases/tag/$T (Software Update now offers it)"
   exit 0
 fi

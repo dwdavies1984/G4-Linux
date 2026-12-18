@@ -5,9 +5,16 @@
  * while it updates, how far it has got. Along the bottom, "Automatically keep my Mac up
  * to date", and Advanced… (check now, the log, the menu bar's own Software Update window).
  *
- * It drives g4-update, as the menu bar's window does: `g4-update --check` to look (as the
- * person: exit 0, an update, its words and notes; 1, up to date; 2, offline; 3, not
- * signed), and `pkexec g4-update --yes` to update, reading what it says as it goes.
+ * It drives g4-update, as the menu bar's window does: `g4-update --status` to look (as the
+ * person: a [Status] key file, and exit 0, an update; 1, up to date or only a new install;
+ * 2, offline; 3, not signed), and `pkexec g4-update --yes` to update, reading what it says
+ * as it goes.
+ *
+ * A year's release (27 to 28: status restart=1) goes in two steps, as the Mac does it:
+ * Upgrade Now downloads and checks everything as the Mac runs (g4-major prepare), then
+ * Restart and Install restarts into the installation, with the previous system kept
+ * aside. After it, for a while, Advanced… can put the previous system back. A newer
+ * release this Mac can't take in place (2026.12.x to 27) is shown with its download page.
  * "Automatically" is AUTO_UPDATE= in /etc/g4linux/update.conf (the helper's auto-update
  * task), which /etc/cron.daily/g4-auto-update reads.
  *
@@ -19,14 +26,21 @@
 #include <string.h>
 #include <time.h>
 
-enum { S_UNKNOWN, S_CHECKING, S_CURRENT, S_AVAILABLE, S_OFFLINE, S_UNSIGNED, S_ERROR, S_UPDATING, S_DONE, S_FAILED };
+enum { S_UNKNOWN, S_CHECKING, S_CURRENT, S_AVAILABLE, S_OFFLINE, S_UNSIGNED, S_ERROR, S_UPDATING, S_DONE, S_FAILED,
+       S_MAJOR, S_PREPARING, S_READY, S_NEWINSTALL, S_RESTORING };
+/* (As the App Store reads them: a year's release is "available" too.) */
 static const char *const STATE_NAME[] = {"unknown", "checking", "current", "available", "offline", "unsigned", "error",
-					 "updating", "current", "failed"};
+					 "updating", "current", "failed", "available", "updating", "available", "current",
+					 "current"};
 
 static struct {
 	GtkWidget *release, *title, *detail, *notes, *bar, *line, *button, *restart, *auto_check, *spinner, *live_note;
-	GtkWidget *about;
+	GtkWidget *about, *cancel, *restore_item;
 	int state;
+	/* What g4-update --status said. */
+	char *name, *install_name, *install_url, *major_stage, *major_name, *previous, *kernel_fallback;
+	gint64 previous_until, download;
+	int minutes;
 	char *says, *notes_text, *last_line;
 	gint64 checked;                 /* when it last looked (seconds since 1970), 0: never */
 	GSubprocess *proc;              /* the check, or the update */
@@ -60,10 +74,15 @@ static char *os_release(const char *key)
 	return NULL;
 }
 
-/* "G4 Linux 2026.12.5": the name and version, for "Your Mac is up to date — ...". */
+/* "G4 Linux 27", "G4 Linux 2026.12.5": the name and version as people see it (VERSION;
+ * VERSION_ID 2027 is 27), for "Your Mac is up to date — ...". */
 static char *this_release(void)
 {
-	g_autofree char *name = os_release("NAME"), *version = os_release("VERSION_ID");
+	g_autofree char *name = os_release("NAME"), *version = os_release("VERSION");
+	if (!version || !*version) {
+		g_free(version);
+		version = os_release("VERSION_ID");
+	}
 	if (version && *version)
 		return g_strdup_printf("%s %s", name && *name ? name : "G4 Linux", version);
 	char *pretty = os_release("PRETTY_NAME");
@@ -150,24 +169,92 @@ static char *when(gint64 t)
 
 /* ---- Looking ---- */
 
+static char *status_str(GKeyFile *k, const char *key)
+{
+	char *v = g_key_file_get_string(k, "Status", key, NULL);
+	if (v && !*v)
+		g_clear_pointer(&v, g_free);
+	return v;
+}
+
+/* g4-update --status's answer: how far a year's release has got on this Mac, and with
+ * `all`, the newest release too. */
+static void read_status(const char *out, int code, gboolean all)
+{
+	g_autoptr(GKeyFile) k = g_key_file_new();
+	if (!out || !g_key_file_load_from_data(k, out, -1, G_KEY_FILE_NONE, NULL)) {
+		if (all)
+			su.state = code == 2 ? S_OFFLINE : code == 3 ? S_UNSIGNED : S_ERROR;
+		return;
+	}
+	g_free(su.major_stage);
+	g_free(su.previous);
+	g_free(su.kernel_fallback);
+	su.major_stage = status_str(k, "major_stage");
+	su.previous = status_str(k, "major_previous");
+	su.kernel_fallback = status_str(k, "major_kernel_fallback");
+	su.previous_until = g_key_file_get_int64(k, "Status", "major_previous_until", NULL);
+	su.minutes = g_key_file_get_integer(k, "Status", "major_minutes", NULL);
+	char *mname = status_str(k, "major_name");
+	if (mname) {
+		g_free(su.major_name);
+		su.major_name = mname;
+	}
+	if (all) {
+		g_autofree char *state = status_str(k, "state");
+		g_free(su.name);
+		g_free(su.install_name);
+		g_free(su.install_url);
+		g_free(su.says);
+		g_free(su.notes_text);
+		su.name = status_str(k, "name");
+		su.install_name = status_str(k, "install_name");
+		su.install_url = status_str(k, "install_url");
+		su.notes_text = status_str(k, "notes");
+		su.download = g_key_file_get_int64(k, "Status", "download", NULL);
+		gboolean restart = g_key_file_get_integer(k, "Status", "restart", NULL) == 1;
+		g_autofree char *kind = status_str(k, "kind");
+		g_autofree char *shown = status_str(k, "shown");
+		g_autofree char *rev = status_str(k, "revision");
+		if (!g_strcmp0(state, "available")) {
+			su.state = restart ? S_MAJOR : S_AVAILABLE;
+			su.says = !g_strcmp0(kind, "packages")
+				? g_strdup_printf("G4 Linux %s update %s is available: updated packages.", shown ? shown : "", rev ? rev : "")
+				: g_strdup_printf("%s is available.", su.name ? su.name : "A new release of G4 Linux");
+		} else if (!g_strcmp0(state, "new-install")) {
+			su.state = S_NEWINSTALL;
+			su.says = g_strdup_printf("%s is available as a new install.", su.install_name ? su.install_name : "A new G4 Linux");
+		} else {
+			su.state = !g_strcmp0(state, "current") ? S_CURRENT : !g_strcmp0(state, "offline") ? S_OFFLINE
+				 : !g_strcmp0(state, "unsigned") ? S_UNSIGNED : S_ERROR;
+			su.says = g_strdup(su.state == S_ERROR ? "Software Update couldn't read the newest release." : "");
+		}
+	}
+	/* How far a year's release has got on this Mac comes first. */
+	if (!g_strcmp0(su.major_stage, "ready"))
+		su.state = S_READY;
+	else if (!g_strcmp0(su.major_stage, "restore"))
+		su.state = S_RESTORING;
+	else if ((su.state == S_READY || su.state == S_RESTORING) && !all)
+		su.state = S_UNKNOWN;       /* (no longer: look again) */
+}
+
 static void on_checked(GObject *o, GAsyncResult *res, gpointer u)
 {
-	(void)u;
+	gboolean all = GPOINTER_TO_INT(u);
 	GSubprocess *p = G_SUBPROCESS(o);
 	g_autofree char *out = NULL, *err = NULL;
 	gboolean ran = g_subprocess_communicate_utf8_finish(p, res, &out, &err, NULL);
 	g_clear_object(&su.proc);
 	int code = ran && g_subprocess_get_if_exited(p) ? g_subprocess_get_exit_status(p) : -1;
-	g_free(su.says);
-	g_free(su.notes_text);
-	su.says = su.notes_text = NULL;
-	g_autofree char *all = g_strstrip(g_strconcat(out ? out : "", "\n", err ? err : "", NULL));
-	char *nl = strchr(all, '\n');
-	su.says = g_strndup(all, nl ? (gsize)(nl - all) : strlen(all));
-	su.notes_text = nl ? g_strstrip(g_strdup(nl + 1)) : g_strdup("");
-	su.state = code == 0 ? S_AVAILABLE : code == 1 ? S_CURRENT : code == 2 ? S_OFFLINE : code == 3 ? S_UNSIGNED : S_ERROR;
-	su.checked = time(NULL);
-	save_found();
+	read_status(out, code, all);
+	if (all) {
+		su.checked = time(NULL);
+		save_found();
+	} else if (su.state == S_UNKNOWN) {
+		check_now();
+		return;
+	}
 	show_state();
 }
 
@@ -177,7 +264,7 @@ static void check_now(void)
 		return;
 	g_autoptr(GError) e = NULL;
 	su.proc = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE, &e, "g4-update",
-				   "--check", NULL);
+				   "--status", NULL);
 	if (!su.proc) {
 		su.state = S_ERROR;
 		g_free(su.says);
@@ -186,8 +273,19 @@ static void check_now(void)
 		return;
 	}
 	su.state = S_CHECKING;
-	g_subprocess_communicate_utf8_async(su.proc, NULL, NULL, on_checked, NULL);
+	g_subprocess_communicate_utf8_async(su.proc, NULL, NULL, on_checked, GINT_TO_POINTER(TRUE));
 	show_state();
+}
+
+/* Only how far a year's release has got on this Mac (no network): as the pane shows. */
+static void look_locally(void)
+{
+	if (su.proc || live_cd())
+		return;
+	su.proc = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE, NULL, "g4-update",
+				   "--status", "--local", NULL);
+	if (su.proc)
+		g_subprocess_communicate_utf8_async(su.proc, NULL, NULL, on_checked, GINT_TO_POINTER(FALSE));
 }
 
 /* ---- Updating ---- */
@@ -202,6 +300,36 @@ static char *progress_of(const char *line, double *frac)
 	if (g_str_has_prefix(l, "Fetching the package settings")) {
 		*frac = .03;
 		return g_strdup("Getting the release's settings…");
+	}
+	/* A year's release, downloaded and checked (g4-major prepare). */
+	if (g_str_has_prefix(l, "Working out what changes")) {
+		*frac = .06;
+		return g_strdup("Working out what changes…");
+	}
+	if (sscanf(l, "Downloading %d packages", &of) == 1) {
+		*frac = .08;
+		return g_strdup_printf("Downloading %d packages…", of);
+	}
+	if (sscanf(l, ">>> Fetching (%d of %d)", &n, &of) == 2 || sscanf(l, ">>> Fetching binary (%d of %d)", &n, &of) == 2) {
+		if (of > 0)
+			*frac = .08 + .8 * n / of;
+		return g_strdup_printf("Downloading %d of %d…", n, of);
+	}
+	if (g_str_has_prefix(l, "Checking the packages' signatures")) {
+		*frac = .9;
+		return g_strdup("Checking every package's signature…");
+	}
+	if (g_str_has_prefix(l, "Checking the space on the disk")) {
+		*frac = .96;
+		return g_strdup("Checking the space on the disk…");
+	}
+	if (g_str_has_prefix(l, "Restart to finish: ")) {
+		*frac = 1;
+		g_free(su.major_name);
+		su.major_name = g_strdup(l + strlen("Restart to finish: "));
+		g_free(su.major_stage);
+		su.major_stage = g_strdup("ready");
+		return g_strdup("Ready to install.");
 	}
 	if (g_str_has_prefix(l, "Updating (")) {
 		*frac = .08;
@@ -298,7 +426,13 @@ static void update_finished(void)
 	int code = su.code;
 	g_clear_object(&su.out);
 	g_clear_object(&su.proc);
-	if (code == 0) {
+	if (code == 0 && !g_strcmp0(su.major_stage, "ready")) {
+		/* A year's release, downloaded and checked: ready to install at a restart. */
+		su.state = S_READY;
+		su.checked = time(NULL);
+		save_found();
+		look_locally();
+	} else if (code == 0) {
 		/* Kept as up to date; shown as just updated. */
 		su.checked = time(NULL);
 		g_free(su.says);
@@ -310,7 +444,8 @@ static void update_finished(void)
 		su.state = S_DONE;
 		read_release();
 	} else if (code == 126 || code == 127) {
-		su.state = S_AVAILABLE;    /* (the password wasn't given: as it was) */
+		/* (the password wasn't given: as it was) */
+		su.state = su.state == S_PREPARING ? S_MAJOR : S_AVAILABLE;
 	} else {
 		su.state = S_FAILED;
 	}
@@ -328,7 +463,7 @@ static void update_now(void)
 		message("Software Update couldn't start.", e ? e->message : NULL);
 		return;
 	}
-	su.state = S_UPDATING;
+	su.state = su.state == S_MAJOR ? S_PREPARING : S_UPDATING;
 	su.fraction = -1;
 	su.restart_needed = FALSE;
 	su.exited = su.eof = FALSE;
@@ -340,23 +475,101 @@ static void update_now(void)
 	show_state();
 }
 
+static void restart_now(void)
+{
+	const char *argv[] = {"loginctl", "reboot", NULL};
+	spawn(argv);
+}
+
+static void on_restore_asked(gboolean ok, const char *error, gpointer u)
+{
+	(void)u;
+	if (!ok) {
+		if (error)
+			message("The previous system couldn't be put back.", error);
+		return;
+	}
+	su.state = S_RESTORING;
+	g_free(su.major_stage);
+	su.major_stage = g_strdup("restore");
+	show_state();
+}
+
+static void on_cancelled(gboolean ok, const char *error, gpointer u)
+{
+	(void)u;
+	if (!ok && error)
+		message("The update couldn't be cancelled.", error);
+	g_clear_pointer(&su.major_stage, g_free);
+	su.state = S_UNKNOWN;
+	check_now();
+}
+
+static void on_cancel(GtkButton *b, gpointer u)
+{
+	(void)b; (void)u;
+	if (!confirm("Cancel this update?", "What was downloaded is kept for now, so starting again is quicker.",
+		     "Cancel Update"))
+		return;
+	const char *argv[] = {"/usr/bin/g4-update", "--cancel", NULL};
+	run_privileged(argv, NULL, on_cancelled, NULL);
+}
+
+static void open_page(const char *url)
+{
+	const char *argv[] = {"xdg-open", url, NULL};
+	spawn(argv);
+}
+
 static void on_button(GtkButton *b, gpointer u)
 {
 	(void)b; (void)u;
-	if (su.state == S_AVAILABLE || su.state == S_FAILED)
+	switch (su.state) {
+	case S_AVAILABLE:
+	case S_FAILED:
+	case S_MAJOR:
 		update_now();
-	else
+		break;
+	case S_READY: {
+		g_autofree char *title = g_strdup_printf("Restart and install %s?", su.major_name ? su.major_name : "the update");
+		g_autofree char *detail = g_strdup_printf(
+			"It takes about %d minutes, and your Mac restarts twice on the way: keep it plugged in. "
+			"Unsaved work in open apps may be lost.", su.minutes > 0 ? su.minutes : 60);
+		if (confirm(title, detail, "Restart and Install"))
+			restart_now();
+		break;
+	}
+	case S_RESTORING:
+		if (confirm("Restart now?", "The previous system is put back as your Mac starts. Your files stay as they are.",
+			    "Restart"))
+			restart_now();
+		break;
+	case S_NEWINSTALL:
+		open_page(su.install_url ? su.install_url : "https://g4linux.com/#download");
+		break;
+	default:
 		check_now();
+	}
+}
+
+static void on_restore_item(GtkButton *b, gpointer pop)
+{
+	(void)b;
+	gtk_popover_popdown(GTK_POPOVER(pop));
+	g_autofree char *title = g_strdup_printf("Put back %s?", su.previous ? su.previous : "the previous system");
+	if (!confirm(title, "It comes back as your Mac restarts. Your files stay as they are; programs you installed "
+		     "since the update will need installing again.", "Put Back"))
+		return;
+	const char *argv[] = {"/usr/bin/g4-update", "--restore-previous", NULL};
+	run_privileged(argv, NULL, on_restore_asked, NULL);
 }
 
 static void on_restart(GtkButton *b, gpointer u)
 {
 	(void)b; (void)u;
 	if (confirm("Restart now?", "The new kernel starts when this Mac starts again. Unsaved work in open apps "
-		    "may be lost.", "Restart")) {
-		const char *argv[] = {"loginctl", "reboot", NULL};
-		spawn(argv);
-	}
+		    "may be lost.", "Restart"))
+		restart_now();
 }
 
 /* ---- Automatically ---- */
@@ -474,6 +687,39 @@ static void show_state(void)
 		title = g_strdup("Updating your Mac…");
 		bar = TRUE;
 		break;
+	case S_MAJOR: {
+		title = g_strdup_printf("%s is available", su.name ? su.name : "A new release of G4 Linux");
+		g_autofree char *size = su.download > 0 ? g_format_size(su.download) : NULL;
+		detail = g_strdup_printf("It downloads now%s%s%s, then installs as your Mac restarts, which can take about an "
+					 "hour on a G4. Your files stay as they are, and the previous system is kept so you "
+					 "can go back to it.", size ? " (" : "", size ? size : "", size ? ")" : "");
+		notes = su.notes_text;
+		button = "Upgrade Now";
+		break;
+	}
+	case S_PREPARING:
+		title = g_strdup_printf("Downloading %s…", su.name ? su.name : "the update");
+		bar = TRUE;
+		break;
+	case S_READY:
+		title = g_strdup_printf("%s is ready to install", su.major_name ? su.major_name : "The update");
+		detail = g_strdup_printf("Restart to install it: about %d minutes, and your Mac restarts twice on the way. "
+					 "Your files stay as they are, and the previous system is kept so you can go back "
+					 "to it.", su.minutes > 0 ? su.minutes : 60);
+		button = "Restart and Install";
+		break;
+	case S_RESTORING:
+		title = g_strdup_printf("%s comes back when your Mac restarts", su.previous ? su.previous : "The previous system");
+		detail = g_strdup("Your files stay as they are.");
+		button = "Restart…";
+		break;
+	case S_NEWINSTALL:
+		title = g_strdup_printf("%s is available as a new install", su.install_name ? su.install_name : "A new G4 Linux");
+		detail = g_strdup_printf("Software Update can't bring %s to it in place. Install it from its disc, after "
+					 "copying your files somewhere safe: installing from the disc replaces this system.",
+					 release);
+		button = "Get It…";
+		break;
 	case S_DONE:
 		title = g_strdup_printf("Your Mac is up to date — %s", release);
 		detail = g_strdup(su.restart_needed ? "Updated just now. A new kernel is installed: restart to start it."
@@ -495,6 +741,30 @@ static void show_state(void)
 		button = "Check Now";
 		break;
 	}
+	/* What a year's release did, and can still undo. */
+	GString *more = g_string_new(detail ? detail : "");
+	if (!g_strcmp0(su.major_stage, "rolled-back") && su.state != S_READY && su.state != S_PREPARING)
+		g_string_append_printf(more, "%sThe last update didn't finish on this Mac, so it was put back as it was. "
+				       "Nothing of yours was changed.", more->len ? "\n\n" : "");
+	if (su.kernel_fallback && (su.state == S_CURRENT || su.state == S_DONE))
+		g_string_append_printf(more, "%sThe new kernel didn't start properly on this Mac, so it uses the one it "
+				       "had before (%s).", more->len ? "\n\n" : "", su.kernel_fallback);
+	gboolean can_restore = !g_strcmp0(su.major_stage, "confirmed") && su.previous && su.previous_until > time(NULL);
+	if (can_restore && (su.state == S_CURRENT || su.state == S_DONE)) {
+		g_autoptr(GDateTime) until = g_date_time_new_from_unix_local(su.previous_until);
+		g_autofree char *day = g_date_time_format(until, "%-d %B");
+		g_string_append_printf(more, "%s%s can be put back until %s (Advanced…).", more->len ? "\n\n" : "",
+				       su.previous, day);
+	}
+	if (su.install_name && su.state == S_AVAILABLE)
+		g_string_append_printf(more, "%s%s is also available, as a new install.", more->len ? "\n\n" : "",
+				       su.install_name);
+	g_free(detail);
+	detail = g_string_free(more, FALSE);
+	if (su.restore_item)
+		gtk_widget_set_visible(su.restore_item, can_restore);
+	if (su.cancel)
+		gtk_widget_set_visible(su.cancel, su.state == S_READY);
 	if (live_cd()) {
 		g_free(title);
 		g_free(detail);
@@ -530,11 +800,13 @@ void update_shown(void)
 {
 	read_release();
 	auto_fill();
-	if (su.state != S_UPDATING && su.state != S_CHECKING && su.state != S_DONE) {
+	if (su.state != S_UPDATING && su.state != S_PREPARING && su.state != S_CHECKING && su.state != S_DONE) {
 		load_found();
-		/* Not looked for an hour (or never): look now. */
+		/* Not looked for an hour (or never): look now; else only at this Mac's own stage. */
 		if (!live_cd() && (!su.checked || time(NULL) - su.checked > 3600 || su.state == S_UNKNOWN))
 			check_now();
+		else
+			look_locally();
 	}
 	show_state();
 }
@@ -632,8 +904,12 @@ GtkWidget *update_build(void)
 	su.restart = gtk_button_new_with_label("Restart…");
 	gtk_widget_set_no_show_all(su.restart, TRUE);
 	g_signal_connect(su.restart, "clicked", G_CALLBACK(on_restart), NULL);
+	su.cancel = gtk_button_new_with_label("Cancel Update…");
+	gtk_widget_set_no_show_all(su.cancel, TRUE);
+	g_signal_connect(su.cancel, "clicked", G_CALLBACK(on_cancel), NULL);
 	gtk_box_pack_start(GTK_BOX(buttons), su.button, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(buttons), su.restart, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(buttons), su.cancel, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(body), buttons, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(right), body, TRUE, TRUE, 0);
 
@@ -649,7 +925,10 @@ GtkWidget *update_build(void)
 	popover_item(items, "Check for Updates Now", G_CALLBACK(on_check_item), pop);
 	popover_item(items, "Show Software Update's Log", G_CALLBACK(on_log_item), pop);
 	popover_item(items, "Open the Software Update Window", G_CALLBACK(on_window_item), pop);
+	su.restore_item = popover_item(items, "Put Back the Previous System…", G_CALLBACK(on_restore_item), pop);
 	gtk_widget_show_all(items);
+	gtk_widget_set_no_show_all(su.restore_item, TRUE);
+	gtk_widget_hide(su.restore_item);
 	gtk_container_add(GTK_CONTAINER(pop), items);
 	gtk_menu_button_set_popover(GTK_MENU_BUTTON(advanced), pop);
 	gtk_box_pack_end(GTK_BOX(foot), advanced, FALSE, FALSE, 0);
