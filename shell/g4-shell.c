@@ -462,6 +462,17 @@ static cairo_surface_t *icon_named(const char *name)
 	 * theme's. Launchpad (and the Dock, for a program running that it doesn't keep) asks
 	 * by the program's own icon name, g4-files or g4-store: the Dock's picture of it,
 	 * files or store, comes first then, so each program has one picture everywhere. */
+	/* A menu's program that has no launcher is asked for by what it runs (search.h): those
+	 * whose picture goes by another name. */
+	static const char *const alias[][2] = {
+		{"g4-text", "g4-editor"}, {"g4-archive", "g4-archives"},
+		{"g4-help", "help-browser"}, {"g4-passwords", "dialog-password"},
+	};
+	for (guint i = 0; i < G_N_ELEMENTS(alias); i++)
+		if (!strcmp(name, alias[i][0])) {
+			name = alias[i][1];
+			break;
+		}
 	g_autofree char *mac = g_strconcat(DATA "/icons/mac/", name, ".png", NULL);
 	g_autofree char *dock = g_strconcat(DATA "/icons/dock/", name, ".png", NULL);
 	g_autofree char *ours = g_strconcat(DATA "/icons/apps/", name, ".png", NULL);

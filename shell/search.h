@@ -571,6 +571,9 @@ static gboolean sr_have_program(const char *name, const char *cmd)
 		g_autofree char *other = program_of(h->cmd);
 		if (!g_ascii_strcasecmp(h->name, name) || (prog && other && !strcmp(prog, other) && strcmp(prog, "g4-terminal")))
 			return TRUE;
+		/* The very same command (a terminal program too: the menu's Wi-Fi Networks is Wi-Fi). */
+		if (h->cmd && !strcmp(h->cmd, cmd))
+			return TRUE;
 	}
 	return FALSE;
 }
