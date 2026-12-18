@@ -240,6 +240,20 @@ void update_workarea(void)
 {
 	Rect full = {0, 0, sw, sh};
 	Rect wa = workarea_of(full);
+	/* Only when something changed: a desktop switch marks the work area dirty, but it's
+	 * the same on every desktop, and rewriting it made Files redraw its whole desktop
+	 * window on every switch (half of X's time while the cube turned). */
+	static bool written;
+	static Rect last_wa;
+	static unsigned long last_n;
+	static int last_sw, last_sh;
+	if (written && !memcmp(&wa, &last_wa, sizeof wa) && last_n == ndesktops && last_sw == sw && last_sh == sh)
+		return;
+	written = true;
+	last_wa = wa;
+	last_n = ndesktops;
+	last_sw = sw;
+	last_sh = sh;
 	long v[MAX_DESKTOPS * 4];
 	for (unsigned long d = 0; d < ndesktops; d++) {
 		v[d * 4] = wa.x;

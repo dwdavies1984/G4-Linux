@@ -2074,8 +2074,12 @@ static GdkFilterReturn root_filter(GdkXEvent *xev, GdkEvent *ev, gpointer p)
 			wall_update(d);
 			gtk_widget_queue_draw(d->area);
 		} else if (x->xproperty.atom == d->a_workarea) {
+			/* Only if it really changed: nothing to re-arrange or redraw otherwise. */
+			GdkRectangle was = d->work;
+			int sw = d->sw, sh = d->sh;
 			read_screen(d);
-			arrange(d);
+			if (!gdk_rectangle_equal(&was, &d->work) || sw != d->sw || sh != d->sh)
+				arrange(d);
 		}
 	}
 	return GDK_FILTER_CONTINUE;
