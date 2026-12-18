@@ -40,6 +40,16 @@ static gboolean draw_glyph(GtkWidget *w, cairo_t *cr, gpointer data)
 	GdkRGBA fg;
 	GtkStyleContext *sc = gtk_widget_get_style_context(w);
 	gtk_style_context_get_color(sc, gtk_style_context_get_state(sc), &fg);
+	if (gtk_style_context_has_class(sc, "tile")) {
+		/* A sidebar's: the glyph in white on a rounded orange square (the same in Light and Dark) */
+		rounded(cr, ox, oy, s, s, s * 0.24);
+		cairo_set_source_rgb(cr, 0xf0 / 255.0, 0x8c / 255.0, 0x2a / 255.0);
+		cairo_fill(cr);
+		fg = (GdkRGBA){1, 1, 1, 1};
+		ox += s * 0.17;
+		oy += s * 0.17;
+		s *= 0.66;
+	}
 	gdk_cairo_set_source_rgba(cr, &fg);
 	cairo_translate(cr, ox, oy);
 	cairo_scale(cr, s, s);
@@ -123,21 +133,13 @@ GtkWidget *glyph_new(const char *name, int size)
 }
 
 static const char CSS[] =
+	/* (the toolbar, segmented control, search field and sidebar are the theme's: base.css, "Modern"; nothing here
+	 * sizes or colours what it does, as this comes after it whatever the selector) */
 	"window.g4-books { background: @g4_window; }"
-	".g4-books .toolbar { background-image: linear-gradient(@g4_toolbar_top, @g4_toolbar_bottom); border-bottom: 1px solid @g4_toolbar_line; padding: 5px 10px 6px; }"
-	".g4-books .toolbar button { min-height: 22px; min-width: 26px; padding: 0 7px; border-radius: 5px; border: 1px solid @g4_border;"
-	"  background: @g4_control; box-shadow: 0 1px @g4_shadow; color: mix(@g4_text_secondary, @g4_text, 0.3); outline: none; }"
-	".g4-books .toolbar button:checked { background: mix(@g4_text_secondary, @g4_window, 0.25); color: #ffffff; }"
-	".g4-books .toolbar .title { font-weight: 600; font-size: 13px; color: @g4_text; }"
-	".g4-books .segmented button { border-radius: 0; min-width: 110px; font-size: 12px; }"
-	".g4-books .segmented button:first-child { border-radius: 5px 0 0 5px; }"
-	".g4-books .segmented button:last-child { border-radius: 0 5px 5px 0; border-left-width: 0; }"
-	".g4-books .sidebar, .g4-books .sidebar list { background: @g4_sidebar; }"
-	".g4-books .sidebar { border-right: 1px solid @g4_separator; }"
-	".g4-books .sidebar .section { font-size: 11px; font-weight: 700; color: @g4_text_secondary; padding: 10px 14px 3px; }"
-	".g4-books .sidebar row { padding: 4px 12px; border-radius: 6px; margin: 0 6px; }"
-	".g4-books .sidebar row:selected { background: alpha(@g4_text, .1); color: @g4_text; }"
-	".g4-books .sidebar row label { font-size: 13px; }"
+	".g4-books .g4-toolbar button { outline: none; }"
+	".g4-books .g4-segmented > button { min-width: 110px; }"
+	".g4-books .g4-sidebar row { min-height: 26px; }"
+	".g4-books .g4-toolbar .title { font-weight: 600; font-size: 13px; }"
 	".g4-books .content, .g4-books .content viewport, .g4-books flowbox { background: @g4_content; }"
 	".g4-books .sortby { border: none; background: none; box-shadow: none; font-size: 13px; color: @g4_text; }"
 	".g4-books image.cover { box-shadow: 0 2px 7px alpha(black, .28); border: 1px solid alpha(black, .08); }"

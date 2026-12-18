@@ -7,7 +7,10 @@
  *                                     with the style class g4-sidebar, the only one in it that
  *                                     paints a background) becomes glass. sidebar may be NULL:
  *                                     then only the program's menus are glass.
- *   g4_glass_add(window, widget)      another part of the same window, also before it's shown.
+ *   g4_glass_add(window, widget)      another part of the same window (a tab's own sidebar: only
+ *                                     those showing count). The window must have been given one
+ *                                     before it was shown: g4_glass_add(window, NULL) does just
+ *                                     that, for a window whose sidebars come later.
  *   g4_glass_on(widget)               whether widget's window is drawn as glass now (for a
  *                                     program that paints its own sidebar with cairo: the
  *                                     theme's g4_sidebar_glass then, else g4_sidebar).
@@ -38,7 +41,8 @@
 #include <X11/Xlib.h>
 #include <string.h>
 
-#define G4_GLASS_PARTS 8
+#define G4_GLASS_PARTS 32       /* widgets that can be glass in a window (a tab's sidebar each) */
+#define G4_GLASS_RECTS 8        /* ...and of those, showing at once (as the compositor reads) */
 
 typedef struct {
 	GtkWindow *win;
@@ -47,7 +51,7 @@ typedef struct {
 	gboolean menu;          /* a menu's own window: its one part is the menu */
 	guint idle;             /* the region to be said again */
 	guint later;            /* ...or that there's none, once the window has drawn itself solid */
-	long said[G4_GLASS_PARTS * 5];
+	long said[G4_GLASS_RECTS * 5];
 	int nsaid;              /* -1: none said */
 } G4Glass;
 
@@ -101,9 +105,9 @@ static int g4_glass_rects(G4Glass *g, long *out)
 {
 	GtkWidget *top = GTK_WIDGET(g->win);
 	int W = gtk_widget_get_allocated_width(top), H = gtk_widget_get_allocated_height(top), k = 0;
-	for (int i = 0; i < g->n; i++) {
+	for (int i = 0; i < g->n && k < G4_GLASS_RECTS; i++) {
 		GtkWidget *p = g->parts[i];
-		if (!p || !gtk_widget_is_drawable(p))
+		if (!p || !gtk_widget_is_drawable(p) || gtk_widget_get_toplevel(p) != top)
 			continue;
 		int x = 0, y = 0, w = gtk_widget_get_allocated_width(p), h = gtk_widget_get_allocated_height(p);
 		if (p != top && !gtk_widget_translate_coordinates(p, top, 0, 0, &x, &y))
@@ -144,7 +148,7 @@ static void g4_glass_say_now(G4Glass *g, gboolean now)
 	Display *x = g4_glass_xdpy();
 	if (!gw || !x || !GDK_IS_X11_WINDOW(gw))
 		return;
-	long r[G4_GLASS_PARTS * 5];
+	long r[G4_GLASS_RECTS * 5];
 	int n = g4_glass_showing(g) ? g4_glass_rects(g, r) : 0;
 	if (n == g->nsaid && (n == 0 || !memcmp(r, g->said, sizeof(long) * 5 * n)))
 		return;
@@ -235,7 +239,7 @@ static gboolean g4_glass_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	GdkRGBA bg = {.925, .925, .925, 1};
 	if (!gtk_style_context_lookup_color(c, "g4_window", &bg))
 		gtk_style_context_lookup_color(c, "theme_bg_color", &bg);
-	long r[G4_GLASS_PARTS * 5];
+	long r[G4_GLASS_RECTS * 5];
 	int n = g4_glass_showing(g) ? g4_glass_rects(g, r) : 0;
 	cairo_save(cr);
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
@@ -314,11 +318,18 @@ static G4Glass *g4_glass_new(GtkWindow *win, gboolean menu)
 
 static void g4_glass_part(G4Glass *g, GtkWidget *w)
 {
-	if (g->n >= G4_GLASS_PARTS)
+	int i = 0;
+	for (; i < g->n; i++)
+		if (g->parts[i] == w)
+			return;
+	for (i = 0; i < g->n && g->parts[i]; i++)
+		;     /* (a part gone: its place is taken) */
+	if (i == G4_GLASS_PARTS)
 		return;
-	g->parts[g->n] = w;
-	g_object_add_weak_pointer(G_OBJECT(w), (gpointer *)&g->parts[g->n]);
-	g->n++;
+	g->parts[i] = w;
+	g_object_add_weak_pointer(G_OBJECT(w), (gpointer *)&g->parts[i]);
+	if (i == g->n)
+		g->n++;
 	g_signal_connect(w, "size-allocate", G_CALLBACK(g4_glass_moved), g);
 	g_signal_connect(w, "map", G_CALLBACK(g4_glass_shown), g);
 	g_signal_connect(w, "unmap", G_CALLBACK(g4_glass_shown), g);
@@ -363,7 +374,7 @@ static void g4_glass_start(void)
 G_GNUC_UNUSED static void g4_glass_add(GtkWindow *win, GtkWidget *widget)
 {
 	g4_glass_start();
-	if (!g4_glass_xdpy() || !widget)
+	if (!g4_glass_xdpy())
 		return;
 	G4Glass *g = g_object_get_data(G_OBJECT(win), "g4-glass");
 	if (!g) {
@@ -373,7 +384,8 @@ G_GNUC_UNUSED static void g4_glass_add(GtkWindow *win, GtkWidget *widget)
 			gtk_widget_set_visual(GTK_WIDGET(win), rgba);
 		g = g4_glass_new(win, FALSE);
 	}
-	g4_glass_part(g, widget);
+	if (widget)
+		g4_glass_part(g, widget);
 	g4_glass_apply(g);
 }
 

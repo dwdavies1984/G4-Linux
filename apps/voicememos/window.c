@@ -11,6 +11,8 @@
 #include "voicememos.h"
 #define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
 #include "g4menu.h"
+#include "g4glass.h"
+#include "g4frame.h"
 
 #include <glib/gstdio.h>
 #include <math.h>
@@ -1040,28 +1042,28 @@ static gboolean on_delete_event(GtkWidget *wd, GdkEvent *e, gpointer u)
 /* ---- Building it ---- */
 
 static const char css[] =
-	".vm-window .vm-side { border-right: 1px solid @borders; background-color: @theme_base_color; }\n"
-	".vm-window .vm-side list { background-color: transparent; }\n"
-	".vm-window .vm-side list row { padding: 8px 14px 8px 18px; border-bottom: 1px solid alpha(@borders, .7); }\n"
-	".vm-window .vm-side list row:selected { background-color: alpha(@theme_fg_color, .1); color: @theme_fg_color; }\n"
-	".vm-window .vm-side list row:selected:focus { background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; }\n"
-	".vm-window .vm-heading { font-weight: bold; font-size: 125%; padding: 12px 18px 6px; }\n"
+	/* (the sidebar, its selection and search field are the theme's: base.css, "Modern"; nothing here colours what
+	 * it does, as this comes after it whatever the selector) */
+	".vm-window .vm-side list row { padding: 8px 14px 8px 18px; border-bottom: 1px solid alpha(@g4_separator, .8); }\n"
+	".vm-window .vm-heading { font-weight: bold; font-size: 16px; padding: 0 18px 6px; }\n"
 	".vm-window .vm-side entry { margin: 0 14px 8px; }\n"
 	".vm-window .memo-name { font-weight: bold; }\n"
 	".vm-window .memo-meta { opacity: .6; font-size: 92%; }\n"
-	".vm-window .vm-record-bar { border-top: 1px solid @borders; padding: 10px; }\n"
+	".vm-window .vm-record-bar { border-top: 1px solid @g4_separator; padding: 10px; }\n"
 	".vm-window .vm-record { padding: 0; border-radius: 50%; }\n"
-	".vm-window .vm-pane { background-color: @theme_bg_color; padding: 14px 18px 12px; }\n"
+	".vm-window .vm-pane { background-color: @g4_window; padding: 8px 18px 12px; }\n"
 	".vm-window entry.vm-title { font-size: 160%; font-weight: bold; border: none; background: transparent;"
 	"  box-shadow: none; padding: 0; }\n"
-	".vm-window entry.vm-title:focus { background-color: @theme_base_color; box-shadow: 0 0 0 2px alpha(@theme_selected_bg_color, .35); }\n"
+	".vm-window entry.vm-title:focus { background-color: @g4_content; box-shadow: 0 0 0 2px @g4_focus_ring; }\n"
 	".vm-window .vm-date { opacity: .55; }\n"
 	".vm-window .vm-time { font-size: 260%; font-weight: 600; font-feature-settings: \"tnum\"; }\n"
 	".vm-window .vm-controls button { padding: 4px 10px; }\n"
 	".vm-window .vm-pause { border-radius: 18px; padding: 4px 22px; }\n"
 	".vm-window .vm-empty { opacity: .45; font-size: 115%; }\n"
-	".vm-window menubar { padding: 0; box-shadow: none; border-bottom: 1px solid @borders; }\n"
+	".vm-window menubar { padding: 0; box-shadow: none; border-bottom: 1px solid @g4_separator; }\n"
 	".vm-window menubar > menuitem { padding: 2px 9px; }\n";
+
+#define TOP_ROW 40                  /* the lights' row, at the sidebar's top and beside the title */
 
 static void build(void)
 {
@@ -1075,7 +1077,10 @@ static void build(void)
 	/* The recordings, and the record button. */
 	GtkWidget *side = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	add_class(side, "vm-side");
+	add_class(side, "g4-sidebar");
 	gtk_widget_set_size_request(side, 250, -1);
+	/* (room for the lights: no title bar, they sit at the sidebar's top; g4frame.h) */
+	gtk_box_pack_start(GTK_BOX(side), g4_frame_lights_space(TOP_ROW), FALSE, FALSE, 0);
 	GtkWidget *head = gtk_label_new("All Recordings");
 	gtk_label_set_xalign(GTK_LABEL(head), 0);
 	add_class(head, "vm-heading");
@@ -1194,6 +1199,9 @@ static void build(void)
 	gtk_container_add(GTK_CONTAINER(win), box);
 	g_signal_connect(win, "key-press-event", G_CALLBACK(on_key), NULL);
 	g_signal_connect(win, "delete-event", G_CALLBACK(on_delete_event), NULL);
+	/* Frosted glass behind the sidebar (g4glass.h); no title bar (g4frame.h) */
+	g4_glass_attach(w.win, side);
+	g4_frame_integrate(w.win, side, TOP_ROW);
 	gtk_widget_show_all(box);
 }
 

@@ -9,7 +9,7 @@ PKG_CONFIG ?= pkg-config
 CFLAGS ?= -O2 -pipe
 LDFLAGS ?=
 
-PKGS = gtk+-3.0 sqlite3 libjpeg
+PKGS = gtk+-3.0 sqlite3 libjpeg x11
 override CFLAGS += -std=gnu11 -Wall -Wextra -DG_LOG_DOMAIN=\"g4-photos\" $(shell $(PKG_CONFIG) --cflags $(PKGS))
 LDLIBS += $(shell $(PKG_CONFIG) --libs $(PKGS)) -lm
 

@@ -12,7 +12,7 @@ CFLAGS ?= -O2
 WARN = -std=gnu11 -Wall -Wextra
 LDFLAGS ?=
 
-PKGS = gtk+-3.0 libarchive libxml-2.0
+PKGS = gtk+-3.0 libarchive libxml-2.0 x11
 ifneq ($(shell $(PKG_CONFIG) --exists libarchive libxml-2.0 && echo yes),yes)
 $(error libarchive and libxml2 (and their pkg-config files) are needed: app-arch/libarchive dev-libs/libxml2)
 endif

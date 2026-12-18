@@ -9,6 +9,8 @@
  */
 #include "videos.h"
 #include "g4menu.h"
+#include "g4glass.h"
+#include "g4frame.h"
 
 #include <glib/gstdio.h>
 #include <math.h>
@@ -21,7 +23,7 @@ typedef struct {
 	gboolean recording, dvd, cd;
 } Item;
 
-static GtkWidget *win, *stack, *now_box, *lib_box, *search, *tabs[2], *menu_gl;
+static GtkWidget *win, *stack, *now_box, *lib_box, *search, *tabs[2];
 static GPtrArray *items;       /* Item */
 static gint64 last_scan;
 
@@ -581,38 +583,6 @@ static void on_search(GtkSearchEntry *e, gpointer u)
 	fill();
 }
 
-static void m_open(GtkMenuItem *m, gpointer u)
-{
-	(void)m; (void)u;
-	open_file_dialog(GTK_WINDOW(win));
-}
-
-static void m_location(GtkMenuItem *m, gpointer u)
-{
-	(void)m; (void)u;
-	open_location_dialog(GTK_WINDOW(win));
-}
-
-static void m_folder(GtkMenuItem *m, gpointer u)
-{
-	(void)m; (void)u;
-	open_folder_dialog(GTK_WINDOW(win));
-}
-
-static void m_record(GtkMenuItem *m, gpointer u)
-{
-	(void)m; (void)u;
-	new_screen_recording();
-}
-
-static void m_gl(GtkCheckMenuItem *m, gpointer u)
-{
-	if (!gtk_check_menu_item_get_active(m))
-		return;
-	vset.output = GPOINTER_TO_INT(u);
-	vset_save();
-}
-
 /* ---- The menu bar's menus (g4menu.h): Videos' own (app.*), the library window's (win.*); a video's window
  * has its own (player.c), and what one hasn't is dimmed there ---- */
 
@@ -736,18 +706,14 @@ static GtkWidget *page(GtkWidget **box)
 	return sw;
 }
 
+/* Videos' own look, on the theme's shared one (base.css, "Modern": .g4-toolbar, .g4-segmented, the search
+ * field). Nothing here sizes or colours what the theme already does, as this comes after it whatever the selector. */
 static const char CSS[] =
-	".videos-library .g4toolbar { padding: 6px 10px; background: shade(@theme_bg_color, 0.97); border-bottom: 1px solid alpha(@theme_fg_color, 0.14); }"
-	".videos-library .tabs button { padding: 2px 18px; border-radius: 0; }"
-	".videos-library .tabs button:first-child { border-radius: 6px 0 0 6px; }"
-	".videos-library .tabs button:last-child { border-radius: 0 6px 6px 0; }"
-	".videos-library .tabs button:checked { background: alpha(@theme_fg_color, 0.62); color: @theme_base_color; border-color: alpha(@theme_fg_color, 0.62); }"
-	".videos-library .tabs button:checked label { color: @theme_base_color; }"
-	".videos-library .page { background: @theme_base_color; padding: 14px 40px 30px; }"
-	".videos-library scrolledwindow, .videos-library viewport { background: @theme_base_color; }"
-	".videos-library .section { font-size: 18px; font-weight: 700; margin: 12px 0 6px; padding-top: 10px; }"
+	".videos-library .page { background: @g4_content; padding: 6px 40px 30px; }"
+	".videos-library scrolledwindow, .videos-library viewport { background: @g4_content; }"
+	".videos-library .section { font-size: 19px; font-weight: 700; margin: 12px 0 6px; padding-top: 10px; }"
 	".videos-library .card-title { font-size: 13px; font-weight: 500; }"
-	".videos-library .card-sub { font-size: 11.5px; color: alpha(@theme_fg_color, 0.55); }"
+	".videos-library .card-sub { font-size: 11.5px; color: @g4_text_secondary; }"
 	".videos-library flowboxchild { padding: 0; }";
 
 /* The G4 theme's colour names (g4_text, g4_accent...), for when another GTK theme is in use: the theme's own
@@ -804,45 +770,12 @@ void library_show(void)
 	GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_add(GTK_CONTAINER(win), outer);
 	GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-	gtk_style_context_add_class(gtk_widget_get_style_context(bar), "g4toolbar");
-	GtkWidget *mb = gtk_menu_button_new();
-	gtk_button_set_image(GTK_BUTTON(mb), gtk_image_new_from_icon_name("open-menu-symbolic", GTK_ICON_SIZE_MENU));
-	gtk_widget_set_tooltip_text(mb, "More");
-	gtk_widget_set_can_focus(mb, FALSE);
-	GtkWidget *menu = gtk_menu_new();
-	GtkWidget *mi = gtk_menu_item_new_with_label("Open File…");
-	g_signal_connect(mi, "activate", G_CALLBACK(m_open), NULL);
-	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
-	mi = gtk_menu_item_new_with_label("Open Location…");
-	g_signal_connect(mi, "activate", G_CALLBACK(m_location), NULL);
-	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
-	mi = gtk_menu_item_new_with_label("Open Folder…");
-	g_signal_connect(mi, "activate", G_CALLBACK(m_folder), NULL);
-	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
-	mi = gtk_menu_item_new_with_label("New Screen Recording");
-	g_signal_connect(mi, "activate", G_CALLBACK(m_record), NULL);
-	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
-	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-	menu_gl = gtk_menu_item_new_with_label("Show Video With");
-	GtkWidget *sub = gtk_menu_new();
-	static const char *const outs[] = {"Automatic", "XVideo (the graphics chip)", "Software", "OpenGL"};
-	GSList *grp = NULL;
-	for (int i = 0; i < 4; i++) {
-		GtkWidget *r = gtk_radio_menu_item_new_with_label(grp, outs[i]);
-		grp = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(r));
-		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(r), vset.output == i);
-		g_signal_connect(r, "toggled", G_CALLBACK(m_gl), GINT_TO_POINTER(i));
-		gtk_menu_shell_append(GTK_MENU_SHELL(sub), r);
-	}
-	gtk_widget_set_tooltip_text(menu_gl, "From the next video opened. Automatic: XVideo where there is, else software.");
-	gtk_menu_item_set_submenu(GTK_MENU_ITEM(menu_gl), sub);
-	gtk_menu_shell_append(GTK_MENU_SHELL(menu), menu_gl);
-	gtk_widget_show_all(menu);
-	gtk_menu_button_set_popup(GTK_MENU_BUTTON(mb), menu);
-	gtk_box_pack_start(GTK_BOX(bar), mb, FALSE, FALSE, 0);
+	gtk_style_context_add_class(gtk_widget_get_style_context(bar), "g4-toolbar");
+	/* (Open File, Location and Folder, New Screen Recording and Show Video With are in the menu bar's File and
+	 * View, as the modern TV app has them: the toolbar keeps only the pages and Search) */
 	GtkWidget *tb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(tb), "linked");
-	gtk_style_context_add_class(gtk_widget_get_style_context(tb), "tabs");
+	gtk_style_context_add_class(gtk_widget_get_style_context(tb), "g4-segmented");
 	static const char *const names[2] = {"Watch Now", "Library"}, *const pages[2] = {"now", "library"};
 	GSList *group = NULL;
 	for (int i = 0; i < 2; i++) {
@@ -853,10 +786,12 @@ void library_show(void)
 		g_signal_connect(tabs[i], "toggled", G_CALLBACK(on_tab), (gpointer)pages[i]);
 		gtk_box_pack_start(GTK_BOX(tb), tabs[i], FALSE, FALSE, 0);
 	}
+	gtk_widget_set_valign(tb, GTK_ALIGN_CENTER);
 	gtk_box_set_center_widget(GTK_BOX(bar), tb);
 	search = gtk_search_entry_new();
 	gtk_entry_set_placeholder_text(GTK_ENTRY(search), "Search");
 	gtk_entry_set_width_chars(GTK_ENTRY(search), 16);
+	gtk_widget_set_valign(search, GTK_ALIGN_CENTER);
 	g_signal_connect(search, "search-changed", G_CALLBACK(on_search), NULL);
 	gtk_box_pack_end(GTK_BOX(bar), search, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(outer), bar, FALSE, FALSE, 0);
@@ -864,6 +799,10 @@ void library_show(void)
 	gtk_stack_add_named(GTK_STACK(stack), page(&now_box), "now");
 	gtk_stack_add_named(GTK_STACK(stack), page(&lib_box), "library");
 	gtk_box_pack_start(GTK_BOX(outer), stack, TRUE, TRUE, 0);
+	gtk_style_context_add_class(gtk_widget_get_style_context(stack), "g4-content");
+	/* No title bar: the lights in the toolbar's row (g4frame.h); frosted menus (g4glass.h) */
+	g4_glass_attach(GTK_WINDOW(win), NULL);
+	g4_frame_integrate(GTK_WINDOW(win), bar, 38);
 	thumbs_ready = on_thumb;
 	scan();
 	fill();

@@ -9,6 +9,8 @@
  * when its file changes. ~/Books is watched: what's put there shows up. */
 #include "books.h"
 #include "g4menu.h"
+#include "g4glass.h"
+#include "g4frame.h"
 #include <glib/gstdio.h>
 #include <string.h>
 
@@ -777,7 +779,9 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 static GtkWidget *side_row(const char *glyph, const char *label, int v)
 {
 	GtkWidget *row = gtk_list_box_row_new(), *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	gtk_box_pack_start(GTK_BOX(h), glyph_new(glyph, 16), FALSE, FALSE, 0);
+	GtkWidget *g = glyph_new(glyph, 18);
+	add_class(g, "tile");
+	gtk_box_pack_start(GTK_BOX(h), g, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(h), gtk_label_new(label), FALSE, FALSE, 0);
 	gtk_container_add(GTK_CONTAINER(row), h);
 	g_object_set_data(G_OBJECT(row), "view", GINT_TO_POINTER(v));
@@ -789,7 +793,7 @@ static void on_side_header(GtkListBoxRow *row, GtkListBoxRow *before, gpointer u
 	(void)u;
 	if (!before && !gtk_list_box_row_get_header(row)) {
 		GtkWidget *h = gtk_label_new("Library");
-		add_class(h, "section");
+		add_class(h, "g4-sidebar-heading");
 		gtk_label_set_xalign(GTK_LABEL(h), 0);
 		gtk_list_box_row_set_header(row, h);
 	}
@@ -866,18 +870,25 @@ void library_show(void)
 	GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_add(GTK_CONTAINER(win), v);
 	GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	add_class(bar, "toolbar");
+	add_class(bar, "g4-toolbar");
 	gtk_box_pack_start(GTK_BOX(v), bar, FALSE, FALSE, 0);
+	/* (room for the lights: no title bar, they sit at this row's left; g4frame.h) */
+	GtkWidget *lights = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	gtk_widget_set_size_request(lights, 62, -1);
+	gtk_box_pack_start(GTK_BOX(bar), lights, FALSE, FALSE, 0);
 	GtkWidget *seg = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-	add_class(seg, "segmented");
+	add_class(seg, "linked");
+	add_class(seg, "g4-segmented");
 	seg_now = gtk_toggle_button_new_with_label("Reading Now");
 	seg_lib = gtk_toggle_button_new_with_label("Library");
 	gtk_box_pack_start(GTK_BOX(seg), seg_now, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(seg), seg_lib, FALSE, FALSE, 0);
+	gtk_widget_set_valign(seg, GTK_ALIGN_CENTER);
 	gtk_box_set_center_widget(GTK_BOX(bar), seg);
 	search = gtk_search_entry_new();
 	gtk_entry_set_placeholder_text(GTK_ENTRY(search), "Search");
 	gtk_widget_set_size_request(search, 200, -1);
+	gtk_widget_set_valign(search, GTK_ALIGN_CENTER);
 	g_signal_connect(search, "search-changed", G_CALLBACK(on_search), NULL);
 	gtk_box_pack_end(GTK_BOX(bar), search, FALSE, FALSE, 0);
 
@@ -892,7 +903,7 @@ void library_show(void)
 	GtkWidget *lib = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_stack_add_named(GTK_STACK(stack), lib, "library");
 	side = gtk_list_box_new();
-	add_class(side, "sidebar");
+	add_class(side, "g4-sidebar");
 	gtk_widget_set_size_request(side, 180, -1);
 	gtk_list_box_set_header_func(GTK_LIST_BOX(side), on_side_header, NULL, NULL);
 	gtk_list_box_insert(GTK_LIST_BOX(side), side_row("books", "All Books", V_ALL), -1);
@@ -904,6 +915,7 @@ void library_show(void)
 	gtk_box_pack_start(GTK_BOX(lib), side, FALSE, FALSE, 0);
 	GtkWidget *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	add_class(right, "content");
+	add_class(right, "g4-content");
 	gtk_box_pack_start(GTK_BOX(lib), right, TRUE, TRUE, 0);
 	GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_widget_set_margin_start(head, 24);
@@ -954,6 +966,9 @@ void library_show(void)
 
 	g_signal_connect(seg_now, "toggled", G_CALLBACK(on_seg), NULL);
 	g_signal_connect(seg_lib, "toggled", G_CALLBACK(on_seg), NULL);
+	/* Frosted glass behind the sidebar (g4glass.h); no title bar, the lights in the toolbar's row (g4frame.h) */
+	g4_glass_attach(GTK_WINDOW(win), side);
+	g4_frame_integrate(GTK_WINDOW(win), bar, 38);
 	gtk_widget_show_all(win);
 	gtk_widget_hide(authors_sw);
 	/* Reading Now first when you're reading something, else the shelf */

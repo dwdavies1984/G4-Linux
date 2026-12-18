@@ -9,6 +9,7 @@
  * the rest of the book is laid out a page at a time while nothing else is happening,
  * and then the pages are numbered. */
 #include "books.h"
+#include "g4frame.h"
 #include <math.h>
 #include <string.h>
 
@@ -777,7 +778,16 @@ void reader_open(const char *path)
 	GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_add(GTK_CONTAINER(r->win), v);
 	GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-	add_class(bar, "toolbar");
+	add_class(bar, "g4-toolbar");
+	/* (room for the lights: no title bar, they sit at this row's left, the book's title in the middle; g4frame.h) */
+	GtkWidget *lights = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	gtk_widget_set_size_request(lights, 62, -1);
+	gtk_box_pack_start(GTK_BOX(bar), lights, FALSE, FALSE, 0);
+	GtkWidget *title = gtk_label_new(b->title);
+	gtk_label_set_ellipsize(GTK_LABEL(title), PANGO_ELLIPSIZE_END);
+	gtk_label_set_max_width_chars(GTK_LABEL(title), 40);
+	add_class(title, "title");
+	gtk_box_set_center_widget(GTK_BOX(bar), title);
 	gtk_box_pack_start(GTK_BOX(v), bar, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(bar), tool("library", "Library (Command-L)", G_CALLBACK(on_library), r, NULL), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(bar), tool("contents", "Table of Contents", G_CALLBACK(on_contents), r, NULL), FALSE, FALSE, 0);
@@ -785,12 +795,13 @@ void reader_open(const char *path)
 	gtk_widget_set_tooltip_text(aa, "Appearance: size, theme, font");
 	gtk_widget_set_focus_on_click(aa, FALSE);
 	g_signal_connect(aa, "clicked", G_CALLBACK(on_look), r);
-	/* (The book's title is the window's, in its frame.) */
 	GtkWidget *marks = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	add_class(marks, "linked");
 	r->mark_btn = tool("bookmark", "Add Bookmark (Command-D)", G_CALLBACK(on_mark), r, &r->mark_glyph);
 	gtk_box_pack_start(GTK_BOX(marks), r->mark_btn, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(marks), tool("down", "Bookmarks", G_CALLBACK(on_marks), r, NULL), FALSE, FALSE, 0);
+	gtk_widget_set_valign(marks, GTK_ALIGN_CENTER);
+	gtk_widget_set_valign(aa, GTK_ALIGN_CENTER);
 	gtk_box_pack_end(GTK_BOX(bar), marks, FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(bar), aa, FALSE, FALSE, 0);
 	r->area = gtk_drawing_area_new();
@@ -805,6 +816,7 @@ void reader_open(const char *path)
 	r->l = lay_new(b, ctx);
 	lay_set_look(r->l, state_look());
 	readers = g_list_prepend(readers, r);
+	g4_frame_integrate(GTK_WINDOW(r->win), bar, 38);
 	gtk_widget_show_all(r->win);
 	gtk_widget_grab_focus(r->area);
 }

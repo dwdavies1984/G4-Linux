@@ -7,6 +7,8 @@
 #include "photos.h"
 #include "db.h"
 #include "g4menu.h"
+#include "g4glass.h"
+#include "g4frame.h"
 
 #include <glib/gstdio.h>
 #include <string.h>
@@ -1119,7 +1121,7 @@ static void side_header(GtkListBoxRow *row, GtkListBoxRow *before, gpointer u)
 	if (r && r->heading && (!b || g_strcmp0(b->heading, r->heading))) {
 		GtkWidget *h = gtk_label_new(r->heading);
 		gtk_label_set_xalign(GTK_LABEL(h), 0);
-		gtk_style_context_add_class(gtk_widget_get_style_context(h), "heading");
+		gtk_style_context_add_class(gtk_widget_get_style_context(h), "g4-sidebar-heading");
 		gtk_list_box_row_set_header(row, h);
 	} else
 		gtk_list_box_row_set_header(row, NULL);
@@ -1448,28 +1450,17 @@ static void on_search(GtkSearchEntry *e, gpointer u)
 
 /* ---- The window ---- */
 
+/* Photos' own look, on the theme's shared one (base.css, "Modern": .g4-toolbar and its buttons, .g4-segmented,
+ * .g4-sidebar and its headings, .g4-content). Nothing here sizes or colours what the theme already does, as this
+ * comes after it whatever the selector. */
 static const char CSS[] =
-	".g4photos .g4toolbar { padding: 6px 10px; background: shade(@theme_bg_color, 0.97); border-bottom: 1px solid alpha(@theme_fg_color, 0.14); }"
-	".g4photos .g4toolbar button { padding: 2px 10px; min-height: 20px; }"
-	".g4photos .views button { padding: 2px 14px; border-radius: 0; }"
-	".g4photos .views button:first-child { border-radius: 6px 0 0 6px; }"
-	".g4photos .views button:last-child { border-radius: 0 6px 6px 0; }"
-	".g4photos .views button:checked { background: alpha(@theme_fg_color, 0.62); color: @theme_base_color; border-color: alpha(@theme_fg_color, 0.62); }"
-	".g4photos .views button:checked label { color: @theme_base_color; }"
 	".g4photos .tb-title { font-weight: 600; }"
-	".g4photos .sidebar, .g4photos .sidebar list { background: mix(@theme_bg_color, @theme_fg_color, 0.055); }"
-	".g4photos .sidebar { border-right: 1px solid alpha(@theme_fg_color, 0.12); }"
-	".g4photos .sidebar row { padding: 4px 10px 4px 16px; background: none; outline: none; box-shadow: none; }"
-	".g4photos .sidebar row:selected { background: alpha(@theme_fg_color, 0.13); }"
-	".g4photos .sidebar row:selected label { color: @theme_fg_color; }"
-	/* (the accent, a little towards the text's colour: lighter on Dark, so it shows) */
-	".g4photos .sidebar row image { color: mix(@theme_selected_bg_color, @theme_fg_color, 0.25); }"
-	".g4photos .sidebar .heading { font-size: 11px; font-weight: 700; color: alpha(@theme_fg_color, 0.48); padding: 12px 12px 3px; }"
-	".g4photos .sidebar .status { font-size: 11px; color: alpha(@theme_fg_color, 0.6); padding: 2px 12px; }"
-	".g4photos .sidebar progressbar { padding: 2px 12px 10px; }"
-	".g4photos .empty { color: alpha(@theme_fg_color, 0.6); background: @theme_base_color; }"
-	".g4photos .import-bar { padding: 8px 14px; background: @theme_base_color; border-bottom: 1px solid alpha(@theme_fg_color, 0.10); }"
-	".g4photos .viewer-bg { background: @theme_base_color; }"
+	".g4photos .g4-sidebar .status { font-size: 11px; color: @g4_text_secondary; padding: 2px 12px; }"
+	".g4photos .g4-sidebar progressbar { padding: 2px 12px 10px; }"
+	".g4photos .g4-sidebar row { min-height: 26px; }"
+	".g4photos .empty { color: @g4_text_secondary; background: @g4_content; }"
+	".g4photos .import-bar { padding: 8px 14px; background: @g4_content; border-bottom: 1px solid @g4_separator; }"
+	".g4photos .viewer-bg { background: @g4_content; }"
 	".g4photos .info-title { font-weight: 700; font-size: 14px; }"
 	".g4photos .toast { padding: 6px 14px; border-radius: 8px; background: alpha(#000000, 0.72); color: #ffffff; margin-bottom: 16px; }";
 
@@ -1617,7 +1608,11 @@ void window_new(void)
 
 	/* The toolbar. */
 	GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-	gtk_style_context_add_class(gtk_widget_get_style_context(bar), "g4toolbar");
+	gtk_style_context_add_class(gtk_widget_get_style_context(bar), "g4-toolbar");
+	/* (room for the lights: the window has no title bar, they sit at this row's left; g4frame.h) */
+	GtkWidget *lights = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	gtk_widget_set_size_request(lights, 62, -1);
+	gtk_box_pack_start(GTK_BOX(bar), lights, FALSE, FALSE, 0);
 	back_btn = tool_icon("go-previous-symbolic", "Back to the photos");
 	g_signal_connect(back_btn, "clicked", G_CALLBACK(on_back), NULL);
 	gtk_widget_set_no_show_all(back_btn, TRUE);
@@ -1633,7 +1628,7 @@ void window_new(void)
 	GtkWidget *center = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	views_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(views_box), "linked");
-	gtk_style_context_add_class(gtk_widget_get_style_context(views_box), "views");
+	gtk_style_context_add_class(gtk_widget_get_style_context(views_box), "g4-segmented");
 	static const char *const names[4] = {"Years", "Months", "Days", "All Photos"};
 	GSList *group = NULL;
 	for (int i = 0; i < 4; i++) {
@@ -1653,6 +1648,7 @@ void window_new(void)
 	gtk_widget_set_no_show_all(title_label, TRUE);
 	gtk_box_pack_start(GTK_BOX(center), views_box, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(center), title_label, FALSE, FALSE, 0);
+	gtk_widget_set_valign(center, GTK_ALIGN_CENTER);
 	gtk_box_set_center_widget(GTK_BOX(bar), center);
 	search = gtk_search_entry_new();
 	gtk_entry_set_placeholder_text(GTK_ENTRY(search), "Search");
@@ -1707,7 +1703,7 @@ void window_new(void)
 
 	/* The sidebar. */
 	GtkWidget *side = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-	gtk_style_context_add_class(gtk_widget_get_style_context(side), "sidebar");
+	gtk_style_context_add_class(gtk_widget_get_style_context(side), "g4-sidebar");
 	gtk_widget_set_size_request(side, 186, -1);
 	side_list = gtk_list_box_new();
 	gtk_list_box_set_header_func(GTK_LIST_BOX(side_list), side_header, NULL, NULL);
@@ -1730,6 +1726,7 @@ void window_new(void)
 	/* The grid, one photo, Import; a note over them. */
 	GtkWidget *overlay = gtk_overlay_new();
 	stack = gtk_stack_new();
+	gtk_style_context_add_class(gtk_widget_get_style_context(stack), "g4-content");
 	grid = grid_new();
 	GridCalls calls = {.open = on_open, .picked = on_picked, .changed = on_sel_changed, .menu = on_menu, .link = on_link,
 			   .key = on_grid_key};
@@ -1759,6 +1756,9 @@ void window_new(void)
 	gtk_overlay_add_overlay(GTK_OVERLAY(overlay), toast);
 	gtk_box_pack_start(GTK_BOX(body), overlay, TRUE, TRUE, 0);
 
+	/* Frosted glass behind the sidebar, when the compositor draws it (g4glass.h) */
+	g4_glass_attach(GTK_WINDOW(main_window), side);
+	g4_frame_integrate(GTK_WINDOW(main_window), bar, 38);
 	gtk_widget_show_all(outer);
 	update_dark();
 	load_library();

@@ -98,6 +98,10 @@ button.suggested-action label, button.default label { color: #ffffff; }
 button.suggested-action:hover, button.default:hover { background-color: @g4_accent_hover; }
 button.suggested-action:active, button.default:active { background-color: @g4_accent_active; }
 button.destructive-action { background-color: @g4_control; background-image: none; border-color: @g4_border; color: @g4_destructive; }
+/* (a default button that can't be pressed yet looks like any disabled one, not like the default) */
+button.suggested-action:disabled, button.default:disabled, button.suggested-action:disabled:backdrop, button.default:disabled:backdrop {
+	background-color: @g4_control_disabled; background-image: none; border-color: @g4_separator; color: @g4_text_disabled; }
+button.suggested-action:disabled label, button.default:disabled label { color: @g4_text_disabled; }
 button.image-button { padding: 3px 6px; }
 button.flat, toolbar button, .toolbar button, .flat, button.link, infobar button.close, tab button {
 	background-color: transparent; background-image: none; border-color: transparent; box-shadow: none; }
@@ -414,6 +418,7 @@ combobox button.combo:disabled arrow, button.g4-popup:disabled arrow { backgroun
 /* The source-list sidebar: one widget paints it; what is inside goes clear. Headings small and grey; the chosen
  * row a full-width grey band, its words as they were; glyphs grey. */
 .g4-sidebar, .g4-sidebar:backdrop { background-color: @g4_sidebar; background-image: none; border: none; border-right: 1px solid @g4_separator; color: @g4_text; }
+paned > .g4-sidebar, paned > .g4-sidebar:backdrop { border-right: none; }   /* (the paned's handle is the line) */
 .g4-sidebar list, .g4-sidebar list:backdrop, .g4-sidebar viewport, .g4-sidebar scrolledwindow, .g4-sidebar .view, .g4-sidebar .view:backdrop,
 .g4-sidebar treeview.view, .g4-sidebar treeview.view:backdrop, .g4-sidebar iconview {
 	background-color: transparent; background-image: none; border: none; color: @g4_text; }
