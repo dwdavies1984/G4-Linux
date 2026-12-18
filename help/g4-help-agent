@@ -21,7 +21,8 @@ unsigned is acted on:
   put    a file from the team, checked against the SHA-256 in the message
   get    a file the team asks for
 
-A session ends when its owner presses Stop, when the team ends it, or after four hours;
+A session ends when its owner presses Stop, when the team ends it, or after four hours
+(or the hours=N, up to 48, in /etc/g4linux/help.conf);
 until then it carries on if the Mac restarts. What the owner is shown (its state, the
 team's notes, and every command run) stays in /var/lib/g4-help until the next session.
 """
@@ -35,7 +36,21 @@ SESSION = os.path.join(DIR, "session")       # the id, secret and progress: root
 # For g4-help and the menu bar to show (plain lines anyone may read): the session
 # (key=value), the team's notes (kind TAB text) and the log (what ran, and how it went).
 STATE, NOTES, LOG = (os.path.join(DIR, f) for f in ("state", "notes", "log"))
-HOURS = 4
+HOURS = 4                                    # unless help.conf says hours=N (1 to 48)
+CONF = os.environ.get("G4_HELP_CONF", "/etc/g4linux/help.conf")
+
+
+def hours():
+    """How long this Mac's sessions last: four hours, or its owner's hours=N (1 to 48) in
+    /etc/g4linux/help.conf (root's to write), e.g. to keep one open while they're away."""
+    try:
+        for line in open(CONF):
+            k, _, v = line.strip().partition("=")
+            if k.strip() == "hours":
+                return max(1, min(48, int(float(v))))
+    except (OSError, ValueError):
+        pass
+    return HOURS
 PART = 3 * 1024 * 1024
 
 
@@ -504,7 +519,7 @@ def start():
     m = machine()
     state(status="connecting", **m)
     try:
-        r = request("POST", "/session", m)
+        r = request("POST", "/session", dict(m, hours=hours()))
     except urllib.error.HTTPError as e:
         # The website answered: say what it said (help sessions not open yet, busy...).
         try:
@@ -518,8 +533,8 @@ def start():
         why = f"Couldn't reach G4 Linux's website ({getattr(e, 'reason', e)}). Is this Mac online?"
         state(status="error", error=why[:200])
         sys.exit(f"g4-help-agent: {why}")
-    # Four hours by this Mac's own clock, whatever the website says.
-    expires = min(r["expires"] / 1000, time.time() + HOURS * 3600)
+    # Four hours (or help.conf's) by this Mac's own clock, whatever the website says.
+    expires = min(r["expires"] / 1000, time.time() + hours() * 3600)
     s = {"id": r["id"], "secret": r["secret"], "expires": expires, "after": 0, "done": []}
     write(SESSION, json.dumps(s), 0o600)
     state(status="waiting", id=r["id"], started=int(time.time()), expires=int(expires), error="", team_ago=-1)

@@ -8,7 +8,7 @@
 //   GET  ?op=fetch&id=&name=&part=N            a part of a file from the Mac
 //   GET  ?op=reports                           the reports received
 //   GET  ?op=report&path=                      one of them
-import { db, json, body, bytes, handle, maintainer, session, store, validName, part, SESSION_SECONDS, HttpError } from "../../lib/help.js";
+import { db, json, body, bytes, handle, maintainer, session, store, validName, part, MAX_SESSION_SECONDS, sessionTtl, HttpError } from "../../lib/help.js";
 
 const TYPES = ["run", "note", "put", "get"];
 
@@ -24,7 +24,7 @@ export const GET = handle(async (request) => {
   const r = db();
   switch (q.get("op")) {
     case "sessions": {
-      await r.zremrangebyscore("help:sessions", 0, Date.now() - SESSION_SECONDS * 1000);
+      await r.zremrangebyscore("help:sessions", 0, Date.now() - MAX_SESSION_SECONDS * 1000);
       const ids = await r.zrange("help:sessions", 0, -1);
       const sessions = [];
       for (const id of ids) {
@@ -81,7 +81,7 @@ export const POST = handle(async (request) => {
   switch (op) {
     case "reserve": {
       const seq = await r.incr(`${key}:seq`);
-      await r.expire(`${key}:seq`, SESSION_SECONDS);
+      await r.expire(`${key}:seq`, sessionTtl(meta));
       return json({ seq });
     }
     case "send": {
@@ -90,7 +90,7 @@ export const POST = handle(async (request) => {
       if (b.payload.length > 96 * 1024) throw new HttpError(413, "too large: send a file with put");
       const m = { seq: Number(b.seq), type: b.type, payload: b.payload, sig: b.sig.slice(0, 200), at: Date.now() };
       await r.rpush(`${key}:msg`, m);
-      await r.expire(`${key}:msg`, SESSION_SECONDS);
+      await r.expire(`${key}:msg`, sessionTtl(meta));
       if (meta.status === "waiting") await r.hset(key, { status: "working" });
       return json({ ok: true });
     }

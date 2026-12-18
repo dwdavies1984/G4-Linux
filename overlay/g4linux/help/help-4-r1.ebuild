@@ -2,6 +2,7 @@
 # the App Store on earlier releases:
 # reports, and help sessions in which the G4 Linux team works on the Mac over the
 # internet while its owner watches (g4-help, g4-help-agent).
+# r1: a session can last up to 48 hours when /etc/g4linux/help.conf says hours=N.
 # help-4: a command that times out no longer holds the session if something it
 # started (setsid) still has its output.
 EAPI=8

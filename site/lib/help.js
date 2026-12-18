@@ -8,7 +8,8 @@
 // (scripts/g4-remote.mjs) sees the sessions, sends signed messages and reads the output.
 // Messages: run (a command), note (what was found or fixed, shown to the Mac's owner),
 // put (a file for the Mac, in parts) and get (a file from it). A session lasts four
-// hours at most, and everything kept for it goes with it.
+// hours unless its Mac asks for longer (its owner's /etc/g4linux/help.conf), 48 at most,
+// and everything kept for it goes with it.
 //
 // Live sessions are kept in Redis (Upstash); reports, and files on their way, in a
 // private Blob store.
@@ -17,6 +18,17 @@ import { Redis } from "@upstash/redis";
 import * as blob from "@vercel/blob";
 
 export const SESSION_SECONDS = 4 * 3600;
+export const MAX_SESSION_SECONDS = 48 * 3600;
+// How long a session asks to last: {hours} from its Mac, 1 to 48; four hours otherwise.
+export function sessionSeconds(b) {
+  const h = Number(b && b.hours);
+  return Number.isFinite(h) && h >= 1 ? Math.min(Math.round(h * 3600), MAX_SESSION_SECONDS) : SESSION_SECONDS;
+}
+// What is left of a session (its messages and results live as long as it does).
+export function sessionTtl(meta) {
+  const left = Math.ceil((Number(meta.expires) - Date.now()) / 1000);
+  return Number.isFinite(left) ? Math.max(60, Math.min(left, MAX_SESSION_SECONDS)) : SESSION_SECONDS;
+}
 // A file moves in parts no bigger than this: a function's request is at most 4.5 MB.
 export const PART_BYTES = 3 * 1024 * 1024;
 const MAX_BODY = 1024 * 1024;
