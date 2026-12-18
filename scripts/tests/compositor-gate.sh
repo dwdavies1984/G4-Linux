@@ -32,6 +32,7 @@ run scripts/tests/compositor-truth.sh "$SRC" G4_PACE=33
 run scripts/tests/compositor-truth.sh "$SRC" G4_PACE=150
 run scripts/tests/compositor-truth.sh "$SRC" G4_PACE=33 EFFECTS=1
 run scripts/tests/compositor-truth.sh "$SRC" G4_FAKE_DEAD_VBLANK=1
+run scripts/tests/compositor-truth.sh "$SRC" G4_PACE=33 OVERLAP=1
 run scripts/tests/compositor-activity.sh "$SRC"
 run scripts/tests/compositor-activity.sh "$SRC" G4_PACE=33
 run scripts/tests/compositor-keys.sh "$SRC"

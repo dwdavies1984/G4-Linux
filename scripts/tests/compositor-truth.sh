@@ -12,6 +12,8 @@
 #   e.g. scripts/tests/compositor-truth.sh shell/g4-compositor.c G4_BOXES=1 G4_PACE=150
 #   TARGET=activity: Activity Monitor too (in the VM it hardly changes).  SHADOWS=0: off.
 #   EFFECTS=1: a small window opening and closing all the while.
+#   OVERLAP=1: a terminal scrolling partly under the big one: what's drawn under a window's
+#   edge, and the big one's own drawing, drawn alone where it covers all that's beneath.
 #
 # Exits 0 if the screen was right every time, 1 if not, 2 if the scene didn't start, 3 if
 # hardly anything changed (nothing tested). With the separate-boxes change of 17 December
@@ -49,6 +51,10 @@ grep "damage:" $T/comp.log
 [ "$TARGET" = activity ] && { $T/act/g4-activity >$T/act.log 2>&1 & PIDS+=($!); }
 xclock -update 1 -geometry 120x120+890+620 & PIDS+=($!)
 xterm -geometry 30x6+20+600 -e sh -c 'i=0; while :; do i=$((i+1)); echo line $i; sleep 0.4; done' & PIDS+=($!)
+for a in "$@"; do [ "$a" = OVERLAP=1 ] || continue
+	xterm -geometry 40x14+60+30 -e sh -c 'i=0; while :; do i=$((i+1)); echo under $i; sleep 0.15; done' & PIDS+=($!)
+	sleep 0.5      # (mapped first: the big one opens over it)
+done
 xterm -class TruthTop -geometry 92x30+140+80 -e top -d 0.6 & PIDS+=($!)
 for k in $(seq 1 20); do xwininfo -root -tree | grep -qi '"TruthTop"' && break; sleep 0.5; done
 sleep 3

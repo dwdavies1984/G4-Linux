@@ -703,7 +703,10 @@ static void add(Window id, Window above)
 	 * faded in, nor waited for its program to draw: its MapNotify is still to come.) */
 	w->full = 1; w->shown_once = taking_in && w->mapped;
 	if (!w->input_only) {
-		w->damage = XDamageCreate(dpy, id, XDamageReportNonEmpty);
+		/* (The bounding box of what was drawn since it was last subtracted, which each
+		 * event does: at the non-empty level, X gives every event the whole window, and a
+		 * caret's blink redrew all of it and every layer under it.) */
+		w->damage = XDamageCreate(dpy, id, XDamageReportBoundingBox);
 		w->pending = XFixesCreateRegion(dpy, NULL, 0);
 	}
 	XSelectInput(dpy, id, PropertyChangeMask);
@@ -3077,6 +3080,52 @@ static void under_changed(Win *w)
 	under_ok = 0;
 }
 
+/* A box that lies wholly inside the window on top there, with nothing above it in the box,
+ * where that window covers what's beneath: opaque (or solid glass: its glass shows only the
+ * frosted wallpaper, never what's under it), at full opacity and its own size, still (no
+ * effect, no wobble), the box within its shape and clear of its rounded corners. Then that
+ * window alone is drawn in the box: the wallpaper, the desktop's icons and every window under
+ * it would only be covered. (A view scrolled damages most of its window at each step, and
+ * on the GeForce FX each layer drawn there first cost several milliseconds. G4_NO_OCCLUSION=1:
+ * every layer, as before.) */
+static int occlusion_off = -1, only_boxes;
+static Win *covers_box(void)
+{
+	if (occlusion_off < 0) occlusion_off = getenv("G4_NO_OCCLUSION") != NULL;
+	if (occlusion_off) return NULL;
+	Win *top = NULL;
+	for (Win *w = wins; w; w = w->next) {
+		if (w->direct || !showing(w) || !here(w)) continue;
+		int m = w->managed ? SHADOW : 0;
+		if (!w->anim && !w->wob && w->zoom <= 1.0f && (w->x - m >= clip[2] || w->y - m >= clip[3] ||
+				 w->x + w->tw + m <= clip[0] || w->y + w->th + m + SHADOW_DROP <= clip[1]))
+			continue;
+		top = w;     /* (the highest so far that reaches the box, its shadow included) */
+	}
+	Win *w = top;
+	if (!w || w->anim || w->wob || w->zoom != 1.0f || w->opacity < 0.999f) return NULL;
+	if (w->argb && !(w->managed && w->glass_said)) return NULL;
+	if (clip[0] < w->x || clip[1] < w->y || clip[2] > w->x + w->tw || clip[3] > w->y + w->th) return NULL;
+	if (w->nshape) {
+		/* (Shaped, as g4-wm's frames are, to cut their corners: the box within one of its
+		 * rectangles, relative to the window.) */
+		int in = 0;
+		for (int i = 0; i < w->nshape && !in; i++) {
+			XRectangle *s = &w->shape[i];
+			in = clip[0] >= w->x + s->x && clip[1] >= w->y + s->y &&
+			     clip[2] <= w->x + s->x + s->width && clip[3] <= w->y + s->y + s->height;
+		}
+		if (!in) return NULL;
+	}
+	int r = corner_radius(w);
+	if (r) {
+		int top_band = clip[1] < w->y + r, bottom_band = !w->top_only && clip[3] > w->y + w->th - r;
+		int left = clip[0] < w->x + r, right = clip[2] > w->x + w->tw - r;
+		if ((top_band || bottom_band) && (left || right)) return NULL;
+	}
+	return w;
+}
+
 static void draw_scene(double t)
 {
 	if (cube.on || spin.on || expo.on) {
@@ -3110,6 +3159,12 @@ static void draw_scene(double t)
 			glBegin(GL_QUADS); quad(0, 0, sw, sh, 0, sh, sw, 0); glEnd();
 			glDisable(GL_TEXTURE_RECTANGLE_ARB);
 		} else {
+		Win *only = covers_box();
+		if (only) {
+			draw_win(only, t);
+			only_boxes++;
+			return;
+		}
 		if (!root_pixmap) {
 			glColor4f(0.12f, 0.14f, 0.2f, 1);
 			glBegin(GL_QUADS); glVertex2f(0, 0); glVertex2f(sw, 0); glVertex2f(sw, sh); glVertex2f(0, sh); glEnd();
@@ -3146,6 +3201,7 @@ static void draw_scene(double t)
 static void paint(void)
 {
 	double t = now();
+	only_boxes = 0;
 	int age = 0;
 	if (buffer_age) {
 		unsigned int a = 0;
@@ -3343,10 +3399,10 @@ static void paint(void)
 		double xm, wmm, shm, mem, allm, iom;
 		trace_cpu(&xm, &wmm, &shm, &mem, &allm, &iom);
 		int bw = all ? sw : sc[2] - sc[0], bh = all ? sh : sc[3] - sc[1];
-		trace("frame: gap %.0f ms, pictures %.1f, binding %.1f, drawing %.1f, showing %.1f, %dx%d%s in %d; "
+		trace("frame: gap %.0f ms, pictures %.1f, binding %.1f, drawing %.1f, showing %.1f, %dx%d%s in %d%s; "
 		      "processor since: X %.1f, g4-wm %.1f, g4-shell %.1f, this %.1f, all %.0f; disk wait %.0f",
 		      last_frame ? (t - last_frame) * 1e3 : 0, (td - tu) * 1e3, bind_s * 1e3, (ts - td - bind_s) * 1e3,
-		      (now() - ts) * 1e3, bw, bh, all ? " (all)" : "", all ? 1 : MAX(nbox, 1), xm, wmm, shm, mem, allm, iom);
+		      (now() - ts) * 1e3, bw, bh, all ? " (all)" : "", all ? 1 : MAX(nbox, 1), only_boxes ? " (top window only)" : "", xm, wmm, shm, mem, allm, iom);
 		last_frame = t;
 	}
 	if (debug) {
@@ -4436,9 +4492,9 @@ int main(int argc, char **argv)
 					int away = dw && dw->managed && !here(dw);
 					if (dw && !away) under_changed(dw);
 					if (dw && dw->is_desk) bd_desk_ok = 0;      /* (Files' icons: in the overview's backdrop) */
-					/* (Without a frame to tell apart: most of the window.) */
+					/* (Without a frame to tell apart: most of the window, its pieces counted together.) */
 					if (dw && dw->hold_until > 0 && !dw->drawn_at && !dw->hold_damage &&
-					    2 * d->area.width * d->area.height >= dw->tw * dw->th)
+					    2 * (dw->hold_drawn += (long)d->area.width * d->area.height) >= (long)dw->tw * dw->th)
 						dw->drawn_at = now();
 					if (dw && dw->pending) {
 						/* (Subtract sets its region to the parts: merge them into what's pending.) */
@@ -4447,7 +4503,13 @@ int main(int argc, char **argv)
 						XDamageSubtract(dpy, d->damage, None, parts);
 						XFixesUnionRegion(dpy, dw->pending, dw->pending, parts);
 						dw->dmg = 1;
-						if (!away) damage_drawn(dw, dw->x + d->area.x, dw->y + d->area.y, d->area.width, d->area.height);
+						/* (Where it was drawn; all of it while an effect, the jelly or a zoom draws it
+						 * elsewhere than its place.) */
+						if (away) ;
+						else if (dw->anim || dw->wob || dw->zoom != 1.0f)
+							damage_drawn(dw, dw->x, dw->y, dw->w + 2 * dw->bw, dw->h + 2 * dw->bw);
+						else
+							damage_drawn(dw, dw->x + dw->bw + d->area.x, dw->y + dw->bw + d->area.y, d->area.width, d->area.height);
 					} else {
 						XDamageSubtract(dpy, d->damage, None, None);
 					}
