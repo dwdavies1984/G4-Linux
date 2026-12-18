@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- The classic Mac's file kinds that shared-mime-info doesn't name, so Files can
+     open them in Archive Utility (g4-archive): Compact Pro archives, StuffIt's
+     self-expanding archives, AppleSingle files and HFS disk images. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-compactpro">
+    <comment>Compact Pro archive</comment>
+    <glob pattern="*.cpt"/>
+  </mime-type>
+  <mime-type type="application/x-stuffit">
+    <glob pattern="*.sea"/>
+  </mime-type>
+  <mime-type type="application/applefile">
+    <comment>AppleSingle file</comment>
+    <magic priority="60">
+      <match type="big32" offset="0" value="0x00051600"/>
+    </magic>
+  </mime-type>
+  <mime-type type="application/x-mac-disk-image">
+    <comment>Classic Mac disk image</comment>
+    <glob pattern="*.dsk"/>
+    <glob pattern="*.image"/>
+    <glob pattern="*.toast"/>
+    <glob pattern="*.hfv"/>
+    <glob pattern="*.dc42"/>
+  </mime-type>
+</mime-info>

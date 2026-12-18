@@ -7,8 +7,11 @@
  * shown when a job takes more than half a second, with a Stop button for each job.
  *
  *   main.c     the command line, one running copy for every job, the Open dialog
- *   jobs.c     the work, in threads: libarchive, The Unarchiver's unar (StuffIt and
- *              other old Mac formats), 7-Zip (disk images), names in old encodings
+ *   jobs.c     the work, in threads: libarchive, macarc.c (the classic Mac's
+ *              archives and disks), The Unarchiver's unar (StuffIt X), 7-Zip
+ *              (modern disk images), names in old encodings
+ *   macarc.c   StuffIt, Compact Pro, BinHex, MacBinary, AppleSingle, HFS images
+ *   macdecomp.c  their decompressors (ported from XADMaster, LGPL-2.1+)
  *   window.c   the progress window, password questions and error messages
  *
  * Everything is expanded into a hidden folder beside the archive first and moved
@@ -66,7 +69,7 @@ void job_free(Job *j);
 void job_run(Job *j, GAsyncReadyCallback done, gpointer data);
 /* The name a .zip of PATHS gets, and the folder it goes in (newly allocated). */
 char *compress_name_for(char **paths);
-/* Is unar (The Unarchiver) installed? */
+/* Is unar (The Unarchiver) installed? It reads StuffIt X. */
 gboolean have_unar(void);
 /* "foo.tar.gz" -> "foo"; "notes.txt.gz" -> "notes.txt". */
 char *strip_archive_ext(const char *name);

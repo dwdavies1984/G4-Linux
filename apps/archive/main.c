@@ -28,8 +28,10 @@ static void usage(void)
 	       "      --version    say which version this is\n\n"
 	       "Reads zip, tar (.tar.gz, .tgz, .tar.bz2, .tar.xz, .tar.zst, .tar.lz4), 7z, RAR, cpio,\n"
 	       "ISO, cab, LHA, xar and single compressed files (.gz, .bz2, .xz, .zst, .lz4, .Z);\n"
-	       "disk images (.dmg) with 7-Zip; StuffIt, BinHex, MacBinary and Compact Pro with\n"
-	       "The Unarchiver's unar%s.\n", have_unar() ? "" : " (not installed)");
+	       "the classic Mac's StuffIt 1.5 to 5 (.sit, .sea), Compact Pro (.cpt), BinHex (.hqx),\n"
+	       "MacBinary (.bin), AppleSingle and HFS disk images (DiskCopy 4.2 .image, .img, .dsk,\n"
+	       ".toast), keeping resource forks in \"._\" files; modern disk images (.dmg) with 7-Zip;\n"
+	       "StuffIt X (.sitx) with The Unarchiver's unar%s.\n", have_unar() ? "" : " (not installed)");
 }
 
 static int on_command_line(GApplication *app, GApplicationCommandLine *cl, gpointer data)

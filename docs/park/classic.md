@@ -35,7 +35,7 @@ Mac OS X 10.4/10.5 alongside.** Section 10 has the stages and estimates.
 | A Glide wrapper for 3dfx titles | Later | It works (a guest Glide shim over the same stream, with OpenGLide in the executor), but most Mac Glide games also have RAVE or OpenGL |
 | virtio-gpu kext for OS X 10.4 guests | **No, not soon** | 3D in OS X needs an IOAccelerator and a private OpenGL renderer bundle, or an emulated Radeon (Ptolemy's months of work). 2D modes through qemu_vga.ndrv, and software GL |
 | Basilisk II for System 6/7-only 68k titles | **Yes** | Builds as is. Most 68k software runs faster under Mac OS 9's own 68k emulator in SheepShaver, so Basilisk II is only for what needs System 6/7 |
-| Double-click .sit/.hqx/.img/.dsk/.toast/.bin+.cue into the right guest | **Yes, with a change** | Archives are best expanded *inside* the guest by StuffIt Expander, since unar isn't available on PowerPC. NDIF images are mounted by the guest's Disk Copy. .bin+.cue goes to Basilisk II/QEMU directly, or to SheepShaver as a data track (section 8.4) |
+| Double-click .sit/.hqx/.img/.dsk/.toast/.bin+.cue into the right guest | **Yes** | Archive Utility now reads StuffIt 1.5 to 5, Compact Pro, BinHex, MacBinary and HFS disk images itself, keeping resource forks as AppleDouble "._" files. StuffIt Expander in the guest is still the answer for StuffIt X. NDIF images are mounted by the guest's Disk Copy. .bin+.cue goes to Basilisk II/QEMU directly, or to SheepShaver as a data track (section 8.4) |
 | Shared folder, sound, networking, controllers, full screen, snapshots | **Yes, per engine** | Controllers: USB passthrough under QEMU; key mapping under SheepShaver, which has no USB. Snapshots: real ones only under QEMU. Sound: SheepShaver's native mode has OSS only, so it needs an ALSA back end (section 8.3) |
 
 ## 2. What was built and tested here
@@ -305,7 +305,9 @@ merged into kanjitalk755/macemu in May 2026):
   scaling.
 - **Networking.** SheepShaver's built-in slirp (its own copy: no libslirp), or TAP.
 - **Files.** "extfs" shows a Linux folder as a Mac volume. Resource forks go in `.rsrc/`
-  and Finder information in `.finf/`; Files must hide both.
+  and Finder information in `.finf/`; Files must hide both. Archive Utility writes
+  AppleDouble "._" files instead (as macOS, unar and netatalk do), so extfs should learn
+  to read and write those: a small patch, and one copy of each fork, not two.
 - **Upstream rot found by building it:** the X11 clipboard code (`clip_unix.cpp`) was broken
   by a codespell commit in June 2026 (76971954, requestor to requester). The fix (11 field
   accesses put back) is out/classic/macemu-0001-x11-clipboard-requestor.patch, and it
@@ -461,7 +463,7 @@ were written for.
   - QEMU 10.1 brings only libslirp, which it builds from its own bundled subproject, so it
     ships inside the add-on. libfdt is linked in. GTK 3, ALSA, pixman and GLib are on the
     disc.
-  - unar, for StuffIt on the host, brings gnustep-base and libobjc (see 8.4). Add-on only.
+  - StuffIt and the other old formats need nothing more: Archive Utility reads them (8.4).
 - **Disc impact: none.** "Classic" is an App Store add-on (`g4linux/classic`, plus
   `g4linux/classic-osx` for the QEMU part later):
   - about 3 MB for SheepShaver, Basilisk II and the front end;
@@ -531,18 +533,22 @@ Double-clicking an old Mac file opens it in the right Mac.
 | .bin+.cue | the cue sheet | macemu's own .bin/.cue reader (`--with-bincue`) mounts it in Basilisk II and SheepShaver. Audio tracks need SDL audio, so they play in Basilisk II only (and in SheepShaver after stage 5). QEMU takes the data track (bchunk, in Gentoo, splits it) |
 | .dmg (UDIF) | `koly` trailer | OS X Mac, or 7-Zip (already on the disc) to unpack |
 
-**Archives** (.sit, .sea, .cpt, .hqx, MacBinary .bin) go into the shared folder. A small
-guest helper in each Mac (a Mac OS 9 extension or background application) watches an
-"Inbox" there and asks the Finder to open what arrives.
-- StuffIt Expander, which comes with Mac OS 8.5–9.2, then expands it, with resource forks
-  exactly right.
-- Expanding on the host would need The Unarchiver's unar. Gentoo keywords it amd64 only,
-  though its gnustep-base is keyworded ppc, so it would need keywording in our overlay
-  and gcc's Objective-C.
-- deark (MIT, plain C) reads BinHex, MacBinary, PackIt and old StuffIt only.
-- **Side finding:** Archive Utility's StuffIt support (archive.md) depends on unar, which
-  isn't available on PowerPC today, so it doesn't work on G4 Linux yet. Keywording unar
-  helps both.
+**Archives** (.sit, .sea, .cpt, .hqx, MacBinary .bin): Archive Utility expands them on
+the host (since 18 December: apps/archive/macarc.c and macdecomp.c, plain C, nothing new
+to depend on).
+- It reads StuffIt 1.5 to 4 and StuffIt 5 with methods 0 to 3, 13 and 15 (Arsenic),
+  Compact Pro (RLE and LZH), BinHex, MacBinary I to III, AppleSingle, and HFS disk images
+  (raw, DiskCopy 4.2, partitioned).
+- Each file's resource fork and type and creator go into an AppleDouble "._" file beside
+  it, byte for byte what unar writes.
+- It is tested on files made from scratch and checked against unar, on Stephan Sokolow's
+  CC0 StuffIt 4.5 and 7 test archives (the same output as unar), damaged copies under
+  AddressSanitizer, and built big-endian for the G4.
+- Only StuffIt X (.sitx) still needs The Unarchiver's unar, or StuffIt Expander in a
+  Mac. Gentoo keywords unar amd64 only.
+- So the Classic app can expand on the host and hand the files to a Mac through the
+  shared folder. A guest "Inbox" helper that asks the Finder to open what arrives is
+  still worth having, for StuffIt X and Disk Copy 6 images.
 
 **Which Mac:**
 - The resource fork decides. A `cfrg` resource (PowerPC code) or a 68k-only `CODE` means
@@ -578,7 +584,7 @@ SheepShaver runs all of that at the G4's own speed today, so it comes first.
 
 | Stage | What | Effort | Gets |
 |---|---|---|---|
-| 1 | **Classic with SheepShaver:** ebuild pinned to macemu with our patches (clipboard, page-0 capability drop, no stack protector in handlers); the GTK front end; setup from the user's CD; shared folder; slirp; sound through ALSA; double-click for disk images and archives (StuffIt Expander in the guest) | 2–3 weeks | Mac OS 9.0.4 and nearly all 68k and PowerPC Classic software, 2D games, at native speed. **The 80%** |
+| 1 | **Classic with SheepShaver:** ebuild pinned to macemu with our patches (clipboard, page-0 capability drop, no stack protector in handlers, AppleDouble in extfs); the GTK front end; setup from the user's CD; shared folder; slirp; sound through ALSA; double-click for disk images and archives (Archive Utility on the host; StuffIt Expander in the guest for StuffIt X) | 2–3 weeks | Mac OS 9.0.4 and nearly all 68k and PowerPC Classic software, 2D games, at native speed. **The 80%** |
 | 2 | **3D bridge:** g4-classic-gl, the SheepShaver transport, PR #6's OpenGLLibrary and RAVE engine | 3–5 weeks | OpenGL, RAVE and QuickDraw 3D games on the G4's own GPU |
 | 3 | **Basilisk II** in the same front end | 3–5 days | System 6/7-only titles |
 | 4 | **KVM:** kernel option plus the two fixes (and the real-mode MMIO issue); QEMU 10.1.x pinned (Screamer, 9P, ndrv); Mac OS X 10.4/10.5 Macs | 3–5 weeks, more if KVM has further rot | Early Mac OS X software, near native for user code |

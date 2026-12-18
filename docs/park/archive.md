@@ -16,7 +16,7 @@
   - Errors leave nothing behind.
   - Compress: file, folder, several; UTF-8 flag; numbering; round trip.
   - StuffIt through unar: SIT! 4.5, SIT5, MacBinary, Windows. A partial .sitx keeps what expanded and gives a warning.
-  - No unar: a clear message.
+  - No unar: a clear message. (Since 18 December, StuffIt 1.5 to 5 no longer need unar: see below.)
   - DMG: HFS+ (UDZO, UDRO, GPT, MBR, no partition map) and APFS; an encrypted DMG is refused.
   - Password zips (ZipCrypto and AES-256): a wrong password is asked again, the right one expands; Escape stops with nothing left and no error.
 - **By hand:**
@@ -27,7 +27,8 @@
 - **Screenshots** in out/utils/: archive-progress.png, archive-error.png, archive-sit-missing.png, archive-password.png, archive-open.png
 
 ## Not tested
-- .hqx: no fixture (Python no longer has binhex). It goes the same unar path as .sit.
+- .hqx: no fixture (Python no longer has binhex). It went the same unar path as .sit; now
+  it is Archive Utility's own (below), tested with BinHex files made by its own encoder.
 - The DMG partition second pass: 7-Zip 25 and 26 open every layout directly, so the second pass only runs for raw partition dumps.
 - Disk-full errors.
 - Speed on a real G4.
@@ -59,3 +60,60 @@
 - apps/files: offer "Compress" by running `g4-archive --compress PATH...`.
 - scripts/tests/apps-smoke.sh: an entry `archive|g4-archive|g4-archive|60` (opens the Open dialog).
 - Build root: `unar` is missing (Gentoo keywords it amd64 only; it needs gnustep-base, gnustep-make and gcc[objc]). `zip` isn't needed.
+
+## The classic Mac's formats, without unar (18 December)
+
+unar is keyworded amd64 only in Gentoo and needs GNUstep, so on G4 Linux StuffIt never
+opened. Archive Utility now reads the classic Mac's archives and disks itself, in plain
+C, with nothing new to depend on:
+
+- **macarc.c** (GPL-2.0-or-later, ours): StuffIt 1.5 to 4 ("SIT!") and StuffIt 5, with
+  .sea apps around them, Compact Pro, BinHex 4, MacBinary I to III, AppleSingle, and HFS
+  disk images.
+  - The disk images can be raw (.dsk, .img, .hfv), DiskCopy 4.2 (.image), or have an
+    Apple partition map (.toast and other CD images).
+  - The HFS reader goes through the catalog B-tree and the extents overflow file. The
+    Finder's invisible files at a volume's top are left out.
+  - A wrapper around an archive (.sit.hqx, a .sea in a .bin) opens in one go.
+- **macdecomp.c** (LGPL-2.1-or-later, ported from XADMaster, The Unarchiver's engine):
+  StuffIt methods 0 (none), 1 (RLE90), 2 (LZW), 3 (Huffman), 13 (LZ+Huffman, fixed and
+  dynamic tables) and 15 (Arsenic: BWT, MTF, arithmetic coding, randomised blocks), and
+  Compact Pro's RLE and LZH. Every read and write is bounds-checked.
+- **Resource forks and Finder details** (type, creator, flags) go into an AppleDouble
+  "._NAME" file beside each file, as macOS, unar and netatalk write them.
+  - Files hides them, a Mac reads them back, and the Classic Mac emulators can use them.
+  - A file with only a resource fork still gets its (empty) data file.
+  - Single items are placed with their "._" file; tidy_tree keeps a "._" file only where
+    it has its own file beside it.
+- **Still unar's:** StuffIt X (.sitx), StuffIt's rare old methods 5, 8 and 14, password-
+  protected items, MFS floppies, and Disk Copy 6 (NDIF) images. Each is named in the
+  message or warning.
+- **Names** are converted from Mac OS Roman, and "/" becomes ":", as macOS shows it.
+  Times are the Mac's (local time).
+- **Double-click:** g4-archive-mac.xml (shared-mime-info) names .cpt, .sea, AppleSingle
+  and .dsk/.image/.toast/.hfv/.dc42. g4-archive.desktop claims those and .img
+  (application/vnd.efi.img).
+
+**Tests** (scripts/tests/archive-mac.sh, in the VM):
+- Every file is made from scratch by archive-mac/macfiles.py, by encoders for each method
+  and container, the Arsenic one an exact big-integer arithmetic coder.
+- The HFS volumes are written by hfsutils in the build root, an independent writer. One
+  is filled and fragmented, so a file and the catalog itself spill into the extents
+  overflow file.
+- unar reads each made file the same, so the files are right.
+- macarc reads all 28 cases byte for byte (data forks, resource forks, type and creator)
+  under AddressSanitizer and UBSan, and again built for the G4 (big-endian, GCC 16,
+  -mcpu=7450).
+- Damaged copies (bit flips, cuts, huge lengths) end in a message, never a crash or a
+  hang.
+- The real g4-archive puts all 28 in place under Xvfb.
+- Stephan Sokolow's CC0 StuffIt 4.5 Deluxe and StuffIt 7 test archives (fixtures here)
+  come out exactly as unar gives them, method 13 and resource forks included.
+- vmtest.sh's "nounar" case now expects StuffIt 4.5 to expand without unar, and StuffIt X
+  to say it needs it.
+
+**Still to do (not in this change):**
+- Files carrying a file's "._" companion along when it moves, copies, renames or goes to
+  the Trash (as the Finder does on disks without forks).
+- mimeapps.list defaults for the new types.
+- Bump the archive package's revision (and its Manifest) at the next release.

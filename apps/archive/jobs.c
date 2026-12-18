@@ -2,20 +2,24 @@
 /* Archive Utility's work, each job in a thread of its own.
  *
  * Expanding: libarchive reads most archives (zip, tar and its compressed forms, 7z,
- * cpio, ISO, RAR, cab, LHA, xar), and single compressed files (notes.txt.gz). Old
- * Mac formats (StuffIt, BinHex, MacBinary, Compact Pro) go to The Unarchiver's unar,
- * if it is installed, and disk images (.dmg) to 7-Zip. Everything is expanded into a
- * hidden folder beside the archive, which is then moved into place: as the archive's
- * name if it held several things, or as the one thing it held. Nothing is written
- * outside that folder: no absolute paths, no "..", nothing through a link, no device
- * files, no owners or set-user-ID bits. The Mac's leftovers (__MACOSX folders and
- * "._" files, which only hold the Mac's extra details) are dropped, and names in the
- * old encodings of DOS and the classic Mac OS are made readable.
+ * cpio, ISO, RAR, cab, LHA, xar), and single compressed files (notes.txt.gz). The
+ * classic Mac's archives and disks (StuffIt 1.5 to 5, Compact Pro, BinHex,
+ * MacBinary, AppleSingle, HFS disk images) are read here, by macarc.c, keeping each
+ * file's resource fork and type and creator in a "._" AppleDouble file beside it;
+ * StuffIt X goes to The Unarchiver's unar if it is installed, and modern disk
+ * images (.dmg) to 7-Zip. Everything is expanded into a hidden folder beside the
+ * archive, which is then moved into place: as the archive's name if it held several
+ * things, or as the one thing it held. Nothing is written outside that folder: no
+ * absolute paths, no "..", nothing through a link, no device files, no owners or
+ * set-user-ID bits. A zip's Mac leftovers (__MACOSX folders and their "._" files)
+ * are dropped, and names in the old encodings of DOS and the classic Mac OS are made
+ * readable.
  *
  * Compressing: a .zip beside the items, in the zip format everything reads, with
  * names in UTF-8 (and said to be), written under a hidden name and renamed at the end. */
 #define _GNU_SOURCE
 #include "arc.h"
+#include "macarc.h"
 
 #include <archive.h>
 #include <archive_entry.h>
@@ -590,7 +594,15 @@ static void tidy_tree(GHashTable *cache, const char *dir, int volume)
 		struct stat st;
 		if (lstat(path, &st) != 0)
 			continue;
-		if (!strcmp(n, "__MACOSX") || g_str_has_prefix(n, "._") || (volume > 0 && volume_junk(n))) {
+		/* A "._" file beside the file it belongs to holds that file's resource fork
+		 * and Finder details: kept. Alone, it is a leftover. */
+		gboolean companion = FALSE;
+		if (g_str_has_prefix(n, "._") && n[2]) {
+			g_autofree char *owner = g_build_filename(dir, n + 2, NULL);
+			struct stat ost;
+			companion = lstat(owner, &ost) == 0;
+		}
+		if (!strcmp(n, "__MACOSX") || (g_str_has_prefix(n, "._") && !companion) || (volume > 0 && volume_junk(n))) {
 			remove_tree(path);
 			continue;
 		}
@@ -725,8 +737,8 @@ static TryResult expand_unar(Job *j, const char *path, const char *tmp, char **r
 	j->total = 0;               /* unar doesn't say how far it has got: the bar pulses */
 	g_mutex_unlock(&j->lock);
 	/* -D: no folder of its own (this one is). Resource forks come out as "._" files,
-	 * dropped afterwards (unar 1.10's "-k skip" fails on them). A .sit.hqx comes out
-	 * in one go: unar opens what it finds inside a BinHex or MacBinary file. */
+	 * as macarc.c writes them. A .sitx.hqx comes out in one go: unar opens what it
+	 * finds inside a BinHex or MacBinary file. */
 	const char *argv[] = {unar, "-o", tmp, "-D", "-f", "-k", "hidden", "--", path, NULL};
 	g_autofree char *out = NULL;
 	UnarCount uc = {0, g_ptr_array_new_with_free_func(g_free)};
@@ -898,9 +910,46 @@ static TryResult expand_dmg(Job *j, const char *path, const char *tmp, char **re
 	return TRY_OK;
 }
 
+/* ---- The classic Mac's archives and disks (macarc.c) ---- */
+
+static gboolean mac_stopped(gpointer data)
+{
+	return stopped(data);
+}
+
+static void mac_note(gpointer data, const char *name)
+{
+	set_note(data, name);
+}
+
+static void mac_progress(gpointer data, guint64 done, guint64 total)
+{
+	set_progress(data, done, total);
+}
+
+static TryResult expand_mac(Job *j, const char *path, const char *tmp, char **reason)
+{
+	MacArcHooks hooks = {mac_stopped, mac_note, mac_progress, j};
+	char *warning = NULL;
+	MacArcResult r = macarc_expand(path, tmp, &hooks, reason, &warning);
+	set_note(j, NULL);
+	switch (r) {
+	case MACARC_OK:
+		j->warning = warning;
+		return TRY_OK;
+	case MACARC_STOPPED:
+		return TRY_STOPPED;
+	case MACARC_FAILED:
+		return TRY_FAILED;
+	case MACARC_NOT_MINE:
+		break;
+	}
+	return TRY_UNREADABLE;
+}
+
 /* ---- What kind of file is it? ---- */
 
-typedef enum { KIND_OTHER, KIND_MAC_OLD, KIND_DMG, KIND_DMG_LOCKED } Kind;
+typedef enum { KIND_OTHER, KIND_MAC, KIND_MAC_OLD, KIND_DMG, KIND_DMG_LOCKED } Kind;
 
 static Kind sniff(const char *path)
 {
@@ -921,17 +970,16 @@ static Kind sniff(const char *path)
 	/* An encrypted disk image: "encrcdsa" at the start (or "cdsaencr" at the end). */
 	if ((n >= 8 && !memcmp(head, "encrcdsa", 8)) || (st.st_size >= 512 && !memcmp(tail + 512 - 8, "cdsaencr", 8)))
 		return KIND_DMG_LOCKED;
-	if (koly || g_str_has_suffix(low, ".dmg") || g_str_has_suffix(low, ".smi"))
+	if (koly)
 		return KIND_DMG;
-	/* StuffIt: "SIT!" (or another of its signatures) with "rLau" at 10; StuffIt 5's
-	 * text header; StuffIt X's "StuffIt!". */
-	if (n >= 14 && !memcmp(head + 10, "rLau", 4))
-		return KIND_MAC_OLD;
-	if (n >= 16 && (!memcmp(head, "StuffIt (c)1997", 15) || !memcmp(head, "StuffIt!", 8) || !memcmp(head, "StuffIt?", 8)))
-		return KIND_MAC_OLD;
-	/* MacBinary: a zero, a name of 1-63 characters, and zeros at 74 and 82. */
-	if (g_str_has_suffix(low, ".bin") && n >= 128 && head[0] == 0 && head[1] >= 1 && head[1] <= 63 &&
-	    head[74] == 0 && head[82] == 0)
+	/* The classic Mac's: read here (macarc.c), by what the file holds. */
+	if (macarc_recognise(path))
+		return KIND_MAC;
+	if (g_str_has_suffix(low, ".dmg") || g_str_has_suffix(low, ".smi"))
+		return KIND_DMG;
+	/* What macarc.c doesn't read, or not yet: StuffIt X ("StuffIt!"), anything else
+	 * with an old Mac archive's name. unar gets those, if it is installed. */
+	if (n >= 8 && (!memcmp(head, "StuffIt!", 8) || !memcmp(head, "StuffIt?", 8)))
 		return KIND_MAC_OLD;
 	static const char *const OLD[] = {".sit", ".sitx", ".sea", ".hqx", ".cpt", ".pit", ".dd", ".sit.hqx", NULL};
 	for (int i = 0; OLD[i]; i++)
@@ -947,7 +995,13 @@ static char *place(Job *j, const char *tmp, const char *archive_name, char **rea
 	GDir *d = g_dir_open(tmp, 0, NULL);
 	char *only = NULL;
 	int count = 0;
+	/* A "._" file beside its file is part of it, not a thing of its own. */
 	for (const char *n; d && (n = g_dir_read_name(d));) {
+		if (g_str_has_prefix(n, "._") && n[2]) {
+			g_autofree char *owner = g_build_filename(tmp, n + 2, NULL);
+			if (g_file_test(owner, G_FILE_TEST_EXISTS))
+				continue;
+		}
 		count++;
 		if (count == 1)
 			only = g_strdup(n);
@@ -956,13 +1010,23 @@ static char *place(Job *j, const char *tmp, const char *archive_name, char **rea
 		g_dir_close(d);
 	char *made = NULL;
 	if (count == 1) {
-		/* One thing: that thing, under its own name. */
+		/* One thing: that thing, under its own name (and its "._" file with it). */
 		g_autofree char *from = g_build_filename(tmp, only, NULL);
 		struct stat st;
 		gboolean is_dir = lstat(from, &st) == 0 && S_ISDIR(st.st_mode);
 		made = move_into_place(from, j->dir, only, is_dir);
-		if (made)
+		if (made) {
+			g_autofree char *ad_name = g_strconcat("._", only, NULL);
+			g_autofree char *ad = g_build_filename(tmp, ad_name, NULL);
+			if (g_file_test(ad, G_FILE_TEST_EXISTS)) {
+				g_autofree char *base = g_path_get_basename(made);
+				g_autofree char *to_name = g_strconcat("._", base, NULL);
+				g_autofree char *to = g_build_filename(j->dir, to_name, NULL);
+				if (renameat2(AT_FDCWD, ad, AT_FDCWD, to, RENAME_NOREPLACE) != 0)
+					unlink(ad);     /* a stray "._" of the same name there: keep that */
+			}
 			remove_tree(tmp);           /* empty now */
+		}
 	} else {
 		/* Several (or none): the folder they're in, named after the archive. */
 		g_autofree char *name = strip_archive_ext(archive_name);
@@ -989,7 +1053,7 @@ static void expand(Job *j)
 	free(real);
 
 	char *reason = NULL;
-	gboolean raw = FALSE, from_libarchive = FALSE;
+	gboolean raw = FALSE, from_libarchive = FALSE, tidy = TRUE;
 	TryResult r;
 	Kind kind = sniff(path);
 	if (kind == KIND_DMG_LOCKED) {
@@ -1009,6 +1073,8 @@ static void expand(Job *j)
 				    : g_strdup("Disk images need 7-Zip, which isn't installed.");
 			r = TRY_FAILED;
 		}
+	} else if (kind == KIND_MAC && (r = expand_mac(j, path, work, &reason)) != TRY_UNREADABLE) {
+		tidy = FALSE;                   /* its names are clean, and its "._" files are kept */
 	} else if (kind == KIND_MAC_OLD && have_unar()) {
 		r = expand_unar(j, path, work, &reason);
 	} else {
@@ -1024,12 +1090,10 @@ static void expand(Job *j)
 		}
 		if (r == TRY_UNREADABLE && kind == KIND_MAC_OLD) {
 			g_clear_pointer(&reason, g_free);
-			g_autofree char *low = g_ascii_strdown(path, -1);
-			gboolean stuffit = g_str_has_suffix(low, ".sit") || g_str_has_suffix(low, ".sitx") ||
-					   g_str_has_suffix(low, ".sea") || g_str_has_suffix(low, ".sit.hqx");
-			reason = g_strdup(stuffit ? "StuffIt archives need The Unarchiver's unar, which isn't installed."
-					  : "Old Mac archives like this one (BinHex, MacBinary, Compact Pro) need The "
-					    "Unarchiver's unar, which isn't installed.");
+			reason = g_strdup(macarc_is_stuffit_x(path)
+					  ? "StuffIt X archives (.sitx) need The Unarchiver's unar, which isn't installed."
+					  : "This old Mac archive isn't one Archive Utility reads. The Unarchiver's unar "
+					    "may, but it isn't installed.");
 			r = TRY_FAILED;
 		}
 		if (r == TRY_UNREADABLE) {
@@ -1048,7 +1112,7 @@ static void expand(Job *j)
 		}
 	}
 	if (r == TRY_OK && !stopped(j)) {
-		if (!from_libarchive) {
+		if (!from_libarchive && tidy) {
 			GHashTable *cache = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
 			/* A disk image's volume is its top, or one folder down (named after it). */
 			tidy_tree(cache, work, kind == KIND_DMG ? 2 : 0);
