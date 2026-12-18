@@ -282,6 +282,7 @@ extern GtkApplication *app;
 extern GList *windows;            /* every tab of every window */
 
 Win *win_new(GFile *location, ViewMode mode);
+GFile *files_place(const char *place);   /* Go's: "recents", "documents", "desktop", "downloads", "home", "computer", "applications", "trash" */
 Win *win_new_tab(Win *from, GFile *location, gboolean show);
 void win_present(Win *w);
 gboolean win_is_shown(Win *w);    /* the chosen tab of its window */

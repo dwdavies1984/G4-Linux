@@ -3698,30 +3698,38 @@ static void act_up(GSimpleAction *a, GVariant *v, gpointer f) { (void)a; (void)v
 static void act_prev_tab(GSimpleAction *a, GVariant *v, gpointer f) { (void)a; (void)v; if (((Frame *)f)->active) next_tab(((Frame *)f)->active, -1); }
 static void act_next_tab(GSimpleAction *a, GVariant *v, gpointer f) { (void)a; (void)v; if (((Frame *)f)->active) next_tab(((Frame *)f)->active, 1); }
 
+/* Go's places, by name (as win_key's keys go to them); NULL for one it doesn't know */
+GFile *files_place(const char *p)
+{
+	GUserDirectory u = !strcmp(p, "documents") ? G_USER_DIRECTORY_DOCUMENTS : !strcmp(p, "desktop") ? G_USER_DIRECTORY_DESKTOP
+			 : G_USER_DIRECTORY_DOWNLOAD;
+	if (!strcmp(p, "recents"))
+		return virtual_place(-1);
+	if (!strcmp(p, "trash"))
+		return g_file_new_for_uri("trash:///");
+	if (!strcmp(p, "documents") || !strcmp(p, "desktop") || !strcmp(p, "downloads")) {
+		const char *s = g_get_user_special_dir(u);
+		return g_file_new_for_path(s ? s : g_get_home_dir());
+	}
+	if (!strcmp(p, "home"))
+		return g_file_new_for_path(g_get_home_dir());
+	if (!strcmp(p, "computer"))
+		return g_file_new_for_path("/");
+	if (!strcmp(p, "applications"))
+		return g_file_new_for_path(g_file_test("/Applications", G_FILE_TEST_IS_DIR) ? "/Applications" : "/usr/share/applications");
+	return NULL;
+}
+
 /* Go: the places with their own keys (win_key's) */
 static void act_go(GSimpleAction *a, GVariant *v, gpointer f)
 {
 	(void)a;
 	Win *w = ((Frame *)f)->active;
-	const char *p = g_variant_get_string(v, NULL);
-	if (!w)
-		return;
-	if (!strcmp(p, "recents") || !strcmp(p, "trash")) {
-		GFile *r = !strcmp(p, "trash") ? g_file_new_for_uri("trash:///") : virtual_place(-1);
-		win_go(w, r, TRUE, NULL);
-		g_object_unref(r);
-	} else if (!strcmp(p, "documents"))
-		go_special(w, G_USER_DIRECTORY_DOCUMENTS);
-	else if (!strcmp(p, "desktop"))
-		go_special(w, G_USER_DIRECTORY_DESKTOP);
-	else if (!strcmp(p, "downloads"))
-		go_special(w, G_USER_DIRECTORY_DOWNLOAD);
-	else if (!strcmp(p, "home"))
-		go_path(w, g_get_home_dir());
-	else if (!strcmp(p, "computer"))
-		go_path(w, "/");
-	else if (!strcmp(p, "applications"))
-		go_path(w, g_file_test("/Applications", G_FILE_TEST_IS_DIR) ? "/Applications" : "/usr/share/applications");
+	GFile *place = w ? files_place(g_variant_get_string(v, NULL)) : NULL;
+	if (place) {
+		win_go(w, place, TRUE, NULL);
+		g_object_unref(place);
+	}
 }
 
 /* View > as Icons... and the ticks: the tab in front's */
@@ -3802,6 +3810,7 @@ static const G4Menu menu[] = {
 	{"View", NULL, NULL},
 	{"as Icons", "win.view(0)", "<Primary>1"}, {"as List", "win.view(1)", "<Primary>2"},
 	{"as Columns", "win.view(2)", "<Primary>3"}, {"as Gallery", "win.view(3)", "<Primary>4"}, {"-", NULL, NULL},
+	{"Use Stacks", "win.use-stacks", NULL}, {"Clean Up", "win.clean-up", NULL}, {"-", NULL, NULL},
 	{"Show Sidebar", "win.sidebar", "<Primary><Alt>s"}, {"Show Preview", "win.preview", "<Primary><Shift>p"},
 	{"Show Hidden Files", "win.hidden", "<Primary><Shift>period"}, {"-", NULL, NULL},
 	{"Show View Options", "win.view-options", "<Primary>j"},

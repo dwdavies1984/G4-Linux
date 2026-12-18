@@ -1899,6 +1899,8 @@ static void change_wallpaper(void)
 	g_free(s);
 }
 
+static GSimpleActionGroup *desk_menu_actions;   /* (the menu bar's, while the desktop is in front) */
+
 void desk_action(Desktop *d, const char *a)
 {
 	if (!strcmp(a, "new-folder"))
@@ -1907,6 +1909,9 @@ void desk_action(Desktop *d, const char *a)
 		change_wallpaper();
 	else if (!strcmp(a, "stacks")) {
 		d->use_stacks = !d->use_stacks;
+		GAction *st = desk_menu_actions ? g_action_map_lookup_action(G_ACTION_MAP(desk_menu_actions), "use-stacks") : NULL;
+		if (st)   /* (View > Use Stacks's tick) */
+			g_simple_action_set_state(G_SIMPLE_ACTION(st), g_variant_new_boolean(d->use_stacks));
 		g_hash_table_remove_all(d->open_stacks);
 		save_settings(d);
 		arrange(d);
@@ -2093,6 +2098,107 @@ static void on_screen_changed(GdkScreen *s, Desktop *d)
 	arrange(d);
 }
 
+/* ---- Files' menus in the menu bar while the desktop is in front, as Finder's ---- */
+
+/* Its actions, by the names a window's have (window.c's menus): what a window has that the desktop hasn't
+ * (Back, View's modes, tabs) is dimmed while it's in front */
+static void da_do(GSimpleAction *a, GVariant *v, gpointer d)
+{
+	(void)v;
+	win_action(((Desktop *)d)->w, g_action_get_name(G_ACTION(a)));
+}
+
+static void da_open(GSimpleAction *a, GVariant *v, gpointer d) { (void)a; (void)v; open_chosen(d); }
+static void da_rename(GSimpleAction *a, GVariant *v, gpointer d) { (void)a; (void)v; desk_rename(d); }
+static void da_trash(GSimpleAction *a, GVariant *v, gpointer d) { (void)a; (void)v; trash_or_eject(d); }
+static void da_eject(GSimpleAction *a, GVariant *v, gpointer d) { (void)a; (void)v; eject_chosen(d); }
+static void da_clean_up(GSimpleAction *a, GVariant *v, gpointer d) { (void)a; (void)v; desk_action(d, "cleanup"); }
+
+static void da_stacks(GSimpleAction *a, GVariant *v, gpointer d)
+{
+	(void)a;
+	(void)v;
+	desk_action(d, "stacks");
+}
+
+/* Go: a new window there, as Finder's does from the desktop */
+static void da_go(GSimpleAction *a, GVariant *v, gpointer d)
+{
+	(void)a;
+	GFile *place = files_place(g_variant_get_string(v, NULL));
+	if (place) {
+		win_new(place, ((Desktop *)d)->w->mode);
+		g_object_unref(place);
+	}
+}
+
+/* Edit: the name being typed under an icon, else the icons */
+static void da_edit(GSimpleAction *a, GVariant *v, gpointer data)
+{
+	(void)v;
+	Desktop *d = data;
+	const char *n = g_action_get_name(G_ACTION(a));
+	GtkWidget *f = gtk_window_get_focus(GTK_WINDOW(d->win));
+	if (f && GTK_IS_EDITABLE(f)) {
+		if (!strcmp(n, "cut"))
+			gtk_editable_cut_clipboard(GTK_EDITABLE(f));
+		else if (!strcmp(n, "copy"))
+			gtk_editable_copy_clipboard(GTK_EDITABLE(f));
+		else if (!strcmp(n, "paste"))
+			gtk_editable_paste_clipboard(GTK_EDITABLE(f));
+		else
+			gtk_editable_select_region(GTK_EDITABLE(f), 0, -1);
+	} else if (!strcmp(n, "select-all"))
+		desk_select_all(d);
+	else if (strcmp(n, "cut"))
+		win_action(d->w, n);   /* (copy, paste) */
+}
+
+static const GActionEntry desk_actions[] = {
+	{"new-window", da_do, NULL, NULL, NULL, {0}}, {"new-folder", da_do, NULL, NULL, NULL, {0}},
+	{"open", da_open, NULL, NULL, NULL, {0}}, {"info", da_do, NULL, NULL, NULL, {0}},
+	{"rename", da_rename, NULL, NULL, NULL, {0}}, {"duplicate", da_do, NULL, NULL, NULL, {0}},
+	{"quickview", da_do, NULL, NULL, NULL, {0}}, {"trash", da_trash, NULL, NULL, NULL, {0}},
+	{"eject", da_eject, NULL, NULL, NULL, {0}}, {"tags", da_do, NULL, NULL, NULL, {0}},
+	{"preferences", da_do, NULL, NULL, NULL, {0}}, {"empty-trash", da_do, NULL, NULL, NULL, {0}},
+	{"view-options", da_do, NULL, NULL, NULL, {0}},
+	{"cut", da_edit, NULL, NULL, NULL, {0}}, {"copy", da_edit, NULL, NULL, NULL, {0}},
+	{"paste", da_edit, NULL, NULL, NULL, {0}}, {"select-all", da_edit, NULL, NULL, NULL, {0}},
+	{"go", da_go, "s", NULL, NULL, {0}}, {"use-stacks", NULL, NULL, "false", da_stacks, {0}},
+	{"clean-up", da_clean_up, NULL, NULL, NULL, {0}},
+};
+
+/* What GTK says on a GtkApplicationWindow's X window, said here on the desktop's by hand (it is no window of
+ * the application's: Hide Files and Quit leave it be): where Files is on the session bus, its menus (the
+ * application's own, GtkApplication's exports) and the desktop's actions, exported here. g4-shell reads them
+ * when the desktop comes to the front. */
+static void desk_menus_export(Desktop *d)
+{
+	GDBusConnection *c = g_application_get_dbus_connection(G_APPLICATION(app));
+	const char *base = g_application_get_dbus_object_path(G_APPLICATION(app));
+	GdkWindow *gw = gtk_widget_get_window(d->win);
+	if (!c || !base || !gw || !GDK_IS_X11_WINDOW(gw))
+		return;
+	GSimpleActionGroup *g = g_simple_action_group_new();
+	g_action_map_add_action_entries(G_ACTION_MAP(g), desk_actions, G_N_ELEMENTS(desk_actions), d);
+	GAction *st = g_action_map_lookup_action(G_ACTION_MAP(g), "use-stacks");
+	g_simple_action_set_state(G_SIMPLE_ACTION(st), g_variant_new_boolean(d->use_stacks));
+	g_autofree char *path = g_strconcat(base, "/window/desktop", NULL);
+	g_autofree char *bar = g_strconcat(base, "/menus/menubar", NULL), *own = g_strconcat(base, "/menus/appmenu", NULL);
+	g_autoptr(GError) e = NULL;
+	if (!g_dbus_connection_export_action_group(c, path, G_ACTION_GROUP(g), &e)) {
+		g_printerr("g4-files: the desktop's menus: %s\n", e->message);
+		g_object_unref(g);
+		return;
+	}
+	desk_menu_actions = g;
+	gdk_x11_window_set_utf8_property(gw, "_GTK_UNIQUE_BUS_NAME", g_dbus_connection_get_unique_name(c));
+	gdk_x11_window_set_utf8_property(gw, "_GTK_APPLICATION_OBJECT_PATH", base);
+	gdk_x11_window_set_utf8_property(gw, "_GTK_WINDOW_OBJECT_PATH", path);
+	gdk_x11_window_set_utf8_property(gw, "_GTK_APP_MENU_OBJECT_PATH", own);
+	gdk_x11_window_set_utf8_property(gw, "_GTK_MENUBAR_OBJECT_PATH", bar);
+}
+
 static void on_realize(GtkWidget *w, Desktop *d)
 {
 	/* The root's picture as this window's background: what X shows of it before (or
@@ -2101,6 +2207,7 @@ static void on_realize(GtkWidget *w, Desktop *d)
 	Display *x = GDK_DISPLAY_XDISPLAY(gdk_window_get_display(gw));
 	XSetWindowBackgroundPixmap(x, GDK_WINDOW_XID(gw), ParentRelative);
 	publish_icons(d);   /* (arrange() may have run before there was a window) */
+	desk_menus_export(d);
 }
 
 /* ---- The folder ---- */

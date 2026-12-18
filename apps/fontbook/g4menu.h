@@ -20,6 +20,7 @@
  * file: its keys are then only shown (a key it leaves to a field, such as Command-Z in Find, stays the
  * field's), all but Hide's and Minimise's, which are this file's.
  * The program's own actions are kept: these are added only where it has none of its own:
+ *   app.about (About NAME, first in the program's own menu unless the table has it: below),
  *   app.hide (every window minimised), app.quit (every window closed, as its close button would),
  *   app.minimise and app.zoom (the window in front), and app.cut, app.copy, app.paste and app.select-all
  *   (the field with the focus in the window in front).
@@ -66,6 +67,102 @@ static void g4_menu_edit(GSimpleAction *a, GVariant *p, gpointer u)
 		else if (!sig && GTK_IS_LABEL(f))
 			gtk_label_select_region(GTK_LABEL(f), 0, -1);
 	}
+}
+
+/* ---- About NAME: the program's name and picture; its version, what it is and its licence, as its package
+ * says (Portage's record of what's installed: the g4linux package whose files have this program); and the
+ * release it's part of (/etc/os-release). A copy not installed from a package shows no version. ---- */
+
+typedef struct {
+	char *version, *licence, *what;
+} G4MenuPackage;
+
+static char *g4_menu_pkg_file(const char *dir, const char *name)
+{
+	g_autofree char *p = g_build_filename(dir, name, NULL);
+	char *s = NULL;
+	if (g_file_get_contents(p, &s, NULL, NULL))
+		g_strstrip(s);
+	return s;
+}
+
+static gboolean g4_menu_package(G4MenuPackage *pkg)
+{
+	static const char *const db = "/var/db/pkg/g4linux";
+	g_autofree char *exe = g_file_read_link("/proc/self/exe", NULL);
+	GDir *d = exe ? g_dir_open(db, 0, NULL) : NULL;
+	const char *pf;
+	gboolean found = FALSE;
+	g_autofree char *needle = exe ? g_strdup_printf("\nobj %s ", exe) : NULL;
+	while (d && !found && (pf = g_dir_read_name(d))) {
+		g_autofree char *dir = g_build_filename(db, pf, NULL), *contents = g4_menu_pkg_file(dir, "CONTENTS");
+		g_autofree char *list = contents ? g_strconcat("\n", contents, "\n", NULL) : NULL;
+		if (!list || !strstr(list, needle))
+			continue;
+		const char *v = pf;   /* (the version: after the name, from the first "-" and a digit: "1-r2") */
+		while ((v = strchr(v, '-')) && !g_ascii_isdigit(v[1]))
+			v++;
+		const char *r = v ? strstr(v + 1, "-r") : NULL;   /* ("Version 1 (r2)", as the Mac writes a build) */
+		pkg->version = !v ? NULL : r ? g_strdup_printf("Version %.*s (%s)", (int)(r - v - 1), v + 1, r + 1)
+				   : g_strdup_printf("Version %s", v + 1);
+		pkg->licence = g4_menu_pkg_file(dir, "LICENSE");
+		pkg->what = g4_menu_pkg_file(dir, "DESCRIPTION");
+		found = TRUE;
+	}
+	if (d)
+		g_dir_close(d);
+	return found;
+}
+
+/* (Gentoo's names for the licences GTK knows; any other is shown by its name) */
+static GtkLicense g4_menu_licence(const char *l)
+{
+	static const struct { const char *name; GtkLicense gtk; } known[] = {
+		{"GPL-2", GTK_LICENSE_GPL_2_0_ONLY}, {"GPL-2+", GTK_LICENSE_GPL_2_0}, {"GPL-3", GTK_LICENSE_GPL_3_0_ONLY},
+		{"GPL-3+", GTK_LICENSE_GPL_3_0}, {"LGPL-2.1", GTK_LICENSE_LGPL_2_1_ONLY}, {"LGPL-2.1+", GTK_LICENSE_LGPL_2_1},
+		{"LGPL-3", GTK_LICENSE_LGPL_3_0_ONLY}, {"LGPL-3+", GTK_LICENSE_LGPL_3_0}, {"MIT", GTK_LICENSE_MIT_X11},
+		{"BSD", GTK_LICENSE_BSD_3}, {"BSD-2", GTK_LICENSE_BSD}, {"Apache-2.0", GTK_LICENSE_APACHE_2_0},
+		{"MPL-2.0", GTK_LICENSE_MPL_2_0},
+	};
+	for (guint i = 0; l && i < G_N_ELEMENTS(known); i++)
+		if (!strcmp(l, known[i].name))
+			return known[i].gtk;
+	return l && *l ? GTK_LICENSE_CUSTOM : GTK_LICENSE_UNKNOWN;
+}
+
+static void g4_menu_about(GSimpleAction *a, GVariant *p, gpointer u)
+{
+	(void)a;
+	(void)p;
+	static GtkWidget *shown;   /* (one at a time: asked again, it comes to the front) */
+	GtkWindow *front = gtk_application_get_active_window(u);
+	if (shown) {
+		gtk_window_present(GTK_WINDOW(shown));
+		return;
+	}
+	G4MenuPackage pkg = {NULL, NULL, NULL};
+	g4_menu_package(&pkg);
+	const char *icon = front ? gtk_window_get_icon_name(front) : NULL;
+	if (!icon)
+		icon = gtk_window_get_default_icon_name();
+	g_autofree char *release = g_get_os_info(G_OS_INFO_KEY_PRETTY_NAME), *site = g_get_os_info(G_OS_INFO_KEY_HOME_URL);
+	g_autofree char *part = g_strdup_printf("Part of %s", release ? release : "G4 Linux");
+	g_autofree char *comments = pkg.what ? g_strdup_printf("%s\n\n%s", pkg.what, part) : g_strdup(part);
+	GtkLicense lt = g4_menu_licence(pkg.licence);
+	shown = g_object_new(GTK_TYPE_ABOUT_DIALOG, "program-name", g_get_application_name(), "version", pkg.version,
+			     "logo-icon-name", icon ? icon : g_get_prgname(), "comments", comments, "license-type", lt,
+			     "website", site ? site : "https://g4linux.com", "website-label", "g4linux.com", NULL);
+	if (lt == GTK_LICENSE_CUSTOM)   /* (one GTK has no words for: its name) */
+		gtk_about_dialog_set_license(GTK_ABOUT_DIALOG(shown), pkg.licence);
+	if (front)
+		gtk_window_set_transient_for(GTK_WINDOW(shown), front);
+	gtk_window_set_application(GTK_WINDOW(shown), u);
+	g_signal_connect(shown, "response", G_CALLBACK(gtk_widget_destroy), NULL);
+	g_signal_connect(shown, "destroy", G_CALLBACK(gtk_widget_destroyed), &shown);
+	gtk_window_present(GTK_WINDOW(shown));
+	g_free(pkg.version);
+	g_free(pkg.licence);
+	g_free(pkg.what);
 }
 
 static void g4_menu_hide(GSimpleAction *a, GVariant *p, gpointer u)
@@ -158,7 +255,8 @@ G_GNUC_UNUSED static GtkWidget *g4_menu_bar_in(GtkWindow *win)
 static void g4_menus_set(GtkApplication *app, const G4Menu *m, int n)
 {
 	static const GActionEntry standard[] = {
-		{"hide", g4_menu_hide, NULL, NULL, NULL, {0}}, {"quit", g4_menu_quit, NULL, NULL, NULL, {0}},
+		{"about", g4_menu_about, NULL, NULL, NULL, {0}}, {"hide", g4_menu_hide, NULL, NULL, NULL, {0}},
+		{"quit", g4_menu_quit, NULL, NULL, NULL, {0}},
 		{"minimise", g4_menu_minimise, NULL, NULL, NULL, {0}}, {"zoom", g4_menu_zoom, NULL, NULL, NULL, {0}},
 		{"cut", g4_menu_edit, NULL, NULL, NULL, {0}}, {"copy", g4_menu_edit, NULL, NULL, NULL, {0}},
 		{"paste", g4_menu_edit, NULL, NULL, NULL, {0}}, {"select-all", g4_menu_edit, NULL, NULL, NULL, {0}},
@@ -169,6 +267,9 @@ static void g4_menus_set(GtkApplication *app, const G4Menu *m, int n)
 	GMenu *own = g_menu_new(), *bar = g_menu_new(), *section = NULL;
 	GMenu *stack[4];
 	int depth = 0, menus = 0;
+	gboolean about = FALSE;   /* (the table's own About NAME, if it has one) */
+	for (int i = 0; i < n; i++)
+		about |= !g_strcmp0(m[i].action, "app.about");
 	for (int i = 0; i < n; i++) {
 		const char *l = m[i].label;
 		if (!m[i].action && strcmp(l, "-") && strcmp(l, "}") && l[0] != '{' && l[0] != '=') {   /* a menu */
@@ -179,6 +280,13 @@ static void g4_menus_set(GtkApplication *app, const G4Menu *m, int n)
 				g_set_application_name(l);   /* (what the window's own menu bar calls it, elsewhere) */
 			section = g_menu_new();
 			g_menu_append_section(menu, NULL, G_MENU_MODEL(section));
+			if (menus == 1 && !about) {   /* About NAME, first, a line below it */
+				g_autofree char *t = g_strdup_printf("About %s", l);
+				g_menu_append(section, t, "app.about");
+				g_object_unref(section);
+				section = g_menu_new();
+				g_menu_append_section(menu, NULL, G_MENU_MODEL(section));
+			}
 			stack[0] = menu;
 			depth = 0;
 			g_object_unref(menu);

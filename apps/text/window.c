@@ -1442,10 +1442,10 @@ static const GActionEntry app_actions[] = {
 	{"open-recent", act_open_recent, "s", NULL, NULL, {0}}, {"clear-recent", act_clear_recent, NULL, NULL, NULL, {0}},
 };
 
-/* (Command-H is Find and Replace in Text, as it has always been: Hide has no key here) */
+/* (Command-H hides Text, as on the Mac; Find and Replace is Option-Command-F, TextEdit's) */
 static const G4Menu menu[] = {
 	{"Text", NULL, NULL},
-	{"Hide Text", "app.hide", NULL}, {"-", NULL, NULL}, {"Quit Text", "app.quit", "<Primary>q"},
+	{"Hide Text", "app.hide", "<Primary>h"}, {"-", NULL, NULL}, {"Quit Text", "app.quit", "<Primary>q"},
 	{"File", NULL, NULL},
 	{"New", "win.new", "<Primary>n"}, {"Open…", "win.open", "<Primary>o"}, {"+Open Recent", "recent", NULL},
 	{"-", NULL, NULL},
@@ -1456,7 +1456,7 @@ static const G4Menu menu[] = {
 	{"Cut", "win.cut", "<Primary>x"}, {"Copy", "win.copy", "<Primary>c"}, {"Paste", "win.paste", "<Primary>v"},
 	{"Select All", "win.select-all", "<Primary>a"}, {"-", NULL, NULL},
 	{"{Find", NULL, NULL},
-	{"Find…", "win.find", "<Primary>f"}, {"Find and Replace…", "win.replace", "<Primary>h"},
+	{"Find…", "win.find", "<Primary>f"}, {"Find and Replace…", "win.replace", "<Primary><Alt>f"},
 	{"Find Next", "win.find-next", "<Primary>g"}, {"Find Previous", "win.find-previous", "<Primary><Shift>g"},
 	{"Use Selection for Find", "win.use-selection", "<Primary>e"},
 	{"}", NULL, NULL},
@@ -1517,6 +1517,10 @@ static gboolean on_key(GtkWidget *wd, GdkEventKey *e, Doc *d)
 	GdkModifierType m = e->state;
 	gboolean cmd = (m & (GDK_SUPER_MASK | GDK_MOD4_MASK)) != 0;
 	gboolean ctrl = (m & GDK_CONTROL_MASK) != 0, shift = (m & GDK_SHIFT_MASK) != 0;
+	if ((cmd || ctrl) && (m & GDK_MOD1_MASK) && plain_key(e) == GDK_KEY_f) {
+		cmd_replace(d);   /* Option-Command-F: Find and Replace, TextEdit's key */
+		return TRUE;
+	}
 	if (!(cmd || ctrl) || (m & GDK_MOD1_MASK))
 		return FALSE;
 	GtkWidget *focus = gtk_window_get_focus(d->win);
@@ -1544,7 +1548,6 @@ static gboolean on_key(GtkWidget *wd, GdkEventKey *e, Doc *d)
 		cmd_redo(d);
 		break;
 	case GDK_KEY_f: cmd_find(d); break;
-	case GDK_KEY_h: cmd_replace(d); break;
 	case GDK_KEY_g: find_next(d, shift); break;
 	case GDK_KEY_e: use_selection(d); break;
 	case GDK_KEY_l: cmd_goto(d); break;
