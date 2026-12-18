@@ -1,4 +1,6 @@
 # G4 Linux: the graphical desktop.
+# desktop-6: WebP pictures in Pictures, Photos and Files' previews (gdk-pixbuf's WebP
+# loader, 67 KB; libwebp is already there for WebKit).
 # desktop-5: no picom: g4-compositor is G4 Linux's one compositor.
 EAPI=8
 
@@ -89,5 +91,6 @@ RDEPEND="
 	g4linux/fontbook
 	g4linux/console
 	g4linux/pictures
+	gui-libs/gdk-pixbuf-loader-webp
 	g4linux/archive
 "

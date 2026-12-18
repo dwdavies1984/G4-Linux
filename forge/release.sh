@@ -309,6 +309,12 @@ json.dump({"version": version, "revision": int(revision), "binhost": f"{base}/{t
            "repos": f"{base}/{where}/{repos}", "notes": text}, open(out, "w"), indent=1)
 PY
 sign "$OUT/update.json"
+
+# What this release ships that is rotting in Gentoo, for us (not published): masked for
+# removal, no ppc keyword, or no maintainer and open bugs. Copy it to docs/park/rot-watch.md.
+log "Rot watch (out/release/${VERSION}${UPDATE:+.$UPDATE}/rot-watch.md)"
+"$ROOT/scripts/rot-watch.sh" > "$OUT/rot-watch.md" 2> /dev/null ||
+  echo "   the rot watch didn't finish (not fatal): run scripts/rot-watch.sh by hand"
 if [ -n "$UPDATE" ]; then
   log "Update $VERSION.$UPDATE is ready in out/release/$VERSION.$UPDATE ($n package files). Next, on the Mac: scripts/publish-release.sh $VERSION --update $UPDATE"
   exit
