@@ -9,9 +9,11 @@
  * tile is a small JPEG read and decoded with no scaling; that is done by a thread of its
  * own, only for tiles coming into view, newest first, and what it made is kept in memory
  * for the last few screenfuls (about 7 MB). A tile not yet decoded shows a plain square
- * for a moment. Each drawing draws only the tiles in the part being drawn, and each tile's
- * words are laid out once. The grid scrolls in a GtkViewport, whose pixel cache means a
- * scroll draws only the strip that comes into view.
+ * for a moment (drawn once, then copied). Each drawing draws only the tiles in the part being
+ * drawn, and each tile's two lines of words are drawn once into a small picture of their own
+ * (kept for the last 120 tiles drawn), so scrolling copies pictures and lays out no text:
+ * measured on a 1 GHz G4, laying out and drawing words was most of a frame. The grid scrolls
+ * in a GtkViewport, whose pixel cache means a scroll draws only the strip that comes into view.
  *
  * G4_MUSIC_MEASURE=1 scrolls the grid from top to bottom once it is shown and prints the
  * frame times; G4_MUSIC_DEBUG=1 prints what the artwork thread does.
@@ -19,6 +21,7 @@
 #include "music.h"
 #include <math.h>
 #include <stdlib.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 
 #define ART 150                  /* the artwork's side in the grid */
@@ -283,17 +286,52 @@ void art_forget(Album *a)
 }
 
 /* An album with no artwork: a plain square, a little darker than what is around it, a note in
- * the middle (the theme's colours). */
+ * the middle (the theme's colours). Drawn once for each size and look, then copied: a scroll
+ * through albums not yet decoded draws many. */
+typedef struct {
+	cairo_surface_t *s;
+	int size;
+	guint32 key;
+} Placeholder;
+static Placeholder placeholders[4];
+
+static guint32 rgb_key(const GdkRGBA *c)
+{
+	return (guint32)(c->red * 255) << 16 | (guint32)(c->green * 255) << 8 | (guint32)(c->blue * 255);
+}
+
 void art_placeholder(cairo_t *cr, GtkWidget *w, double x, double y, double size)
 {
 	GdkRGBA bg, ink;
 	ui_colour(w, "g4_content", &bg, 0xffffff);
 	ui_colour(w, "g4_text", &ink, 0x1d1d1f);
-	cairo_set_source_rgba(cr, bg.red * 0.9 + ink.red * 0.1, bg.green * 0.9 + ink.green * 0.1, bg.blue * 0.9 + ink.blue * 0.1, 1);
-	cairo_rectangle(cr, x, y, size, size);
+	int sz = (int)size;
+	guint32 key = rgb_key(&bg) ^ rgb_key(&ink) * 31;
+	Placeholder *p = NULL;
+	for (int i = 0; i < 4 && !p; i++)
+		if (placeholders[i].s && placeholders[i].size == sz)
+			p = &placeholders[i];
+	for (int i = 0; i < 4 && !p; i++)
+		if (!placeholders[i].s)
+			p = &placeholders[i];
+	if (!p)
+		p = &placeholders[sz % 4];
+	if (!p->s || p->size != sz || p->key != key) {
+		if (p->s)
+			cairo_surface_destroy(p->s);
+		p->s = cairo_image_surface_create(CAIRO_FORMAT_RGB24, sz, sz);
+		p->size = sz;
+		p->key = key;
+		cairo_t *c = cairo_create(p->s);
+		cairo_set_source_rgb(c, bg.red * 0.9 + ink.red * 0.1, bg.green * 0.9 + ink.green * 0.1, bg.blue * 0.9 + ink.blue * 0.1);
+		cairo_paint(c);
+		cairo_set_source_rgba(c, ink.red, ink.green, ink.blue, 0.22);
+		glyph_draw(c, "note", sz / 2.0, sz / 2.0, round(sz * 0.42));
+		cairo_destroy(c);
+	}
+	cairo_set_source_surface(cr, p->s, x, y);
+	cairo_rectangle(cr, x, y, sz, sz);
 	cairo_fill(cr);
-	cairo_set_source_rgba(cr, ink.red, ink.green, ink.blue, 0.22);
-	glyph_draw(cr, "note", x + size / 2, y + size / 2, round(size * 0.42));
 }
 
 /* ---- An album's artwork as a widget (album pages, artists) ---- */
@@ -338,32 +376,38 @@ void art_view_set(GtkWidget *v, Album *a)
 
 /* ---- The grid ---- */
 
+#define KEEP_WORDS 120          /* tiles whose words are kept drawn */
+#define WORDS_H (2 * LINE + 2)
+
 typedef struct {
-	PangoLayout *title, *artist;
+	cairo_surface_t *img;        /* the title and artist, drawn on the grid's colour, or NULL */
+	guint64 used;
 } Words;
 
 typedef struct {
 	GtkWidget *sw, *area;
 	GPtrArray *albums;           /* Album*, not owned */
 	GHashTable *index;           /* id at the grid's size -> tile index + 1 */
-	Words *words;                /* per album, laid out when first drawn */
+	Words *words;                /* per album, drawn when first shown */
+	int nwords;                  /* how many are drawn now */
+	guint64 words_clock;
 	int cols, gap, rows, width, height;
 	int sel, press;
 	guint gen;                   /* the library's generation the albums are from */
 	guint resize_id;
 	/* measuring */
-	gint64 frame_t;
+	gint64 frame_t, began_real, began_mono;
+	double began_cpu;
 	GArray *frames;
 	guint measure_id;
 } Grid;
 
 static void words_clear(Grid *g)
 {
-	for (guint i = 0; g->words && g->albums && i < g->albums->len; i++) {
-		g_clear_object(&g->words[i].title);
-		g_clear_object(&g->words[i].artist);
-	}
+	for (guint i = 0; g->words && g->albums && i < g->albums->len; i++)
+		g_clear_pointer(&g->words[i].img, cairo_surface_destroy);
 	g_clear_pointer(&g->words, g_free);
+	g->nwords = 0;
 }
 
 static void tile_rect(Grid *g, int i, GdkRectangle *r)
@@ -443,6 +487,43 @@ static PangoLayout *words_layout(GtkWidget *w, const char *s, int weight)
 	return l;
 }
 
+/* A tile's two lines, drawn once on the grid's own colour (an opaque picture: copied, not blended) */
+static cairo_surface_t *words_image(GtkWidget *w, Album *a, const GdkRGBA *bg, const GdkRGBA *ink, const GdkRGBA *ink2)
+{
+	cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_RGB24, ART, WORDS_H);
+	cairo_t *c = cairo_create(s);
+	gdk_cairo_set_source_rgba(c, bg);
+	cairo_paint(c);
+	PangoLayout *l = words_layout(w, a->title, 400);
+	gdk_cairo_set_source_rgba(c, ink);
+	cairo_move_to(c, 0, 0);
+	pango_cairo_show_layout(c, l);
+	g_object_unref(l);
+	l = words_layout(w, a->artist, 400);
+	gdk_cairo_set_source_rgba(c, ink2);
+	cairo_move_to(c, 0, LINE);
+	pango_cairo_show_layout(c, l);
+	g_object_unref(l);
+	cairo_destroy(c);
+	return s;
+}
+
+/* More than KEEP_WORDS drawn: the least lately shown go */
+static void words_trim(Grid *g)
+{
+	while (g->nwords > KEEP_WORDS) {
+		int old = -1;
+		guint64 oldest = G_MAXUINT64;
+		for (guint i = 0; i < g->albums->len; i++)
+			if (g->words[i].img && g->words[i].used < oldest)
+				oldest = g->words[i].used, old = i;
+		if (old < 0)
+			break;
+		g_clear_pointer(&g->words[old].img, cairo_surface_destroy);
+		g->nwords--;
+	}
+}
+
 static gboolean on_area_draw(GtkWidget *w, cairo_t *cr, Grid *g)
 {
 	gint64 t0 = g_get_monotonic_time();
@@ -487,10 +568,13 @@ static gboolean on_area_draw(GtkWidget *w, cairo_t *cr, Grid *g)
 					if (a->cover && !art)
 						want(a);
 				}
+				/* a hairline round it: four filled strips (cheaper than a stroked path) */
 				cairo_set_source_rgba(cr, ink.red, ink.green, ink.blue, 0.10);
-				cairo_set_line_width(cr, 1);
-				cairo_rectangle(cr, r.x + 0.5, r.y + 0.5, ART - 1, ART - 1);
-				cairo_stroke(cr);
+				cairo_rectangle(cr, r.x, r.y, ART, 1);
+				cairo_rectangle(cr, r.x, r.y + ART - 1, ART, 1);
+				cairo_rectangle(cr, r.x, r.y + 1, 1, ART - 2);
+				cairo_rectangle(cr, r.x + ART - 1, r.y + 1, 1, ART - 2);
+				cairo_fill(cr);
 				if (i == g->sel && focus) {
 					gdk_cairo_set_source_rgba(cr, &accent);
 					cairo_set_line_width(cr, 3);
@@ -501,18 +585,17 @@ static gboolean on_area_draw(GtkWidget *w, cairo_t *cr, Grid *g)
 			/* the words */
 			if (clip.y + clip.height > r.y + ART) {
 				Words *wd = &g->words[i];
-				if (!wd->title) {
-					wd->title = words_layout(w, a->title, 400);
-					wd->artist = words_layout(w, a->artist, 400);
+				if (!wd->img) {
+					wd->img = words_image(w, a, &bg, &ink, &ink2);
+					g->nwords++;
 				}
-				gdk_cairo_set_source_rgba(cr, &ink);
-				cairo_move_to(cr, r.x, r.y + ART + TEXT_GAP);
-				pango_cairo_show_layout(cr, wd->title);
-				gdk_cairo_set_source_rgba(cr, &ink2);
-				cairo_move_to(cr, r.x, r.y + ART + TEXT_GAP + LINE);
-				pango_cairo_show_layout(cr, wd->artist);
+				wd->used = ++g->words_clock;
+				cairo_set_source_surface(cr, wd->img, r.x, r.y + ART + TEXT_GAP);
+				cairo_rectangle(cr, r.x, r.y + ART + TEXT_GAP, ART, WORDS_H);
+				cairo_fill(cr);
 			}
 		}
+	words_trim(g);
 	if (g->frames) {
 		gint64 t = g_get_monotonic_time();
 		double f[3] = {(t - t0) / 1e3, drawn, clip.height};
@@ -764,6 +847,14 @@ void grid_show(GtkWidget *sw, Album *a)
 /* ---- Measuring: scroll top to bottom at 40 px a frame, as a fast flick would, and say how long each
  * frame's drawing took (the grid's own drawing; GTK's copy of what was drawn before is on top) ---- */
 
+/* This process's processor time so far (all its threads), in seconds */
+static double cpu_seconds(void)
+{
+	struct rusage ru;
+	getrusage(RUSAGE_SELF, &ru);
+	return ru.ru_utime.tv_sec + ru.ru_stime.tv_sec + (ru.ru_utime.tv_usec + ru.ru_stime.tv_usec) / 1e6;
+}
+
 static gboolean measure_step(gpointer u)
 {
 	Grid *g = u;
@@ -772,6 +863,11 @@ static gboolean measure_step(gpointer u)
 	gint64 now = g_get_monotonic_time();
 	if (!g->frame_t && (max <= 0 || g->cols < 1 || g->height != wanted_height(g)))
 		return G_SOURCE_CONTINUE;          /* (not laid out yet) */
+	if (!g->frame_t) {
+		g->began_real = g_get_real_time();
+		g->began_mono = now;
+		g->began_cpu = cpu_seconds();
+	}
 	if (g->frame_t) {
 		double f[3] = {-(now - g->frame_t) / 1e3, 0, 0};   /* (negative: the time from one step to the next) */
 		g_array_append_vals(g->frames, f, 3);
@@ -796,6 +892,10 @@ static gboolean measure_step(gpointer u)
 		}
 		g_print("music: steps over 33 ms: %d; the slowest step was number %d, the slowest drawing at step %d\n", slow,
 			worst_at, dworst_at);
+		double wall = (now - g->began_mono) / 1e6;
+		g_print("music: scroll from %.3f to %.3f (seconds since 1970): %.2f s, this process's processor time %.2f s (%.0f%%)\n",
+			g->began_real / 1e6, g_get_real_time() / 1e6, wall, cpu_seconds() - g->began_cpu,
+			wall > 0 ? 100 * (cpu_seconds() - g->began_cpu) / wall : 0);
 		g_print("music: grid of %u albums (%d columns, %d rows), scrolled %.0f px in %d steps\n", g->albums->len, g->cols,
 			g->rows, max, ns);
 		g_print("music: drawing: %d draws, %.2f ms on average, %.2f ms at worst, %.1f tiles a draw\n", nd, nd ? sum / nd : 0,
