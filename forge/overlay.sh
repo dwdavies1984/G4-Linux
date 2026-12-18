@@ -10,7 +10,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 mkdir -p "$WORK/distfiles"
 
 # pack CATEGORY/PACKAGE TARBALL-PATTERN SOURCE-PARENT SOURCE-DIR [MORE-DIRS...]
-# The tarball pattern may use @PV@, the version from the newest ebuild. More folders
+# The tarball pattern may use @PV@, the version from the newest ebuild (without its revision). More folders
 # under the same parent go in the tarball too (code shared by two packages: Calendar
 # and Contacts each carry apps/dav).
 pack() {
@@ -18,6 +18,7 @@ pack() {
   shift 4
   ebuild="$(ls "$ROOT/overlay/$pkg"/*.ebuild | sort -V | tail -n 1)"
   pv="$(basename "$ebuild" .ebuild)"; pv="${pv#"${pkg#*/}"-}"
+  pv="${pv%-r[0-9]*}"   # (the version, not the revision: the ebuilds name g4-${P}.tar.gz)
   name="${pattern//@PV@/$pv}"
   out="$WORK/distfiles/$name"
   # Reproducible: the same sources always give the same tarball and Manifest.

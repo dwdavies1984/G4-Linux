@@ -103,5 +103,8 @@ media-libs/sdl-mixer mikmod
 # Disk Utility reads SMART health through udisks
 sys-fs/udisks smart
 sys-libs/libblockdev smart
+# ...which runs smartctl (libblockdev's smart plugin): not smartd, the daemon, whose mail
+# warnings pulled in virtual/mailx and mailutils
+sys-apps/smartmontools -daemon
 # Torrents: Transmission's GTK window only (no Qt, no daemon or web interface).
 net-p2p/transmission gtk -qt6 -cli -web
