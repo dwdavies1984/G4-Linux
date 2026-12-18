@@ -9,7 +9,8 @@
 # Macs started with safe graphics). It asks a few questions, then
 #   - partitions the disk (Apple Partition Map: a small HFS partition from
 #     which Open Firmware starts GRUB, and one Linux partition for the system),
-#   - copies the system from the CD,
+#   - copies the system from the CD, with the kernel this Mac needs (the CD has one for
+#     a single processor and one for the dual-processor Power Macs),
 #   - creates your account, which administers the machine through sudo,
 #   - and installs GRUB, so the Mac starts at G4 Linux's login screen.
 #
@@ -406,11 +407,43 @@ format() {
 	hformat -l bootstrap "$BOOTPART" >&3 2>&1 || fail "Could not format $BOOTPART as HFS."
 }
 
+# The kernel for this Mac. The CD carries two: sys-kernel/g4linux-kernel for a Mac with
+# one processor (the one the CD itself runs), and g4linux-kernel-smp for one whose Open
+# Firmware lists two (the dual Power Mac G4s, Xserve G4, dual upgrade cards). The new
+# system gets only its own: the other's files and package record aren't copied, and its
+# world file names this one, so Software Update brings its next versions.
+FLAVOUR_TOOL=/usr/libexec/g4linux/g4-kernel-flavour
+KERNEL_FLAVOUR=up
+KERNEL_SKIP=()
+choose_kernel() {
+	local k cpus
+	[ -x "$FLAVOUR_TOOL" ] || { note "kernel: as on the CD (no g4-kernel-flavour)"; return 0; }
+	KERNEL_FLAVOUR=$("$FLAVOUR_TOOL"); cpus=$("$FLAVOUR_TOOL" --cpus)
+	# (A test CD may carry only the single-processor kernel.)
+	if [ "$KERNEL_FLAVOUR" = smp ] && ! compgen -G "$LIVE/boot/vmlinux-*-g4linux-smp*" >/dev/null; then
+		note "kernel: $cpus processors, but this CD has no dual-processor kernel: the single-processor one"
+		KERNEL_FLAVOUR=up
+	fi
+	for k in "$LIVE"/boot/vmlinux-*; do
+		[ -f "$k" ] || continue
+		k=${k##*/vmlinux-}
+		[ "$("$FLAVOUR_TOOL" --of "$k")" = "$KERNEL_FLAVOUR" ] && continue
+		KERNEL_SKIP+=(--exclude="/boot/vmlinux-$k" --exclude="/boot/System.map-$k"
+			--exclude="/boot/config-$k" --exclude="/usr/lib/modules/$k")
+	done
+	if [ "$KERNEL_FLAVOUR" = smp ]; then
+		KERNEL_SKIP+=(--exclude="/var/db/pkg/sys-kernel/g4linux-kernel-[0-9]*")
+	else
+		KERNEL_SKIP+=(--exclude="/var/db/pkg/sys-kernel/g4linux-kernel-smp-*")
+	fi
+	note "kernel: $KERNEL_FLAVOUR ($cpus processor(s) in Open Firmware)"
+}
+
 copy_system() {
 	mkdir -p "$T"
 	mount -o noatime "$ROOTPART" "$T" || fail "Could not mount $ROOTPART."
 	local pct last=0
-	rsync -aHAXx --numeric-ids --no-inc-recursive --info=progress2 "$LIVE/" "$T/" 2>&3 |
+	rsync -aHAXx --numeric-ids --no-inc-recursive --info=progress2 "${KERNEL_SKIP[@]}" "$LIVE/" "$T/" 2>&3 |
 		tr '\r' '\n' | while read -r _ pct _ eta _; do
 			pct=${pct%\%}; [[ "$pct" =~ ^[0-9]+$ ]] || continue
 			# (rsync's figure can pass 100% while it finishes: files the live system
@@ -471,6 +504,11 @@ configure() {
 
 	# The live CD's own pieces don't belong on the installed machine.
 	rm -f "$T/etc/runlevels/boot/g4-live"
+	# Its kernel by name in the world file, the other flavour's not (choose_kernel).
+	if [ -x "$FLAVOUR_TOOL" ]; then
+		G4_KERNEL_FLAVOUR="$KERNEL_FLAVOUR" G4_WORLD="$T/var/lib/portage/world" G4_VDB="$T/var/db/pkg" \
+			"$FLAVOUR_TOOL" --world >&3 2>&1 || note "(could not name the kernel in the world file)"
+	fi
 	if [ "$WIFI" = yes ]; then
 		g4-wifi-firmware --root "$T" >&3 2>&1 || note "(could not install the Wi-Fi firmware)"
 		# The networks joined on the CD, remembered: the Mac starts up on Wi-Fi.
@@ -514,6 +552,9 @@ bootloader() {
 	# No initramfs here, so the kernel finds its root by device name, not UUID.
 	GRUB_DISABLE_LINUX_UUID=true
 	GRUB_DISABLE_RECOVERY=false
+	# First, the newest kernel of this Mac's kind (one processor, or the dual Power Macs'),
+	# should /boot ever hold both (a disk moved from another Mac). Asked at each grub-mkconfig.
+	GRUB_TOP_LEVEL="/boot/vmlinux-$(/usr/libexec/g4linux/g4-kernel-flavour --newest 2>/dev/null)"
 	EOF
 	# The disk's name in the Mac's startup picker (hold Option at the chime):
 	# "G4 Linux 2026.12" rather than GRUB's distributor name and version.
@@ -633,6 +674,7 @@ finish() {
 install_all() {
 	progress 2 "Partitioning $DISK"; partition
 	progress 6 "Formatting"; format
+	choose_kernel
 	progress 10 "Copying the system from the CD"; copy_system
 	progress 82 "Creating your account and applying the settings"; configure
 	progress 92 "Installing the boot loader (GRUB)"; bootloader

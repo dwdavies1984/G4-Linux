@@ -31,6 +31,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/forge/lib.sh"
 IMG="$WORK/image-root"
 KOUT="$ROOT/out/kernel/current"
+KOUT_SMP="$ROOT/out/kernel/current-smp"   # the dual-processor Power Macs' kernel
 OUT="$WORK/live"   # on the VM's own disk: the CD is made from here
 SETS="${G4_SETS:-g4linux/system g4linux/desktop g4linux/apps g4linux/web}"   # (g4linux/media, VLC, went in G4 Linux 27: Videos)
 
@@ -59,6 +60,13 @@ log "Edition: $EDITION"
 # replace it), rebuilt from the sources and the kernel build as they are now:
 # a newer source tarball under the same version would not make Portage do it.
 own="sys-kernel/g4linux-kernel"
+# Both kernels go in the image: the live CD starts the single-processor one, and the
+# installer copies the one the Mac needs (g4-install, g4-kernel-flavour).
+if [ -f "$KOUT_SMP/release" ]; then
+  own="$own sys-kernel/g4linux-kernel-smp"
+elif [ "${G4_PARTIAL:-0}" != 1 ]; then
+  echo "no dual-processor kernel: run bin/forge kernel --flavour smp (or G4_PARTIAL=1 for a test image)" >&2; exit 1
+fi
 # The last three are lists of programs: rebuilt so that a change to a list is one to the image.
 for p in g4linux/branding g4linux/shell g4linux/installer g4linux/splash g4linux/claude-g4 g4linux/browser \
          g4linux/desktop g4linux/apps g4linux/system; do
@@ -86,6 +94,13 @@ fi
 
 [ -f "$KOUT/release" ] || { echo "no kernel: run bin/forge kernel" >&2; exit 1; }
 release="$(cat "$KOUT/release")"
+release_smp=""
+if [ -f "$KOUT_SMP/release" ]; then
+  release_smp="$(cat "$KOUT_SMP/release")"
+  # The two flavours of the same kernel: 7.3.9-g4linux-r1 and 7.3.9-g4linux-smp-r1.
+  [ "${release_smp/-g4linux-smp/-g4linux}" = "$release" ] ||
+    { echo "the kernels differ: $release and $release_smp (build both from the same kernel/)" >&2; exit 1; }
+fi
 
 world=""; missing=""
 for p in $SETS; do
@@ -160,6 +175,9 @@ if [ "$EDITION" = personal ]; then
 else
   sudo rm -f "$IMG/etc/portage/package.license/g4linux-personal"
 fi
+# The kernels by name, since the sets don't ask for them (each Mac's world names its
+# own flavour: g4-install removes the other's).
+world="$world sys-kernel/g4linux-kernel${release_smp:+ sys-kernel/g4linux-kernel-smp}"
 printf '%s\n' $world | sudo tee "$IMG/var/lib/portage/world" >/dev/null
 sudo truncate -s 0 "$IMG/var/lib/portage/world_sets" 2>/dev/null || true
 
@@ -227,11 +245,11 @@ in_chroot "$IMG" "env-update >/dev/null 2>&1; ldconfig" >/dev/null 2>&1 || true
 # bashrc: g4-applications-sync), which runs only on the machine itself, not for a ROOT: once.)
 in_chroot "$IMG" "[ -x /usr/libexec/g4linux/g4-applications-sync ] && /usr/libexec/g4linux/g4-applications-sync" >/dev/null 2>&1 || true
 grep -E '^Number removed' "$ROOT/out/logs/image-depclean.log" | sed 's/^/   /' || true
-# This release's kernel only. The build root keeps the kernels before it, side by side,
-# for its own updates (each 20 MB on the disc: 2026.12.5 carried three).
+# This release's kernels only (both flavours). The build root keeps the kernels before
+# it, side by side, for its own updates (each 20 MB on the disc: 2026.12.5 carried three).
 for d in "$IMG"/var/db/pkg/sys-kernel/g4linux-kernel-*; do
   [ -d "$d" ] || continue
-  grep -q " /boot/vmlinux-$release " "$d/CONTENTS" 2>/dev/null && continue
+  grep -qE " /boot/vmlinux-($release${release_smp:+|$release_smp}) " "$d/CONTENTS" 2>/dev/null && continue
   in_chroot "$IMG" "emerge --unmerge --quiet --color=n =sys-kernel/${d##*/}" > /dev/null 2>&1 ||
     { echo "could not remove ${d##*/} from the image" >&2; exit 1; }
   echo "   removed ${d##*/} (not this release's kernel)"
@@ -321,14 +339,16 @@ fi
 
 # ---- 4. Kernel and modules ----
 # The kernel package (sys-kernel/g4linux-kernel) put them in place; make sure.
-log "Checking kernel $release"
+log "Checking kernel $release${release_smp:+ and $release_smp}"
 moddir="$IMG/lib/modules"; [ -L "$IMG/lib" ] && moddir="$IMG/usr/lib/modules"
-sudo test -s "$IMG/boot/vmlinux-$release" && sudo test -d "$moddir/$release" ||
-  { echo "the image has no kernel $release: see out/logs/kernel-package.log" >&2; exit 1; }
-sudo rm -f "$moddir/$release/build" "$moddir/$release/source"
+for r in $release $release_smp; do
+  sudo test -s "$IMG/boot/vmlinux-$r" && sudo test -d "$moddir/$r" ||
+    { echo "the image has no kernel $r: see out/logs/own-packages.log" >&2; exit 1; }
+  sudo rm -f "$moddir/$r/build" "$moddir/$r/source"
+done
 # (and no other kernel's modules, owned by no package any more)
 for d in "$moddir"/*; do
-  [ "${d##*/}" = "$release" ] || sudo rm -rf "$d"
+  case "${d##*/}" in "$release"|"${release_smp:-$release}") ;; *) sudo rm -rf "$d" ;; esac
 done
 
 # ---- 5. The machine's settings ----

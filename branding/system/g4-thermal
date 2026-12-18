@@ -29,6 +29,14 @@ set -u
 T="${G4_THERM:-/sys/devices/platform/temperatures}"
 model=$({ tr -d '\0' < "${G4_DT:-/proc/device-tree}/model"; } 2>/dev/null)
 
+# The Mirrored Drive Doors Power Mac G4 (PowerMac3,6) has its own fan driver,
+# therm_windtunnel (an ADM1030 running the fans by the DS1775's processor temperature),
+# which nothing else loads: here, on that model only (anywhere else it refuses to load).
+# (G4_MODPROBE: what loads it, for the tests.)
+case "$model" in
+	PowerMac3,6) [ "${1:-}" = --show ] || ${G4_MODPROBE:-modprobe} -q therm_windtunnel 2>/dev/null ;;
+esac
+
 case "$model" in
 	PowerBook5,[2-9]) adjust=5 ;;   # 15- and 17-inch aluminium, Radeon 9600/9700
 	*) adjust= ;;

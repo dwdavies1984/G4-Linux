@@ -28,6 +28,9 @@ from_kernel=$(val from_kernel)
 fallback=$(val kernel_fallback)
 case "$stage" in trial|confirmed) ;; *) exit 0 ;; esac
 newest=$(for f in "$boot"/vmlinux-*; do [ -f "$f" ] && echo "${f##*/vmlinux-}"; done | version_sort -r | head -n 1)
+# Of this Mac's kind (one processor, or the dual Power Macs'), should /boot hold both.
+k=$(/usr/libexec/g4linux/g4-kernel-flavour --newest "$boot" 2>/dev/null) || k=
+[ -n "$k" ] && newest=$k
 
 args="root=${GRUB_DEVICE} ro ${GRUB_CMDLINE_LINUX:-} ${GRUB_CMDLINE_LINUX_DEFAULT:-}"
 prep=$(prepare_grub_to_access_device "${GRUB_DEVICE_BOOT}" | sed 's/^/\t/')

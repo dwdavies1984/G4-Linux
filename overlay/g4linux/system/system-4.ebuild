@@ -1,15 +1,17 @@
 # The base of a G4 Linux PowerBook: boot, hardware, networking, admin tools.
 # system-4 (G4 Linux 27, on a CD-R): git (and Perl with it), Vim, tmux, htop, WireGuard's tools
 # and gentoolkit move to the App Store; nano stays the editor, Activity Monitor shows processes.
+# The kernel isn't asked for here: a Mac has one of two (sys-kernel/g4linux-kernel, or
+# g4linux-kernel-smp on a dual Power Mac), named in its world file by g4-install and kept
+# there by Software Update (/usr/libexec/g4linux/g4-kernel-flavour --keep).
 EAPI=8
 
-DESCRIPTION="G4 Linux: the base system for the PowerBook G4"
+DESCRIPTION="G4 Linux: the base system for the G4 Macs"
 LICENSE="metapackage"
 SLOT="0"
 KEYWORDS="ppc"
 
 RDEPEND="
-	sys-kernel/g4linux-kernel
 	app-admin/sudo
 	app-admin/sysklogd
 	sys-process/cronie

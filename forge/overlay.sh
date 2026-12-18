@@ -111,18 +111,28 @@ remote g4linux/wifi-firmware https://sources.openwrt.org/broadcom-wl-5.100.138.t
 # Dictionary's words: WordNet 3.1, and CMU's pronunciations (at a commit, so it stays the same).
 remote g4linux/dictionary-data https://wordnetcode.princeton.edu/wn3.1.dict.tar.gz
 remote g4linux/dictionary-data https://raw.githubusercontent.com/cmusphinx/cmudict/74790861f652b15e4ac49015a90074ad62a27690/cmudict.dict cmudict-74790861.dict
-# The kernel, as a package, from the last kernel build: a tarball of it, and
-# an ebuild for its version (copied from the newest one) if there is none yet.
-# Its name gives the package's version: 7.3.8-g4linux-r7 is g4linux-kernel-7.3.8-r7.
-if [ -f "$ROOT/out/kernel/current/release" ]; then
-  kv="$(cat "$ROOT/out/kernel/current/release")"; kpv="${kv%%-*}"
-  case "$kv" in *-g4linux-r[0-9]*) kpv="$kpv-${kv##*-g4linux-}" ;; esac
-  kdir="$ROOT/overlay/sys-kernel/g4linux-kernel"
-  [ -f "$kdir/g4linux-kernel-$kpv.ebuild" ] ||
-    cp "$(ls "$kdir"/*.ebuild | sort -V | tail -n 1)" "$kdir/g4linux-kernel-$kpv.ebuild"
-  kout="$WORK/distfiles/g4linux-kernel-$kpv.tar.xz"
-  if [ ! -s "$kout" ] || [ "$ROOT/out/kernel/current/vmlinux" -nt "$kout" ]; then
-    tar -C "$ROOT/out/kernel/current" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+# The kernels, as packages, from the last kernel builds: a tarball of each, and an
+# ebuild for its version (copied from the newest one) if there is none yet. Two
+# flavours: out/kernel/current is sys-kernel/g4linux-kernel (one processor),
+# out/kernel/current-smp sys-kernel/g4linux-kernel-smp (the dual Power Macs).
+# Its name gives the package's version: 7.3.8-g4linux-r7 is g4linux-kernel-7.3.8-r7,
+# 7.3.9-g4linux-smp-r1 is g4linux-kernel-smp-7.3.9-r1.
+for kflav in "" -smp; do
+  kcur="$ROOT/out/kernel/current$kflav"
+  [ -f "$kcur/release" ] || continue
+  kv="$(cat "$kcur/release")"; kpv="${kv%%-*}"
+  case "$kv" in *-g4linux-r[0-9]*|*-g4linux-smp-r[0-9]*) kpv="$kpv-${kv##*-}" ;; esac
+  kpn="g4linux-kernel$kflav"
+  kdir="$ROOT/overlay/sys-kernel/$kpn"
+  # (Both flavours' ebuilds are the same file, which reads the flavour from its name:
+  # a new one is a copy of the newest single-processor one, made just before.)
+  mkdir -p "$kdir"
+  [ -f "$kdir/$kpn-$kpv.ebuild" ] ||
+    cp "$(ls "$ROOT"/overlay/sys-kernel/g4linux-kernel/*.ebuild | sort -V | tail -n 1)" "$kdir/$kpn-$kpv.ebuild"
+  [ -f "$kdir/metadata.xml" ] || cp "$ROOT/overlay/sys-kernel/g4linux-kernel/metadata.xml" "$kdir/"
+  kout="$WORK/distfiles/$kpn-$kpv.tar.xz"
+  if [ ! -s "$kout" ] || [ "$kcur/vmlinux" -nt "$kout" ]; then
+    tar -C "$kcur" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
         -cf - vmlinux System.map config release modules | xz -T0 -6 > "$kout.part"
     mv "$kout.part" "$kout"
   fi
@@ -136,7 +146,7 @@ open(manifest, "w").write("".join(keep) + "DIST {} {} BLAKE2B {} SHA512 {}\n".fo
     name, len(data), hashlib.blake2b(data).hexdigest(), hashlib.sha512(data).hexdigest()))
 PY3
   log "Packed the kernel $kv ($(du -h "$kout" | cut -f1))"
-fi
+done
 
 # The personal extras, only where this tree has them (they are never published).
 if [ -d "$ROOT/personal" ]; then

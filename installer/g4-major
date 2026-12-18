@@ -604,12 +604,9 @@ apply() {
 		local a
 		for a in $RETIRE; do emerge --deselect --ask=n --quiet "$a" >> "$LOG" 2>&1; done
 		for a in $ADOPT; do grep -qxF "$a" /var/lib/portage/world || echo "$a" >> /var/lib/portage/world; done
-		# The running kernel stays (in its own slot), as with every update.
-		local running slot
-		running="$(uname -r)"; slot="${running%%-*}"
-		case "$running" in *-g4linux-r[0-9]*) slot="$slot-${running##*-g4linux-}" ;; esac
-		grep -qsxF "$slot" /var/db/pkg/sys-kernel/g4linux-kernel-*/SLOT &&
-			{ emerge --deselect sys-kernel/g4linux-kernel >/dev/null 2>&1; emerge --noreplace --quiet "sys-kernel/g4linux-kernel:$slot" >> "$LOG" 2>&1; }
+		# This Mac's kernel (one processor, or the dual Power Macs': g4-kernel-flavour),
+		# its newest brought by the update, and the running one kept in its own slot.
+		"${LIBEXEC:-/usr/libexec/g4linux}/g4-kernel-flavour" --keep >> "$LOG" 2>&1 || note "could not name this Mac's kernel in the world file"
 		sync; mark world
 	fi
 	# 3. The packages: from what was downloaded, without the network.
@@ -682,7 +679,11 @@ count_progress() {
 	done
 }
 
-newest_kernel() { ls /boot/vmlinux-* 2>/dev/null | sed 's|.*/vmlinux-||' | sort -V | tail -n 1; }
+# The newest kernel of this Mac's kind (one processor, or two), should /boot hold both.
+newest_kernel() {
+	"${LIBEXEC:-/usr/libexec/g4linux}/g4-kernel-flavour" --newest /boot 2>/dev/null ||
+		ls /boot/vmlinux-* 2>/dev/null | sed 's|.*/vmlinux-||' | sort -V | tail -n 1
+}
 
 rebuild_caches() {
 	ldconfig 2>/dev/null

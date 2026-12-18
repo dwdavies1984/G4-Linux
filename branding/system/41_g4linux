@@ -32,6 +32,9 @@ for f in "${G4_BOOT:-/boot}"/vmlinux-*; do
 done
 [ -n "$list" ] || exit 0
 linux=$(echo $list | tr ' ' '\n' | version_sort -r | head -n 1)
+# Of this Mac's kind (one processor, or the dual Power Macs'), should /boot hold both.
+k=$(/usr/libexec/g4linux/g4-kernel-flavour --newest "${G4_BOOT:-/boot}" 2>/dev/null) || k=
+[ -n "$k" ] && [ -f "${G4_BOOT:-/boot}/vmlinux-$k" ] && linux="${G4_BOOT:-/boot}/vmlinux-$k"
 version=${linux##*/vmlinux-}
 path=$(make_system_path_relative_to_its_root "$linux")
 args="root=${GRUB_DEVICE} ro ${GRUB_CMDLINE_LINUX:-} ${GRUB_CMDLINE_LINUX_DEFAULT:-}"

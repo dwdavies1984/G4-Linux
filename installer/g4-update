@@ -220,14 +220,12 @@ sync-uri = $U_BINHOST
 verify-signature = true
 EOF
 
-# 3. Keep the kernel that is running, besides the newest, until next time.
-#    Its name gives its package's slot: 7.3.8-g4linux-r7 is 7.3.8-r7; a kernel from
-#    before revisions had names (7.3.8-g4linux) is in slot 7.3.8, whatever its revision.
-running="$(uname -r)"; slot="${running%%-*}"
-case "$running" in *-g4linux-r[0-9]*) slot="$slot-${running##*-g4linux-}" ;; esac
-emerge --deselect sys-kernel/g4linux-kernel >/dev/null 2>&1
-kernels() { ls -d /var/db/pkg/sys-kernel/g4linux-kernel-* 2>/dev/null | sed 's|.*/g4linux-kernel-||' | sort -V; }
-grep -qsxF "$slot" /var/db/pkg/sys-kernel/g4linux-kernel-*/SLOT && emerge --noreplace --quiet "sys-kernel/g4linux-kernel:$slot" >/dev/null 2>&1
+# 3. This Mac's kernel (one processor, or the dual Power Macs': g4-kernel-flavour), its
+#    newest brought by the update, and the one running kept beside it until next time
+#    (in its own slot: 7.3.8-g4linux-r7 is 7.3.8-r7), named in the world file.
+"${LIBEXEC:-/usr/libexec/g4linux}/g4-kernel-flavour" --keep || say "(could not name this Mac's kernel for the update)"
+# The kernels installed, by package: g4linux-kernel-7.3.9-r1, g4linux-kernel-smp-7.3.9-r1.
+kernels() { ls -d /var/db/pkg/sys-kernel/g4linux-kernel-* 2>/dev/null | sed 's|.*/||' | sort -V; }
 
 before="$(kernels)"
 
@@ -256,6 +254,6 @@ mkdir -p "$(dirname "$REVISION_FILE")" && echo "$U_REVISION" > "$REVISION_FILE"
 now="$(current)"
 say "" "G4 Linux is now $now."
 # A restart only if this update brought a kernel (not one an earlier run did, already started).
-newest="$(kernels | tail -n 1)"
-[ -n "$newest" ] && ! grep -qxF "$newest" <<<"$before" && say "A new kernel ($newest) is installed: restart to start it."
+newest="$(comm -13 <(printf '%s\n' "$before") <(kernels) | tail -n 1)"
+[ -n "$newest" ] && say "A new kernel ($newest) is installed: restart to start it."
 exit 0

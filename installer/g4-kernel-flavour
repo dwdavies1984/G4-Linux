@@ -1,0 +1,113 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# g4-kernel-flavour: which of G4 Linux's two kernels suits this Mac, and keeping it so.
+#
+# G4 Linux has a kernel for one processor (every G4 laptop, iMac G4, eMac, Cube, Mac mini
+# and single-processor Power Mac G4) and one for two (the dual Power Mac G4s, the Xserve
+# G4 and Macs with a dual upgrade card): sys-kernel/g4linux-kernel, named 7.3.9-g4linux,
+# and sys-kernel/g4linux-kernel-smp, named 7.3.9-g4linux-smp. A Mac with one processor
+# runs faster without the locking for a second; a dual Mac on the first uses only one.
+#
+#   g4-kernel-flavour              up or smp, for this Mac
+#   g4-kernel-flavour --cpus       how many processors Open Firmware lists
+#   g4-kernel-flavour --package    this Mac's kernel package (sys-kernel/g4linux-kernel[-smp])
+#   g4-kernel-flavour --of NAME    the flavour of a kernel, by its name (uname -r)
+#   g4-kernel-flavour --newest [BOOT]
+#                                  the newest kernel of this Mac's flavour in BOOT (/boot), by
+#                                  name; of the other flavour only if there is none of its own
+#   g4-kernel-flavour --world      (as root, for g4-install) the world file names this Mac's
+#                                  flavour, and no other kernel
+#   g4-kernel-flavour --keep       (as root, for Software Update and g4-major) the same, so the
+#                                  update brings the flavour's newest kernel, and keeps the
+#                                  running kernel (whichever) until next time
+#
+# The processors are counted in Open Firmware's device tree, not the running kernel's view:
+# the single-processor kernel (the live CD's) runs a dual Mac on one, and the tree still
+# lists both. For tests: G4_DEVICE_TREE=DIR another device tree, G4_KERNEL_FLAVOUR=up|smp
+# the answer, G4_WORLD=FILE another world file, G4_VDB=DIR another /var/db/pkg,
+# G4_RUNNING=NAME another running kernel.
+set -uo pipefail
+
+DT="${G4_DEVICE_TREE:-/proc/device-tree}"
+WORLD="${G4_WORLD:-/var/lib/portage/world}"
+VDB="${G4_VDB:-/var/db/pkg}"
+PKG_UP=sys-kernel/g4linux-kernel
+PKG_SMP=sys-kernel/g4linux-kernel-smp
+
+# The processors: /cpus's nodes whose device_type is "cpu" (PowerPC,G4@0, PowerPC,G4@1).
+cpus() {
+	local n=0 d
+	for d in "$DT"/cpus/*/; do
+		[ -r "$d/device_type" ] || continue
+		[ "$(tr -d '\0' < "$d/device_type")" = cpu ] && n=$((n + 1))
+	done
+	echo "$n"
+}
+
+flavour() {
+	case "${G4_KERNEL_FLAVOUR:-}" in up|smp) echo "$G4_KERNEL_FLAVOUR"; return ;; esac
+	# (No device tree, in a chroot on another machine: one processor.)
+	if [ "$(cpus)" -ge 2 ]; then echo smp; else echo up; fi
+}
+
+package_of() { [ "$1" = smp ] && echo "$PKG_SMP" || echo "$PKG_UP"; }
+
+# 7.3.9-g4linux-smp, 7.3.9-g4linux-smp-r1: smp. 7.3.9-g4linux, 7.3.9-g4linux-r7: up.
+of() { case "$1" in *-g4linux-smp|*-g4linux-smp-*) echo smp ;; *) echo up ;; esac; }
+
+# The kernels in BOOT, by name, newest last (sort -V, as GRUB's version_sort).
+kernels_in() {
+	local f
+	for f in "$1"/vmlinux-*; do
+		[ -f "$f" ] || continue
+		case "$f" in *.old) continue ;; esac
+		echo "${f##*/vmlinux-}"
+	done | sort -V
+}
+
+newest() {
+	local boot="${1:-/boot}" want k best="" any=""
+	want=$(flavour)
+	while read -r k; do
+		[ -n "$k" ] || continue
+		any=$k
+		[ "$(of "$k")" = "$want" ] && best=$k
+	done < <(kernels_in "$boot")
+	echo "${best:-$any}"
+}
+
+# The world file: this flavour's package without a slot (each new kernel), with --keep the
+# running kernel's package in its slot (kept as the fallback in GRUB's menu), and no other
+# kernel. Written directly, so nothing is installed here: the update that follows installs
+# the flavour's newest kernel from G4 Linux's signed packages. The running kernel's slot is
+# its version and revision: 7.3.8-g4linux-r7 is 7.3.8-r7, 7.3.9-g4linux-smp is 7.3.9.
+world() {   # [running kernel to keep]
+	local want running="${1:-}" slot rpkg tmp
+	want=$(package_of "$(flavour)")
+	mkdir -p "$(dirname "$WORLD")" && touch "$WORLD" || return 1
+	tmp=$(mktemp "$WORLD.XXXXXX") || return 1
+	grep -vE "^sys-kernel/g4linux-kernel(-smp)?(:.*)?$" "$WORLD" > "$tmp"
+	echo "$want" >> "$tmp"
+	if [ -n "$running" ]; then
+		slot="${running%%-*}"
+		case "$running" in *-g4linux-r[0-9]*|*-g4linux-smp-r[0-9]*) slot="$slot-${running##*-}" ;; esac
+		rpkg=$(package_of "$(of "$running")")
+		# (Only a kernel a package installed: not a test kernel started by hand.)
+		if grep -qsxF "$slot" "$VDB/$rpkg"-[0-9]*/SLOT; then
+			echo "$rpkg:$slot" >> "$tmp"
+		fi
+	fi
+	chmod 644 "$tmp" && mv "$tmp" "$WORLD"
+}
+
+case "${1:-}" in
+	"") flavour ;;
+	--cpus) cpus ;;
+	--package) package_of "$(flavour)" ;;
+	--of) [ -n "${2:-}" ] || { echo "usage: g4-kernel-flavour --of NAME" >&2; exit 2; }; of "$2" ;;
+	--newest) newest "${2:-/boot}" ;;
+	--world) world ;;
+	--keep) world "${G4_RUNNING:-$(uname -r)}" ;;
+	-h|--help) sed -n '3,27p' "$0" | sed 's/^# \{0,1\}//' ;;
+	*) echo "g4-kernel-flavour: unknown option $1 (try --help)" >&2; exit 2 ;;
+esac

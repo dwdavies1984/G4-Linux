@@ -61,6 +61,10 @@ src_install() {
 	dobin g4
 	# Everything needed to find a hardware problem, in one file (and sent, if asked).
 	dobin g4-report
+	# Which of the two kernels a Mac needs (one processor, or two): for g4-install,
+	# Software Update and GRUB's menu.
+	exeinto /usr/libexec/g4linux
+	doexe g4-kernel-flavour
 	# The AirPort's firmware arrives by itself once any connection is up.
 	insinto /lib/dhcpcd/dhcpcd-hooks
 	newins wifi-firmware.dhcpcd-hook 70-g4-wifi-firmware
