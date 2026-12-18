@@ -19,6 +19,7 @@ DEPEND="
 	x11-libs/libXext
 	x11-libs/libXScrnSaver
 	x11-libs/libXrandr
+	x11-libs/libXcomposite
 	x11-libs/cairo[X]
 	x11-libs/pango
 	x11-libs/gdk-pixbuf:2[jpeg]
