@@ -22,6 +22,7 @@ ATOMS=("$@")
 	games-strategy/wesnoth games-strategy/freeciv games-simulation/lincity-ng games-strategy/lgeneral
 	games-action/chromium-bsu games-arcade/opentyrian games-puzzle/frozen-bubble games-puzzle/pingus
 	games-roguelike/nethack games-board/gnuchess games-board/xboard games-emulation/fceux games-emulation/mgba media-gfx/tuxpaint
+	app-office/homebank app-editors/geany app-cdr/xfburn x11-misc/grsync
 )
 pretend() { in_chroot "$BR" "emerge --pretend --usepkg=n --color=n --nospinner $1" > "$L/$2.pretend" 2>&1; }
 for a in "${ATOMS[@]}"; do

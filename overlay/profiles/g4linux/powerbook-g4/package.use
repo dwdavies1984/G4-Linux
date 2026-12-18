@@ -130,3 +130,8 @@ x11-libs/gtk+:3 cups
 # Avahi looks for printers and .local names; no GTK, Qt or Python tools, no daemon for
 # link-local addresses, no compatibility libraries.
 net-dns/avahi dbus -gtk -qt6 -python -introspection -mdnsresponder-compat -howl-compat -autoipd -bookmarks -gdbm -nls -doc -selinux -systemd
+
+# App Store add-ons (G4 Linux 27).
+# HomeBank without OFX import (libofx would bring C++ glibmm 2.66, libxml++ 2.6 and
+# OpenJade for it); QIF and CSV statements still import.
+app-office/homebank -ofx
