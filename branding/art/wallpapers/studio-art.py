@@ -89,7 +89,7 @@ d = ImageDraw.Draw(img)
 grey = (158, 162, 172)
 d.text((N / 2, 212), "PowerPC", font=font("InterDisplay-Medium", 92), fill=grey, anchor="mm")
 d.text((N / 2, 790), "Powered by AltiVec", font=font("InterDisplay-Medium", 78), fill=grey, anchor="mm")
-d.text((N / 2, 900), "MPC7447  ·  1 GHz  ·  128-bit Velocity Engine", font=font("Inter-Regular", 36), fill=(104, 108, 118), anchor="mm")
+d.text((N / 2, 900), "MPC7447  ·  1 GHz  ·  128-bit AltiVec", font=font("Inter-Regular", 36), fill=(104, 108, 118), anchor="mm")
 d.text((N / 2, 965), "12-inch PowerBook G4", font=font("Inter-Regular", 36), fill=(104, 108, 118), anchor="mm")
 # The mark that says which corner is pin 1.
 d.ellipse([118, N - 152, 152, N - 118], fill=(120, 124, 134))
