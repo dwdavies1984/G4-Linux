@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* ui.c: how a pane is laid out (settings.h), and System Settings' own look on top of
- * G4 Linux's GTK theme, after Mac OS X 10.15's settings window: light grey all over, a
- * toolbar along the top, Show All's bands of pictures, and panes laid out as forms:
- * each setting's name on the left, ending in a colon and lined up on the right, its
- * control beside it; checkboxes rather than switches; related settings in a lightly
- * sunken box. */
+ * G4 Linux's GTK theme, in the modern layout: light grey all over, the theme's flat
+ * toolbar (.g4-toolbar) along the top, Show All's bands of pictures, and panes laid out
+ * as forms: each setting's name on the left, ending in a colon and lined up on the
+ * right, its control beside it; checkboxes rather than switches. A pane whose groups
+ * have headings shows them as tabs: a segmented control across the top of one lightly
+ * sunken box, one group at a time (page_finish); a pane without headings has no box. */
 #include "settings.h"
 
 /* The width of the settings' names, before their controls. */
@@ -13,21 +14,25 @@
 /* (in the theme's colours, g4_*: Light and Dark both) */
 static const char *CSS =
 	".g4s-window, .g4s-content, .g4s-content viewport, .g4s-home { background-color: @g4_window; }"
-	".g4s-toolbar { background-image: linear-gradient(to bottom, @g4_toolbar_top, @g4_toolbar_bottom); border-bottom: 1px solid @g4_toolbar_line;"
-	"  padding: 6px 10px; }"
-	".g4s-toolbar button { min-height: 20px; min-width: 24px; padding: 1px 8px; }"
-	".g4s-toolbar entry { min-height: 22px; border-radius: 6px; }"
-	".g4s-title { font-size: 14px; font-weight: 500; color: @g4_text; }"
 	".g4s-band { background-color: @g4_window; }"
 	".g4s-band-alt { background-color: mix(@g4_window, @g4_text, 0.03); }"
 	".g4s-home separator { background-color: @g4_separator; min-height: 1px; }"
 	".g4s-account { font-size: 20px; font-weight: 500; color: @g4_text; }"
-	".g4s-tile { background: none; border: none; box-shadow: none; padding: 4px 2px; }"
+	".g4s-account-sub { font-size: 13px; color: @g4_text; }"
+	".g4s-tile { background: none; border: none; box-shadow: none; padding: 2px 0; }"
 	".g4s-tile label { font-size: 12px; color: @g4_text; }"
 	".g4s-tile:active image { opacity: .7; }"
 	".g4s-tile.g4s-dim { opacity: .28; }"
 	".g4s-heading { font-weight: 600; color: @g4_text; }"
 	".g4s-group { background-color: alpha(@g4_text, .035); border: 1px solid alpha(@g4_text, .11); border-radius: 6px; padding: 7px 0; }"
+	/* (tabs: the box under a segmented control, which sits across its top edge) */
+	".g4s-tabview { background-color: alpha(@g4_text, .035); border: 1px solid alpha(@g4_text, .11); border-radius: 6px; padding: 20px 0 8px; }"
+	".g4s-tabview .g4s-group, .g4s-plain .g4s-group { background: none; border: none; border-radius: 0; padding: 2px 0; }"
+	".g4s-plain > separator { margin: 8px 0; }"
+	/* (a tab view's chosen tab is in the accent, where a toolbar's segments are grey) */
+	".g4s-tabs.g4-segmented > button:checked, .g4s-tabs.g4-segmented > button:checked:backdrop, .g4s-tabs.g4-segmented > button:checked:hover {"
+	"  background-color: @g4_accent; border-color: @g4_accent_border; }"
+	".g4s-tabs.g4-segmented > button:checked + button { border-left-color: @g4_accent_border; }"
 	".g4s-row { padding: 4px 14px; min-height: 24px; }"
 	".g4s-line { min-height: 0; background: none; }"
 	".g4s-caption { color: @g4_text; }"
@@ -195,6 +200,113 @@ GtkWidget *row_note(GtkWidget *page, const char *text)
 	gtk_widget_set_margin_end(l, 4);
 	gtk_box_pack_start(GTK_BOX(page), l, FALSE, FALSE, 0);
 	return l;
+}
+
+/* ---- Tabs: a pane's headed groups, one at a time ---- */
+
+static gboolean is_heading(GtkWidget *w)
+{
+	return GTK_IS_LABEL(w) && gtk_style_context_has_class(gtk_widget_get_style_context(w), "g4s-heading");
+}
+
+/* A box a pane packs a headed group into, to show or hide it whole (Displays' Arrangement):
+ * its heading, or NULL. */
+static GtkWidget *holder_heading(GtkWidget *w)
+{
+	if (!GTK_IS_BOX(w) || gtk_style_context_has_class(gtk_widget_get_style_context(w), "g4s-group"))
+		return NULL;
+	GList *kids = gtk_container_get_children(GTK_CONTAINER(w));
+	GtkWidget *h = kids && is_heading(kids->data) ? kids->data : NULL;
+	g_list_free(kids);
+	return h;
+}
+
+/* w out of its box and into another, packed as it was. */
+static void move_child(GtkWidget *w, GtkWidget *from, GtkWidget *to)
+{
+	gboolean expand, fill;
+	guint pad;
+	gtk_container_child_get(GTK_CONTAINER(from), w, "expand", &expand, "fill", &fill, "padding", &pad, NULL);
+	g_object_ref(w);
+	gtk_container_remove(GTK_CONTAINER(from), w);
+	gtk_box_pack_start(GTK_BOX(to), w, expand, fill, pad);
+	g_object_unref(w);
+}
+
+/* A tab's page follows its group: hidden (no such hardware), its tab goes too (the
+ * stack switcher hides a button whose page is hidden). */
+static void follow_visible(GtkWidget *group, GParamSpec *ps, gpointer tab)
+{
+	(void)ps;
+	gtk_widget_set_visible(tab, gtk_widget_get_visible(group));
+}
+
+GtkWidget *page_finish(GtkWidget *page)
+{
+	GList *kids = gtk_container_get_children(GTK_CONTAINER(page));
+	int headed = 0;
+	for (GList *l = kids; l; l = l->next)
+		headed += is_heading(l->data) || holder_heading(l->data);
+	if (headed < 2) {
+		/* No tabs: no box either, as the Mac's General pane; hairlines between groups. */
+		if (!headed) {
+			gtk_style_context_add_class(gtk_widget_get_style_context(page), "g4s-plain");
+			int at = 0;
+			for (GList *l = kids; l; l = l->next, at++)
+				if (at && gtk_style_context_has_class(gtk_widget_get_style_context(l->data), "g4s-group")) {
+					GtkWidget *sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+					gtk_box_pack_start(GTK_BOX(page), sep, FALSE, FALSE, 0);
+					gtk_box_reorder_child(GTK_BOX(page), sep, at++);
+				}
+		}
+		g_list_free(kids);
+		return page;
+	}
+	/* What comes before the first heading stays above the tabs, in the page; each heading
+	 * and what follows it (its group, the words under it) becomes a tab. */
+	GtkWidget *stack = gtk_stack_new();
+	gtk_stack_set_transition_type(GTK_STACK(stack), GTK_STACK_TRANSITION_TYPE_NONE);
+	gtk_stack_set_homogeneous(GTK_STACK(stack), TRUE);   /* (one height for every tab, as on the Mac) */
+	GtkWidget *tab = NULL;
+	for (GList *l = kids; l; l = l->next) {
+		GtkWidget *w = l->data, *h;
+		if (is_heading(w)) {
+			tab = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+			gtk_stack_add_titled(GTK_STACK(stack), tab, gtk_label_get_text(GTK_LABEL(w)), gtk_label_get_text(GTK_LABEL(w)));
+			gtk_widget_destroy(w);
+		} else if ((h = holder_heading(w))) {
+			/* (Its own box, shown and hidden whole by the pane: the tab's page itself.) */
+			g_object_ref(w);
+			gtk_container_remove(GTK_CONTAINER(page), w);
+			gtk_stack_add_titled(GTK_STACK(stack), w, gtk_label_get_text(GTK_LABEL(h)), gtk_label_get_text(GTK_LABEL(h)));
+			g_object_unref(w);
+			gtk_widget_set_no_show_all(h, TRUE);
+			gtk_widget_hide(h);
+			tab = NULL;
+		} else if (tab) {
+			gboolean first = !gtk_container_get_children(GTK_CONTAINER(tab));
+			move_child(w, page, tab);
+			if (first && gtk_style_context_has_class(gtk_widget_get_style_context(w), "g4s-group"))
+				g_signal_connect(w, "notify::visible", G_CALLBACK(follow_visible), tab);
+		}
+	}
+	g_list_free(kids);
+	GtkWidget *view = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	add_class(view, "g4s-tabview");
+	gtk_widget_set_margin_top(view, 11);   /* (half the switcher's height: it sits across the top edge) */
+	gtk_box_pack_start(GTK_BOX(view), stack, FALSE, FALSE, 0);
+	GtkWidget *tabs = gtk_stack_switcher_new();
+	gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(tabs), GTK_STACK(stack));
+	add_class(tabs, "g4-segmented");
+	add_class(tabs, "g4s-tabs");
+	gtk_widget_set_halign(tabs, GTK_ALIGN_CENTER);
+	gtk_widget_set_valign(tabs, GTK_ALIGN_START);
+	GtkWidget *over = gtk_overlay_new();
+	gtk_container_add(GTK_CONTAINER(over), view);
+	gtk_overlay_add_overlay(GTK_OVERLAY(over), tabs);
+	gtk_widget_set_margin_top(over, 14);
+	gtk_box_pack_start(GTK_BOX(page), over, FALSE, FALSE, 0);
+	return page;
 }
 
 /* An on-or-off setting: a checkbox, whose words group_row gives it. */

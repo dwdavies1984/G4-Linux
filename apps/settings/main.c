@@ -2,7 +2,8 @@
 /* g4-settings: System Settings, G4 Linux's settings app (settings.h says what's where).
  *
  * One window, as Mac OS X's settings have it: a toolbar with back and forward, a
- * button to show all the panes, the pane's name and a search field; under it either
+ * button to show all the panes and a search field (the pane's name is the window's
+ * title, in the title bar the toolbar continues); under it either
  * every pane, as a grid of pictures in bands (your account at the top, then the
  * personal settings, then the computer's), or the pane chosen, opened in place. The
  * window takes each pane's height. Panes are made the first time they're opened, so
@@ -52,13 +53,16 @@ static Pane panes[] = {
 };
 #define N_PANES G_N_ELEMENTS(panes)
 
-static GtkWidget *stack, *home, *title_label, *back_button, *forward_button, *search, *account_name_label, *face_area;
+static GtkWidget *stack, *home, *back_button, *forward_button, *search, *account_name_label, *face_area;
 static GtkWidget *tiles[N_PANES];
 static Pane *current;               /* NULL: Show All */
 static GPtrArray *history;          /* Pane * (NULL for Show All), for back and forward */
 static guint here;                  /* where in it */
 
-#define WINDOW_W 680
+#define WINDOW_W 668
+#define COLUMNS 8                   /* Show All's pictures to a row */
+#define TILE 40                     /* ...their size, and their symbols' */
+#define TILE_GLYPH 24
 #define MAX_H 640                   /* a pane's height, at most (fit_window keeps it on the screen) */
 
 /* ---- Pictures: the pane's symbol, white, on a rounded square of its colour ---- */
@@ -172,8 +176,8 @@ static GtkWidget *make_page(Pane *p)
 	gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll), MAX_H);
 	gtk_style_context_add_class(gtk_widget_get_style_context(scroll), "g4s-content");
 	GtkWidget *col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-	g_object_set(col, "margin-start", 28, "margin-end", 28, "margin-top", 8, "margin-bottom", 22, NULL);
-	gtk_box_pack_start(GTK_BOX(col), p->build(), FALSE, FALSE, 0);
+	g_object_set(col, "margin-start", 24, "margin-end", 24, "margin-top", 6, "margin-bottom", 20, NULL);
+	gtk_box_pack_start(GTK_BOX(col), page_finish(p->build()), FALSE, FALSE, 0);
 	gtk_container_add(GTK_CONTAINER(scroll), col);
 	gtk_widget_show_all(scroll);
 	return scroll;
@@ -199,6 +203,17 @@ static void fit_window(void)
 		gdk_monitor_get_workarea(mon, &area);
 	int min, nat, tmin, tnat;
 	gtk_widget_get_preferred_height_for_width(child, WINDOW_W, &min, &nat);
+	/* (A pane's own column, margins and all: the scrolled window asks a little less of it than
+	 * it takes, so a pane that fits would scroll.) */
+	if (GTK_IS_SCROLLED_WINDOW(child)) {
+		GtkWidget *view = gtk_bin_get_child(GTK_BIN(child));
+		GtkWidget *col = GTK_IS_BIN(view) ? gtk_bin_get_child(GTK_BIN(view)) : NULL;
+		int cmin, cnat;
+		if (col) {
+			gtk_widget_get_preferred_height_for_width(col, WINDOW_W, &cmin, &cnat);
+			nat = MAX(nat, cnat);
+		}
+	}
 	GtkWidget *bar = g_object_get_data(G_OBJECT(settings_window), "toolbar");
 	gtk_widget_get_preferred_height_for_width(bar, WINDOW_W, &tmin, &tnat);
 	int room = area.height - 34 - tnat;        /* (34: the window's title bar, and a little air) */
@@ -232,7 +247,6 @@ void settings_fit(void)
 static void update_toolbar(void)
 {
 	const char *title = current ? current->title : "System Settings";
-	gtk_label_set_text(GTK_LABEL(title_label), title);
 	gtk_window_set_title(GTK_WINDOW(settings_window), title);
 	gtk_widget_set_sensitive(back_button, here > 0);
 	gtk_widget_set_sensitive(forward_button, here + 1 < history->len);
@@ -402,7 +416,7 @@ static GtkWidget *make_home(void)
 	GtkWidget *who = gtk_event_box_new();
 	gtk_style_context_add_class(gtk_widget_get_style_context(who), "g4s-band");
 	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14);
-	g_object_set(row, "margin-start", 30, "margin-end", 30, "margin-top", 16, "margin-bottom", 16, NULL);
+	g_object_set(row, "margin-start", 26, "margin-end", 26, "margin-top", 14, "margin-bottom", 14, NULL);
 	face_area = gtk_drawing_area_new();
 	gtk_widget_set_size_request(face_area, 66, 66);
 	g_signal_connect(face_area, "draw", G_CALLBACK(on_face_draw), NULL);
@@ -414,6 +428,7 @@ static GtkWidget *make_home(void)
 	gtk_style_context_add_class(gtk_widget_get_style_context(account_name_label), "g4s-account");
 	GtkWidget *sub = gtk_label_new("Your picture, name, password and login");
 	gtk_label_set_xalign(GTK_LABEL(sub), 0);
+	gtk_style_context_add_class(gtk_widget_get_style_context(sub), "g4s-account-sub");
 	gtk_box_pack_start(GTK_BOX(names), account_name_label, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(names), sub, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(row), names, TRUE, TRUE, 0);
@@ -426,8 +441,8 @@ static GtkWidget *make_home(void)
 		gtk_box_pack_start(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 0);
 		GtkWidget *grid = gtk_grid_new();
 		gtk_grid_set_column_homogeneous(GTK_GRID(grid), TRUE);
-		gtk_grid_set_row_spacing(GTK_GRID(grid), 6);
-		g_object_set(grid, "margin-start", 12, "margin-end", 12, "margin-top", 12, "margin-bottom", 12, NULL);
+		gtk_grid_set_row_spacing(GTK_GRID(grid), 10);
+		g_object_set(grid, "margin-start", 6, "margin-end", 6, "margin-top", 14, "margin-bottom", 14, NULL);
 		GtkWidget *bg = gtk_event_box_new();
 		gtk_style_context_add_class(gtk_widget_get_style_context(bg), band ? "g4s-band" : "g4s-band-alt");
 		gtk_container_add(GTK_CONTAINER(bg), grid);
@@ -439,7 +454,7 @@ static GtkWidget *make_home(void)
 			GtkWidget *b = gtk_button_new(), *col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
 			gtk_button_set_relief(GTK_BUTTON(b), GTK_RELIEF_NONE);
 			gtk_style_context_add_class(gtk_widget_get_style_context(b), "g4s-tile");
-			gtk_box_pack_start(GTK_BOX(col), tile_image(p, 52, 30), FALSE, FALSE, 0);
+			gtk_box_pack_start(GTK_BOX(col), tile_image(p, TILE, TILE_GLYPH), FALSE, FALSE, 0);
 			GtkWidget *l = gtk_label_new(p->title);
 			gtk_label_set_line_wrap(GTK_LABEL(l), TRUE);
 			gtk_label_set_justify(GTK_LABEL(l), GTK_JUSTIFY_CENTER);
@@ -450,12 +465,12 @@ static GtkWidget *make_home(void)
 			gtk_widget_set_tooltip_text(b, p->title);
 			g_signal_connect(b, "clicked", G_CALLBACK(on_tile), p);
 			gtk_widget_set_valign(b, GTK_ALIGN_START);
-			gtk_grid_attach(GTK_GRID(grid), b, n % 7, n / 7, 1, 1);
+			gtk_grid_attach(GTK_GRID(grid), b, n % COLUMNS, n / COLUMNS, 1, 1);
 			tiles[i] = b;
 			n++;
 		}
 		/* (Empty places keep the columns the same width in both bands.) */
-		for (; n < 7; n++)
+		for (; n < COLUMNS; n++)
 			gtk_grid_attach(GTK_GRID(grid), gtk_label_new(""), n, 0, 1, 1);
 		gtk_box_pack_start(GTK_BOX(box), bg, FALSE, FALSE, 0);
 	}
@@ -467,8 +482,14 @@ static GtkWidget *make_home(void)
 static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 {
 	(void)u;
-	if (!(e->state & (GDK_CONTROL_MASK | GDK_MOD4_MASK)))
+	if (!(e->state & (GDK_CONTROL_MASK | GDK_MOD4_MASK | GDK_MOD1_MASK))) {
+		/* Typing with nothing else taking it searches, as on the Mac (the field isn't given
+		 * the focus at the start, so that it shows "Search"). */
+		gunichar c = gdk_keyval_to_unicode(e->keyval);
+		if (!gtk_window_get_focus(GTK_WINDOW(w)) && c && g_unichar_isprint(c))
+			gtk_widget_grab_focus(search);
 		return FALSE;
+	}
 	switch (e->keyval) {
 	case GDK_KEY_w:
 	case GDK_KEY_q:
@@ -500,10 +521,19 @@ static void on_destroy(GtkWidget *w, gpointer u)
 	settings_window = NULL;
 }
 
+/* g4-wm draws the title bar in the toolbar's colour, with no line between: one band. */
+static void on_realize(GtkWidget *w, gpointer u)
+{
+	(void)u;
+	gdk_property_change(gtk_widget_get_window(w), gdk_atom_intern_static_string("_G4_FRAME_STYLE"),
+			    gdk_atom_intern_static_string("UTF8_STRING"), 8, GDK_PROP_MODE_REPLACE, (const guchar *)"unified", 7);
+}
+
 static GtkWidget *tool_button(const char *icon, const char *tip, GCallback cb)
 {
 	GtkWidget *b = gtk_button_new_from_icon_name(icon, GTK_ICON_SIZE_BUTTON);
 	gtk_widget_set_tooltip_text(b, tip);
+	gtk_widget_set_valign(b, GTK_ALIGN_CENTER);
 	gtk_widget_set_can_focus(b, FALSE);
 	g_signal_connect(b, "clicked", cb, NULL);
 	return b;
@@ -574,32 +604,32 @@ static void make_window(GtkApplication *app)
 	gtk_style_context_add_class(gtk_widget_get_style_context(settings_window), "g4s-window");
 	g_signal_connect(settings_window, "key-press-event", G_CALLBACK(on_key), NULL);
 	g_signal_connect(settings_window, "destroy", G_CALLBACK(on_destroy), NULL);
+	g_signal_connect(settings_window, "realize", G_CALLBACK(on_realize), NULL);
 
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_add(GTK_CONTAINER(settings_window), box);
 
-	/* The toolbar: back and forward together, Show All, the name, the search field. */
+	/* The toolbar: back and forward together, Show All, the search field (the pane's name is
+	 * the window's title, in the title bar above, which g4-wm draws as part of it). */
 	GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	gtk_style_context_add_class(gtk_widget_get_style_context(bar), "g4s-toolbar");
+	gtk_style_context_add_class(gtk_widget_get_style_context(bar), "g4-toolbar");
 	g_object_set_data(G_OBJECT(settings_window), "toolbar", bar);
 	GtkWidget *nav = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(nav), "linked");
+	gtk_widget_set_valign(nav, GTK_ALIGN_CENTER);
 	back_button = tool_button("go-previous-symbolic", "Back", G_CALLBACK(on_back));
 	forward_button = tool_button("go-next-symbolic", "Forward", G_CALLBACK(on_forward));
 	gtk_box_pack_start(GTK_BOX(nav), back_button, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(nav), forward_button, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(bar), nav, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(bar), tool_button("view-app-grid-symbolic", "Show All", G_CALLBACK(on_show_all)), FALSE, FALSE, 0);
-	title_label = gtk_label_new("System Settings");
-	gtk_style_context_add_class(gtk_widget_get_style_context(title_label), "g4s-title");
-	gtk_label_set_ellipsize(GTK_LABEL(title_label), PANGO_ELLIPSIZE_END);
 	search = gtk_search_entry_new();
 	gtk_entry_set_placeholder_text(GTK_ENTRY(search), "Search");
 	gtk_entry_set_width_chars(GTK_ENTRY(search), 18);
 	g_signal_connect(search, "search-changed", G_CALLBACK(on_search), NULL);
 	g_signal_connect(search, "activate", G_CALLBACK(on_search_activate), NULL);
+	gtk_widget_set_valign(search, GTK_ALIGN_CENTER);
 	gtk_box_pack_end(GTK_BOX(bar), search, FALSE, FALSE, 0);
-	gtk_box_set_center_widget(GTK_BOX(bar), title_label);
 	gtk_box_pack_start(GTK_BOX(box), bar, FALSE, FALSE, 0);
 
 	stack = gtk_stack_new();
@@ -631,6 +661,8 @@ static int on_command_line(GApplication *app, GApplicationCommandLine *cl, gpoin
 	else if (fresh)
 		go(NULL, TRUE);
 	gtk_window_present(GTK_WINDOW(settings_window));
+	if (fresh)
+		gtk_window_set_focus(GTK_WINDOW(settings_window), NULL);   /* ("Search" showing; typing finds it: on_key) */
 	return 0;
 }
 

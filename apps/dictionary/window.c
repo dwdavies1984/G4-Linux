@@ -368,6 +368,15 @@ static gboolean on_focus_in(GtkWidget *wid, GdkEvent *e, Win *w)
 	return FALSE;
 }
 
+/* g4-wm draws the title bar in the toolbar's colour, with no line between: one band. */
+static void on_realize_unified(GtkWidget *win, gpointer u)
+{
+	(void)u;
+	gdk_property_change(gtk_widget_get_window(win), gdk_atom_intern_static_string("_G4_FRAME_STYLE"),
+			    gdk_atom_intern_static_string("UTF8_STRING"), 8, GDK_PROP_MODE_REPLACE, (const guchar *)"unified", 7);
+}
+
+
 /* ---- The menu bar's menus (g4menu.h): each item an action of the window's (win.*) ---- */
 
 static void a_new(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; (void)v; (void)w; gtk_window_present(GTK_WINDOW(dictionary_window(NULL))); }
@@ -412,6 +421,7 @@ GtkWidget *dictionary_window(const char *word)
 	g_action_map_add_action_entries(G_ACTION_MAP(w->win), win_actions, G_N_ELEMENTS(win_actions), w);
 	g_object_set_data(G_OBJECT(w->win), "dictionary", w);
 	add_class(w->win, "g4-dictionary");
+	g_signal_connect(w->win, "realize", G_CALLBACK(on_realize_unified), NULL);
 	gtk_window_set_default_size(GTK_WINDOW(w->win), 780, 560);
 	title(w, -1);
 	g_signal_connect(w->win, "destroy", G_CALLBACK(on_destroy), w);
@@ -422,10 +432,12 @@ GtkWidget *dictionary_window(const char *word)
 
 	/* the toolbar: back, forward; smaller, bigger; the search field */
 	GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-	add_class(bar, "toolbar");
+	add_class(bar, "g4-toolbar");
+	add_class(bar, "with-scopes");
 	gtk_box_pack_start(GTK_BOX(v), bar, FALSE, FALSE, 0);
 	GtkWidget *nav = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	add_class(nav, "pair");
+	gtk_widget_set_valign(nav, GTK_ALIGN_CENTER);
 	w->back = chevron_button(0);
 	w->fwd = chevron_button(1);
 	g_signal_connect(w->back, "clicked", G_CALLBACK(on_back), w);
@@ -435,6 +447,7 @@ GtkWidget *dictionary_window(const char *word)
 	gtk_box_pack_start(GTK_BOX(bar), nav, FALSE, FALSE, 0);
 	GtkWidget *sizes = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	add_class(sizes, "pair");
+	gtk_widget_set_valign(sizes, GTK_ALIGN_CENTER);
 	GtkWidget *small = gtk_button_new_with_label("A"), *big = gtk_button_new_with_label("A");
 	add_class(small, "size-small");
 	add_class(big, "size-big");
@@ -446,6 +459,7 @@ GtkWidget *dictionary_window(const char *word)
 	gtk_box_pack_start(GTK_BOX(sizes), big, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(bar), sizes, FALSE, FALSE, 0);
 	w->search = gtk_search_entry_new();
+	gtk_widget_set_valign(w->search, GTK_ALIGN_CENTER);
 	gtk_entry_set_placeholder_text(GTK_ENTRY(w->search), "Search");
 	gtk_widget_set_size_request(w->search, 300, -1);
 	g_signal_connect(w->search, "search-changed", G_CALLBACK(on_search), w);
@@ -485,6 +499,7 @@ GtkWidget *dictionary_window(const char *word)
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(lsw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_widget_set_size_request(lsw, 220, -1);
 	add_class(lsw, "wordlist");
+	add_class(lsw, "g4-sidebar");
 	gtk_container_add(GTK_CONTAINER(lsw), w->list);
 	gtk_box_pack_start(GTK_BOX(h), lsw, FALSE, FALSE, 0);
 	w->text = gtk_text_view_new();

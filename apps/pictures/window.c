@@ -22,7 +22,7 @@ typedef struct {
 	guint id;
 	GtkWindow *win;
 	GtkWidget *toolbar, *side, *tree, *status, *status_label, *info, *info_box, *bar, *bar_label;
-	GtkWidget *b_side, *b_prev, *b_next, *b_zin, *b_zout, *b_fit, *b_actual, *b_info, *b_menu;
+	GtkWidget *b_side, *b_zin, *b_zout, *b_info, *b_menu;
 	GtkListStore *store;
 	View *view;
 	GPtrArray *paths;           /* char *: the pictures, in order */
@@ -136,10 +136,13 @@ static void error_dialog(Win *w, const char *primary, const char *secondary)
 
 /* ---- The status line ---- */
 
+/* (No status bar, as Preview: the place in the folder, size and zoom are kept for a message's
+ * overlay on the picture, shown only while there's something to say.) */
 static void sync_status(Win *w)
 {
 	if (w->msg_id)
 		return;
+	gtk_widget_hide(w->status);   /* (a busy note, "Opening…", goes once things settle) */
 	if (!w->paths->len) {
 		gtk_label_set_text(GTK_LABEL(w->status_label), "No pictures");
 		return;
@@ -171,20 +174,25 @@ static void status_message(Win *w, const char *text)
 	if (w->msg_id)
 		g_source_remove(w->msg_id);
 	gtk_label_set_text(GTK_LABEL(w->status_label), text);
+	gtk_widget_set_visible(w->status, !w->fullscreen);
 	w->msg_id = g_timeout_add_seconds(4, msg_done, w);
+}
+
+/* A note while something takes a moment ("Opening…"): until sync_status. */
+static void status_busy(Win *w, const char *text)
+{
+	if (w->msg_id)
+		return;
+	gtk_label_set_text(GTK_LABEL(w->status_label), text);
+	gtk_widget_set_visible(w->status, !w->fullscreen);
 }
 
 static void sync_buttons(Win *w)
 {
-	gtk_widget_set_sensitive(w->b_prev, w->index > 0);
-	gtk_widget_set_sensitive(w->b_next, w->index + 1 < (int)w->paths->len);
+	/* (Previous, Next, Actual Size and Zoom to Fit are the menus' and keys', as Preview's) */
 	gboolean any = view_path(w->view) != NULL;
 	gtk_widget_set_sensitive(w->b_zin, any);
 	gtk_widget_set_sensitive(w->b_zout, any);
-	gtk_widget_set_sensitive(w->b_actual, any);
-	w->syncing = TRUE;
-	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w->b_fit), view_is_fit(w->view));
-	w->syncing = FALSE;
 }
 
 /* The note under the toolbar while a picture is shown rotated. */
@@ -564,7 +572,7 @@ static void show_index(Win *w, int i)
 		sync_buttons(w);
 		sync_bar(w);
 		sync_info(w);
-		gtk_label_set_text(GTK_LABEL(w->status_label), "Opening…");
+		status_busy(w, "Opening…");
 	}
 	preload_around(w, i, dir);
 }
@@ -632,7 +640,8 @@ static void set_fullscreen(Win *w, gboolean on)
 	w->fullscreen = on;
 	win_menus(w);
 	gtk_widget_set_visible(w->toolbar, !on);
-	gtk_widget_set_visible(w->status, !on);
+	if (on)
+		gtk_widget_hide(w->status);
 	gtk_widget_set_visible(w->side, !on && settings.sidebar && w->paths->len > 1);
 	gtk_widget_set_visible(w->info, !on && settings.info);
 	view_set_dark(w->view, on);
@@ -803,7 +812,7 @@ static void save_rotated(Win *w)
 		GdkCursor *c = gdk_cursor_new_from_name(gtk_widget_get_display(GTK_WIDGET(w->win)), "progress");
 		gdk_window_set_cursor(gtk_widget_get_window(GTK_WIDGET(w->win)), c);
 		g_clear_object(&c);
-		gtk_label_set_text(GTK_LABEL(w->status_label), "Saving…");
+		status_busy(w, "Saving…");
 		GTask *t = g_task_new(NULL, NULL, saved, NULL);
 		g_task_set_task_data(t, j, (GDestroyNotify)save_job_free);
 		g_task_run_in_thread(t, save_thread);
@@ -1279,8 +1288,6 @@ static void set_markup(Win *w, gboolean on)
 	w->syncing = TRUE;
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w->b_markup), on);
 	w->syncing = FALSE;
-	gtk_widget_set_sensitive(w->b_prev, !on && w->paths->len > 1);
-	gtk_widget_set_sensitive(w->b_next, !on && w->paths->len > 1);
 }
 
 static void on_markup_btn(GtkToggleButton *b, Win *w)
@@ -1559,6 +1566,14 @@ static GtkWidget *tool_button(const char *icon, const char *tip, gboolean toggle
 	return b;
 }
 
+/* g4-wm draws the title bar in the toolbar's colour, with no line between: one band. */
+static void on_realize(GtkWidget *win, gpointer u)
+{
+	(void)u;
+	gdk_property_change(gtk_widget_get_window(win), gdk_atom_intern_static_string("_G4_FRAME_STYLE"),
+			    gdk_atom_intern_static_string("UTF8_STRING"), 8, GDK_PROP_MODE_REPLACE, (const guchar *)"unified", 7);
+}
+
 static GtkWidget *linked(GtkWidget *a, GtkWidget *b)
 {
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
@@ -1568,26 +1583,10 @@ static GtkWidget *linked(GtkWidget *a, GtkWidget *b)
 	return box;
 }
 
-static void on_prev(GtkButton *b, Win *w) { (void)b; go(w, -1); slide_restart(w); }
-static void on_next(GtkButton *b, Win *w) { (void)b; go(w, 1); slide_restart(w); }
 static void on_zin(GtkButton *b, Win *w) { (void)b; view_zoom_in(w->view); }
 static void on_zout(GtkButton *b, Win *w) { (void)b; view_zoom_out(w->view); }
-static void on_actual(GtkButton *b, Win *w) { (void)b; view_actual(w->view); }
 static void on_left(GtkButton *b, Win *w) { (void)b; turn(w, 3); }
-static void on_right(GtkButton *b, Win *w) { (void)b; turn(w, 1); }
-static void on_full_btn(GtkButton *b, Win *w) { (void)b; set_fullscreen(w, TRUE); }
-static void on_slides_btn(GtkButton *b, Win *w) { (void)b; set_slideshow(w, TRUE); }
 static void on_save_btn(GtkButton *b, Win *w) { (void)b; save_rotated(w); }
-
-static void on_fit(GtkToggleButton *b, Win *w)
-{
-	if (w->syncing)
-		return;
-	if (gtk_toggle_button_get_active(b))
-		view_fit(w->view);
-	else
-		view_actual(w->view);
-}
 
 static void on_side_btn(GtkToggleButton *b, Win *w)
 {
@@ -1712,6 +1711,7 @@ static Win *win_new(GPtrArray *paths, int index)
 	GtkWidget *win = gtk_application_window_new(pics_app);
 	w->win = GTK_WINDOW(win);
 	add_class(win, "g4-pictures");
+	g_signal_connect(win, "realize", G_CALLBACK(on_realize), NULL);
 	gtk_window_set_icon_name(w->win, "g4-pictures");
 	gtk_window_set_title(w->win, "Pictures");
 	w->box = screen_box(win);
@@ -1731,37 +1731,24 @@ static Win *win_new(GPtrArray *paths, int index)
 	GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_add(GTK_CONTAINER(win), v);
 
-	/* Toolbar */
+	/* Toolbar, as Preview's: the sidebar, zoom out and in, share; at the right Info, rotate and
+	 * Markup. Previous and Next, Actual Size, Zoom to Fit, the slideshow and full screen are in the
+	 * menus, with their keys. */
 	GtkWidget *tb = w->toolbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	add_class(tb, "toolbar");
+	add_class(tb, "g4-toolbar");
 	gtk_box_pack_start(GTK_BOX(v), tb, FALSE, FALSE, 0);
 	w->b_side = tool_button("sidebar-show-symbolic", "Thumbnails (F9)", TRUE);
 	g_signal_connect(w->b_side, "toggled", G_CALLBACK(on_side_btn), w);
 	gtk_box_pack_start(GTK_BOX(tb), w->b_side, FALSE, FALSE, 0);
-	w->b_prev = tool_button("go-previous-symbolic", "Previous (Left arrow)", FALSE);
-	w->b_next = tool_button("go-next-symbolic", "Next (Right arrow or Space)", FALSE);
-	g_signal_connect(w->b_prev, "clicked", G_CALLBACK(on_prev), w);
-	g_signal_connect(w->b_next, "clicked", G_CALLBACK(on_next), w);
-	gtk_box_pack_start(GTK_BOX(tb), linked(w->b_prev, w->b_next), FALSE, FALSE, 0);
 	w->b_zout = tool_button("zoom-out-symbolic", "Zoom Out (Cmd-minus)", FALSE);
 	w->b_zin = tool_button("zoom-in-symbolic", "Zoom In (Cmd-plus)", FALSE);
 	g_signal_connect(w->b_zout, "clicked", G_CALLBACK(on_zout), w);
 	g_signal_connect(w->b_zin, "clicked", G_CALLBACK(on_zin), w);
 	gtk_box_pack_start(GTK_BOX(tb), linked(w->b_zout, w->b_zin), FALSE, FALSE, 0);
-	w->b_fit = tool_button("zoom-fit-best-symbolic", "Fit in Window (Cmd-9)", TRUE);
-	w->b_actual = tool_button("zoom-original-symbolic", "Actual Size (Cmd-0)", FALSE);
-	g_signal_connect(w->b_fit, "toggled", G_CALLBACK(on_fit), w);
-	g_signal_connect(w->b_actual, "clicked", G_CALLBACK(on_actual), w);
-	gtk_box_pack_start(GTK_BOX(tb), linked(w->b_fit, w->b_actual), FALSE, FALSE, 0);
-	GtkWidget *bl = tool_button("object-rotate-left-symbolic", "Rotate Left (Cmd-L)", FALSE);
-	GtkWidget *br = tool_button("object-rotate-right-symbolic", "Rotate Right (Cmd-R)", FALSE);
-	g_signal_connect(bl, "clicked", G_CALLBACK(on_left), w);
-	g_signal_connect(br, "clicked", G_CALLBACK(on_right), w);
-	gtk_box_pack_start(GTK_BOX(tb), linked(bl, br), FALSE, FALSE, 0);
-
-	w->b_menu = tool_button("open-menu-symbolic", "Share, Open With, Trash…", FALSE);
+	w->b_menu = tool_button("document-send-symbolic", "Share, Open With, Trash…", FALSE);
 	g_signal_connect(w->b_menu, "clicked", G_CALLBACK(on_menu_button), w);
-	gtk_box_pack_end(GTK_BOX(tb), w->b_menu, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(tb), w->b_menu, FALSE, FALSE, 0);
+
 	w->b_markup = gtk_toggle_button_new();
 	GtkWidget *mg = gtk_drawing_area_new();
 	gtk_widget_set_size_request(mg, 16, 16);
@@ -1772,14 +1759,12 @@ static Win *win_new(GPtrArray *paths, int index)
 	gtk_widget_set_valign(w->b_markup, GTK_ALIGN_CENTER);
 	g_signal_connect(w->b_markup, "toggled", G_CALLBACK(on_markup_btn), w);
 	gtk_box_pack_end(GTK_BOX(tb), w->b_markup, FALSE, FALSE, 0);
+	GtkWidget *bl = tool_button("object-rotate-left-symbolic", "Rotate Left (Cmd-L); Rotate Right is Cmd-R", FALSE);
+	g_signal_connect(bl, "clicked", G_CALLBACK(on_left), w);
+	gtk_box_pack_end(GTK_BOX(tb), bl, FALSE, FALSE, 0);
 	w->b_info = tool_button("info", "Info (Cmd-I)", TRUE);
 	g_signal_connect(w->b_info, "toggled", G_CALLBACK(on_info_btn), w);
 	gtk_box_pack_end(GTK_BOX(tb), w->b_info, FALSE, FALSE, 0);
-	GtkWidget *bfull = tool_button("view-fullscreen-symbolic", "Full Screen (F)", FALSE);
-	GtkWidget *bslides = tool_button("media-playback-start-symbolic", "Slideshow (F5)", FALSE);
-	g_signal_connect(bfull, "clicked", G_CALLBACK(on_full_btn), w);
-	g_signal_connect(bslides, "clicked", G_CALLBACK(on_slides_btn), w);
-	gtk_box_pack_end(GTK_BOX(tb), linked(bslides, bfull), FALSE, FALSE, 0);
 
 	/* Markup's bar, under the toolbar while Markup is on. */
 	w->mk_revealer = gtk_revealer_new();
@@ -1803,7 +1788,7 @@ static Win *win_new(GPtrArray *paths, int index)
 	GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_box_pack_start(GTK_BOX(v), h, TRUE, TRUE, 0);
 	w->side = gtk_scrolled_window_new(NULL, NULL);
-	add_class(w->side, "sidebar");
+	add_class(w->side, "g4-sidebar");
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(w->side), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_widget_set_size_request(w->side, THUMB_W + 40, -1);
 	w->tree = gtk_tree_view_new_with_model(GTK_TREE_MODEL(w->store));
@@ -1836,7 +1821,22 @@ static Win *win_new(GPtrArray *paths, int index)
 	w->view = view_new(on_view, w);
 	w->center = gtk_stack_new();
 	gtk_stack_add_named(GTK_STACK(w->center), view_widget(w->view), "picture");
-	gtk_box_pack_start(GTK_BOX(h), w->center, TRUE, TRUE, 0);
+	/* Messages ("Copied.", "Opening…") a moment over the picture's foot */
+	GtkWidget *over = gtk_overlay_new();
+	gtk_container_add(GTK_CONTAINER(over), w->center);
+	w->status = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	add_class(w->status, "hud");
+	gtk_widget_set_halign(w->status, GTK_ALIGN_CENTER);
+	gtk_widget_set_valign(w->status, GTK_ALIGN_END);
+	gtk_widget_set_margin_bottom(w->status, 18);
+	w->status_label = gtk_label_new("");
+	gtk_label_set_ellipsize(GTK_LABEL(w->status_label), PANGO_ELLIPSIZE_END);
+	gtk_box_pack_start(GTK_BOX(w->status), w->status_label, FALSE, FALSE, 0);
+	gtk_widget_show(w->status_label);
+	gtk_widget_set_no_show_all(w->status, TRUE);
+	gtk_overlay_add_overlay(GTK_OVERLAY(over), w->status);
+	gtk_overlay_set_overlay_pass_through(GTK_OVERLAY(over), w->status, TRUE);
+	gtk_box_pack_start(GTK_BOX(h), over, TRUE, TRUE, 0);
 
 	w->info = gtk_scrolled_window_new(NULL, NULL);
 	add_class(w->info, "info");
@@ -1845,14 +1845,6 @@ static Win *win_new(GPtrArray *paths, int index)
 	w->info_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 	gtk_container_add(GTK_CONTAINER(w->info), w->info_box);
 	gtk_box_pack_end(GTK_BOX(h), w->info, FALSE, FALSE, 0);
-
-	/* Status */
-	w->status = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-	add_class(w->status, "status");
-	w->status_label = gtk_label_new("");
-	gtk_label_set_ellipsize(GTK_LABEL(w->status_label), PANGO_ELLIPSIZE_END);
-	gtk_box_set_center_widget(GTK_BOX(w->status), w->status_label);
-	gtk_box_pack_start(GTK_BOX(v), w->status, FALSE, FALSE, 0);
 
 	gtk_widget_show_all(v);
 	gtk_widget_hide(w->bar);
@@ -2107,36 +2099,28 @@ static void g4_colour_fallback(void)
 /* (in the theme's colours, g4_*: Light and Dark both) */
 static const char CSS[] =
 	"window.g4-pictures { background: @g4_window; }"
-	".g4-pictures label, .g4-pictures button, .g4-pictures treeview { font-family: Inter; font-size: 13px; color: @g4_text; }"
-	".g4-pictures .toolbar { background-image: linear-gradient(@g4_toolbar_top, @g4_toolbar_bottom); border-bottom: 1px solid @g4_toolbar_line; padding: 6px 10px 7px; }"
-	".g4-pictures .toolbar button { min-height: 22px; min-width: 26px; padding: 0 7px; border-radius: 5px; border: 1px solid @g4_border;"
-	"  background-image: linear-gradient(@g4_control, shade(@g4_control, 0.95)); box-shadow: 0 1px @g4_shadow; color: mix(@g4_text_secondary, @g4_text, 0.3); outline: none; }"
-	".g4-pictures .toolbar button image { color: mix(@g4_text_secondary, @g4_text, 0.3); }"
-	".g4-pictures .toolbar button:hover { background-image: linear-gradient(@g4_control_hover, shade(@g4_control_hover, 0.95)); }"
-	".g4-pictures .toolbar button:active, .g4-pictures .toolbar button:checked { background-image: linear-gradient(shade(@g4_control_active, 0.95), @g4_control_active); color: @g4_text; }"
-	".g4-pictures .toolbar button:disabled { background-image: linear-gradient(@g4_control_disabled, @g4_control_disabled); }"
-	".g4-pictures .toolbar button:disabled image { color: @g4_text_disabled; }"
-	".g4-pictures .toolbar .linked button { border-radius: 0; border-right-width: 0; }"
-	".g4-pictures .toolbar .linked button:first-child { border-radius: 5px 0 0 5px; }"
-	".g4-pictures .toolbar .linked button:last-child { border-radius: 0 5px 5px 0; border-right-width: 1px; }"
+	/* (Inter; colours the theme's, which would otherwise lose to these rules) */
+	".g4-pictures label, .g4-pictures button, .g4-pictures treeview { font-family: Inter; font-size: 13px; }"
+	/* The toolbar, its buttons and the sidebar are the theme's (.g4-toolbar, .g4-sidebar) */
+	".g4-pictures .g4-toolbar button { min-width: 26px; }"
 	".g4-pictures .note { background: @g4_warning_bg; border-bottom: 1px solid alpha(#f7821b, 0.4); padding: 3px 10px; }"
 	".g4-pictures .note label { font-size: 12px; color: @g4_text; }"
 	".g4-pictures .note button { min-height: 20px; padding: 0 8px; border-radius: 5px; border: 1px solid @g4_border;"
 	"  background-image: linear-gradient(@g4_control, shade(@g4_control, 0.95)); box-shadow: none; font-size: 12px; }"
-	".g4-pictures .sidebar, .g4-pictures .sidebar treeview { background-color: @g4_sidebar; }"
-	".g4-pictures .sidebar { border-right: 1px solid @g4_separator; }"
-	".g4-pictures .sidebar treeview.view { padding: 2px 0; }"
-	".g4-pictures .sidebar treeview.view:selected { background-color: @g4_accent; color: #ffffff; border-radius: 6px; }"
-	".g4-pictures .sidebar treeview.view:selected:backdrop { background-color: @g4_unfocused_selection; color: @g4_text; }"
+	/* the chosen thumbnail in a grey rounded frame, as Preview's (the accent only while the list has the keys) */
+	".g4-pictures .g4-sidebar treeview.view { padding: 2px 0; }"
+	".g4-pictures .g4-sidebar treeview.view:selected, .g4-pictures .g4-sidebar treeview.view:selected:backdrop {"
+	"  background-color: @g4_sidebar_selection; color: @g4_text; border-radius: 6px; }"
+	".g4-pictures .g4-sidebar treeview.view:selected:focus { background-color: @g4_accent; color: #ffffff; }"
 	".g4-pictures .info { background: mix(@g4_window, @g4_content, 0.4); border-left: 1px solid @g4_separator; }"
 	".g4-pictures .info > viewport > box { padding: 14px 14px; }"
 	".g4-pictures .info .name { font-weight: 600; font-size: 14px; }"
 	".g4-pictures .info .section { font-weight: 600; font-size: 12px; color: @g4_text_secondary; margin-top: 8px; }"
 	".g4-pictures .info label { font-size: 12px; }"
 	".g4-pictures .info .key { color: @g4_text_secondary; }"
-	".g4-pictures .status { background-image: linear-gradient(@g4_toolbar_top, @g4_toolbar_bottom); border-top: 1px solid @g4_toolbar_line; min-height: 22px; padding: 0 10px; }"
-	".g4-pictures .status label { font-size: 12px; color: @g4_text_secondary; }"
-	".g4-pictures .markup-bar { background-image: linear-gradient(@g4_toolbar_top, @g4_toolbar_bottom); border-bottom: 1px solid @g4_toolbar_line; padding: 4px 10px; }"
+	".g4-pictures .hud { background-color: rgba(28, 28, 30, 0.82); border-radius: 8px; padding: 5px 14px; }"
+	".g4-pictures .hud label { font-size: 12px; color: #f2f2f4; }"
+	".g4-pictures .markup-bar { background-color: @g4_toolbar; background-image: none; border-bottom: 1px solid @g4_toolbar_line; padding: 4px 10px; }"
 	".g4-pictures .markup-bar button { min-height: 22px; min-width: 24px; padding: 0 6px; }"
 	".g4-pictures .markup-bar button.more { min-width: 12px; padding: 0 2px; }"
 	".g4-pictures .markup-bar button.suggested-action { padding: 0 12px; color: #ffffff; }"

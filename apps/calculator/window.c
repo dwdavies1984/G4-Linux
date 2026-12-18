@@ -1099,6 +1099,15 @@ static void on_destroy(GtkWidget *wd, gpointer data)
 	tape_show(NULL, FALSE);
 }
 
+/* g4-wm draws the title bar dark and without the title, so the display runs up behind the traffic
+ * lights, as the reference's Calculator (Light and Dark alike). */
+static void on_realize_dark(GtkWidget *w, gpointer u)
+{
+	(void)u;
+	gdk_property_change(gtk_widget_get_window(w), gdk_atom_intern_static_string("_G4_FRAME_STYLE"),
+			    gdk_atom_intern_static_string("UTF8_STRING"), 8, GDK_PROP_MODE_REPLACE, (const guchar *)"dark", 4);
+}
+
 static void window_new(void)
 {
 	W = g_new0(Win, 1);
@@ -1110,6 +1119,7 @@ static void window_new(void)
 	gtk_window_set_resizable(W->win, FALSE);
 	g_signal_connect(win, "destroy", G_CALLBACK(on_destroy), NULL);
 	g_signal_connect(win, "key-press-event", G_CALLBACK(on_key), NULL);
+	g_signal_connect(win, "realize", G_CALLBACK(on_realize_dark), NULL);
 
 	W->box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_add(GTK_CONTAINER(win), W->box);

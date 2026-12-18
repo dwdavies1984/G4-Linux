@@ -422,6 +422,7 @@ typedef struct {
 	gboolean show_ext, warn_ext, warn_trash, purge_trash, folders_top, folders_top_desk;
 	int icon_size, spacing, text_px;     /* the Icons view's defaults */
 	gboolean label_right, previews;
+	gboolean path_bar, status_bar;       /* View > Show Path Bar, Show Status Bar (hidden at first, as Finder's) */
 } Prefs;
 extern Prefs prefs;
 

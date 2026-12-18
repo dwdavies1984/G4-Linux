@@ -12,6 +12,7 @@
 #include "files.h"
 #define G4MENU_OWN_KEYS   /* (win_key reads them: Command or Control) */
 #include "g4menu.h"
+#include "g4glass.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -45,6 +46,7 @@ static void frame_menus(Frame *f);
 static GList *frames;
 static void sidebar_sync(Win *w);
 static void pathbar_update(Win *w);
+static void bars_apply(Win *w);
 static void try_select_after(Win *w);
 static void update_nav_buttons(Win *w);
 static gboolean scale_fits(Win *w);
@@ -887,7 +889,7 @@ static int view_count(Win *w)
 
 void win_update_status(Win *w)
 {
-	if (!w->status_label)
+	if (!w->status_label || !prefs.status_bar)   /* (hidden: counted when it's shown, bars_apply) */
 		return;
 	GList *sel = win_selected(w);
 	int n = view_count(w), s = g_list_length(sel);
@@ -1589,6 +1591,13 @@ static void win_do(Win *w, const char *a)
 	} else if (!strcmp(a, "preview")) {
 		w->show_preview[w->mode] = !w->show_preview[w->mode];
 		preview_place(w);
+	} else if (!strcmp(a, "pathbar") || !strcmp(a, "statusbar")) {
+		/* (every window's, as Finder's: a choice of the program's, kept) */
+		gboolean *on = !strcmp(a, "pathbar") ? &prefs.path_bar : &prefs.status_bar;
+		*on = !*on;
+		prefs_save();
+		for (GList *l = windows; l; l = l->next)
+			bars_apply(l->data);
 	} else if (!strcmp(a, "new-tab")) {
 		GFile *home = g_file_new_for_path(g_get_home_dir());
 		win_new_tab(w, home, TRUE);
@@ -1627,7 +1636,8 @@ static void win_do(Win *w, const char *a)
 	} else if (g_str_has_prefix(a, "view")) {
 		win_set_mode(w, (ViewMode)(a[4] - '0'));
 	}
-	if (w->frame && (!strcmp(a, "hidden") || !strcmp(a, "sidebar") || !strcmp(a, "preview")))
+	if (w->frame && (!strcmp(a, "hidden") || !strcmp(a, "sidebar") || !strcmp(a, "preview") || !strcmp(a, "pathbar") ||
+			 !strcmp(a, "statusbar")))
 		frame_menus(w->frame);
 }
 
@@ -2160,6 +2170,16 @@ gboolean win_key(Win *w, GdkEventKey *e)
 				return TRUE;
 			}
 			break;
+		case GDK_KEY_p:
+		case GDK_KEY_Greek_pi:   /* Option-P, where Option types characters: View > Show Path Bar */
+			if (e->state & (GDK_MOD1_MASK | GDK_MOD5_MASK)) {
+				win_do(w, "pathbar");
+				return TRUE;
+			}
+			break;
+		case GDK_KEY_slash:      /* View > Show Status Bar */
+			win_do(w, "statusbar");
+			return TRUE;
 		case GDK_KEY_bracketleft:
 			go_back(w);
 			return TRUE;
@@ -2451,7 +2471,7 @@ static void sidebar_header(GtkListBoxRow *row, GtkListBoxRow *before, gpointer u
 	Place *p = g_object_get_data(G_OBJECT(row), "place"), *b = before ? g_object_get_data(G_OBJECT(before), "place") : NULL;
 	if (!b || strcmp(b->section, p->section)) {
 		if (!gtk_list_box_row_get_header(row)) {
-			GtkWidget *h = label_new(p->section, "section", 0);
+			GtkWidget *h = label_new(p->section, "g4-sidebar-heading", 0);
 			gtk_widget_show(h);
 			gtk_list_box_row_set_header(row, h);
 		}
@@ -2808,9 +2828,21 @@ static void crumb_set(GtkWidget *b, GFile *f, const char *name, GIcon *icon, gbo
 	g_object_set_data(G_OBJECT(b), "is-file", GINT_TO_POINTER(is_file));
 }
 
+/* The path bar and the status bar, shown or not as View says (prefs). */
+static void bars_apply(Win *w)
+{
+	if (!w->pathbar_sw || w->closing)
+		return;
+	gtk_widget_set_visible(w->pathbar_sw, prefs.path_bar);
+	gtk_widget_set_visible(w->status, prefs.status_bar);
+	if (prefs.path_bar)
+		pathbar_update(w);
+	win_update_status(w);
+}
+
 static void pathbar_update(Win *w)
 {
-	if (!w->pathbar || w->closing)
+	if (!w->pathbar || w->closing || !prefs.path_bar)   /* (hidden: made when it's shown) */
 		return;
 	GList *sel = win_selected(w);
 	Entry *one = g_list_length(sel) == 1 ? sel->data : NULL;
@@ -3786,6 +3818,7 @@ static const GActionEntry frame_actions[] = {
 	{"view", NULL, "i", "0", act_view, {0}},
 	{"sidebar", NULL, NULL, "true", act_toggle, {0}}, {"preview", NULL, NULL, "false", act_toggle, {0}},
 	{"hidden", NULL, NULL, "false", act_toggle, {0}},
+	{"pathbar", NULL, NULL, "false", act_toggle, {0}}, {"statusbar", NULL, NULL, "false", act_toggle, {0}},
 	{"back", act_back, NULL, NULL, NULL, {0}}, {"forward", act_forward, NULL, NULL, NULL, {0}},
 	{"enclosing", act_up, NULL, NULL, NULL, {0}}, {"go", act_go, "s", NULL, NULL, {0}},
 	{"previous-tab", act_prev_tab, NULL, NULL, NULL, {0}}, {"next-tab", act_next_tab, NULL, NULL, NULL, {0}},
@@ -3812,6 +3845,8 @@ static const G4Menu menu[] = {
 	{"as Icons", "win.view(0)", "<Primary>1"}, {"as List", "win.view(1)", "<Primary>2"},
 	{"as Columns", "win.view(2)", "<Primary>3"}, {"as Gallery", "win.view(3)", "<Primary>4"}, {"-", NULL, NULL},
 	{"Use Stacks", "win.use-stacks", NULL}, {"Clean Up", "win.clean-up", NULL}, {"-", NULL, NULL},
+	{"Show Path Bar", "win.pathbar", "<Primary><Alt>p"}, {"Show Status Bar", "win.statusbar", "<Primary>slash"},
+	{"-", NULL, NULL},
 	{"Show Sidebar", "win.sidebar", "<Primary><Alt>s"}, {"Show Preview", "win.preview", "<Primary><Shift>p"},
 	{"Show Hidden Files", "win.hidden", "<Primary><Shift>period"}, {"-", NULL, NULL},
 	{"Show View Options", "win.view-options", "<Primary>j"},
@@ -3846,12 +3881,24 @@ static void frame_menus(Frame *f)
 		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(w->show_preview[w->mode]));
 	if ((a = g_action_map_lookup_action(m, "hidden")))
 		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(w->show_hidden));
+	if ((a = g_action_map_lookup_action(m, "pathbar")))
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(prefs.path_bar));
+	if ((a = g_action_map_lookup_action(m, "statusbar")))
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(prefs.status_bar));
 }
 
 /* (once, for every window: the menu bar's model is the program's) */
 void files_menus_install(void)
 {
 	g4_menus_set(app, menu, G_N_ELEMENTS(menu));
+}
+
+/* g4-wm draws the title bar in the toolbar's colour, with no line between: one band. */
+static void on_frame_realize(GtkWidget *win, gpointer u)
+{
+	(void)u;
+	gdk_property_change(gtk_widget_get_window(win), gdk_atom_intern_static_string("_G4_FRAME_STYLE"),
+			    gdk_atom_intern_static_string("UTF8_STRING"), 8, GDK_PROP_MODE_REPLACE, (const guchar *)"unified", 7);
 }
 
 static Frame *frame_new(void)
@@ -3865,10 +3912,14 @@ static Frame *frame_new(void)
 	gtk_window_set_default_size(GTK_WINDOW(f->window), ww, wh);
 	gtk_window_set_icon_name(GTK_WINDOW(f->window), "g4-files");
 	g_signal_connect(f->window, "destroy", G_CALLBACK(on_frame_destroy), f);
+	g_signal_connect(f->window, "realize", G_CALLBACK(on_frame_realize), NULL);
 	g_signal_connect(f->window, "key-press-event", G_CALLBACK(on_frame_key), f);
 	g_signal_connect(f->window, "focus-in-event", G_CALLBACK(on_frame_focus), f);
 	g_signal_connect(f->window, "focus-out-event", G_CALLBACK(on_frame_focus), f);
 	g_signal_connect(f->window, "draw", G_CALLBACK(first_frame), NULL);
+	/* Frosted glass for its tabs' sidebars (each tab's is added as it's made) and its menus. */
+	g4_glass_attach(GTK_WINDOW(f->window), NULL);
+	g4_glass_add(GTK_WINDOW(f->window), NULL);
 	f->stack = gtk_stack_new();
 	gtk_stack_set_transition_type(GTK_STACK(f->stack), GTK_STACK_TRANSITION_TYPE_NONE);
 	gtk_container_add(GTK_CONTAINER(f->window), f->stack);
@@ -3893,6 +3944,7 @@ static void frame_adopt(Frame *to, Win *w)
 	g_object_unref(w->page);
 	w->frame = to;
 	w->window = to->window;
+	g4_glass_add(GTK_WINDOW(w->window), w->side);   /* (its sidebar's glass in its new window) */
 	to->tabs = g_list_append(to->tabs, w);
 	if (!from->tabs)
 		gtk_widget_destroy(from->window);
@@ -4087,7 +4139,7 @@ static Win *tab_new(Frame *f, GFile *location, ViewMode mode, Win *like)
 	/* Toolbar: in a holder that asks for no width, so the window can be narrow; what
 	 * doesn't fit folds into » (see "Narrow windows"). */
 	GtkWidget *tb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, TOOL_GAP);
-	add_class(tb, "toolbar");
+	add_class(tb, "g4-toolbar");
 	GtkWidget *tbh = bar_holder(tb);
 	g_signal_connect(tbh, "size-allocate", G_CALLBACK(on_toolbar_size), w);
 	gtk_box_pack_start(GTK_BOX(v), tbh, FALSE, FALSE, 0);
@@ -4103,6 +4155,7 @@ static Win *tab_new(Frame *f, GFile *location, ViewMode mode, Win *like)
 	w->tool_nav = nav;
 	GtkWidget *views = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	add_class(views, "linked");
+	add_class(views, "g4-segmented");
 	const char *glyphs[] = {"icons", "list", "columns", "gallery"};
 	const char *tips[] = {"as Icons (Cmd-1)", "as List (Cmd-2)", "as Columns (Cmd-3)", "as Gallery (Cmd-4)"};
 	for (int i = 0; i < 4; i++) {
@@ -4160,8 +4213,9 @@ static Win *tab_new(Frame *f, GFile *location, ViewMode mode, Win *like)
 	GtkWidget *side = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(side), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_widget_set_size_request(side, 168, -1);
-	add_class(side, "sidebar");
+	add_class(side, "g4-sidebar");
 	w->side = side;
+	g4_glass_add(GTK_WINDOW(w->window), side);
 	w->side_list = gtk_list_box_new();
 	gtk_list_box_set_header_func(GTK_LIST_BOX(w->side_list), sidebar_header, NULL, NULL);
 	gtk_container_add(GTK_CONTAINER(side), w->side_list);
@@ -4172,6 +4226,7 @@ static Win *tab_new(Frame *f, GFile *location, ViewMode mode, Win *like)
 	gtk_paned_pack1(GTK_PANED(paned), side, FALSE, TRUE);
 
 	GtkWidget *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	add_class(right, "g4-content");
 	gtk_paned_pack2(GTK_PANED(paned), right, TRUE, FALSE);
 	GtkWidget *views_pane = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_box_pack_start(GTK_BOX(right), views_pane, TRUE, TRUE, 0);
@@ -4204,7 +4259,7 @@ static Win *tab_new(Frame *f, GFile *location, ViewMode mode, Win *like)
 	gtk_box_pack_start(GTK_BOX(right), w->pathbar_sw, FALSE, FALSE, 0);
 
 	w->status = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-	add_class(w->status, "status");
+	add_class(w->status, "g4-bottombar");
 	w->status_label = label_new("", NULL, .5);
 	gtk_label_set_ellipsize(GTK_LABEL(w->status_label), PANGO_ELLIPSIZE_END);
 	gtk_box_set_center_widget(GTK_BOX(w->status), w->status_label);
@@ -4230,6 +4285,9 @@ static Win *tab_new(Frame *f, GFile *location, ViewMode mode, Win *like)
 	windows = g_list_append(windows, w);
 	sidebar_build(w);
 	gtk_widget_show_all(v);
+	gtk_widget_set_no_show_all(w->pathbar_sw, TRUE);
+	gtk_widget_set_no_show_all(w->status, TRUE);
+	bars_apply(w);
 	ViewMode m = w->mode;
 	w->mode = VIEW_ICONS;
 	win_set_mode(w, m);

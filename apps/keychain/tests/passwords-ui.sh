@@ -38,29 +38,30 @@ app
 shot list
 check "the window opened" '[ -n "$W" ]'
 # search: the iCloud row only
-xdotool mousemove 420 120 click 1; sleep .2; $XD type icloud; sleep .8; shot search
+xdotool mousemove 756 104 click 1; sleep .2; $XD type icloud; sleep .8; shot search
 press ctrl+a; press BackSpace; sleep .5
 # the first row (sorted by name: iCloud, Trade Me... "Work" last), Show password
-# (places from the first picture: the window's frame at 80,60; rows from y 197, 23 apart)
-xdotool mousemove 360 197 click 1; sleep .6; shot selected
-xdotool mousemove 726 516 click 1; sleep 1.2; shot show-asks
+# (places from the first picture: the window's frame at 80,60; the toolbar's Copy and Delete at y 104, the
+# chosen one's Show password at the top, rows from y 261, 21 apart)
+xdotool mousemove 356 261 click 1; sleep .6; shot selected
+xdotool mousemove 648 202 click 1; sleep 1.2; shot show-asks
 $XD type wrong; press Return; sleep 1.5; shot show-wrong; press Return; sleep .5
-xdotool mousemove 726 516 click 1; sleep 1.2; $XD type pw; press Return; sleep 1.5; shot shown
+xdotool mousemove 648 202 click 1; sleep 1.2; $XD type pw; press Return; sleep 1.5; shot shown
 # Copy, then the clipboard holds it
-xdotool mousemove 776 556 click 1; sleep 1; $XD type pw; press Return; sleep 1
+xdotool mousemove 103 104 click 1; sleep 1; $XD type pw; press Return; sleep 1
 CLIP=$(timeout 3 xclip -o -selection clipboard 2>/dev/null || timeout 3 xsel -ob 2>/dev/null)
 check "Copy: after the login password, the first row's password (iCloud's) on the clipboard" '[ "$CLIP" = davpw ]'
 echo "      (clipboard: ${CLIP:+a password, $(echo -n "$CLIP" | wc -c) characters})"
 # Delete…
 n0=$($K list | wc -l)
-xdotool mousemove 658 556 click 1; sleep 1; shot delete-asks; press Return; sleep 1.5
+xdotool mousemove 141 104 click 1; sleep 1; shot delete-asks; press Return; sleep 1.5
 check "Delete: one fewer in the keychain" '[ $($K list | wc -l) = $((n0 - 1)) ]'
 shot after-delete
 # locked: the bar
 $K lock; app; shot locked
 check "locked: the bar says so" 'true'
 # Dark
-$K unlock <<< pw; app "GTK_THEME=G4:dark"; xdotool mousemove 360 197 click 1; sleep .6; shot dark
+$K unlock <<< pw; app "GTK_THEME=G4:dark"; xdotool mousemove 356 261 click 1; sleep .6; shot dark
 # the login password changed elsewhere: at login, the offer to update
 kd newpw
 check "a changed login password: mismatch" '[ "$($K status)" = mismatch ]'

@@ -15,6 +15,7 @@
  *               EmptyTrashAfter30Days=false FoldersOnTop=false FoldersOnTopDesktop=false
  *   [Icons]     IconSize=64 GridSpacing=0 TextSize=12 LabelPosition=bottom IconPreview=true
  *               (the Icons view's defaults: View Options' Use as Defaults)
+ *   [View]      PathBar=false StatusBar=false (View > Show Path Bar, Show Status Bar)
  *   [Desktop]   what shows on it, and its own icon size, spacing and labels (desktop.c)
  */
 #include "files.h"
@@ -114,6 +115,8 @@ void prefs_load(void)
 	prefs.label_right = !g_strcmp0(lp, "right");
 	g_free(lp);
 	prefs.previews = get_bool(k, "Icons", "IconPreview", TRUE);
+	prefs.path_bar = get_bool(k, "View", "PathBar", FALSE);
+	prefs.status_bar = get_bool(k, "View", "StatusBar", FALSE);
 	g_key_file_free(k);
 	g_free(path);
 }
@@ -141,6 +144,8 @@ void prefs_save(void)
 	g_key_file_set_integer(k, "Icons", "TextSize", prefs.text_px);
 	g_key_file_set_string(k, "Icons", "LabelPosition", prefs.label_right ? "right" : "bottom");
 	g_key_file_set_boolean(k, "Icons", "IconPreview", prefs.previews);
+	g_key_file_set_boolean(k, "View", "PathBar", prefs.path_bar);
+	g_key_file_set_boolean(k, "View", "StatusBar", prefs.status_bar);
 	g_key_file_save_to_file(k, path, NULL);
 	g_key_file_free(k);
 	g_free(dir);

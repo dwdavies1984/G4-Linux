@@ -467,7 +467,8 @@ static void cell_icon(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m,
 	(void)u;
 	GdkPixbuf *p = NULL, *ps = NULL;
 	gtk_tree_model_get(m, i, COL_ICON, &p, COL_ICON_SEL, &ps, -1);
-	gboolean sel = gtk_tree_selection_iter_is_selected(gtk_tree_view_get_selection(GTK_TREE_VIEW(tree)), i);
+	/* (white on the accent, while the list has the keys; else the grey band, and the glyphs as they are) */
+	gboolean sel = gtk_widget_has_focus(tree) && gtk_tree_selection_iter_is_selected(gtk_tree_view_get_selection(GTK_TREE_VIEW(tree)), i);
 	g_object_set(r, "pixbuf", sel ? ps : p, NULL);
 	g_clear_object(&p);
 	g_clear_object(&ps);
@@ -479,7 +480,8 @@ static void cell_eject(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m
 	(void)u;
 	gboolean show;
 	gtk_tree_model_get(m, i, COL_EJECT, &show, -1);
-	gboolean sel = gtk_tree_selection_iter_is_selected(gtk_tree_view_get_selection(GTK_TREE_VIEW(tree)), i);
+	/* (white on the accent, while the list has the keys; else the grey band, and the glyphs as they are) */
+	gboolean sel = gtk_widget_has_focus(tree) && gtk_tree_selection_iter_is_selected(gtk_tree_view_get_selection(GTK_TREE_VIEW(tree)), i);
 	g_object_set(r, "pixbuf", show ? (sel ? eject_px_sel : eject_px) : NULL, NULL);
 }
 
@@ -949,6 +951,7 @@ static GtkWidget *build_toolbar(void)
 {
 	GtkWidget *tb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(tb), "du-toolbar");
+	gtk_style_context_add_class(gtk_widget_get_style_context(tb), "g4-toolbar");
 	/* Image: new and open, side by side under one name, as Catalina's Volume + and - */
 	GtkWidget *iv = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
 	GtkWidget *pair = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
@@ -1012,6 +1015,7 @@ static GtkWidget *build_sidebar(void)
 	GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_style_context_add_class(gtk_widget_get_style_context(sw), "du-sidebar");
+	gtk_style_context_add_class(gtk_widget_get_style_context(sw), "g4-sidebar");
 	gtk_widget_set_size_request(sw, 236, -1);
 	gtk_container_add(GTK_CONTAINER(sw), tree);
 	return sw;
@@ -1190,10 +1194,19 @@ static void menus_install(GtkApplication *app)
 	g_menu_append(g4_menu_part(app, "mount"), "Unmount", "app.mount");
 }
 
+/* g4-wm draws the title bar in the toolbar's colour, with no line between: one band. */
+static void on_realize_unified(GtkWidget *w, gpointer u)
+{
+	(void)u;
+	gdk_property_change(gtk_widget_get_window(w), gdk_atom_intern_static_string("_G4_FRAME_STYLE"),
+			    gdk_atom_intern_static_string("UTF8_STRING"), 8, GDK_PROP_MODE_REPLACE, (const guchar *)"unified", 7);
+}
+
 void window_new(int width, int height)
 {
 	menus_install(GTK_APPLICATION(g_application_get_default()));
 	win = gtk_application_window_new(GTK_APPLICATION(g_application_get_default()));
+	g_signal_connect(win, "realize", G_CALLBACK(on_realize_unified), NULL);
 	gtk_window_set_title(GTK_WINDOW(win), "Disk Utility");
 	gtk_window_set_icon_name(GTK_WINDOW(win), "g4-diskutil");
 	gtk_window_set_default_size(GTK_WINDOW(win), width, height);

@@ -121,6 +121,7 @@ GtkWidget *group_add(GtkWidget *group, GtkWidget *child);   /* a row of anything
 void row_set_visible(GtkWidget *row, gboolean on);          /* a row, with the line above it */
 GtkWidget *note_new(const char *text);                      /* small grey words */
 GtkWidget *row_note(GtkWidget *page, const char *text);    /* small grey words below a group */
+GtkWidget *page_finish(GtkWidget *page);                    /* headed groups as tabs (main.c, once built) */
 GtkWidget *switch_new(gboolean on, GCallback toggled, gpointer data);
 /* A slider with words at either end ("Slow" ... "Fast"). */
 GtkWidget *slider_new(double min, double max, double step, const char *lo, const char *hi, GtkWidget **scale);

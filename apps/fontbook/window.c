@@ -668,7 +668,7 @@ static void side_header(GtkListBoxRow *row, GtkListBoxRow *before, gpointer u)
 	const char *h = c == COL_COMPUTER ? "Library" : c == COL_ENGLISH ? "Smart Collection" : NULL;
 	if (h && !gtk_list_box_row_get_header(row)) {
 		GtkWidget *l = gtk_label_new(h);
-		add_class(l, "section");
+		add_class(l, "g4-sidebar-heading");
 		gtk_label_set_xalign(GTK_LABEL(l), 0);
 		gtk_list_box_row_set_header(row, l);
 	}
@@ -755,6 +755,15 @@ static void menus_once(void)
 	done = TRUE;
 }
 
+/* g4-wm draws the title bar in the toolbar's colour, with no line between: one band. */
+static void on_realize_unified(GtkWidget *win, gpointer u)
+{
+	(void)u;
+	gdk_property_change(gtk_widget_get_window(win), gdk_atom_intern_static_string("_G4_FRAME_STYLE"),
+			    gdk_atom_intern_static_string("UTF8_STRING"), 8, GDK_PROP_MODE_REPLACE, (const guchar *)"unified", 7);
+}
+
+
 GtkWidget *fontbook_window(void)
 {
 	static gboolean listening;
@@ -768,6 +777,7 @@ GtkWidget *fontbook_window(void)
 	w->win = gtk_application_window_new(app);
 	g_action_map_add_action_entries(G_ACTION_MAP(w->win), win_actions, G_N_ELEMENTS(win_actions), w);
 	add_class(w->win, "g4-fontbook");
+	g_signal_connect(w->win, "realize", G_CALLBACK(on_realize_unified), NULL);
 	gtk_window_set_default_size(GTK_WINDOW(w->win), 900, 600);
 	g_signal_connect(w->win, "destroy", G_CALLBACK(on_destroy), w);
 	g_signal_connect(w->win, "key-press-event", G_CALLBACK(on_key), w);
@@ -775,10 +785,13 @@ GtkWidget *fontbook_window(void)
 	gtk_container_add(GTK_CONTAINER(w->win), v);
 
 	GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-	add_class(bar, "toolbar");
+	add_class(bar, "g4-toolbar");
 	gtk_box_pack_start(GTK_BOX(v), bar, FALSE, FALSE, 0);
 	GtkWidget *vb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	add_class(vb, "group");
+	add_class(vb, "linked");
+	add_class(vb, "g4-segmented");
+	gtk_widget_set_valign(vb, GTK_ALIGN_CENTER);
 	const char *tips[] = {"Sample", "Repertoire", "Custom", "Info"};
 	for (int i = 0; i < 4; i++) {
 		w->views[i] = glyph_button(i ? w->views[0] : NULL, i, tips[i]);
@@ -787,11 +800,13 @@ GtkWidget *fontbook_window(void)
 	gtk_box_pack_start(GTK_BOX(bar), vb, FALSE, FALSE, 0);
 	GtkWidget *add = gtk_button_new_with_label("+");
 	add_class(add, "wide");
+	gtk_widget_set_valign(add, GTK_ALIGN_CENTER);
 	gtk_widget_set_tooltip_text(add, "Add fonts (Command-O)");
 	g_signal_connect(add, "clicked", G_CALLBACK(on_add), w);
 	gtk_box_pack_start(GTK_BOX(bar), add, FALSE, FALSE, 18);
 	w->toggle = gtk_toggle_button_new();
 	add_class(w->toggle, "wide");
+	gtk_widget_set_valign(w->toggle, GTK_ALIGN_CENTER);
 	GtkWidget *ta = gtk_drawing_area_new();
 	gtk_widget_set_size_request(ta, 18, 16);
 	g_signal_connect(ta, "draw", G_CALLBACK(draw_tick), NULL);
@@ -801,13 +816,14 @@ GtkWidget *fontbook_window(void)
 	w->search = gtk_search_entry_new();
 	gtk_entry_set_placeholder_text(GTK_ENTRY(w->search), "Search");
 	gtk_widget_set_size_request(w->search, 260, -1);
+	gtk_widget_set_valign(w->search, GTK_ALIGN_CENTER);
 	g_signal_connect(w->search, "search-changed", G_CALLBACK(on_search), w);
 	gtk_box_pack_end(GTK_BOX(bar), w->search, FALSE, FALSE, 0);
 
 	GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_box_pack_start(GTK_BOX(v), h, TRUE, TRUE, 0);
 	w->side = gtk_list_box_new();
-	add_class(w->side, "sidebar");
+	add_class(w->side, "g4-sidebar");
 	gtk_widget_set_size_request(w->side, 170, -1);
 	gtk_list_box_set_header_func(GTK_LIST_BOX(w->side), side_header, NULL, NULL);
 	for (int c = 0; c < COL_N; c++)

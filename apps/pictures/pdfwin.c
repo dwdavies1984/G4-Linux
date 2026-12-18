@@ -1564,13 +1564,13 @@ static void on_fit(GtkButton *b, PWin *w)
 
 /* (in the theme's colours, g4_*: Light and Dark both) */
 static const char css[] =
-	".g4-pdf .pdf-side { border-right: 1px solid @g4_separator; background-color: @g4_sidebar; }\n"
+
 	".g4-pdf .pdf-side .side-switch { margin: 6px 8px; }\n"
 	".g4-pdf .pdf-side .side-switch button { padding: 1px 8px; font-size: 11px; }\n"
-	".g4-pdf .pdf-side treeview.view, .g4-pdf .pdf-side list { background-color: transparent; }\n"
+
 	".g4-pdf .pdf-side list row { padding: 5px 12px; }\n"
 	".g4-pdf .pdf-side .count { color: @g4_text_secondary; }\n"
-	".g4-pdf .search-bar { background-image: linear-gradient(@g4_toolbar_top, @g4_toolbar_bottom); border-bottom: 1px solid @g4_toolbar_line; padding: 2px 10px; }\n"
+	".g4-pdf .search-bar { background-color: @g4_toolbar; background-image: none; border-bottom: 1px solid @g4_toolbar_line; padding: 2px 10px; }\n"
 	".g4-pdf .search-bar label { font-size: 12px; color: @g4_text_secondary; }\n"
 	".g4-pdf .search-bar button { min-height: 18px; padding: 0 7px; }\n"
 	".g4-pdf .markup-bar { background-image: linear-gradient(@g4_toolbar_top, @g4_toolbar_bottom); border-bottom: 1px solid @g4_toolbar_line; padding: 4px 10px; }\n"
@@ -1579,6 +1579,14 @@ static const char css[] =
 	".g4-pdf .markup-bar button.suggested-action { padding: 0 12px; }\n";
 
 static gboolean opened_once;
+
+/* g4-wm draws the title bar in the toolbar's colour, with no line between: one band. */
+static void pdf_realize(GtkWidget *win, gpointer u)
+{
+	(void)u;
+	gdk_property_change(gtk_widget_get_window(win), gdk_atom_intern_static_string("_G4_FRAME_STYLE"),
+			    gdk_atom_intern_static_string("UTF8_STRING"), 8, GDK_PROP_MODE_REPLACE, (const guchar *)"unified", 7);
+}
 
 static gboolean pdf_open(GtkApplication *app, const char *path, gboolean markup, GError **error)
 {
@@ -1617,6 +1625,7 @@ static gboolean pdf_open(GtkApplication *app, const char *path, gboolean markup,
 	w->win = GTK_WINDOW(win);
 	add_class(win, "g4-pictures");
 	add_class(win, "g4-pdf");
+	g_signal_connect(win, "realize", G_CALLBACK(pdf_realize), NULL);
 	gtk_window_set_icon_name(w->win, "g4-pictures");
 	GdkRectangle wa = {0, 0, 1024, 740};
 	GdkMonitor *mon = gdk_display_get_primary_monitor(gtk_widget_get_display(win));
@@ -1631,7 +1640,7 @@ static gboolean pdf_open(GtkApplication *app, const char *path, gboolean markup,
 	gtk_container_add(GTK_CONTAINER(win), v);
 	/* The toolbar, as Preview's. */
 	GtkWidget *tb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	add_class(tb, "toolbar");
+	add_class(tb, "g4-toolbar");
 	w->b_side = tool("sidebar-show-symbolic", "Sidebar (F9)", TRUE);
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w->b_side), TRUE);
 	g_signal_connect(w->b_side, "toggled", G_CALLBACK(on_side_toggle), w);
@@ -1646,6 +1655,7 @@ static gboolean pdf_open(GtkApplication *app, const char *path, gboolean markup,
 	w->search = gtk_search_entry_new();
 	gtk_entry_set_placeholder_text(GTK_ENTRY(w->search), "Search");
 	gtk_entry_set_width_chars(GTK_ENTRY(w->search), 16);
+	gtk_widget_set_valign(w->search, GTK_ALIGN_CENTER);
 	g_signal_connect(w->search, "search-changed", G_CALLBACK(on_search), w);
 	gtk_box_pack_end(GTK_BOX(tb), w->search, FALSE, FALSE, 0);
 	GtkWidget *menu = tool("open-menu-symbolic", "Print, Duplicate, Show in Files", FALSE);
@@ -1697,7 +1707,7 @@ static gboolean pdf_open(GtkApplication *app, const char *path, gboolean markup,
 	/* The sidebar: thumbnails, contents, or search results. */
 	w->side = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	add_class(w->side, "pdf-side");
-	add_class(w->side, "sidebar");
+	add_class(w->side, "g4-sidebar");
 	gtk_widget_set_size_request(w->side, SIDE_W, -1);
 	w->b_thumbs = gtk_toggle_button_new_with_label("Thumbnails");
 	w->b_toc = gtk_toggle_button_new_with_label("Contents");
@@ -1707,6 +1717,7 @@ static gboolean pdf_open(GtkApplication *app, const char *path, gboolean markup,
 	g_signal_connect(w->b_toc, "toggled", G_CALLBACK(on_side_mode), w);
 	GtkWidget *sw = linked(w->b_thumbs, w->b_toc);
 	add_class(sw, "side-switch");
+	add_class(sw, "g4-segmented");
 	gtk_widget_set_halign(sw, GTK_ALIGN_CENTER);
 	gtk_box_pack_start(GTK_BOX(w->side), sw, FALSE, FALSE, 0);
 	w->side_stack = gtk_stack_new();

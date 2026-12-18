@@ -523,13 +523,14 @@ static void act(GSimpleAction *a, GVariant *v, gpointer u)
 static GtkWidget *field(GtkGrid *g, int row, const char *title)
 {
 	GtkWidget *t = gtk_label_new(title), *v = gtk_label_new("");
-	gtk_label_set_xalign(GTK_LABEL(t), 1);
+	gtk_label_set_xalign(GTK_LABEL(t), 0);
 	gtk_label_set_xalign(GTK_LABEL(v), 0);
 	gtk_label_set_selectable(GTK_LABEL(v), TRUE);
 	gtk_label_set_ellipsize(GTK_LABEL(v), PANGO_ELLIPSIZE_END);
-	gtk_style_context_add_class(gtk_widget_get_style_context(t), "dim-label");
-	gtk_grid_attach(g, t, 0, row, 1, 1);
-	gtk_grid_attach(g, v, 1, row, 2, 1);
+	gtk_style_context_add_class(gtk_widget_get_style_context(t), "key");
+	gtk_style_context_add_class(gtk_widget_get_style_context(v), "value");
+	gtk_grid_attach(g, t, 1, row, 1, 1);
+	gtk_grid_attach(g, v, 2, row, 2, 1);
 	return v;
 }
 
@@ -558,16 +559,51 @@ static void on_destroy(GtkWidget *w, gpointer u)
 }
 
 static const char CSS[] =
-	".g4passwords .sidebar, .g4passwords .sidebar list { background: mix(@theme_bg_color, @theme_fg_color, 0.055); }"
-	".g4passwords .sidebar { border-right: 1px solid alpha(@theme_fg_color, 0.12); }"
-	".g4passwords .sidebar row { padding: 5px 12px; background: none; }"
-	".g4passwords .sidebar row:selected { background: alpha(@theme_fg_color, 0.16); }"
-	".g4passwords .sidebar row:selected label, .g4passwords .sidebar row:selected image { color: @theme_fg_color; }"
-	".g4passwords .sidebar .heading { font-size: 11px; font-weight: 700; color: alpha(@theme_fg_color, 0.48); padding: 12px 12px 3px; }"
-	".g4passwords .detail { border-top: 1px solid alpha(@theme_fg_color, 0.12); padding: 12px 18px; }"
-	".g4passwords .detail .name { font-weight: 700; font-size: 15px; }"
-	".g4passwords .password { font-family: monospace; }"
-	".g4passwords .empty { color: alpha(@theme_fg_color, 0.45); font-size: 15px; }";
+	/* The toolbar, sidebar and content are the theme's (.g4-toolbar, .g4-sidebar, .g4-content) */
+	".g4passwords .g4-sidebar row { min-height: 24px; }"
+	".g4passwords .summary { padding: 12px 18px 12px 16px; border-bottom: 1px solid @g4_separator; }"
+	".g4passwords .summary .name { font-weight: 700; font-size: 13px; }"
+	".g4passwords .summary .key { font-size: 11px; font-weight: 700; color: @g4_text_secondary; }"
+	".g4passwords .summary .value { font-size: 11px; }"
+	".g4passwords .password { font-family: monospace; min-height: 20px; }"
+	".g4passwords treeview.view { -GtkTreeView-vertical-separator: 0; }"
+	".g4passwords .empty { color: @g4_text_secondary; font-size: 15px; }";
+
+/* The list's glyph for each kind kept */
+static void kind_glyph(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m, GtkTreeIter *it, gpointer u)
+{
+	(void)c; (void)u;
+	g_autofree char *kind = NULL;
+	gtk_tree_model_get(m, it, C_KIND, &kind, -1);
+	const char *icon = "dialog-password-symbolic";
+	if (kind && !strcmp(kind, "wifi"))
+		icon = "network-wireless-symbolic";
+	else if (kind && !strcmp(kind, "mail"))
+		icon = "mail-unread-symbolic";
+	else if (kind && !strcmp(kind, "web"))
+		icon = "web-browser-symbolic";
+	else if (kind && !strcmp(kind, "account"))
+		icon = "x-office-calendar-symbolic";
+	g_object_set(r, "icon-name", icon, NULL);
+}
+
+/* g4-wm draws the title bar in the toolbar's colour, with no line between: one band. */
+static void on_realize(GtkWidget *w, gpointer u)
+{
+	(void)u;
+	gdk_property_change(gtk_widget_get_window(w), gdk_atom_intern_static_string("_G4_FRAME_STYLE"),
+			    gdk_atom_intern_static_string("UTF8_STRING"), 8, GDK_PROP_MODE_REPLACE, (const guchar *)"unified", 7);
+}
+
+static GtkWidget *tool_button(const char *icon, const char *tip, const char *action)
+{
+	GtkWidget *b = gtk_button_new_from_icon_name(icon, GTK_ICON_SIZE_BUTTON);
+	gtk_widget_set_tooltip_text(b, tip);
+	gtk_widget_set_focus_on_click(b, FALSE);
+	gtk_widget_set_valign(b, GTK_ALIGN_CENTER);
+	gtk_actionable_set_action_name(GTK_ACTIONABLE(b), action);
+	return b;
+}
 
 static void build_window(void)
 {
@@ -576,6 +612,7 @@ static void build_window(void)
 	gtk_window_set_default_size(GTK_WINDOW(p.win), 780, 500);
 	gtk_style_context_add_class(gtk_widget_get_style_context(p.win), "g4passwords");
 	g_signal_connect(p.win, "destroy", G_CALLBACK(on_destroy), NULL);
+	g_signal_connect(p.win, "realize", G_CALLBACK(on_realize), NULL);
 	GtkCssProvider *css = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(css, CSS, -1, NULL);
 	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
@@ -583,6 +620,21 @@ static void build_window(void)
 
 	GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_add(GTK_CONTAINER(p.win), outer);
+
+	/* The toolbar: Copy Password and Delete, the search field at the right (as Keychain Access's) */
+	GtkWidget *tb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_style_context_add_class(gtk_widget_get_style_context(tb), "g4-toolbar");
+	p.d_copy = tool_button("edit-copy-symbolic", "Copy Password (Cmd-C)", "app.copy-password");
+	p.d_delete = tool_button("user-trash-symbolic", "Delete…", "app.delete");
+	gtk_box_pack_start(GTK_BOX(tb), p.d_copy, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(tb), p.d_delete, FALSE, FALSE, 0);
+	p.search = gtk_search_entry_new();
+	gtk_entry_set_placeholder_text(GTK_ENTRY(p.search), "Search");
+	gtk_entry_set_width_chars(GTK_ENTRY(p.search), 20);
+	gtk_widget_set_valign(p.search, GTK_ALIGN_CENTER);
+	g_signal_connect(p.search, "search-changed", G_CALLBACK(on_search), NULL);
+	gtk_box_pack_end(GTK_BOX(tb), p.search, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(outer), tb, FALSE, FALSE, 0);
 
 	/* the locked (or mismatched) keychain, said along the top */
 	p.bar = gtk_info_bar_new();
@@ -601,11 +653,11 @@ static void build_window(void)
 
 	/* the sidebar: what kind */
 	GtkWidget *side = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-	gtk_style_context_add_class(gtk_widget_get_style_context(side), "sidebar");
+	gtk_style_context_add_class(gtk_widget_get_style_context(side), "g4-sidebar");
 	gtk_widget_set_size_request(side, 190, -1);
-	GtkWidget *head = gtk_label_new("Passwords");
+	GtkWidget *head = gtk_label_new("Category");
 	gtk_label_set_xalign(GTK_LABEL(head), 0);
-	gtk_style_context_add_class(gtk_widget_get_style_context(head), "heading");
+	gtk_style_context_add_class(gtk_widget_get_style_context(head), "g4-sidebar-heading");
 	gtk_box_pack_start(GTK_BOX(side), head, FALSE, FALSE, 0);
 	p.side = gtk_list_box_new();
 	gtk_list_box_insert(GTK_LIST_BOX(p.side), section_row("All Passwords", NULL, "dialog-password-symbolic"), -1);
@@ -617,17 +669,44 @@ static void build_window(void)
 	gtk_box_pack_start(GTK_BOX(side), p.side, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(panes), side, FALSE, FALSE, 0);
 
-	/* the list, with the search above it, and the selected one's details below */
+	/* the chosen one at the top (its key, name, kind, account and password), the list under it */
 	GtkWidget *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	gtk_style_context_add_class(gtk_widget_get_style_context(right), "g4-content");
 	gtk_box_pack_start(GTK_BOX(panes), right, TRUE, TRUE, 0);
-	p.search = gtk_search_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(p.search), "Search");
-	gtk_widget_set_margin_start(p.search, 10);
-	gtk_widget_set_margin_end(p.search, 10);
-	gtk_widget_set_margin_top(p.search, 8);
-	gtk_widget_set_margin_bottom(p.search, 8);
-	g_signal_connect(p.search, "search-changed", G_CALLBACK(on_search), NULL);
-	gtk_box_pack_start(GTK_BOX(right), p.search, FALSE, FALSE, 0);
+	GtkWidget *grid = gtk_grid_new();
+	p.detail = grid;
+	gtk_style_context_add_class(gtk_widget_get_style_context(grid), "summary");
+	gtk_grid_set_row_spacing(GTK_GRID(grid), 3);
+	gtk_grid_set_column_spacing(GTK_GRID(grid), 8);
+	const char *keys[] = {"g4-passwords", "dialog-password", NULL};   /* (our gold key) */
+	GIcon *ki = g_themed_icon_new_from_names((char **)keys, -1);
+	GtkWidget *key = gtk_image_new_from_gicon(ki, GTK_ICON_SIZE_DIALOG);
+	g_object_unref(ki);
+	gtk_image_set_pixel_size(GTK_IMAGE(key), 48);
+	gtk_widget_set_valign(key, GTK_ALIGN_START);
+	gtk_widget_set_margin_end(key, 6);
+	gtk_grid_attach(GTK_GRID(grid), key, 0, 0, 1, 4);
+	p.d_name = gtk_label_new("");
+	gtk_label_set_xalign(GTK_LABEL(p.d_name), 0);
+	gtk_label_set_ellipsize(GTK_LABEL(p.d_name), PANGO_ELLIPSIZE_END);
+	gtk_style_context_add_class(gtk_widget_get_style_context(p.d_name), "name");
+	gtk_grid_attach(GTK_GRID(grid), p.d_name, 1, 0, 3, 1);
+	p.d_where = field(GTK_GRID(grid), 1, "Kind:");
+	p.d_account = field(GTK_GRID(grid), 2, "Account:");
+	GtkWidget *pt = gtk_label_new("Password:");
+	gtk_label_set_xalign(GTK_LABEL(pt), 0);
+	gtk_style_context_add_class(gtk_widget_get_style_context(pt), "key");
+	gtk_grid_attach(GTK_GRID(grid), pt, 1, 3, 1, 1);
+	p.d_pw = gtk_entry_new();
+	gtk_editable_set_editable(GTK_EDITABLE(p.d_pw), FALSE);
+	gtk_entry_set_width_chars(GTK_ENTRY(p.d_pw), 22);
+	gtk_widget_set_hexpand(p.d_pw, FALSE);
+	gtk_style_context_add_class(gtk_widget_get_style_context(p.d_pw), "password");
+	gtk_grid_attach(GTK_GRID(grid), p.d_pw, 2, 3, 1, 1);
+	p.d_show = gtk_check_button_new_with_label("Show password");
+	g_signal_connect(p.d_show, "toggled", G_CALLBACK(on_show), NULL);
+	gtk_grid_attach(GTK_GRID(grid), p.d_show, 3, 3, 1, 1);
+	gtk_box_pack_start(GTK_BOX(right), grid, FALSE, FALSE, 0);
 
 	p.store = gtk_list_store_new(C_N, G_TYPE_INT64, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING,
 				     G_TYPE_STRING, G_TYPE_INT64, G_TYPE_STRING, G_TYPE_STRING);
@@ -645,16 +724,29 @@ static void build_window(void)
 	for (size_t i = 0; i < G_N_ELEMENTS(cols); i++) {
 		GtkCellRenderer *r = gtk_cell_renderer_text_new();
 		g_object_set(r, "ellipsize", PANGO_ELLIPSIZE_END, NULL);
-		GtkTreeViewColumn *c = gtk_tree_view_column_new_with_attributes(cols[i].title, r, "text", cols[i].col, NULL);
+		GtkTreeViewColumn *c = gtk_tree_view_column_new();
+		gtk_tree_view_column_set_title(c, cols[i].title);
+		if (!i) {   /* (a glyph for its kind, before its name) */
+			GtkCellRenderer *g = gtk_cell_renderer_pixbuf_new();
+			g_object_set(g, "xpad", 2, NULL);
+			gtk_tree_view_column_pack_start(c, g, FALSE);
+			gtk_tree_view_column_set_cell_data_func(c, g, kind_glyph, NULL, NULL);
+		}
+		gtk_tree_view_column_pack_start(c, r, TRUE);
+		gtk_tree_view_column_add_attribute(c, r, "text", cols[i].col);
 		gtk_tree_view_column_set_resizable(c, TRUE);
 		gtk_tree_view_column_set_expand(c, i < 2);
+		/* (they fit the list's width: no scrolling sideways) */
+		gtk_tree_view_column_set_sizing(c, GTK_TREE_VIEW_COLUMN_FIXED);
+		gtk_tree_view_column_set_fixed_width(c, i == 0 ? 170 : i == 1 ? 130 : i == 2 ? 120 : 140);
 		if (cols[i].col == C_WHERE)
-			gtk_tree_view_column_set_min_width(c, 150);
+			gtk_tree_view_column_set_min_width(c, 100);
 		gtk_tree_view_column_set_sort_column_id(c, cols[i].sort);
 		gtk_tree_view_append_column(GTK_TREE_VIEW(p.view), c);
 	}
 	g_signal_connect(gtk_tree_view_get_selection(GTK_TREE_VIEW(p.view)), "changed", G_CALLBACK(on_selection), NULL);
 	GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_container_add(GTK_CONTAINER(scroll), p.view);
 	GtkWidget *overlay = gtk_overlay_new();
 	gtk_container_add(GTK_CONTAINER(overlay), scroll);
@@ -663,39 +755,6 @@ static void build_window(void)
 	gtk_widget_set_no_show_all(p.empty, TRUE);
 	gtk_overlay_add_overlay(GTK_OVERLAY(overlay), p.empty);
 	gtk_box_pack_start(GTK_BOX(right), overlay, TRUE, TRUE, 0);
-
-	GtkWidget *grid = gtk_grid_new();
-	p.detail = grid;
-	gtk_style_context_add_class(gtk_widget_get_style_context(grid), "detail");
-	gtk_grid_set_row_spacing(GTK_GRID(grid), 6);
-	gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
-	p.d_name = gtk_label_new("");
-	gtk_label_set_xalign(GTK_LABEL(p.d_name), 0);
-	gtk_style_context_add_class(gtk_widget_get_style_context(p.d_name), "name");
-	gtk_grid_attach(GTK_GRID(grid), p.d_name, 0, 0, 3, 1);
-	p.d_account = field(GTK_GRID(grid), 1, "Account:");
-	p.d_where = field(GTK_GRID(grid), 2, "Kind:");
-	GtkWidget *pt = gtk_label_new("Password:");
-	gtk_label_set_xalign(GTK_LABEL(pt), 1);
-	gtk_style_context_add_class(gtk_widget_get_style_context(pt), "dim-label");
-	gtk_grid_attach(GTK_GRID(grid), pt, 0, 3, 1, 1);
-	p.d_pw = gtk_entry_new();
-	gtk_editable_set_editable(GTK_EDITABLE(p.d_pw), FALSE);
-	gtk_widget_set_hexpand(p.d_pw, TRUE);
-	gtk_style_context_add_class(gtk_widget_get_style_context(p.d_pw), "password");
-	gtk_grid_attach(GTK_GRID(grid), p.d_pw, 1, 3, 1, 1);
-	p.d_show = gtk_check_button_new_with_label("Show password");
-	g_signal_connect(p.d_show, "toggled", G_CALLBACK(on_show), NULL);
-	gtk_grid_attach(GTK_GRID(grid), p.d_show, 2, 3, 1, 1);
-	GtkWidget *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	p.d_copy = gtk_button_new_with_label("Copy Password");
-	gtk_actionable_set_action_name(GTK_ACTIONABLE(p.d_copy), "app.copy-password");
-	p.d_delete = gtk_button_new_with_label("Delete…");
-	gtk_actionable_set_action_name(GTK_ACTIONABLE(p.d_delete), "app.delete");
-	gtk_box_pack_end(GTK_BOX(buttons), p.d_copy, FALSE, FALSE, 0);
-	gtk_box_pack_end(GTK_BOX(buttons), p.d_delete, FALSE, FALSE, 0);
-	gtk_grid_attach(GTK_GRID(grid), buttons, 0, 4, 3, 1);
-	gtk_box_pack_start(GTK_BOX(right), grid, FALSE, FALSE, 0);
 
 	gtk_widget_show_all(p.win);
 	gtk_list_box_select_row(GTK_LIST_BOX(p.side), gtk_list_box_get_row_at_index(GTK_LIST_BOX(p.side), 0));

@@ -351,7 +351,7 @@ static void side_header(GtkListBoxRow *row, GtkListBoxRow *before, gpointer data
 	Source *s = w->sources->pdata[i], *p = before ? w->sources->pdata[gtk_list_box_row_get_index(before)] : NULL;
 	if ((!p || p->section != s->section) && !gtk_list_box_row_get_header(row)) {
 		GtkWidget *h = gtk_label_new(s->section ? "Log Files" : "This Mac");
-		add_class(h, "section");
+		add_class(h, "g4-sidebar-heading");
 		gtk_label_set_xalign(GTK_LABEL(h), 0);
 		gtk_list_box_row_set_header(row, h);
 	}
@@ -413,6 +413,15 @@ static void win_menus(Win *w)
 		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_int32(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w->scope[1]))));
 }
 
+/* g4-wm draws the title bar in the toolbar's colour, with no line between: one band. */
+static void on_realize_unified(GtkWidget *win, gpointer u)
+{
+	(void)u;
+	gdk_property_change(gtk_widget_get_window(win), gdk_atom_intern_static_string("_G4_FRAME_STYLE"),
+			    gdk_atom_intern_static_string("UTF8_STRING"), 8, GDK_PROP_MODE_REPLACE, (const guchar *)"unified", 7);
+}
+
+
 GtkWidget *console_window(void)
 {
 	Win *w = g_new0(Win, 1);
@@ -424,6 +433,7 @@ GtkWidget *console_window(void)
 	w->win = gtk_application_window_new(app);
 	g_action_map_add_action_entries(G_ACTION_MAP(w->win), win_actions, G_N_ELEMENTS(win_actions), w);
 	add_class(w->win, "g4-console");
+	g_signal_connect(w->win, "realize", G_CALLBACK(on_realize_unified), NULL);
 	gtk_window_set_default_size(GTK_WINDOW(w->win), 920, 600);
 	gtk_window_set_title(GTK_WINDOW(w->win), "Console");
 	g_signal_connect(w->win, "destroy", G_CALLBACK(on_destroy), w);
@@ -432,7 +442,8 @@ GtkWidget *console_window(void)
 	gtk_container_add(GTK_CONTAINER(w->win), v);
 
 	GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-	add_class(bar, "toolbar");
+	add_class(bar, "g4-toolbar");
+	add_class(bar, "with-scopes");
 	gtk_box_pack_start(GTK_BOX(v), bar, FALSE, FALSE, 0);
 	GtkWidget *b = tool(bar, G_NOW, "Now", FALSE);
 	gtk_widget_set_tooltip_text(b, "Show the newest messages, and keep showing them");
@@ -482,7 +493,6 @@ GtkWidget *console_window(void)
 	GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_box_pack_start(GTK_BOX(v), h, TRUE, TRUE, 0);
 	w->side = gtk_list_box_new();
-	add_class(w->side, "sidebar");
 	gtk_list_box_set_header_func(GTK_LIST_BOX(w->side), side_header, w, NULL);
 	for (guint i = 0; i < w->sources->len; i++) {
 		Source *s = w->sources->pdata[i];
@@ -500,7 +510,7 @@ GtkWidget *console_window(void)
 	w->side_sw = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(w->side_sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_widget_set_size_request(w->side_sw, 190, -1);
-	add_class(w->side_sw, "sidebar");
+	add_class(w->side_sw, "g4-sidebar");
 	gtk_container_add(GTK_CONTAINER(w->side_sw), w->side);
 	gtk_box_pack_start(GTK_BOX(h), w->side_sw, FALSE, FALSE, 0);
 

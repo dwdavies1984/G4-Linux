@@ -1084,10 +1084,18 @@ static GtkTreeViewColumn *table_column(int v)
 	return c;
 }
 
+/* g4-wm draws the title bar in the toolbar's colour, with no line between: one band. */
+static void on_realize(GtkWidget *win, gpointer u)
+{
+	(void)u;
+	gdk_property_change(gtk_widget_get_window(win), gdk_atom_intern_static_string("_G4_FRAME_STYLE"),
+			    gdk_atom_intern_static_string("UTF8_STRING"), 8, GDK_PROP_MODE_REPLACE, (const guchar *)"unified", 7);
+}
+
 static GtkWidget *toolbar(void)
 {
 	GtkWidget *tb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	act_add_class(tb, "toolbar");
+	act_add_class(tb, "g4-toolbar");
 	W.stop = tool_button(GLYPH_STOP, "Quit the selected process (Ctrl-Alt-Q)");
 	W.info = tool_button(GLYPH_INFO, "Inspect the selected process (Ctrl-I)");
 	W.gear = tool_button(GLYPH_GEAR, "Inspect, quit or signal a process; which processes to show");
@@ -1101,6 +1109,7 @@ static GtkWidget *toolbar(void)
 	GtkWidget *seg = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	act_add_class(seg, "segments");
 	act_add_class(seg, "linked");
+	act_add_class(seg, "g4-segmented");
 	gtk_widget_set_valign(seg, GTK_ALIGN_CENTER);
 	GSList *group = NULL;
 	for (int t = 0; t < N_TABS; t++) {
@@ -1202,6 +1211,7 @@ static void build(void)
 	GtkWidget *win = gtk_application_window_new(act_app);
 	W.win = GTK_WINDOW(win);
 	act_add_class(win, "g4-activity");
+	g_signal_connect(win, "realize", G_CALLBACK(on_realize), NULL);
 	gtk_window_set_icon_name(W.win, "g4-activity");
 	GdkRectangle wa = {0, 0, 1024, 740};
 	GdkMonitor *mon = gdk_display_get_primary_monitor(gtk_widget_get_display(win));
@@ -1335,24 +1345,15 @@ static void g4_colour_fallback(void)
 /* (in the theme's colours, g4_*: Light and Dark both) */
 static const char CSS[] =
 	"window.g4-activity { background: @g4_window; }"
-	".g4-activity label, .g4-activity button, .g4-activity entry, .g4-activity treeview { font-family: Inter; color: @g4_text; }"
-	".g4-activity .toolbar { background-image: linear-gradient(@g4_toolbar_top, @g4_toolbar_bottom); border-bottom: 1px solid @g4_toolbar_line; padding: 7px 12px 8px; }"
-	".g4-activity .toolbar button.tool { min-height: 24px; min-width: 32px; padding: 0 8px; border-radius: 5px; border: 1px solid @g4_border;"
-	"  background-image: linear-gradient(@g4_control, shade(@g4_control, 0.96)); box-shadow: 0 1px @g4_shadow; outline: none; }"
-	".g4-activity .toolbar button.tool:hover { background-image: linear-gradient(@g4_control_hover, shade(@g4_control_hover, 0.96)); }"
-	".g4-activity .toolbar button.tool:active { background-image: linear-gradient(@g4_control_active, shade(@g4_control_active, 1.03)); }"
-	".g4-activity .toolbar button.tool:disabled { background-image: linear-gradient(@g4_control_disabled, @g4_control_disabled); border-color: @g4_separator; }"
-	".g4-activity .segments button { min-height: 24px; padding: 0 14px; border-radius: 0; border: 1px solid @g4_border; border-left-width: 0;"
-	"  background-image: linear-gradient(@g4_control, shade(@g4_control, 0.96)); box-shadow: 0 1px @g4_shadow; outline: none; }"
-	".g4-activity .segments button label { font-size: 13.5px; color: @g4_text; }"
-	".g4-activity .segments button:first-child { border-left-width: 1px; border-radius: 5px 0 0 5px; }"
-	".g4-activity .segments button:last-child { border-radius: 0 5px 5px 0; }"
-	".g4-activity .segments button:hover { background-image: linear-gradient(@g4_control_hover, shade(@g4_control_hover, 0.96)); }"
-	".g4-activity .segments button:checked { background-image: none; background-color: mix(@g4_text_secondary, @g4_window, 0.25); border-color: @g4_border; box-shadow: none; }"
-	".g4-activity .segments button:checked label { color: #ffffff; }"
-	".g4-activity .toolbar entry { min-height: 24px; border-radius: 6px; border: 1px solid @g4_border; background: @g4_content; font-size: 13px; }"
-	".g4-activity .toolbar entry image { color: @g4_text_secondary; }"
-	".g4-activity treeview.processes { font-size: 12.5px; }"
+	/* (Inter, in the theme's colours: no colour here, or it would outrank the theme's segments, white when chosen) */
+	".g4-activity label, .g4-activity button, .g4-activity entry, .g4-activity treeview { font-family: Inter; }"
+	/* The toolbar, its buttons, the segments and the search field are the theme's (.g4-toolbar, .g4-segmented):
+	 * a little taller, as the reference's Activity Monitor */
+	".g4-activity .g4-toolbar { min-height: 40px; padding: 0 10px; }"
+	".g4-activity .g4-toolbar button.tool { min-width: 30px; padding: 0 6px; }"
+	".g4-activity .g4-segmented > button { padding: 0 12px; }"
+	".g4-activity .g4-toolbar entry { min-width: 150px; }"
+	".g4-activity treeview.processes { font-size: 12.5px; -GtkTreeView-vertical-separator: 0; }"
 	".g4-activity treeview.processes header button { font-size: 12.5px; font-weight: normal; color: @g4_text; background: @g4_content;"
 	"  border-bottom: 1px solid @g4_separator; border-right: 1px solid @g4_separator; padding: 3px 4px; }"
 	/* GTK draws the arrow up for biggest first: the Mac draws it down. */
