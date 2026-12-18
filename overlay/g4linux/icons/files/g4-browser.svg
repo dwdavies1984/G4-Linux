@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+<defs>
+<filter id="shadow" x="-25%" y="-25%" width="150%" height="150%"><feGaussianBlur stdDeviation="1.2"/></filter>
+<linearGradient id="tile" x1="0" y1="4" x2="0" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#1f3f73"/><stop offset="1" stop-color="#0d1f40"/></linearGradient>
+<radialGradient id="globe" cx="26" cy="25" r="22" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#8fd3ff"/><stop offset=".55" stop-color="#3a8fe0"/><stop offset="1" stop-color="#1d4f9e"/></radialGradient>
+<clipPath id="front"><rect x="0" y="32.5" width="64" height="40" transform="rotate(-22 32 32.5)"/></clipPath>
+<clipPath id="behind"><rect x="0" y="-7.5" width="64" height="40" transform="rotate(-22 32 32.5)"/></clipPath>
+</defs>
+<rect x="4" y="5.2" width="56" height="56" rx="13" fill="#000" opacity=".28" filter="url(#shadow)"/>
+<rect x="4" y="4" width="56" height="56" rx="13" fill="url(#tile)"/>
+<g transform="rotate(-22 32 32.5)" clip-path="url(#behind)" opacity=".55"><ellipse cx="32" cy="32.5" rx="20.62" ry="6.64" fill="none" stroke="#61bb46" stroke-width="1.05"/><ellipse cx="32" cy="32.5" rx="21.57" ry="6.94" fill="none" stroke="#fdb827" stroke-width="1.05"/><ellipse cx="32" cy="32.5" rx="22.52" ry="7.25" fill="none" stroke="#f5821f" stroke-width="1.05"/><ellipse cx="32" cy="32.5" rx="23.48" ry="7.55" fill="none" stroke="#e03a3e" stroke-width="1.05"/><ellipse cx="32" cy="32.5" rx="24.43" ry="7.86" fill="none" stroke="#963d97" stroke-width="1.05"/><ellipse cx="32" cy="32.5" rx="25.38" ry="8.16" fill="none" stroke="#009ddc" stroke-width="1.05"/></g>
+<circle cx="32" cy="32.5" r="15.5" fill="url(#globe)"/>
+<g stroke="#fff" stroke-opacity=".55" stroke-width=".7"><ellipse cx="32" cy="23.98" rx="12.95" ry="2.85" fill="none"/><ellipse cx="32" cy="32.50" rx="15.50" ry="3.41" fill="none"/><ellipse cx="32" cy="41.02" rx="12.95" ry="2.85" fill="none"/><ellipse cx="32" cy="32.5" rx="5.42" ry="15.50" fill="none"/><ellipse cx="32" cy="32.5" rx="11.62" ry="15.50" fill="none"/><line x1="32" y1="17.0" x2="32" y2="48.0"/></g>
+<ellipse cx="27" cy="24.5" rx="7" ry="4" fill="#fff" opacity=".22"/>
+<g transform="rotate(-22 32 32.5)" clip-path="url(#front)"><ellipse cx="32" cy="32.5" rx="20.62" ry="6.64" fill="none" stroke="#61bb46" stroke-width="1.05"/><ellipse cx="32" cy="32.5" rx="21.57" ry="6.94" fill="none" stroke="#fdb827" stroke-width="1.05"/><ellipse cx="32" cy="32.5" rx="22.52" ry="7.25" fill="none" stroke="#f5821f" stroke-width="1.05"/><ellipse cx="32" cy="32.5" rx="23.48" ry="7.55" fill="none" stroke="#e03a3e" stroke-width="1.05"/><ellipse cx="32" cy="32.5" rx="24.43" ry="7.86" fill="none" stroke="#963d97" stroke-width="1.05"/><ellipse cx="32" cy="32.5" rx="25.38" ry="8.16" fill="none" stroke="#009ddc" stroke-width="1.05"/></g>
+<rect x="4.4" y="4.4" width="55.2" height="55.2" rx="12.6" fill="none" stroke="#fff" stroke-opacity=".38" stroke-width=".8"/>
+</svg>

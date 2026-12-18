@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+<defs>
+<filter id="shadow" x="-25%" y="-25%" width="150%" height="150%"><feGaussianBlur stdDeviation="1.2"/></filter>
+<linearGradient id="tile" x1="0" y1="4" x2="0" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#5ea7ee"/><stop offset="1" stop-color="#2f74cf"/></linearGradient>
+<linearGradient id="paper" x1="0" y1="20" x2="0" y2="45" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e9eef5"/></linearGradient>
+<filter id="lift" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation=".8"/></filter>
+</defs>
+<rect x="4" y="5.2" width="56" height="56" rx="13" fill="#000" opacity=".28" filter="url(#shadow)"/>
+<rect x="4" y="4" width="56" height="56" rx="13" fill="url(#tile)"/>
+<rect x="13.5" y="21.6" width="37" height="25" rx="3" fill="#0b2a55" opacity=".35" filter="url(#lift)"/>
+<rect x="13.5" y="20" width="37" height="25" rx="3" fill="url(#paper)"/>
+<path d="M14.6 21.6 32 34.2l17.4-12.6" fill="none" stroke="#9fb5d1" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M14.6 43.6 27.4 31.2M49.4 43.6 36.6 31.2" fill="none" stroke="#c6d4e6" stroke-width="1.1"/>
+<rect x="4.4" y="4.4" width="55.2" height="55.2" rx="12.6" fill="none" stroke="#fff" stroke-opacity=".38" stroke-width=".8"/>
+</svg>

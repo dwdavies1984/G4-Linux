@@ -1,6 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# g4-install: put G4 Linux on this Mac's disk (a PowerBook G4 or iBook G4).
+# g4-install: put G4 Linux on this Mac's disk (any G4: a PowerBook, iBook, iMac, eMac,
+# Power Mac, Cube or Mac mini).
 #
 # Run it from the live CD: "Install G4 Linux" in the Dock (the graphical installer,
 # apps/setup's g4-installer, which drives this script with --probe and --answers), or
@@ -56,7 +57,14 @@ die() { echo "g4-install: $*" >&2; exit 1; }
 # name ("PowerBook G4, 12-inch, Late 2003") from Open Firmware's model.
 MODEL=$(tr -d '\0' 2>/dev/null < /proc/device-tree/model)
 MACHINE=$(awk -F'|' -v m="$MODEL" '$1 == m { print $3 ", " $4 }' /usr/share/g4linux/models.txt 2>/dev/null)
-case "$MACHINE" in iBook*) MAC=iBook ;; PowerBook*) MAC=PowerBook ;; *) MAC=Mac ;; esac
+# What to call it in a sentence: the name less its G4 ("Mac" for one models.txt doesn't know).
+case "$MACHINE" in
+	iBook*) MAC=iBook ;; PowerBook*) MAC=PowerBook ;; iMac*) MAC=iMac ;; eMac*) MAC=eMac ;;
+	"Power Mac G4 Cube"*) MAC=Cube ;; "Power Mac"*) MAC="Power Mac" ;; "Mac mini"*) MAC="Mac mini" ;;
+	Xserve*) MAC=Xserve ;; *) MAC=Mac ;;
+esac
+# The button that takes the CD out as the Mac starts: the trackpad's on a laptop, else the mouse's.
+case "$MAC" in PowerBook|iBook) BUTTON=trackpad ;; *) BUTTON=mouse ;; esac
 [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
 [ -d "$LIVE/etc" ] || die "this is not the live CD (no $LIVE)"
 [ "$ui" != dialog ] || command -v dialog >/dev/null || die "dialog is missing"
@@ -111,8 +119,8 @@ read_answers() {
 	done
 }
 ans() { printf '%s' "${A[$1]:-}"; }
-# "powerbook", "ibook", "mac": the computer's name until its owner gives it one.
-default_host() { tr 'A-Z' 'a-z' <<<"${MAC:-Mac}" | tr -cd 'a-z0-9-'; }
+# "powerbook", "imac", "power-mac", "mac-mini": the computer's name until its owner gives it one.
+default_host() { tr 'A-Z ' 'a-z-' <<<"${MAC:-Mac}" | tr -cd 'a-z0-9-'; }
 
 # ---- The disks ----
 disks() {   # NAME SIZE MODEL lines for disks one could install to
@@ -613,7 +621,7 @@ install_all() {
 # ---- What the graphical installer shows (--probe) ----
 # Tab-separated lines:
 #   machine MODEL NAME              ("PowerBook6,2", "PowerBook G4, 12-inch, ...")
-#   kind PowerBook|iBook|Mac
+#   kind PowerBook|iBook|iMac|eMac|Power Mac|Cube|Mac mini|Xserve|Mac
 #   power yes|no|unknown            on the power adapter?
 #   need MIB                        the least room G4 Linux takes
 #   system PRETTY_NAME              what's on the CD
@@ -685,6 +693,6 @@ exec 4> >(dialog --backtitle "$TITLE" --title "Installing" --gauge "Starting" 8 
 install_all
 exec 4>&-; sleep 1
 if D --title "G4 Linux is installed" --yes-label "Restart" --no-label "Not yet" --yesno \
-	"G4 Linux is on $DISK. Your login is \"$USERNAME\".${MACOS_NOTE:-}$NVRAM_NOTE\n\nRestart now? Hold the trackpad button as the $MAC chimes and the CD comes out." 0 0 >/dev/null; then
+	"G4 Linux is on $DISK. Your login is \"$USERNAME\".${MACOS_NOTE:-}$NVRAM_NOTE\n\nRestart now? Hold the $BUTTON button as the $MAC chimes and the CD comes out." 0 0 >/dev/null; then
 	reboot
 fi

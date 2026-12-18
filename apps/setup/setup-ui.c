@@ -153,14 +153,29 @@ const Machine *sui_machine(void)
 	}
 	m.model = g_strdup(id ? id : "");
 	if (!m.name) {
-		m.name = g_strdup(id && g_str_has_prefix(id, "PowerBook") ? "PowerBook G4"
-				  : id && g_str_has_prefix(id, "PowerMac10") ? "Mac mini G4" : "Mac");
+		/* (a model models.txt doesn't know: only "Mac", rather than a wrong name) */
+		m.name = g_strdup("Mac");
 		m.detail = g_strdup("");
 		m.icon = g_strdup("computer");
 	}
-	m.kind = g_strdup(g_str_has_prefix(m.name, "PowerBook") ? "PowerBook" : g_str_has_prefix(m.name, "iBook") ? "iBook"
-			  : g_str_has_prefix(m.name, "Mac mini") ? "Mac mini" : "Mac");
+	/* What to call it in a sentence ("Your iMac Is Ready"): models.txt's name, less the
+	 * G4. The Cube before the Power Mac it's named after. */
+	static const char *const kinds[][2] = {
+		{"PowerBook", "PowerBook"}, {"iBook", "iBook"}, {"iMac", "iMac"}, {"eMac", "eMac"},
+		{"Power Mac G4 Cube", "Cube"}, {"Power Mac", "Power Mac"}, {"Mac mini", "Mac mini"}, {"Xserve", "Xserve"},
+	};
+	for (guint i = 0; i < G_N_ELEMENTS(kinds) && !m.kind; i++)
+		if (g_str_has_prefix(m.name, kinds[i][0]))
+			m.kind = g_strdup(kinds[i][1]);
+	if (!m.kind)
+		m.kind = g_strdup("Mac");
 	return &m;
+}
+
+gboolean sui_machine_is_laptop(void)
+{
+	const char *k = sui_machine()->kind;
+	return !strcmp(k, "PowerBook") || !strcmp(k, "iBook");
 }
 
 GdkPixbuf *sui_machine_picture(int size)

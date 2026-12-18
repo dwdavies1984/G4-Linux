@@ -1,3 +1,7 @@
+# icons-1-r4: G4 Linux's own Files, Browser and Mail (files/make-own-icons.py) in place of
+#             WhiteSur's Finder face, Safari compass and Mail, and their one-colour glyphs
+#             (g4_own_icons); the Dock's
+#             list without programs G4 Linux no longer has.
 # icons-1-r3: no Apple logo anywhere: WhiteSur's few icons that draw it (start-here, the
 #             iMac of "computer", folder-apple, the iPod mini) made neutral (g4_no_apple_logo).
 # icons-1-r2: symbolic icons pre-rendered (see g4_symbolic_pngs).
@@ -97,12 +101,48 @@ g4_no_apple_logo() {
 	einfo "WhiteSur's icons with Apple's logo made neutral"
 }
 
+# G4 Linux's own Files, Browser and Mail (files/g4-*.svg, drawn in WhiteSur's tile by
+# make-own-icons.py): WhiteSur's are Apple's recognisable designs (the Finder's face, a
+# registered mark; Safari's compass; Mail), and its Mail was a blue that sat apart from the
+# Dock. Each of WhiteSur's pictures is overwritten where it is, so every name that links to
+# it (system-file-manager, org.gnome.Nautilus, web-browser, mail-client and the rest) shows
+# ours; and g4-files, Files' own icon name, is one more such link, so the Dock (its pictures
+# are made from these below) and Launchpad show the same Files.
+g4_own_icons() {
+	local ws=$1 f
+	while IFS= read -r -d '' f; do
+		case ${f##*/} in
+		file-manager.svg) cp "${FILESDIR}/g4-files.svg" "${f}" || die ;;
+		web-browser.svg|safari.svg) cp "${FILESDIR}/g4-browser.svg" "${f}" || die ;;
+		internet-mail.svg) cp "${FILESDIR}/g4-mail.svg" "${f}" || die ;;
+		esac
+	done < <(find "${ws}" -type f \( -name file-manager.svg -o -name web-browser.svg -o -name safari.svg \
+		-o -name internet-mail.svg \) -print0)
+	ln -sf file-manager.svg "${ws}/apps/scalable/g4-files.svg" || die
+	# Their one-colour glyphs too (menus, sidebars): the Finder's face and Safari's compass,
+	# each one file that nautilus-symbolic, internet-web-browser-symbolic and the rest link to.
+	# (Before the 16-pixel pictures are made from the symbolic icons, below.)
+	cp "${FILESDIR}/g4-files-symbolic.svg" "${ws}/apps/symbolic/system-file-manager-symbolic.svg" || die
+	cp "${FILESDIR}/g4-browser-symbolic.svg" "${ws}/apps/symbolic/web-browser-symbolic.svg" || die
+	# Every name that shows them must now show ours.
+	local n want
+	for n in scalable/system-file-manager:g4-files scalable/g4-files:g4-files scalable/web-browser:g4-browser \
+		scalable/safari:g4-browser scalable/mail-client:g4-mail symbolic/nautilus-symbolic:g4-files-symbolic \
+		symbolic/org.gnome.Nautilus-symbolic:g4-files-symbolic symbolic/internet-web-browser-symbolic:g4-browser-symbolic; do
+		want=${n#*:}; n=${n%%:*}
+		cmp -s "$(readlink -f "${ws}/apps/${n}.svg")" "${FILESDIR}/${want}.svg" ||
+			die "${n} doesn't show G4 Linux's own ${want#g4-}"
+	done
+	einfo "G4 Linux's own Files, Browser and Mail in place of WhiteSur's"
+}
+
 src_install() {
 	bash ./install.sh -d "${ED}/usr/share/icons" -n WhiteSur >/dev/null || die "WhiteSur's install.sh failed"
 	# (It makes -dark and -light siblings too: the first is the one G4 Linux uses.)
 	rm -rf "${ED}"/usr/share/icons/WhiteSur-{dark,light} || die
 	[[ -d ${ED}/usr/share/icons/WhiteSur ]] || die "no WhiteSur theme"
 	g4_no_apple_logo "${ED}/usr/share/icons/WhiteSur"
+	g4_own_icons "${ED}/usr/share/icons/WhiteSur"
 
 	# Its symbolic icons, pre-rendered into its SIZE folders (listed before its symbolic
 	# ones, so GTK finds them first at that size): those of the folder itself first (GTK
@@ -150,12 +190,10 @@ src_install() {
 	done <<-EOF
 	files system-file-manager
 	launchpad view-app-grid
-	browser safari web-browser
-	mail mail-client internet-mail thunderbird
+	browser web-browser
+	mail mail-client
 	terminal utilities-terminal
-	chat empathy
-	music rhythmbox audacious
-	vlc vlc
+	music rhythmbox
 	store system-software-install
 	update system-software-update
 	settings preferences-system
@@ -163,8 +201,7 @@ src_install() {
 	archives file-roller
 	pictures eog
 	editor accessories-text-editor
-	calculator gnome-calculator accessories-calculator galculator
-	torrents transmission qbittorrent
+	calculator gnome-calculator accessories-calculator
 	trash user-trash
 	trash-full user-trash-full
 	EOF

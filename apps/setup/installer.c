@@ -778,7 +778,7 @@ static GtkWidget *build_dest(void)
 	return box;
 }
 
-/* The key: a keyboard's X, as on the PowerBook. */
+/* The key: a keyboard's X, as on the Mac's own. */
 static gboolean on_key_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	const char *cap = u;
@@ -988,7 +988,8 @@ static void fill_done(void)
 	}
 	if (nvram_note)
 		gtk_box_pack_start(GTK_BOX(done_text), sui_label(nvram_note, "gs-note", .5, 66), FALSE, FALSE, 0);
-	g_autofree char *c = g_strdup_printf("Hold the trackpad button as the %s restarts, and the CD comes out.", kind);
+	g_autofree char *c = g_strdup_printf("Hold the %s button as the %s restarts, and the CD comes out.",
+					     sui_machine_is_laptop() ? "trackpad" : "mouse", kind);
 	gtk_box_pack_start(GTK_BOX(done_text), sui_label(c, "gs-note", .5, 58), FALSE, FALSE, 4);
 	gtk_widget_show_all(done_text);
 }

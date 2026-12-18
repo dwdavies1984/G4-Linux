@@ -26,7 +26,7 @@ chmod 700 $T/runtime
 export DISPLAY=$DPY HOME=$T/home XDG_CONFIG_HOME=$T/config XDG_RUNTIME_DIR=$T/runtime XDG_CACHE_HOME=$T/home/.cache
 export XDG_DATA_DIRS=$BR/usr/share:/usr/local/share:/usr/share
 export FONTCONFIG_FILE=$T/fonts.conf LANG=C.UTF-8 NO_AT_BRIDGE=1 GTK_OVERLAY_SCROLLING=0 TZ=Pacific/Auckland
-export G4_SETUP_ROOT=$R G4_SETUP_DATA=$R/usr/share/g4linux G4_SETUP_MODEL=PowerBook6,2 G4_SETUP_SAY_PAGE=1
+export G4_SETUP_ROOT=$R G4_SETUP_DATA=$R/usr/share/g4linux G4_SETUP_MODEL=${G4_SETUP_MODEL:-PowerBook6,2} G4_SETUP_SAY_PAGE=1
 export G4_INSTALL_BACKEND=$SRC/tests/fake-install FAKE_LOG=$T/fake-install.log
 [ -f $T/fonts.conf ] || cat > $T/fonts.conf <<CONF
 <?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd">
@@ -44,7 +44,12 @@ pretend() {
 	cp /usr/share/zoneinfo/zone1970.tab $R/usr/share/zoneinfo/
 	echo "# g4-install" > $R/etc/g4linux/setup-pending
 	ln -sf /etc/init.d/g4-setup-assistant $R/etc/runlevels/default/g4-setup-assistant
-	# A 12-inch PowerBook's keyboard, as the kernel's adbhid lists it: handler 0xC4, the ISO kind.
+	# A 12-inch PowerBook's keyboard, as the kernel's adbhid lists it: handler 0xC4, the ISO kind
+	# (another model: a plain USB keyboard, which says nothing of its kind).
+	if [ "${G4_SETUP_MODEL#PowerBook}" = "$G4_SETUP_MODEL" ]; then
+		printf 'I: Bus=0003 Vendor=046d Product=c31c Version=0110\nN: Name="USB Keyboard"\nH: Handlers=sysrq kbd event1 leds\nB: EV=120013\n' > $R/proc/bus/input/devices
+		return
+	fi
 	cat > $R/proc/bus/input/devices <<'DEV'
 I: Bus=0019 Vendor=0000 Product=0001 Version=0000
 N: Name="Power Button"
@@ -211,9 +216,11 @@ build)
 	[ -x /tmp/g4s/wm/g4-wm ] || { mkdir -p /tmp/g4s/wm && cp -a $REPO/apps/wm/. /tmp/g4s/wm/ && (cd /tmp/g4s/wm && make -s CFLAGS="-O1"); }
 	ls -la $B/g4-installer $B/g4-setup-assistant | awk '{print $5, $9}' ;;
 shots)
+	# (G4_SETUP_MODEL=PowerMac6,1 run.sh shots 1024x768: an iMac G4's, into out/setup/1024x768-PowerMac6,1)
 	shift
+	tag=""; [ "$G4_SETUP_MODEL" != PowerBook6,2 ] && tag="-$G4_SETUP_MODEL"
 	for size in ${*:-1024x768 1280x854 1440x900}; do
-		d=$OUT/$size; rm -rf "$d"; mkdir -p "$d"
+		d=$OUT/$size$tag; rm -rf "$d"; mkdir -p "$d"
 		echo "== $size"
 		pretend
 		installer_shots "$size" "$d"

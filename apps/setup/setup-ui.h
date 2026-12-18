@@ -27,17 +27,20 @@ char *sui_data(const char *rel);
 /* A system file (/etc/os-release...): with $G4_SETUP_ROOT before it when that is set. */
 char *sui_sys(const char *path);
 
-/* This Mac: "PowerBook G4, 12-inch" (models.txt's name and detail joined), "PowerBook",
- * "iBook" or "Mac" (kind), and its picture's name in DATA/icons/models. */
+/* This Mac, from Open Firmware's model and models.txt: its name ("iMac G4"), detail
+ * ("17-inch, 2002"), what to call it in a sentence (kind: PowerBook, iBook, iMac, eMac,
+ * Power Mac, Cube, Mac mini, Xserve; "Mac" for one models.txt doesn't know), and its
+ * picture's name in DATA/icons/models. */
 typedef struct {
 	char *model;      /* Open Firmware's: PowerBook6,2 */
 	char *name;       /* PowerBook G4 12-inch */
 	char *detail;     /* Late 2003 ... */
-	char *kind;       /* PowerBook */
+	char *kind;       /* PowerBook, iMac, Power Mac, Cube... */
 	char *icon;
 } Machine;
 const Machine *sui_machine(void);
 GdkPixbuf *sui_machine_picture(int size);
+gboolean sui_machine_is_laptop(void);       /* a PowerBook or an iBook: a trackpad, a battery */
 
 /* The wallpaper at w x h (filled, centred), frosted and dimmed, as the login window
  * shows it. file NULL: the default (Aoraki at sunset). */
