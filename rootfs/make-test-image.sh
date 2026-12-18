@@ -30,7 +30,12 @@ log "Configuring for the emulated G4"
 release="$(cat "$KOUT/release")"
 moddir="$ROOTFS/lib/modules"; [ -L "$ROOTFS/lib" ] && moddir="$ROOTFS/usr/lib/modules"
 sudo mkdir -p "$moddir"
-sudo cp -a "$KOUT/modules/lib/modules/$release" "$moddir/"
+# (modules.tar: kernel/build.sh; a modules/ folder from kernels built before)
+if [ -f "$KOUT/modules.tar" ]; then
+  sudo tar -xf "$KOUT/modules.tar" -C "$moddir" --strip-components=2 "lib/modules/$release"
+else
+  sudo cp -a "$KOUT/modules/lib/modules/$release" "$moddir/"
+fi
 
 sudo tee "$ROOTFS/etc/fstab" >/dev/null <<'EOF'
 /dev/sda   /   ext4   noatime   0 1

@@ -52,7 +52,12 @@ sudo unsquashfs -q -f -d "$M" "$T/cd/g4linux/root.sfs" >/dev/null || exit 1
 rootdev="/dev/sda$rn"
 echo "$rootdev / ext4 noatime 0 1" | sudo tee "$M/etc/fstab" >/dev/null
 sudo install -D -m 0644 "$ROOT/out/kernel/current/vmlinux" "$M/boot/vmlinux-$release"
-sudo mkdir -p "$M/lib/modules"; sudo cp -a "$ROOT/out/kernel/current/modules/lib/modules/$release" "$M/lib/modules/"
+sudo mkdir -p "$M/lib/modules"
+if [ -f "$ROOT/out/kernel/current/modules.tar" ]; then   # (kernel/build.sh; a modules/ folder before)
+	sudo tar -xf "$ROOT/out/kernel/current/modules.tar" -C "$M/lib/modules" --strip-components=2 "lib/modules/$release"
+else
+	sudo cp -a "$ROOT/out/kernel/current/modules/lib/modules/$release" "$M/lib/modules/"
+fi
 sudo install -D -m 0755 "$ROOT/branding/system/g4-macos-boot" "$M/usr/libexec/g4linux/g4-macos-boot"
 # Run before the system's own init: g4-macos-boot on the disk, said on the serial console.
 {

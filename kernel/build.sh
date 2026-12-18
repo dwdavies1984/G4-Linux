@@ -145,9 +145,15 @@ release="$("${KMAKE[@]}" -s kernelrelease)"
 "${CROSS_COMPILE}strip" -o "$OUT/vmlinux" "$BUILD/vmlinux"
 cp "$BUILD/System.map" "$OUT/System.map"
 cp "$BUILD/.config" "$OUT/config"
-"${KMAKE[@]}" -s modules_install INSTALL_MOD_PATH="$OUT/modules" INSTALL_MOD_STRIP=1
-"${KMAKE[@]}" -s M="$APFS_SRC" modules_install INSTALL_MOD_PATH="$OUT/modules" INSTALL_MOD_DIR=extra INSTALL_MOD_STRIP=1
+# The modules are installed on the VM's own disk and kept in out/ as modules.tar, which
+# forge/overlay.sh packs into the kernel's package. out/ is on the Mac's disk, whose
+# file system doesn't tell xt_RATEEST.ko from xt_rateest.ko (nor xt_TCPMSS.ko from
+# xt_tcpmss.ko): a modules/ folder there kept only one of each.
+MSTAGE="$BUILD/modules-out"; rm -rf "$MSTAGE"
+"${KMAKE[@]}" -s modules_install INSTALL_MOD_PATH="$MSTAGE" INSTALL_MOD_STRIP=1
+"${KMAKE[@]}" -s M="$APFS_SRC" modules_install INSTALL_MOD_PATH="$MSTAGE" INSTALL_MOD_DIR=extra INSTALL_MOD_STRIP=1
+tar -C "$MSTAGE" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=go-w -cf "$OUT/modules.tar" lib
 printf '%s\n' "$release" > "$OUT/release"
 # out/kernel/current is the single-processor kernel, current-smp the dual one.
 ln -sfn "$KERNEL_VERSION$FSUF" "$ROOT/out/kernel/current$FSUF"
-echo "   kernel $release: vmlinux $(du -h "$OUT/vmlinux" | cut -f1), modules $(du -sh "$OUT/modules" | cut -f1)"
+echo "   kernel $release: vmlinux $(du -h "$OUT/vmlinux" | cut -f1), modules $(du -h "$OUT/modules.tar" | cut -f1)"

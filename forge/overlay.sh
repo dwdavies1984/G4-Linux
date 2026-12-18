@@ -132,8 +132,16 @@ for kflav in "" -smp; do
   [ -f "$kdir/metadata.xml" ] || cp "$ROOT/overlay/sys-kernel/g4linux-kernel/metadata.xml" "$kdir/"
   kout="$WORK/distfiles/$kpn-$kpv.tar.xz"
   if [ ! -s "$kout" ] || [ "$kcur/vmlinux" -nt "$kout" ]; then
-    tar -C "$kcur" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
-        -cf - vmlinux System.map config release modules | xz -T0 -6 > "$kout.part"
+    # The modules from modules.tar, unpacked on the VM's own disk (kernel/build.sh: a
+    # modules/ folder on the Mac's disk loses xt_RATEEST.ko or xt_rateest.ko); a
+    # modules/ folder only from kernels built before.
+    kmod="$kcur"
+    if [ -f "$kcur/modules.tar" ]; then
+      kmod="$(mktemp -d)"; mkdir "$kmod/modules"; tar -xf "$kcur/modules.tar" -C "$kmod/modules"
+    fi
+    tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+        -C "$kcur" -cf - vmlinux System.map config release -C "$kmod" modules | xz -T0 -6 > "$kout.part"
+    [ "$kmod" = "$kcur" ] || rm -rf "$kmod"
     mv "$kout.part" "$kout"
   fi
   python3 - "$kout" "$kdir/Manifest" <<'PY3'
