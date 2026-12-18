@@ -1,0 +1,52 @@
+appletouch: leave quiet sensors out of the position on the 2005 PowerBook pads
+
+The trackpads of the 2005 PowerBooks and iBook G4 (Fountain, Geyser 1 and 2) are
+read as two rows of capacitive sensors, each value the change since the finger
+came down. The kernel's own notes say these sensors are "very sensitive to heat,
+and will generate a lot of noise when the temperature changes".
+
+Since the smoothing of 2014 (739204bc9577, made on later MacBooks' pads), every
+sensor counts towards the position, however little it reads: the threshold only
+decides how many fingers there are. On these older pads a sensor far from the
+finger that drifts a few counts now pulls the position towards it, and because
+the drift comes and goes the pointer jitters. Before 2014 the driver left the
+sensors below the threshold out of the position.
+
+Do so again on the pads that use the Geyser 1/2 handler (the G4 laptops' ones),
+before the smoothing. The MacBooks' Geyser 3 and 4 pads are unchanged. The
+threshold module parameter (writable at run time, /sys/module/appletouch/
+parameters/threshold, default 5) becomes the noise gate it was.
+
+Seen on a tester's 12-inch PowerBook G4 1.5 GHz (PowerBook6,8): a jittery pointer
+under Linux on a pad that behaves under Mac OS X 10.5. Not yet tried there: build
+it, and compare the pointer with a still finger and slow moves, at threshold 5,
+then 7 and 9, cold and after half an hour's work.
+
+Signed-off-by: (to be added after testing)
+
+--- a/drivers/input/mouse/appletouch.c
++++ b/drivers/input/mouse/appletouch.c
+@@ -389,8 +389,21 @@
+ 
+ 	memset(dev->smooth, 0, 4 * sizeof(dev->smooth[0]));
+ 	/* Pull base values, scaled up to help avoid truncation errors. */
+-	for (i = 0; i < nb_sensors; i++)
+-		dev->smooth[i + 4] = xy_sensors[i] << ATP_SCALE;
++	for (i = 0; i < nb_sensors; i++) {
++		int v = xy_sensors[i];
++
++		/*
++		 * The Fountain and Geyser 1 and 2 pads (the PowerBooks and iBook
++		 * of 2005) drift with heat, and a sensor far from the finger that
++		 * reads a few counts pulls the position towards it: the pointer
++		 * jitters.  Leave the sensors below the threshold out of the
++		 * position on these, as this driver did before the smoothing.
++		 */
++		if (dev->info->callback == atp_complete_geyser_1_2 &&
++		    v < threshold)
++			v = 0;
++		dev->smooth[i + 4] = v << ATP_SCALE;
++	}
+ 	memset(&dev->smooth[nb_sensors + 4], 0, 4 * sizeof(dev->smooth[0]));
+ 
+ 	for (pass = 0; pass < 4; pass++) {

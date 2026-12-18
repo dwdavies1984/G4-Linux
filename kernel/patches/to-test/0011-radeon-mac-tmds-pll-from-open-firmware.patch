@@ -1,0 +1,64 @@
+radeon: on a Mac, keep Open Firmware's TMDS PLL setting (the Mac mini's DVI)
+
+A Mac's Radeon has no PC BIOS ("No TMDS info found in BIOS"), so radeon programs
+the internal TMDS transmitter's PLL (TMDS_PLL_CNTL) from default_tmds_pll[], a
+PC card's values, whenever it sets a mode on a digital output. radeonfb, which
+drove these Macs' digital screens for years, never wrote TMDS_PLL_CNTL at all:
+Open Firmware's setting stayed.
+
+A tester's Mac mini G4 showed nothing on a digital screen on its DVI port once
+radeon took over, and worked through the same port's analog side (Apple's VGA
+adapter). Another mini (PowerMac10,1, "mini internal tmds": the DVI port's
+digital side is the RV280's own transmitter) read its screen's EDID over the
+port's DDC lines and drove it at 1920x1080 through the adapter, so the
+connector is found; what differs on the digital side is the transmitter's
+set-up. (In 2007 X's radeon driver also left a mini's DVI dark, and the cure
+then was to let the framebuffer driver set the mode.)
+
+When Open Firmware has the internal TMDS transmitter running as radeon starts (a
+digital screen was on the DVI port at the chime: FP_GEN_CNTL's TMDS_EN set), use
+Open Firmware's PLL setting for every clock. Otherwise nothing changes: no digital
+screen at start-up, any Mac whose Radeon has a BIOS, every PC. Only machines
+whose digital output is the internal transmitter are concerned: the first Mac
+mini (PowerMac10,1), the DVI Titaniums (PowerBook3,4 and 3,5) and some Power Mac
+G4s. LVDS panels and the external (SiI164) transmitters of the aluminium
+PowerBooks and the late 2005 mini (PowerMac10,2) use other paths.
+
+Not yet tried on a mini: build it, boot a mini with a digital screen on DVI, and
+look for "TMDS PLL: Open Firmware's setting" in the kernel's log. Read the
+register first under Safe graphics (g4-report --facts prints it), and compare.
+
+Signed-off-by: (to be added after testing)
+
+--- a/drivers/gpu/drm/radeon/radeon_combios.c
++++ b/drivers/gpu/drm/radeon/radeon_combios.c
+@@ -1302,6 +1302,29 @@
+ 	struct radeon_device *rdev = dev->dev_private;
+ 	int i;
+ 
++#ifdef CONFIG_PPC_PMAC
++	/*
++	 * A Mac's Radeon has no PC BIOS, so no DFP table: the defaults below are
++	 * a PC card's.  When Open Firmware has the internal TMDS transmitter
++	 * running (a digital screen was on the DVI port at start-up), keep the
++	 * TMDS PLL setting it chose for this board, as radeonfb did (it kept
++	 * the start-up value of TMDS_PLL_CNTL), for every clock.  Bit 22 of
++	 * TMDS_PLL_CNTL reads back inverted on the RV280.
++	 */
++	if (machine_is(powermac) && !rdev->bios &&
++	    (RREG32(RADEON_FP_GEN_CNTL) & RADEON_FP_TMDS_EN)) {
++		u32 pll = RREG32(RADEON_TMDS_PLL_CNTL);
++
++		if (rdev->family == CHIP_RV280)
++			pll ^= (1 << 22);
++		DRM_INFO("TMDS PLL: Open Firmware's setting 0x%08x\n", pll);
++		memset(tmds->tmds_pll, 0, sizeof(tmds->tmds_pll));
++		tmds->tmds_pll[0].freq = 0xffffffff;
++		tmds->tmds_pll[0].value = pll;
++		return true;
++	}
++#endif /* CONFIG_PPC_PMAC */
++
+ 	for (i = 0; i < 4; i++) {
+ 		tmds->tmds_pll[i].value =
+ 			default_tmds_pll[rdev->family][i].value;

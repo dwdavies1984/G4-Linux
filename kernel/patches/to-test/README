@@ -6,6 +6,18 @@ to 800x600 and back) the 12" PowerBook's GeForce FX stopped raising refresh inte
 so everything composited crawled. Test kernel: out/kernel-test/7.3.9-vblank. To test:
 boot it, run a game that switches mode, and check the refresh interrupts stay near 60/s.
 
+0011-radeon-mac-tmds-pll-from-open-firmware.patch: the Mac mini G4's DVI port stays dark on a
+digital screen (ervus' mini; VGA through Apple's adapter works). radeon programs a PC card's TMDS
+PLL value where radeonfb kept Open Firmware's. To test (Mac mini, digital screen on DVI, Help
+session): first under Safe graphics run g4-report --facts and note TMDS_PLL_CNTL; then boot this
+kernel normally and look for "TMDS PLL: Open Firmware's setting" in dmesg and a picture.
+
+0012-appletouch-quiet-sensors-out-of-the-position.patch: the 2005 PowerBooks' and iBook's USB
+trackpads (appletouch) jitter (Retro Mike's 12-inch 1.5 GHz, PowerBook6,8): since 2014 every
+sensor's noise counts towards the position. To test (Help session, his Mac): this kernel, then
+the pointer with a still finger and slow moves at threshold 5, 7 and 9 (writable at run time in
+/sys/module/appletouch/parameters/threshold), cold and warm.
+
 0013-appledisplay-adc-studio-displays.patch: the brightness of Apple's ADC Studio
 Displays (15" 05ac:9215, 17" 05ac:9217) and the 20" Cinema Display's other id
 (05ac:921b) through appledisplay, as the later Cinema Displays already have it: a
