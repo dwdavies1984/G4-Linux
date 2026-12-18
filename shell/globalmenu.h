@@ -258,7 +258,37 @@ static gboolean gm_has_hide(GMenuModel *model, int depth)
 	return FALSE;
 }
 
-/* The program's own menu with the shell's after all but its last part (Quit). */
+/* A part of the program's menu that holds its own Hide: copied, with the shell's Hide Others
+ * and Show All right after that Hide, together as on the Mac, and what followed it there
+ * (Quit, say) after a line of its own. */
+static void gm_append_split(GMenu *into, GMenuModel *part)
+{
+	GMenu *head = g_menu_new(), *tail = g_menu_new(), *cur = head;
+	for (int j = 0, n = g_menu_model_get_n_items(part); j < n; j++) {
+		g_autofree char *action = NULL;
+		GMenuItem *it = g_menu_item_new_from_model(part, j);
+		g_menu_append_item(cur, it);
+		g_object_unref(it);
+		if (cur == head && g_menu_model_get_item_attribute(part, j, G_MENU_ATTRIBUTE_ACTION, "s", &action) &&
+		    !strcmp(action, "app.hide")) {
+			for (int k = 0, nk = g_menu_model_get_n_items(G_MENU_MODEL(gm_app_others)); k < nk; k++) {
+				GMenuItem *o = g_menu_item_new_from_model(G_MENU_MODEL(gm_app_others), k);
+				g_menu_append_item(head, o);
+				g_object_unref(o);
+			}
+			cur = tail;
+		}
+	}
+	g_menu_append_section(into, NULL, G_MENU_MODEL(head));
+	if (g_menu_model_get_n_items(G_MENU_MODEL(tail)))
+		g_menu_append_section(into, NULL, G_MENU_MODEL(tail));
+	g_object_unref(head);
+	g_object_unref(tail);
+}
+
+/* The program's own menu with the shell's: Hide Others and Show All right after the
+ * program's own Hide; or, if it has none, Hide, Hide Others and Show All after all but
+ * its last part (Quit). */
 static void gm_appmerge(GMenus *m)
 {
 	g_menu_remove_all(m->appmerged);
@@ -267,7 +297,24 @@ static void gm_appmerge(GMenus *m)
 		g_autoptr(GMenuModel) s = g_menu_model_get_item_link(m->appmodel, i, G_MENU_LINK_SECTION);
 		sections += s != NULL;
 	}
-	GMenuModel *ours = G_MENU_MODEL(gm_has_hide(m->appmodel, 0) ? gm_app_others : gm_app_items);
+	if (gm_has_hide(m->appmodel, 0)) {
+		if (sections < n) {        /* (its items not in parts: one part) */
+			gm_append_split(m->appmerged, m->appmodel);
+			return;
+		}
+		for (int i = 0; i < n; i++) {
+			g_autoptr(GMenuModel) s = g_menu_model_get_item_link(m->appmodel, i, G_MENU_LINK_SECTION);
+			if (gm_has_hide(s, 1)) {
+				gm_append_split(m->appmerged, s);
+			} else {
+				GMenuItem *it = g_menu_item_new_from_model(m->appmodel, i);
+				g_menu_append_item(m->appmerged, it);
+				g_object_unref(it);
+			}
+		}
+		return;
+	}
+	GMenuModel *ours = G_MENU_MODEL(gm_app_items);
 	if (sections == n && n > 1) {
 		for (int i = 0; i < n; i++) {
 			if (i == n - 1)
@@ -458,6 +505,29 @@ static GtkAccelLabel *gm_accel_label(GtkWidget *item)
 	return al;
 }
 
+/* The keys the Mac writes as signs rather than names: ⌘⌫ where GTK writes ⌘Backspace.
+ * GTK writes a key that is a character as that character, so the label is given the
+ * sign's own (Unicode) key to show; the shortcut itself stays the program's. */
+static gunichar gm_key_sign(guint key)
+{
+	switch (key) {
+	case GDK_KEY_BackSpace: return 0x232B;                       /* ⌫ */
+	case GDK_KEY_Delete: case GDK_KEY_KP_Delete: return 0x2326;  /* ⌦ */
+	case GDK_KEY_Return: case GDK_KEY_KP_Enter: return 0x21A9;   /* ↩ */
+	case GDK_KEY_Escape: return 0x238B;                          /* ⎋ */
+	case GDK_KEY_Tab: case GDK_KEY_ISO_Left_Tab: return 0x21E5;  /* ⇥ */
+	case GDK_KEY_Left: return 0x2190;                            /* ← */
+	case GDK_KEY_Up: return 0x2191;                              /* ↑ */
+	case GDK_KEY_Right: return 0x2192;                           /* → */
+	case GDK_KEY_Down: return 0x2193;                            /* ↓ */
+	case GDK_KEY_Page_Up: return 0x21DE;                         /* ⇞ */
+	case GDK_KEY_Page_Down: return 0x21DF;                       /* ⇟ */
+	case GDK_KEY_Home: return 0x2196;                            /* ↖ */
+	case GDK_KEY_End: return 0x2198;                             /* ↘ */
+	}
+	return 0;
+}
+
 static void gm_keys_mac(GtkWidget *item)
 {
 	GtkAccelLabel *al = gm_accel_label(item);
@@ -466,8 +536,15 @@ static void gm_keys_mac(GtkWidget *item)
 	if (al)
 		gtk_accel_label_get_accel(al, &key, &mods);
 	const GdkModifierType ours = GDK_SHIFT_MASK | GDK_CONTROL_MASK | GDK_MOD1_MASK;
-	if (!key || !(mods & GDK_MOD1_MASK) || !(mods & (GDK_SHIFT_MASK | GDK_CONTROL_MASK)) || (mods & GDK_MODIFIER_MASK & ~ours))
+	gunichar sign = key ? gm_key_sign(key) : 0;
+	gboolean reorder = key && (mods & GDK_MOD1_MASK) && (mods & (GDK_SHIFT_MASK | GDK_CONTROL_MASK)) &&
+			   !(mods & GDK_MODIFIER_MASK & ~ours);
+	if (!sign && !reorder)
 		return;
+	if (sign && !reorder) {
+		gtk_accel_label_set_accel(al, gdk_unicode_to_keyval(sign), mods);
+		return;
+	}
 	const GdkModifierType gtk_order[3] = {GDK_SHIFT_MASK, GDK_CONTROL_MASK, GDK_MOD1_MASK};
 	const GdkModifierType mac_order[3] = {GDK_MOD1_MASK, GDK_SHIFT_MASK, GDK_CONTROL_MASK};
 	const char *mac_names[3] = {"⌥", "⇧", "⌘"};
@@ -481,6 +558,8 @@ static void gm_keys_mac(GtkWidget *item)
 			j++;
 		*place[i] = (char *)mac_names[j++];
 	}
+	if (sign)   /* (setting the key only clears the label, to be made later: made now, below) */
+		gtk_accel_label_set_accel(al, gdk_unicode_to_keyval(sign), mods);
 	gtk_accel_label_refetch(al);
 	for (int i = 0; i < 3; i++)
 		*place[i] = keep[i];

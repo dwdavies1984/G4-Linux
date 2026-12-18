@@ -33,7 +33,21 @@ static GPtrArray *thumb_queue;          /* flowbox children still to get their p
 
 /* ---- The wallpaper ---- */
 
-/* The one chosen, or G4 Linux's first (as g4-shell and the lock screen find it). */
+/* G4 Linux's default: the first of these there is (as g4-shell and the lock screen find it). */
+static char *default_wallpaper(void)
+{
+	const char *first[] = {"/wallpapers/aoraki-dusk.jpg", "/wallpapers/split-apple.jpg", "/wallpapers/tasman.jpg", "/wallpapers/AltiVec.jpg"};
+	for (guint i = 0; i < G_N_ELEMENTS(first); i++) {
+		g_autofree char *rel = g_strconcat(DATA, first[i], NULL);
+		char *p = sys_path(rel);
+		if (g_file_test(p, G_FILE_TEST_EXISTS))
+			return p;
+		g_free(p);
+	}
+	return NULL;
+}
+
+/* The one chosen, or G4 Linux's default. */
 static char *current_wallpaper(void)
 {
 	g_autofree char *f = config_path("wallpaper");
@@ -44,15 +58,7 @@ static char *current_wallpaper(void)
 			return chosen;
 		g_free(chosen);
 	}
-	const char *first[] = {"/wallpapers/aoraki-dusk.jpg", "/wallpapers/split-apple.jpg", "/wallpapers/tasman.jpg", "/wallpapers/AltiVec.jpg"};
-	for (guint i = 0; i < G_N_ELEMENTS(first); i++) {
-		g_autofree char *rel = g_strconcat(DATA, first[i], NULL);
-		char *p = sys_path(rel);
-		if (g_file_test(p, G_FILE_TEST_EXISTS))
-			return p;
-		g_free(p);
-	}
-	return NULL;
+	return default_wallpaper();
 }
 
 /* "10.5-Leopard.jpg" -> "10.5 Leopard", as the menu bar's window names them. */
@@ -78,10 +84,116 @@ static char *picture_name(const char *file)
 
 static int by_version(gconstpointer a, gconstpointer b) { return strverscmp(*(char **)a, *(char **)b); }
 
-/* G4 Linux's wallpapers (less any the system hides), then the person's own in
- * ~/Pictures/Wallpapers: what the menu bar's Wallpaper window shows. */
+/* ---- G4 Linux's photographs: their order and credits (wallpapers/CREDITS.md) ---- */
+
+typedef struct {
+	char *place, *photographer, *licence;
+} Credit;
+
+static GHashTable *credits;        /* file name -> Credit */
+static GPtrArray *credit_order;    /* the file names, as CREDITS.md lists them */
+static char *default_name;         /* the default's file name */
+static GtkWidget *credit_label;
+
+static void credit_free(gpointer p)
+{
+	Credit *c = p;
+	g_free(c->place);
+	g_free(c->photographer);
+	g_free(c->licence);
+	g_free(c);
+}
+
+/* A table cell as words: Markdown's links kept as their text ("[CC BY 2.0](https://…)" ->
+ * "CC BY 2.0"), code marks dropped, kept short. Shown as text, never as markup. */
+static char *cell_words(const char *s)
+{
+	GString *o = g_string_new(NULL);
+	for (const char *p = s; *p;) {
+		const char *mid = *p == '[' ? strstr(p, "](") : NULL, *end = mid ? strchr(mid + 2, ')') : NULL;
+		if (mid && end) {
+			g_string_append_len(o, p + 1, mid - p - 1);
+			p = end + 1;
+		} else {
+			if (*p != '`')
+				g_string_append_c(o, *p);
+			p++;
+		}
+	}
+	char *w = g_strstrip(g_string_free(o, FALSE));
+	if (g_utf8_strlen(w, -1) > 120) {
+		char *t = g_strdup_printf("%.*s…", (int)(g_utf8_offset_to_pointer(w, 119) - w), w);
+		g_free(w);
+		w = t;
+	}
+	return w;
+}
+
+/* CREDITS.md's table: | `NAME.jpg` (a note) | Place | Photographer | Licence | Source | Changes | */
+static void credits_load(void)
+{
+	if (credits)
+		return;
+	credits = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, credit_free);
+	credit_order = g_ptr_array_new_with_free_func(g_free);
+	g_autofree char *dflt = default_wallpaper();
+	default_name = dflt ? g_path_get_basename(dflt) : NULL;
+	g_autofree char *path = sys_path(DATA "/wallpapers/CREDITS.md"), *text = NULL;
+	if (!g_file_get_contents(path, &text, NULL, NULL) || !g_utf8_validate(text, -1, NULL))
+		return;
+	g_auto(GStrv) lines = g_strsplit(text, "\n", -1);
+	for (int i = 0; lines[i]; i++) {
+		if (!g_str_has_prefix(lines[i], "| `"))
+			continue;
+		g_auto(GStrv) cell = g_strsplit(lines[i], "|", -1);
+		if (g_strv_length(cell) < 6)
+			continue;
+		const char *a = strchr(cell[1], '`'), *b = a ? strchr(a + 1, '`') : NULL;
+		g_autofree char *name = a && b && b > a + 1 ? g_strndup(a + 1, b - a - 1) : NULL;
+		if (!name || strchr(name, '/') || g_hash_table_contains(credits, name))
+			continue;
+		Credit *c = g_new0(Credit, 1);
+		c->place = cell_words(cell[2]);
+		c->photographer = cell_words(cell[3]);
+		c->licence = cell_words(cell[4]);
+		char *note = strstr(c->licence, " (");   /* "Public domain (dedication on the file page)" */
+		if (note)
+			*note = 0;
+		g_ptr_array_add(credit_order, g_strdup(name));
+		g_hash_table_insert(credits, g_steal_pointer(&name), c);
+	}
+}
+
+/* Where a picture of G4 Linux's comes: the default, the other photographs as CREDITS.md
+ * lists them, then AltiVec and Tasman (G4 Linux's own drawings), then any others (the
+ * Mac's, on personal builds) by name. */
+static int rank_of(const char *path)
+{
+	g_autofree char *base = g_path_get_basename(path);
+	if (default_name && !strcmp(base, default_name))
+		return 0;
+	for (guint i = 0; i < credit_order->len; i++)
+		if (!strcmp(base, credit_order->pdata[i]))
+			return 1 + (int)i;
+	if (!strcmp(base, "AltiVec.jpg"))
+		return 900;
+	if (!strcmp(base, "tasman.jpg"))
+		return 901;
+	return 1000;
+}
+
+static int by_place(gconstpointer a, gconstpointer b)
+{
+	const char *x = *(char **)a, *y = *(char **)b;
+	int rx = rank_of(x), ry = rank_of(y);
+	return rx != ry ? (rx < ry ? -1 : 1) : strverscmp(x, y);
+}
+
+/* G4 Linux's wallpapers (less any the system hides), in their order (by_place), then the
+ * person's own in ~/Pictures/Wallpapers by name: what the menu bar's Wallpaper window shows. */
 static GPtrArray *all_wallpapers(void)
 {
+	credits_load();
 	GPtrArray *files = g_ptr_array_new_with_free_func(g_free);
 	g_autofree char *sys = sys_path(DATA "/wallpapers");
 	g_autofree char *own = g_build_filename(g_get_home_dir(), "Pictures", "Wallpapers", NULL);
@@ -96,7 +208,7 @@ static GPtrArray *all_wallpapers(void)
 			    !(d == 0 && hidden && g_strv_contains((const char *const *)hidden, n)))
 				g_ptr_array_add(files, g_build_filename(dirs[d], n, NULL));
 		if (files->len > from)
-			qsort(files->pdata + from, files->len - from, sizeof(gpointer), by_version);
+			qsort(files->pdata + from, files->len - from, sizeof(gpointer), d == 0 ? by_place : by_version);
 	}
 	return files;
 }
@@ -188,6 +300,32 @@ static void select_current(void)
 		if (!g_strcmp0(g_object_get_data(G_OBJECT(k->data), "file"), now))
 			gtk_flow_box_select_child(GTK_FLOW_BOX(flow), k->data);
 	g_list_free(kids);
+}
+
+/* Under the pictures: the selected photograph's place, photographer and licence (CREDITS.md). */
+static void update_credit(void)
+{
+	if (!credit_label)
+		return;
+	GList *sel = gtk_flow_box_get_selected_children(GTK_FLOW_BOX(flow));
+	const char *file = sel ? g_object_get_data(G_OBJECT(sel->data), "file") : NULL;
+	g_list_free(sel);
+	Credit *c = NULL;
+	if (file && credits) {
+		g_autofree char *dir = g_path_get_dirname(file), *base = g_path_get_basename(file);
+		g_autofree char *sys = sys_path(DATA "/wallpapers");
+		if (!g_strcmp0(dir, sys))
+			c = g_hash_table_lookup(credits, base);
+	}
+	g_autofree char *text = c ? g_strdup_printf("%s. Photo: %s, %s.", c->place, c->photographer, c->licence) : NULL;
+	gtk_label_set_text(GTK_LABEL(credit_label), text ? text : "");
+	gtk_widget_set_visible(credit_label, text != NULL);
+}
+
+static void on_selection(GtkFlowBox *f, gpointer u)
+{
+	(void)f; (void)u;
+	update_credit();
 }
 
 static void set_wallpaper(const char *file)
@@ -619,6 +757,10 @@ GtkWidget *desktop_build(void)
 	gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll), TRUE);
 	gtk_container_add(GTK_CONTAINER(scroll), flow);
 	group_add(g, scroll);
+	credit_label = note_new("");
+	gtk_widget_set_no_show_all(credit_label, TRUE);
+	group_add(g, credit_label);
+	g_signal_connect(flow, "selected-children-changed", G_CALLBACK(on_selection), NULL);
 	g_autoptr(GPtrArray) files = all_wallpapers();
 	for (guint i = 0; i < files->len; i++)
 		add_tile(files->pdata[i]);
