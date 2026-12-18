@@ -1,3 +1,6 @@
+# icons-1-r5: the App Store's "A" (and Software Update's) and Photos' petals go too: G4 Linux's
+#             own App Store, Software Update and Photos, matched by picture, not only by name
+#             (g4_replace); the build stops if a copy of a replaced picture is left.
 # icons-1-r4: G4 Linux's own Files, Browser and Mail (files/make-own-icons.py) in place of
 #             WhiteSur's Finder face, Safari compass and Mail, and their one-colour glyphs
 #             (g4_own_icons); the Dock's
@@ -101,39 +104,82 @@ g4_no_apple_logo() {
 	einfo "WhiteSur's icons with Apple's logo made neutral"
 }
 
-# G4 Linux's own Files, Browser and Mail (files/g4-*.svg, drawn in WhiteSur's tile by
-# make-own-icons.py): WhiteSur's are Apple's recognisable designs (the Finder's face, a
-# registered mark; Safari's compass; Mail), and its Mail was a blue that sat apart from the
-# Dock. Each of WhiteSur's pictures is overwritten where it is, so every name that links to
-# it (system-file-manager, org.gnome.Nautilus, web-browser, mail-client and the rest) shows
-# ours; and g4-files, Files' own icon name, is one more such link, so the Dock (its pictures
-# are made from these below) and Launchpad show the same Files.
+# G4 Linux's own pictures in place of WhiteSur's look-alikes of Apple's app designs: the
+# Finder's face, Safari's compass and Mail (r4), and the App Store's "A" and Photos' petals
+# (r5). Files, Browser, Mail and Photos are drawn by files/make-own-icons.py in WhiteSur's
+# tile; App Store and Software Update are G4 Linux's own already (branding/art/apps).
+#
+# g4_replace WS OURS NAME...: the pictures these names show in WhiteSur (each name's file in
+# its app folders, or the file it links to) are to become files/OURS.svg, and so is every
+# other copy of the same picture anywhere in the theme, found by content (g4_replace_all
+# does it, in one pass for them all). Every name that links to them (system-software-install,
+# org.gnome.Photos, multimedia-photo-manager, shotwell and the rest) then shows ours, at
+# every size. The build stops if a copy of any of them is left, or if a name doesn't show ours.
+declare -gA G4_REPLACE=()        # a picture's sha256 -> the file of ours that replaces it
+declare -ga G4_REPLACE_NAMES=()  # NAME:OURS, to check afterwards
+g4_app_svgs() {   # g4_app_svgs WS NAME: NAME.svg in WhiteSur's app (and preferences) folders, NUL-separated
+	find "$1" \( -path '*/apps/scalable/*' -o -path '*/apps@2x/scalable/*' -o -path '*/preferences/*' \) -name "$2.svg" -print0
+}
+g4_replace() {
+	local ws=$1 ours=$2 n f t sum found=0
+	shift 2
+	for n in "$@"; do
+		G4_REPLACE_NAMES+=("${n}:${ours}")
+		while IFS= read -r -d '' f; do
+			found=1
+			t=$(readlink -f "${f}") || continue
+			[[ -f ${t} ]] || continue
+			cmp -s "${t}" "${FILESDIR}/${ours}.svg" && continue    # (ours already)
+			sum=$(sha256sum < "${t}") || die
+			G4_REPLACE[${sum%% *}]=${ours}
+		done < <(g4_app_svgs "${ws}" "${n}")
+	done
+	[[ ${found} = 1 ]] || die "WhiteSur has none of: $*"
+}
+g4_replace_all() {
+	local ws=$1 sum f n ours
+	# One pass over the whole theme: each file that is one of those pictures becomes ours.
+	while read -r sum f; do
+		ours=${G4_REPLACE[${sum}]:-}
+		[[ -n ${ours} ]] && { cp "${FILESDIR}/${ours}.svg" "${f}" || die; }
+	done < <(find "${ws}" -type f -name '*.svg' -print0 | xargs -0 sha256sum)
+	# None of them left anywhere, and every name shows ours.
+	while read -r sum f; do
+		[[ -n ${G4_REPLACE[${sum}]:-} ]] && die "${f#${ws}/} is still a picture G4 Linux replaces (${G4_REPLACE[${sum}]})"
+	done < <(find "${ws}" -type f -name '*.svg' -print0 | xargs -0 sha256sum)
+	for n in "${G4_REPLACE_NAMES[@]}"; do
+		ours=${n#*:}; n=${n%%:*}
+		while IFS= read -r -d '' f; do
+			cmp -s "$(readlink -f "${f}")" "${FILESDIR}/${ours}.svg" || die "${f#${ws}/} doesn't show G4 Linux's own ${ours#g4-}"
+		done < <(g4_app_svgs "${ws}" "${n}")
+	done
+}
+
 g4_own_icons() {
-	local ws=$1 f
-	while IFS= read -r -d '' f; do
-		case ${f##*/} in
-		file-manager.svg) cp "${FILESDIR}/g4-files.svg" "${f}" || die ;;
-		web-browser.svg|safari.svg) cp "${FILESDIR}/g4-browser.svg" "${f}" || die ;;
-		internet-mail.svg) cp "${FILESDIR}/g4-mail.svg" "${f}" || die ;;
-		esac
-	done < <(find "${ws}" -type f \( -name file-manager.svg -o -name web-browser.svg -o -name safari.svg \
-		-o -name internet-mail.svg \) -print0)
+	local ws=$1
+	g4_replace "${ws}" g4-files system-file-manager
+	g4_replace "${ws}" g4-browser web-browser safari
+	g4_replace "${ws}" g4-mail mail-client
+	g4_replace "${ws}" g4-store system-software-install softwarecenter softwarecenter-debian softwarecenter-ubuntu software-properties
+	g4_replace "${ws}" g4-update system-software-update
+	g4_replace "${ws}" g4-photos multimedia-photo-manager shotwell
+	g4_replace_all "${ws}"
+	# Files' own name, for anything that asks the theme for it.
 	ln -sf file-manager.svg "${ws}/apps/scalable/g4-files.svg" || die
-	# Their one-colour glyphs too (menus, sidebars): the Finder's face and Safari's compass,
-	# each one file that nautilus-symbolic, internet-web-browser-symbolic and the rest link to.
-	# (Before the 16-pixel pictures are made from the symbolic icons, below.)
+	# Files' and Browser's one-colour glyphs (menus, sidebars): the Finder's face and Safari's
+	# compass, each one file that nautilus-symbolic, internet-web-browser-symbolic and the rest
+	# link to. (Before the 16-pixel pictures are made from the symbolic icons, below.) The App
+	# Store's and Photos' one-colour glyphs are generic (squares, a camera): left be.
 	cp "${FILESDIR}/g4-files-symbolic.svg" "${ws}/apps/symbolic/system-file-manager-symbolic.svg" || die
 	cp "${FILESDIR}/g4-browser-symbolic.svg" "${ws}/apps/symbolic/web-browser-symbolic.svg" || die
-	# Every name that shows them must now show ours.
 	local n want
-	for n in scalable/system-file-manager:g4-files scalable/g4-files:g4-files scalable/web-browser:g4-browser \
-		scalable/safari:g4-browser scalable/mail-client:g4-mail symbolic/nautilus-symbolic:g4-files-symbolic \
-		symbolic/org.gnome.Nautilus-symbolic:g4-files-symbolic symbolic/internet-web-browser-symbolic:g4-browser-symbolic; do
+	for n in nautilus-symbolic:g4-files-symbolic org.gnome.Nautilus-symbolic:g4-files-symbolic \
+		internet-web-browser-symbolic:g4-browser-symbolic; do
 		want=${n#*:}; n=${n%%:*}
-		cmp -s "$(readlink -f "${ws}/apps/${n}.svg")" "${FILESDIR}/${want}.svg" ||
+		cmp -s "$(readlink -f "${ws}/apps/symbolic/${n}.svg")" "${FILESDIR}/${want}.svg" ||
 			die "${n} doesn't show G4 Linux's own ${want#g4-}"
 	done
-	einfo "G4 Linux's own Files, Browser and Mail in place of WhiteSur's"
+	einfo "G4 Linux's own Files, Browser, Mail, App Store, Software Update and Photos in place of WhiteSur's"
 }
 
 src_install() {

@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """G4 Linux's own Files, Browser and Mail icons, in WhiteSur's tile (a 56-pixel rounded
 square, radius 13, on a 64-pixel canvas, a soft shadow under it), so they sit with the
-rest of the Dock, and Files' and Browser's one-colour (symbolic) glyphs. Written here as SVG:
-g4-files.svg, g4-browser.svg, g4-mail.svg, g4-files-symbolic.svg, g4-browser-symbolic.svg.
+rest of the Dock, and Files' and Browser's one-colour (symbolic) glyphs; and Photos (a stack
+of photographs). Written here as SVG: g4-files.svg, g4-browser.svg, g4-mail.svg,
+g4-files-symbolic.svg, g4-browser-symbolic.svg, g4-photos.svg. (App Store is G4 Linux's own
+already: branding/art/apps/store.svg, copied here as g4-store.svg.)
 The G4 rainbow is G4 Linux's mark's (branding/art/menu-g4.svg)."""
 import math
 
@@ -80,6 +82,24 @@ def mail():
     return tile("#5ea7ee", "#2f74cf", body, defs)
 
 
+def photos():
+    # A stack of photographs, fanned, Aoraki at dusk on the top one: G4 Linux's Photos.
+    defs = '''<linearGradient id="sky" x1="0" y1="22" x2="0" y2="40" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#f6a65a"/><stop offset=".55" stop-color="#f3c98b"/><stop offset="1" stop-color="#9cc4e8"/></linearGradient>
+<linearGradient id="peak" x1="0" y1="24" x2="0" y2="44" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#5d6f8f"/><stop offset="1" stop-color="#2f3e5c"/></linearGradient>
+<filter id="card" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation=".7"/></filter>'''
+    def card(angle, dx, dy, inner):
+        return (f'<g transform="rotate({angle} 32 33) translate({dx} {dy})">'
+                f'<rect x="14.5" y="18.8" width="35" height="27" rx="1.6" fill="#000" opacity=".22" filter="url(#card)"/>'
+                f'<rect x="14.5" y="17.6" width="35" height="27" rx="1.6" fill="#fff"/>{inner}</g>')
+    faded = '<rect x="16.6" y="19.7" width="30.8" height="19.6" rx=".6" fill="#c9d6e3"/>'
+    top = ('<rect x="16.6" y="19.7" width="30.8" height="19.6" rx=".6" fill="url(#sky)"/>'
+           '<path d="M16.6 39.3 25 29.5l3 2.6 6.4-8.6 5.2 6.3 2.3-1.8 5.5 11.3z" fill="url(#peak)"/>'
+           '<path d="m34.4 23.5 2.6 3.1-1.5-.5-1.3 1.6-.8-1.4-1.4.8z" fill="#fff" opacity=".9"/>'
+           '<circle cx="21.5" cy="24.2" r="1.7" fill="#fff4dc" opacity=".9"/>')
+    body = card(-11, -1.2, .6, faded) + card(7, 1.4, -.4, faded) + card(-1.5, 0, 0, top)
+    return tile("#eaf4fd", "#c7def3", body, defs)
+
+
 def symbolic(body):
     # One colour, filled shapes only (GTK colours symbolic icons by filling their paths).
     return f'''<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
@@ -105,7 +125,8 @@ def browser_symbolic():
 
 
 for name, svg in (("g4-files", files()), ("g4-browser", browser()), ("g4-mail", mail()),
-                  ("g4-files-symbolic", files_symbolic()), ("g4-browser-symbolic", browser_symbolic())):
+                  ("g4-files-symbolic", files_symbolic()), ("g4-browser-symbolic", browser_symbolic()),
+                  ("g4-photos", photos())):
     with open(f"{name}.svg", "w") as f:
         f.write(svg)
     print(name)

@@ -459,10 +459,15 @@ static cairo_surface_t *icon_named(const char *name)
 {
 	/* The Mac's own picture if this system has it (a personal build), then the
 	 * Mac-style one (g4linux/icons, from WhiteSur), then G4 Linux's, then the icon
-	 * theme's. */
+	 * theme's. Launchpad (and the Dock, for a program running that it doesn't keep) asks
+	 * by the program's own icon name, g4-files or g4-store: the Dock's picture of it,
+	 * files or store, comes first then, so each program has one picture everywhere. */
 	g_autofree char *mac = g_strconcat(DATA "/icons/mac/", name, ".png", NULL);
 	g_autofree char *dock = g_strconcat(DATA "/icons/dock/", name, ".png", NULL);
 	g_autofree char *ours = g_strconcat(DATA "/icons/apps/", name, ".png", NULL);
+	gboolean g4 = g_str_has_prefix(name, "g4-") && name[3];
+	g_autofree char *mac_short = g4 ? g_strconcat(DATA "/icons/mac/", name + 3, ".png", NULL) : NULL;
+	g_autofree char *dock_short = g4 ? g_strconcat(DATA "/icons/dock/", name + 3, ".png", NULL) : NULL;
 	g_autoptr(GdkPixbuf) p = NULL;
 	if (name[0] == '/')
 		p = gdk_pixbuf_new_from_file(name, NULL);
@@ -470,6 +475,10 @@ static cairo_surface_t *icon_named(const char *name)
 		p = gdk_pixbuf_new_from_file(mac, NULL);
 	else if (g_file_test(dock, G_FILE_TEST_EXISTS))
 		p = gdk_pixbuf_new_from_file(dock, NULL);
+	else if (mac_short && g_file_test(mac_short, G_FILE_TEST_EXISTS))
+		p = gdk_pixbuf_new_from_file(mac_short, NULL);
+	else if (dock_short && g_file_test(dock_short, G_FILE_TEST_EXISTS))
+		p = gdk_pixbuf_new_from_file(dock_short, NULL);
 	else if (g_file_test(ours, G_FILE_TEST_EXISTS))
 		p = gdk_pixbuf_new_from_file(ours, NULL);
 	else
