@@ -68,6 +68,27 @@ page_is $LOG done 20
 check "An empty disk and a USB stick: the Mac's own disk is chosen, not the stick" grep -qx 'DISK=/dev/sda' "$FAKE_LOG"
 stop
 
+# A long install, left alone: the screen is kept awake (the X server's idle time stays short).
+xidle() {   # milliseconds since a key or the pointer was last used, as the idle watcher reads it
+	python3 -c '
+import ctypes
+x = ctypes.CDLL("libX11.so.6"); s = ctypes.CDLL("libXss.so.1")
+class I(ctypes.Structure):
+    _fields_ = [("window", ctypes.c_ulong), ("state", ctypes.c_int), ("kind", ctypes.c_int),
+                ("til_or_since", ctypes.c_ulong), ("idle", ctypes.c_ulong), ("mask", ctypes.c_ulong)]
+x.XOpenDisplay.restype = ctypes.c_void_p; x.XDefaultRootWindow.restype = ctypes.c_ulong
+d = x.XOpenDisplay(None); i = I(); s.XScreenSaverQueryInfo(ctypes.c_void_p(d), ctypes.c_ulong(x.XDefaultRootWindow(ctypes.c_void_p(d))), ctypes.byref(i))
+print(i.idle)'
+}
+: > "$FAKE_LOG"
+FAKE_SCENARIO=blank FAKE_SPEED=1.5 setsid $B/g4-installer > $LOG 2>&1 < /dev/null &
+page_is $LOG intro 10; sleep 2; xdotool key Return; page_is $LOG licence; xdotool key Return; page_is $LOG dest; sleep 1
+xdotool key Return; page_is $LOG ready; xdotool key Return; sleep 1; xdotool key Tab Return
+page_is $LOG install 10; sleep 16; idle=$(xidle)
+check "Installing, left alone for 16 s: the screen is kept awake (idle ${idle} ms)" test "${idle:-99999}" -lt 8000
+page_is $LOG done 40
+stop
+
 # A slow CD: the disks come while Introduction is up, and the only disk is too small.
 : > "$FAKE_LOG"
 FAKE_SCENARIO=small FAKE_PROBE_DELAY=2 setsid $B/g4-installer > $LOG 2>&1 < /dev/null &
@@ -79,6 +100,42 @@ check "...and Continue still goes on, though no disk is big enough" page_is $LOG
 xdotool key Return; page_is $LOG dest; sleep 1; xdotool key Return; sleep 1
 check "...and Destination keeps it there, saying the disk is too small" test "$(grep '^page: ' $LOG | tail -n 1)" = "page: dest"
 stop
+
+echo "== g4-install's copy, rsync stood in for (a scratch folder, nothing mounted)"
+copy_case() {   # copy_case EXIT ERROR-LINE...: copy_system with rsync failing so; its log -> $T/copy/log
+	local code=$1; shift
+	rm -rf $T/copy && mkdir -p $T/copy/target/usr/bin $T/copy/target/usr/libexec/g4linux
+	touch $T/copy/target/usr/bin/ping $T/copy/target/usr/libexec/g4linux/g4-activity-altivec
+	printf '%s\n' "$@" > $T/copy/errors
+	(
+		eval "$(sed -n '/^FILE_CAPS=(/,/^)/p; /^set_capabilities() {/,/^}/p; /^rsync_attrs_only() {/,/^}/p; /^copy_system() {/,/^}/p' $REPO/installer/g4-install)"
+		C=$T/copy ui=answers LIVE=$T/copy/live KERNEL_SKIP=() ROOTPART=/dev/g4-test
+		T=$C/target
+		exec 3>> $C/log
+		note() { echo "note: $*" >&3; }; fail() { echo "failed: $*" >&3; exit 1; }
+		progress() { :; }; mount() { :; }
+		rsync() { printf '  1,000  50%%  1.00MB/s  0:00:01\r  2,000  100%%  1.00MB/s  0:00:00\r'; cat "$C/errors" >&2; return "$code"; }
+		setcap() { echo "setcap $1 ${2#$C/target}" >&3; }
+		copy_system > /dev/null && echo copied >&3
+	)
+}
+XA='rsync: [receiver] rsync_xal_set: lsetxattr(""/mnt/g4/usr/bin/ping"","security.capability") failed: Operation not supported (95)'
+ACL='rsync: [receiver] set_acl: sys_acl_set_file(usr/share/g4linux, ACL_TYPE_ACCESS): Operation not supported (95)'
+SUM='rsync error: some files/attrs were not transferred (see previous errors) (code 23) at main.c(1338) [sender=3.2.7]'
+IO='rsync: [sender] read errors mapping "/mnt/cdrom/usr/lib/libwebkit2gtk-4.1.so.0": Input/output error (5)'
+copy_case 23 "$XA" "$ACL" "$SUM"
+check "Only extended attributes and ACLs not set (rsync's 23): the install carries on" grep -qx copied $T/copy/log
+check "...and says so in the log (2 of them)" grep -q '^note: copied; 2 extended attributes or ACLs' $T/copy/log
+check "...and sets the file capabilities again: cap_perfmon on Activity Monitor's helper, cap_net_raw on ping" \
+	bash -c "grep -qx 'setcap cap_perfmon=ep /usr/libexec/g4linux/g4-activity-altivec' $T/copy/log && grep -qx 'setcap cap_net_raw=ep /usr/bin/ping' $T/copy/log"
+copy_case 23 "$XA" "$IO" "$SUM"
+check "An extended attribute and a read error (23): the copy fails" bash -c "grep -q '^failed: Copying the system failed' $T/copy/log && ! grep -qx copied $T/copy/log"
+copy_case 23 "$SUM"
+check "rsync's 23 with no attribute errors named: fails" grep -q '^failed: Copying the system failed' $T/copy/log
+copy_case 11 'rsync error: error in file IO (code 11) at receiver.c(381) [receiver=3.2.7]'
+check "Any other rsync error (11): fails" grep -q '^failed: Copying the system failed' $T/copy/log
+copy_case 0
+check "A clean copy: copied, and the capabilities set as well" bash -c "grep -qx copied $T/copy/log && grep -q 'setcap cap_net_raw=ep' $T/copy/log"
 
 echo "== The Setup Assistant, before the login window (changing nothing)"
 G4_SETUP_DRY=1 G4_IWD_BUS=session dbus-run-session -- bash -c "

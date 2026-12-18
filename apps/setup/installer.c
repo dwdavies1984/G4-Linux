@@ -22,6 +22,7 @@
  */
 #include "setup-ui.h"
 
+#include <gdk/gdkx.h>
 #include <glib/gstdio.h>
 #include <math.h>
 #include <string.h>
@@ -263,12 +264,22 @@ static void show_remaining(void)
 	gtk_label_set_text(GTK_LABEL(inst_remaining), s);
 }
 
+/* The screen kept awake while it installs (half an hour from a CD, and someone may be
+ * watching): the idle watcher (apps/lock/idle.c) hears XResetScreenSaver, as a film's. */
+static void keep_awake(void)
+{
+	GdkDisplay *d = gdk_display_get_default();
+	if (GDK_IS_X11_DISPLAY(d))
+		XResetScreenSaver(GDK_DISPLAY_XDISPLAY(d));
+}
+
 static gboolean tick_remaining(gpointer u)
 {
 	(void)u;
 	if (!installing)
 		return G_SOURCE_REMOVE;
 	show_remaining();
+	keep_awake();
 	return G_SOURCE_CONTINUE;
 }
 

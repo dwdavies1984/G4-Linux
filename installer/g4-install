@@ -439,25 +439,71 @@ choose_kernel() {
 	note "kernel: $KERNEL_FLAVOUR ($cpus processor(s) in Open Firmware)"
 }
 
+# The file capabilities the system needs, set again after the copy: they're extended
+# attributes (security.capability), which a disk that couldn't take those (an ext4
+# without its security attributes) lost in the copy. "capabilities file" each.
+FILE_CAPS=(
+	"cap_perfmon=ep /usr/libexec/g4linux/g4-activity-altivec"   # Activity Monitor's AltiVec and cache counters
+	"cap_net_raw=ep /usr/bin/ping"                                # ping, without setuid
+)
+set_capabilities() {
+	local c f
+	command -v setcap >/dev/null || { note "(no setcap: file capabilities as copied)"; return 0; }
+	for c in "${FILE_CAPS[@]}"; do
+		f=${c#* }; c=${c%% *}
+		[ -e "$T$f" ] || continue
+		setcap "$c" "$T$f" >&3 2>&1 || note "(could not set $c on $f)"
+	done
+}
+
+# rsync_attrs_only ERRORS: rsync's errors (its standard error) were all extended
+# attributes or ACLs it couldn't set (rsync's 23, "some files/attrs were not
+# transferred"): every file is there, only some attributes aren't.
+rsync_attrs_only() {
+	local line n=0
+	while IFS= read -r line; do
+		case $line in
+			"rsync error: some files/attrs were not transferred"*) ;;
+			rsync:*xattr*|rsync:*xal_*|rsync:*_acl*|rsync:*acl_*) n=$((n + 1)) ;;
+			rsync*|"IO error"*|*"file has vanished"*) return 1 ;;
+		esac
+	done < "$1"
+	[ "$n" -gt 0 ]
+}
+
 copy_system() {
 	mkdir -p "$T"
 	mount -o noatime "$ROOTPART" "$T" || fail "Could not mount $ROOTPART."
-	local pct last=0
-	rsync -aHAXx --numeric-ids --no-inc-recursive --info=progress2 "${KERNEL_SKIP[@]}" "$LIVE/" "$T/" 2>&3 |
-		tr '\r' '\n' | while read -r _ pct _ eta _; do
+	local pct last=0 started=$SECONDS rc errs
+	errs=$(mktemp) || fail "Could not make a temporary file."
+	# (Its progress, a line rewritten after each \r, read as it comes: through tr it would
+	# wait for 4 KB at a time. Its errors to the log, and kept, to read below.)
+	rsync -aHAXx --numeric-ids --no-inc-recursive --info=progress2 "${KERNEL_SKIP[@]}" "$LIVE/" "$T/" 2> "$errs" |
+		while read -r -d $'\r' _ pct _; do
 			pct=${pct%\%}; [[ "$pct" =~ ^[0-9]+$ ]] || continue
 			# (rsync's figure can pass 100% while it finishes: files the live system
 			# wrote as it ran, links and attributes. Held at 99 until it's done.)
 			[ "$pct" -gt 99 ] && pct=99
 			[ "$pct" -gt "$last" ] || continue; last=$pct
-			# rsync's own estimate of the copy's time left (H:MM:SS), for the graphical
-			# installer's "About 8 minutes remaining".
-			if [ "$ui" = answers ] && [[ "$eta" =~ ^([0-9]+):([0-9][0-9]):([0-9][0-9])$ ]]; then
-				printf 'ETA %d\n' $(( 10#${BASH_REMATCH[1]} * 3600 + 10#${BASH_REMATCH[2]} * 60 + 10#${BASH_REMATCH[3]} ))
+			# The copy's time left, for the graphical installer's "About 8 minutes
+			# remaining": from its own pace so far. (rsync's estimate goes by the moment's
+			# rate, and climbs as the copy nears its end, where the files are small.)
+			if [ "$ui" = answers ] && [ "$pct" -ge 2 ]; then
+				printf 'ETA %d\n' $(( (SECONDS - started) * (100 - pct) / pct ))
 			fi
 			progress $((10 + pct * 70 / 100)) "Copying the system from the disc ($pct%)"
 		done
-	[ "${PIPESTATUS[0]}" = 0 ] || fail "Copying the system failed."
+	rc=${PIPESTATUS[0]}
+	cat "$errs" >&3
+	# Every file copied, only extended attributes or ACLs not set: carry on (a 98% install
+	# isn't thrown away for them), with the capabilities set again just below.
+	if [ "$rc" = 23 ] && rsync_attrs_only "$errs"; then
+		note "copied; $(grep -c '^rsync:' "$errs") extended attributes or ACLs couldn't be set on the new disk (above)"
+		rc=0
+	fi
+	rm -f "$errs"
+	[ "$rc" = 0 ] || fail "Copying the system failed."
+	set_capabilities
 }
 
 configure() {
