@@ -15,11 +15,12 @@ cd "$(dirname "$0")/../.."
 SRC=${1:-shell/g4-compositor.c}
 T=$(mktemp -d /tmp/compositor-glass.XXXXXX); mkdir -p $T/home/.config/g4linux; chmod 700 $T/home
 stop() { pkill -f "$T/g4-compositor" 2>/dev/null; for k in $(seq 1 50); do pgrep -f "$T/g4-compositor" >/dev/null || break; sleep 0.2; done; }
-cleanup() { stop; kill $WALL $WALL2 $GREEN $GREEN2 $MENU $MENU2 $FR $FI $FE 2>/dev/null; sleep 0.3; kill $X 2>/dev/null; wait 2>/dev/null; rm -rf $T; }
+cleanup() { stop; kill $WALL $WALL2 $GREEN $GREEN2 $MENU $MENU2 $FR $FI $FE $CM 2>/dev/null; sleep 0.3; kill $X 2>/dev/null; wait 2>/dev/null; rm -rf $T; }
 trap cleanup EXIT
 sed 's/if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) {/if (0) {/' "$SRC" > $T/c.c
 gcc -O2 -std=gnu11 -o $T/g4-compositor $T/c.c $(pkg-config --cflags --libs gl x11 xcomposite xdamage xfixes xext cairo) -lm 2>&1 | grep error && exit 2
 gcc -O2 -o $T/xglass scripts/tests/xglass.c -lX11 || exit 2
+gcc -O2 -o $T/glassstate scripts/tests/glassstate.c $(pkg-config --cflags --libs gtk+-3.0 x11) || exit 2
 export HOME=$T/home
 D=; for n in $(seq 40 89); do [ -e /tmp/.X11-unix/X$n ] || [ -e /tmp/.X$n-lock ] || { D=$n; break; }; done
 [ -z "$D" ] && { echo "no free display"; exit 2; }
@@ -43,9 +44,11 @@ shot() { sleep ${2:-0.8}; import -window root $T/$1.png; }
 # (196 + 0.23 Y) or Dark's (24 + 0.30 Y): of red (200,40,40), Light (255,149,149); of blue
 # (40,40,200), (184,184,255); of yellow (220,220,40), Light (255,255,19), Dark (113,113,0).
 # Through to the green window: 120 + 0.498 x (40,200,40).
-echo "1. _G4_GLASS on the root window"
+echo "1. _G4_GLASS: 2 on the root window, 1 on the window holding the compositor's selection"
 v=$(xprop -root _G4_GLASS | awk -F' = ' '{print $2}')
-[ "$v" = 1 ] && echo "   ok: _G4_GLASS = 1" || { echo "   WRONG: _G4_GLASS is '$v'"; fail=1; }
+o=$($T/xglass owner); ov=$(xprop -id $o _G4_GLASS | awk -F' = ' '{print $2}')
+[ "$v" = 2 ] && [ "$ov" = 1 ] && echo "   ok: _G4_GLASS 2 on the root, 1 on the owner" || { echo "   WRONG: _G4_GLASS '$v' on the root, '$ov' on the owner $o"; fail=1; }
+s=$($T/glassstate); [ "$s" = on ] && echo "   ok: a program counts glass on" || { echo "   WRONG: a program counts glass $s"; fail=1; }
 # A green window behind everything that follows.
 $T/xglass solid 28c828 40 60 944 600 >/dev/null & GREEN=$!; sleep 0.8
 echo "2. a menu with glass, over the green window, on the red half"
@@ -73,13 +76,11 @@ near "the frost under the sidebar" "$(px c2 100 600)" "247 194 194"
 near "outside the frame's rounded corner, the window behind" "$(px c2 40 440)" "40 200 40"
 near "inside the rounded corner, the frost (beside the frame's border)" "$(px c2 45 445)" "247 194 194"
 kill $FI 2>/dev/null
-if [ -n "$OPAQUE" ]; then     # (the compositor's next change: OPAQUE=1 checks it)
 echo "4c. a framed window that says it has no glass just now (a window behind): drawn opaque"
 $T/xglass framed 60 440 300 300 empty >/dev/null & FE=$!
 shot c3 1.2
 near "its sidebar as it painted it, not blended with what's behind" "$(px c3 120 600)" "120 120 120"
 kill $FE 2>/dev/null
-fi
 echo "5. a new wallpaper (all yellow): the frost made again"
 $T/xglass wall dcdc28 dcdc28 >/dev/null & WALL2=$!
 shot d 1.5
@@ -101,5 +102,13 @@ pkill -USR1 -f "$T/g4-compositor"
 kill $MENU 2>/dev/null; $T/xglass menu 100 100 220 300 none >/dev/null & MENU2=$!
 shot f 1.2
 near "through a menu without glass, the green window" "$(px f 200 250)" "140 220 140"
+echo "8. the compositor killed (SIGKILL: nothing cleared): programs count glass off, also once another"
+echo "   compositor, with no glass, holds the selection (a stale _G4_GLASS left on the root)"
+for p in $(pgrep -f "$T/g4-compositor"); do kill -9 $p; done; sleep 1
+s=$($T/glassstate); [ "$s" = off ] && echo "   ok: with no compositor, glass off" || { echo "   WRONG: with no compositor, glass $s"; fail=1; }
+$T/xglass cm >/dev/null & CM=$!; sleep 0.5
+v=$(xprop -root _G4_GLASS | awk -F' = ' '{print $2}')
+s=$($T/glassstate); [ "$s" = off ] && echo "   ok: another compositor's selection, a stale _G4_GLASS ($v): glass off" || { echo "   WRONG: glass $s under another compositor, _G4_GLASS $v"; fail=1; }
+kill $CM 2>/dev/null
 grep "glass:" $T/comp.log | sed 's/^/   log: /'
 exit $fail

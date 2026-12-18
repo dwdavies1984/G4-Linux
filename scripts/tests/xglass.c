@@ -20,6 +20,9 @@
  *   xglass solid RRGGBB X Y W H    an opaque window of that colour
  *   xglass picture FILE.ppm        a wallpaper from a picture the screen's size (binary PPM)
  *   xglass look light|dark         Light or Dark, as g4-settingsd says it (_G4_APPEARANCE)
+ *   xglass owner                   say which window holds the compositor's selection (decimal)
+ *   xglass cm                      hold the compositor's selection (_NET_WM_CM_S0) as a
+ *                                  compositor with no glass would, and draw nothing
  */
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
@@ -98,6 +101,17 @@ int main(int argc, char **argv)
 		XChangeProperty(dpy, root, XInternAtom(dpy, "_XROOTPMAP_ID", False), XA_PIXMAP, 32, PropModeReplace, (unsigned char *)&pm, 1);
 		XSync(dpy, False);
 		printf("wall %lx\n", pm);
+		for (;;) pause();
+	}
+	if (!strcmp(argv[1], "owner") && argc == 2) {
+		printf("%lu\n", (unsigned long)XGetSelectionOwner(dpy, XInternAtom(dpy, "_NET_WM_CM_S0", False)));
+		return 0;
+	}
+	if (!strcmp(argv[1], "cm") && argc == 2) {
+		Window w = XCreateSimpleWindow(dpy, root, 0, 0, 1, 1, 0, 0, 0);
+		XSetSelectionOwner(dpy, XInternAtom(dpy, "_NET_WM_CM_S0", False), w, CurrentTime);
+		XSync(dpy, False);
+		printf("cm %lx\n", w);
 		for (;;) pause();
 	}
 	if (!strcmp(argv[1], "look") && argc == 3) {

@@ -117,6 +117,7 @@ typedef struct Win {
 	int wob, grab;
 	float px[NODES * NODES], py[NODES * NODES], vx[NODES * NODES], vy[NODES * NODES];
 	int glass[8][5], nglass;   /* its glass (_G4_GLASS_REGION): x y w h radius, in its picture */
+	int glass_said;            /* ...said at all (even as none): a framed program's window that's opaque but for its glass */
 	struct Win *next;          /* bottom to top */
 } Win;
 
@@ -1066,16 +1067,24 @@ static int glass_dark(void)
 	return dark;
 }
 
-/* Glass on or off for the programs: _G4_GLASS on the root window (as the effects say). */
+static Window cm_owner;         /* the window that holds _NET_WM_CM_Sn for us (claim_screen) */
+
+/* Glass on or off for the programs (as the effects say): _G4_GLASS, 1, on the window that holds
+ * the compositor's selection, which goes with the compositor however it ends (killed, crashed:
+ * a property left on the root window would outlive it, and programs would paint see-through
+ * over a desktop nothing frosts); and on the root window, 2 ("ask the selection's owner"), so
+ * programs hear of it as it changes. (1 on the root window: an older compositor's way.) */
 static void glass_announce(void)
 {
 	static int said = -1;
 	if (!atom_glass || said == fx.glass) return;
 	said = fx.glass;
 	if (fx.glass) {
-		long one = 1;
-		XChangeProperty(dpy, root, atom_glass, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&one, 1);
+		long one = 1, two = cm_owner ? 2 : 1;
+		if (cm_owner) XChangeProperty(dpy, cm_owner, atom_glass, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&one, 1);
+		XChangeProperty(dpy, root, atom_glass, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&two, 1);
 	} else {
+		if (cm_owner) XDeleteProperty(dpy, cm_owner, atom_glass);
 		XDeleteProperty(dpy, root, atom_glass);
 	}
 	say("glass: %s", fx.glass ? "on (_G4_GLASS)" : "off");
@@ -1085,13 +1094,14 @@ static void glass_announce(void)
  * program's, moved to where that sits in the frame. Never the lock screen's, nor X's own. */
 static void learn_glass(Win *w)
 {
-	int had = w->nglass;
-	w->nglass = 0;
+	int had = w->nglass, said = w->glass_said;
+	w->nglass = 0; w->glass_said = 0;
 	if (!w->input_only && !w->lock_cover && !x_servers_own(w->id)) {
 		Window c = w->client ? w->client : w->id;
 		Atom type = None; int fmt = 0; unsigned long n = 0, after; unsigned char *data = NULL;
 		if (XGetWindowProperty(dpy, c, atom_glass_region, 0, 5 * 8, False, XA_CARDINAL, &type, &fmt, &n, &after, &data) == Success &&
 		    data && type == XA_CARDINAL && fmt == 32) {
+			w->glass_said = 1;
 			int ox = w->bw, oy = w->bw, tw = w->w + 2 * w->bw, th = w->h + 2 * w->bw, ok = 1;
 			if (c != w->id) {
 				Window child; int cx = 0, cy = 0;
@@ -1114,7 +1124,7 @@ static void learn_glass(Win *w)
 		}
 		if (data) XFree(data);
 	}
-	if (had || w->nglass) { damage_win(w); dirty = 1; }
+	if (had || w->nglass || said != w->glass_said) { damage_win(w); dirty = 1; }
 }
 
 /* Its glass is drawn: glass is on, the frost made, and it's drawn plainly (not the Genie's
@@ -1400,8 +1410,10 @@ static void draw_at(Win *w, float x, float y, float scale, float alpha)
 	 * opaque one (no blending: half the cost on the GeForce FX), then the frost over its
 	 * glass and its picture again there, see-through. Anything else with glass (a menu),
 	 * or a window fading: the frost first, then the window over it as ever. */
-	int glass = glass_here(w), solid = glass && w->managed && alpha >= 0.999f;
-	int argb = w->argb && !(glass && w->managed);
+	/* (A framed program's window that says where its glass is, even that it has none just now,
+	 * is opaque everywhere else: a window behind others, its sidebar solid, costs no blending.) */
+	int glass = glass_here(w), solid = w->managed && w->glass_said && !w->wob && alpha >= 0.999f;
+	int argb = w->argb && !(w->managed && w->glass_said);
 	if (w->managed) draw_shadow(x, y, ww, hh, alpha, argb ? 0 : r, argb || w->top_only ? 0 : r);
 	int R = r && w->top_only ? r : 0;     /* (g4-wm's top corners: the glass goes round them) */
 	if (glass && !solid) draw_frost(w, x, y, scale, alpha, R);
@@ -1432,7 +1444,7 @@ static void draw_at(Win *w, float x, float y, float scale, float alpha)
 		quad(x, y, ww, hh, 0, 0, w->tw, w->th);
 	}
 	glEnd();
-	if (solid) {
+	if (solid && glass) {
 		/* (Before the corners: they're drawn over the frost, through their masks.) */
 		glDisable(GL_TEXTURE_RECTANGLE_ARB);
 		draw_frost(w, x, y, scale, 1, R);
@@ -3857,6 +3869,7 @@ static void claim_screen(void)
 	Window w = XCreateSimpleWindow(dpy, root, 0, 0, 1, 1, 0, 0, 0);
 	Xutf8SetWMProperties(dpy, w, "g4-compositor", "g4-compositor", NULL, 0, NULL, NULL, NULL);
 	XSetSelectionOwner(dpy, sel, w, CurrentTime);
+	cm_owner = w;     /* (glass_announce says it) */
 }
 
 /* The watchdog: the compositor runs as a child, telling the parent as each frame
