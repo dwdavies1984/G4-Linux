@@ -1,4 +1,6 @@
-# shell-9 (G4 Linux 27): the Mac's screenshots (Command-Shift-3 and 4, with the shutter's
+# shell-9 (G4 Linux 27): the App Store as Catalina's (Discover, Create, Work, Play,
+# Develop, Categories and Updates; an app's page with its screenshots, size and licence);
+# the Mac's screenshots (Command-Shift-3 and 4, with the shutter's
 # sound and the floating picture) and screen recording (Command-Shift-5's toolbar: ffmpeg,
 # with the microphone through ALSA); Search (Command-Space); folders in the Dock (Documents
 # and Downloads at first, and any folder dragged there).
@@ -56,6 +58,10 @@ src_install() {
 	dobin g4-shell g4-login g4-welcome g4-store g4-compositor g4-power g4-sysinfo
 	insinto /usr/share/g4linux/shell
 	doins dock.conf menu.conf store.conf
+	# The App Store's screenshots of G4 Linux's own apps (NAME-1.jpg...; store.conf's
+	# screenshots= names others).
+	insinto /usr/share/g4linux/store/screens
+	doins store-screens/*.jpg
 	# The shutter, for screenshots (made by make-shutter.py: nothing recorded).
 	insinto /usr/share/g4linux/sounds
 	doins shutter.wav
