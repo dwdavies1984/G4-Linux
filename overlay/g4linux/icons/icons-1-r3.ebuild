@@ -1,3 +1,5 @@
+# icons-1-r3: no Apple logo anywhere: WhiteSur's few icons that draw it (start-here, the
+#             iMac of "computer", folder-apple, the iPod mini) made neutral (g4_no_apple_logo).
 # icons-1-r2: symbolic icons pre-rendered (see g4_symbolic_pngs).
 # icons-1-r1: Launchpad's Dock picture (WhiteSur's view-app-grid, a tile of coloured squares).
 # Mac-style icons for G4 Linux 27: WhiteSur, Vince Liu's GPL-3 icon theme drawn after
@@ -57,11 +59,50 @@ g4_index_dir() {
 	printf '\n[%s]\nSize=%s\nContext=%s\nType=Fixed\n' "${section}" "${size}" "${context}" >> "${index}" || die
 }
 
+# No Apple logo in G4 Linux's interface (Dylan's rule). WhiteSur draws it in a few icons,
+# in every size folder they have (and many names link to them): start-here and its KDE and
+# Whisker Menu names (the logo itself), computer and gnome-dev-computer (an iMac with it on
+# its chin), folder-apple, and the iPod mini. Each becomes a neutral one: G4 Linux's own mark
+# (files/, from branding/art/menu-g4.svg) for start-here, the laptop beside it for the
+# computer, the plain folder, the iPod without the logo. Done before the symbolic icons are
+# pre-rendered, so their pictures come from these.
+g4_no_apple_logo() {
+	local ws=$1 f d n
+	while IFS= read -r -d '' f; do
+		d=${f%/*}; n=${f##*/}; n=${n%.svg}
+		case ${n} in
+		start-here|start-here-kde|start-here-kde-plasma)
+			rm -f "${f}" && cp "${FILESDIR}/g4-start-here.svg" "${f}" || die ;;
+		start-here-symbolic|start-here-kde-symbolic|start-here-kde-plasma-symbolic)
+			rm -f "${f}" && cp "${FILESDIR}/g4-start-here-symbolic.svg" "${f}" || die ;;
+		xfce4-whiskermenu)
+			# (in the status folders it's the logo; in apps it's Xfce's own, left be)
+			[[ $(readlink "${f}") == start-here* ]] || continue
+			rm -f "${f}" && cp "${FILESDIR}/g4-start-here-symbolic.svg" "${f}" || die ;;
+		folder-apple)
+			rm -f "${f}" || die; [[ -e ${d}/folder.svg ]] && ln -s folder.svg "${f}" ;;
+		folder-apple-symbolic)
+			rm -f "${f}" || die; [[ -e ${d}/folder-symbolic.svg ]] && ln -s folder-symbolic.svg "${f}" ;;
+		computer)
+			rm -f "${f}" || die; [[ -e ${d}/computer-laptop.svg ]] && ln -s computer-laptop.svg "${f}" ;;
+		multimedia-player-ipod-mini*)
+			rm -f "${f}" || die; [[ -e ${d}/gnome-dev-ipod.svg ]] && ln -s gnome-dev-ipod.svg "${f}" ;;
+		esac
+	done < <(find "${ws}" \( -name 'start-here*.svg' -o -name 'xfce4-whiskermenu.svg' -o -name 'folder-apple*.svg' \
+		-o -name 'computer.svg' -o -name 'multimedia-player-ipod-mini*.svg' \) -print0)
+	# What's left must hold none of them: the logo's path in start-here, and the files by name.
+	grep -rlF "0.55189-0.68713" "${ws}" && die "Apple's logo is still in WhiteSur's start-here"
+	f=$(find "${ws}" \( -name 'folder-apple*.svg' -o -name 'computer.svg' -o -name 'multimedia-player-ipod-mini*.svg' \) -type f)
+	[[ -z ${f} ]] || die "an icon with Apple's logo is still a picture of its own: ${f}"
+	einfo "WhiteSur's icons with Apple's logo made neutral"
+}
+
 src_install() {
 	bash ./install.sh -d "${ED}/usr/share/icons" -n WhiteSur >/dev/null || die "WhiteSur's install.sh failed"
 	# (It makes -dark and -light siblings too: the first is the one G4 Linux uses.)
 	rm -rf "${ED}"/usr/share/icons/WhiteSur-{dark,light} || die
 	[[ -d ${ED}/usr/share/icons/WhiteSur ]] || die "no WhiteSur theme"
+	g4_no_apple_logo "${ED}/usr/share/icons/WhiteSur"
 
 	# Its symbolic icons, pre-rendered into its SIZE folders (listed before its symbolic
 	# ones, so GTK finds them first at that size): those of the folder itself first (GTK

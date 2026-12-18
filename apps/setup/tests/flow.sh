@@ -102,6 +102,7 @@ check "The keychain, from that password" grep -q 'would make the keychain of mer
 check "The marker for after the film" grep -q 'setup-user' $LOG
 check "setup-pending and the service's start-up link go" grep -q 'would remove .*setup-pending' $LOG
 xdotool key Return; sleep 1
+check "Continue on the last page hands the first session to g4-dm (once, through its pipe)" grep -q "would hand mere's first session to the login screen" $LOG
 check "Continue on the last page ends it (the login window next)" bash -c "! pgrep -f '^$B/g4-setup-assistant' >/dev/null"
 stop
 

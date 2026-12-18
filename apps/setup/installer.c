@@ -594,7 +594,7 @@ static GtkWidget *disk_tile(Disk *d)
 	GtkWidget *b = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
 	gtk_widget_set_size_request(b, 132, -1);
 	gboolean usb = !g_strcmp0(d->tran, "usb");
-	gtk_box_pack_start(GTK_BOX(b), sui_icon(usb ? "drive-removable-media" : "drive-harddisk", 64), FALSE, FALSE, 2);
+	gtk_box_pack_start(GTK_BOX(b), sui_drive(64, usb), FALSE, FALSE, 2);
 	g_autofree char *name = disk_name(d), *size = sui_size(d->bytes);
 	GtkWidget *n = sui_label(name, "gs-body", .5, 16);
 	gtk_label_set_ellipsize(GTK_LABEL(n), PANGO_ELLIPSIZE_END);
@@ -861,7 +861,9 @@ static GtkWidget *build_ready(void)
 	GtkWidget *box = page_box("Ready to Install");
 	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 20);
 	gtk_widget_set_margin_top(row, 16);
-	gtk_box_pack_start(GTK_BOX(row), sui_icon("drive-harddisk", 96), FALSE, FALSE, 0);
+	GtkWidget *drive = sui_drive(96, FALSE);
+	gtk_widget_set_valign(drive, GTK_ALIGN_START);
+	gtk_box_pack_start(GTK_BOX(row), drive, FALSE, FALSE, 0);
 	ready_text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
 	gtk_box_pack_start(GTK_BOX(row), ready_text, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);

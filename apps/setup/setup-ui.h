@@ -57,3 +57,5 @@ char *sui_remaining(double seconds);
 GdkPixbuf *sui_logo(int size);
 /* An icon of the theme's, or a picture file of ours, at size. */
 GtkWidget *sui_icon(const char *name, int size);
+/* A disk, drawn here (no maker's mark): the Mac's own drive, or a USB stick. */
+GtkWidget *sui_drive(int size, gboolean usb);

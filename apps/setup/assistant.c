@@ -11,8 +11,9 @@
  *                 language's formats and the time zone); Keyboard (the kind this Mac has,
  *                 read from it); Wi-Fi (iwd); the account (name, picture, password). Then
  *                 it makes the account, and the login keychain from its password, sets the
- *                 keyboard, time zone, formats and computer name, and hands over to the
- *                 login window.
+ *                 keyboard, time zone, formats and computer name, and hands the new
+ *                 account's first session straight to g4-dm (no second login: see
+ *                 handoff_start).
  *
  *   --after-film  at the first login, after the welcome film, which execs it: only when
  *                 ~/.config/g4linux/setup-user says there's something to do (the installer
@@ -32,6 +33,8 @@
 
 #include <gdk/gdkx.h>
 #include <X11/Xatom.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <glib/gstdio.h>
 #include <grp.h>
 #include <math.h>
@@ -45,6 +48,7 @@
 #define G4_SETUP "/usr/libexec/g4linux/g4-setup"
 #define KEYCHAIND "/usr/libexec/g4-keychaind"
 #define PENDING "/etc/g4linux/setup-pending"
+#define HANDOFF "/run/g4-setup-handoff"        /* g4-dm's one hand-over (apps/dm/dm.h) */
 #define IWD "net.connman.iwd"
 #define AGENT_PATH "/org/g4linux/SetupWifiAgent"
 
@@ -1078,6 +1082,8 @@ static GtkWidget *build_account(void)
 	gtk_grid_attach(GTK_GRID(grid), hint, 1, 2, 1, 1);
 	pw_entry = form_row(grid, 3, "Password:", gtk_entry_new(), "Required");
 	pw2_entry = form_row(grid, 4, "Verify:", gtk_entry_new(), "Type it again");
+	gtk_entry_set_max_length(GTK_ENTRY(pw_entry), 255);       /* (what a login takes) */
+	gtk_entry_set_max_length(GTK_ENTRY(pw2_entry), 255);
 	gtk_entry_set_visibility(GTK_ENTRY(pw_entry), FALSE);
 	gtk_entry_set_visibility(GTK_ENTRY(pw2_entry), FALSE);
 	gtk_entry_set_input_purpose(GTK_ENTRY(pw_entry), GTK_INPUT_PURPOSE_PASSWORD);
@@ -1413,8 +1419,6 @@ static void on_made(GObject *src, GAsyncResult *res, gpointer u)
 		return;
 	}
 	made = TRUE;
-	if (acct_pw)
-		explicit_bzero(acct_pw, strlen(acct_pw));
 	next_page();
 }
 
@@ -1466,7 +1470,7 @@ static GtkWidget *build_ready(void)
 	g_autoptr(GdkPixbuf) logo = sui_logo(110);
 	g_autofree char *title = g_strdup_printf("Your %s Is Ready", kind);
 	GtkWidget *p = page_new(NULL, logo, title,
-				"Log in with the password you just made. G4 Linux then welcomes you, and helps you choose how it looks.");
+				"G4 Linux welcomes you next, then helps you choose how it looks.");
 	gtk_widget_set_valign(p, GTK_ALIGN_CENTER);
 	gtk_widget_set_vexpand(p, TRUE);
 	return p;
@@ -2021,8 +2025,68 @@ static gboolean on_fade_tick(GtkWidget *w, GdkFrameClock *c, gpointer u)
 	return G_SOURCE_CONTINUE;
 }
 
+/* Straight to the desktop, as a Mac goes after setting up: the new account's name and
+ * password for g4-dm's first login, once, through a pipe only root can open (dm.h's HANDOFF),
+ * in the login window's own words (a length byte and the name, a length byte and the
+ * password, then 0). A child of ours waits to write it until g4-dm opens the pipe as it
+ * starts; g4-dm checks the password with PAM as for any login, unlocks the keychain with it,
+ * and removes the pipe. Never on disk, in arguments or the environment; if g4-dm doesn't
+ * come for it within five minutes, the child goes and the login window shows as usual. */
+static void handoff_start(void)
+{
+	if (!system_mode || !made || !acct_login || !acct_pw)
+		return;
+	size_t nl = strlen(acct_login), pl = strlen(acct_pw), len = 0;
+	if (!nl || nl > 255 || pl > 255)
+		return;
+	unsigned char msg[2 + 255 + 255 + 1];
+	msg[len++] = (unsigned char)nl;
+	memcpy(msg + len, acct_login, nl), len += nl;
+	msg[len++] = (unsigned char)pl;
+	memcpy(msg + len, acct_pw, pl), len += pl;
+	msg[len++] = 0;
+	if (dry) {
+		g_printerr("would hand %s's first session to the login screen (%zu bytes on %s)\n", acct_login, len, HANDOFF);
+		explicit_bzero(msg, sizeof msg);
+		return;
+	}
+	unlink(HANDOFF);
+	if (mkfifo(HANDOFF, 0600) != 0 || chmod(HANDOFF, 0600) != 0) {
+		g_printerr("g4-setup-assistant: no hand-over (%s): the login window instead\n", g_strerror(errno));
+		explicit_bzero(msg, sizeof msg);
+		return;
+	}
+	pid_t pid = fork();
+	if (pid == 0) {
+		/* (between fork and exit: system calls only) */
+		setsid();
+		for (int fd = 0; fd < 1024; fd++)
+			close(fd);
+		alarm(300);
+		int fd = open(HANDOFF, O_WRONLY);       /* until g4-dm opens it */
+		if (fd >= 0) {
+			size_t off = 0;
+			while (off < len) {
+				ssize_t w = write(fd, msg + off, len - off);
+				if (w <= 0)
+					break;
+				off += (size_t)w;
+			}
+			close(fd);
+		}
+		explicit_bzero(msg, sizeof msg);
+		_exit(0);
+	}
+	if (pid < 0)
+		unlink(HANDOFF);
+	explicit_bzero(msg, sizeof msg);
+}
+
 static void finish(void)
 {
+	handoff_start();
+	if (acct_pw)
+		explicit_bzero(acct_pw, strlen(acct_pw));
 	if (music > 0) {
 		kill(music, SIGTERM);
 		waitpid(music, NULL, 0);

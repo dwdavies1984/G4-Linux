@@ -51,11 +51,15 @@ make-cd)
 	sudo cp -a "$REPO/apps/setup/." "$BR/tmp/g4setup-ppc/"
 	chroot_mount "$BR"
 	sudo chroot "$BR" /bin/bash -c 'cd /tmp/g4setup-ppc && make clean >/dev/null && nice make -j4 CFLAGS="-O2 -pipe -mcpu=7450 -maltivec -mabi=altivec" 2>&1 | grep -E "warning|error"; file g4-installer g4-setup-assistant' || exit 1
+	# g4-dm with the Setup Assistant's hand-over (apps/dm), newer than the image's
+	sudo rm -rf "$BR/tmp/g4dm-ppc"; sudo mkdir -p "$BR/tmp/g4dm-ppc"; sudo cp -a "$REPO/apps/dm/." "$BR/tmp/g4dm-ppc/"
+	sudo chroot "$BR" /bin/bash -c 'cd /tmp/g4dm-ppc && make clean >/dev/null && nice make -j4 CFLAGS="-O2 -pipe -mcpu=7450 -maltivec -mabi=altivec" 2>&1 | grep -E "warning|error"; file g4-dm' || exit 1
 	log "Unpacking $sfs"
 	sudo rm -rf "$E/root" && sudo unsquashfs -n -q -d "$E/root" "$sfs" > /dev/null || exit 1
 	R=$E/root
 	log "Laying in the installer and the Setup Assistant"
 	sudo make -C "$BR/tmp/g4setup-ppc" install DESTDIR="$R" PREFIX=/usr > /dev/null || exit 1
+	sudo install -m 755 "$BR/tmp/g4dm-ppc/g4-dm" "$R/usr/sbin/g4-dm"
 	sudo install -m 755 "$REPO/apps/setup/g4-setup-assistant.initd" "$R/etc/init.d/g4-setup-assistant"
 	sudo install -m 755 "$REPO/installer/g4-install" "$R/usr/sbin/g4-install"
 	sudo install -m 755 "$REPO/installer/g4-live.initd" "$R/etc/init.d/g4-live"

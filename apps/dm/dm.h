@@ -17,6 +17,11 @@
 #define LOCK_FILE RUN_DIR "/lock"                /* held while g4-dm runs: only one at a time */
 #define PID_FILE "/run/g4-dm.pid"
 #define CONF_FILE "/etc/g4linux/login.conf"
+/* The Setup Assistant's one hand-over: a pipe (FIFO) of root's, mode 0600, that it writes
+ * the new account's name and password into once, as the login window sends them (greeter.c),
+ * so the first session starts at once, as on a Mac after setting up. Read only when g4-dm
+ * first starts, removed as it's read; the password is checked with PAM like any other. */
+#define HANDOFF "/run/g4-setup-handoff"
 
 /* The PAM services: by password, and the automatic login (no password asked). */
 #define DM_SERVICE "g4-dm"

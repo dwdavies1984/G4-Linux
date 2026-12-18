@@ -175,7 +175,7 @@ assistant_shots() {   # assistant_shots SIZE DIR
 	xdotool key Right Return; sleep .8; shot $d/a08c-account-picture-chosen.png
 	continue_btn ${size%x*} ${size#*x}
 	page_is $log making 5; sleep 1.5; shot $d/a09-setting-up.png
-	page_is $log ready 20; sleep 1; shot $d/a10-ready-for-login.png
+	page_is $log ready 20; sleep 1; shot $d/a10-ready.png
 	stop
 
 	# After the welcome film, as the person (a window manager now, the desktop behind)

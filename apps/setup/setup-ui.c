@@ -209,6 +209,112 @@ GtkWidget *sui_icon(const char *name, int size)
 	return i;
 }
 
+/* ---- A disk, G4 Linux's own picture of one ---- */
+
+static void grad(cairo_pattern_t *g, double at, double r, double gg, double b)
+{
+	cairo_pattern_add_color_stop_rgb(g, at, r, gg, b);
+}
+
+static gboolean on_drive_draw(GtkWidget *w, cairo_t *cr, gpointer u)
+{
+	gboolean usb = GPOINTER_TO_INT(u);
+	double W = gtk_widget_get_allocated_width(w), H = gtk_widget_get_allocated_height(w), s = MIN(W, H);
+	cairo_translate(cr, (W - s) / 2, (H - s) / 2);
+	cairo_scale(cr, s, s);
+	cairo_set_line_width(cr, 1.0 / s);
+	if (!usb) {
+		/* an aluminium drive, seen a little from above: its top, then its front */
+		cairo_pattern_t *sh = cairo_pattern_create_radial(.5, .80, 0, .5, .80, .48);
+		cairo_pattern_add_color_stop_rgba(sh, 0, 0, 0, 0, .30);
+		cairo_pattern_add_color_stop_rgba(sh, 1, 0, 0, 0, 0);
+		cairo_save(cr);
+		cairo_scale(cr, 1, .22);
+		cairo_arc(cr, .5, .80 / .22, .46, 0, 2 * G_PI);
+		cairo_restore(cr);
+		cairo_set_source(cr, sh);
+		cairo_fill(cr);
+		cairo_pattern_destroy(sh);
+		cairo_pattern_t *top = cairo_pattern_create_linear(0, .26, 0, .62);
+		grad(top, 0, .96, .96, .97);
+		grad(top, 1, .80, .81, .83);
+		sui_rounded(cr, .08, .26, .84, .40, .07);
+		cairo_set_source(cr, top);
+		cairo_fill_preserve(cr);
+		cairo_set_source_rgba(cr, 0, 0, 0, .35);
+		cairo_stroke(cr);
+		cairo_pattern_destroy(top);
+		/* brushed metal: fine lines */
+		cairo_set_source_rgba(cr, 1, 1, 1, .35);
+		for (double y = .30; y < .60; y += .025) {
+			cairo_move_to(cr, .12, y);
+			cairo_line_to(cr, .88, y);
+		}
+		cairo_stroke(cr);
+		cairo_pattern_t *front = cairo_pattern_create_linear(0, .60, 0, .76);
+		grad(front, 0, .66, .67, .70);
+		grad(front, 1, .47, .48, .51);
+		sui_rounded(cr, .08, .60, .84, .16, .05);
+		cairo_set_source(cr, front);
+		cairo_fill_preserve(cr);
+		cairo_set_source_rgba(cr, 0, 0, 0, .40);
+		cairo_stroke(cr);
+		cairo_pattern_destroy(front);
+		/* the line between them, catching the light, and the activity light */
+		cairo_move_to(cr, .10, .605);
+		cairo_line_to(cr, .90, .605);
+		cairo_set_source_rgba(cr, 1, 1, 1, .7);
+		cairo_stroke(cr);
+		cairo_arc(cr, .82, .68, .022, 0, 2 * G_PI);
+		cairo_set_source_rgb(cr, .30, .85, .35);
+		cairo_fill(cr);
+		/* four screws on the top */
+		double screws[4][2] = {{.14, .31}, {.86, .31}, {.14, .55}, {.86, .55}};
+		for (int i = 0; i < 4; i++) {
+			cairo_arc(cr, screws[i][0], screws[i][1], .018, 0, 2 * G_PI);
+			cairo_set_source_rgba(cr, 0, 0, 0, .28);
+			cairo_fill(cr);
+		}
+	} else {
+		/* a USB stick: its body, and the plug */
+		cairo_pattern_t *plug = cairo_pattern_create_linear(0, .40, 0, .60);
+		grad(plug, 0, .92, .92, .94);
+		grad(plug, 1, .70, .71, .74);
+		cairo_rectangle(cr, .08, .40, .24, .20);
+		cairo_set_source(cr, plug);
+		cairo_fill_preserve(cr);
+		cairo_set_source_rgba(cr, 0, 0, 0, .35);
+		cairo_stroke(cr);
+		cairo_pattern_destroy(plug);
+		cairo_rectangle(cr, .13, .45, .05, .04);
+		cairo_rectangle(cr, .22, .45, .05, .04);
+		cairo_set_source_rgba(cr, 0, 0, 0, .45);
+		cairo_fill(cr);
+		cairo_pattern_t *body = cairo_pattern_create_linear(0, .32, 0, .68);
+		grad(body, 0, .40, .55, .78);
+		grad(body, 1, .18, .30, .52);
+		sui_rounded(cr, .30, .32, .62, .36, .08);
+		cairo_set_source(cr, body);
+		cairo_fill_preserve(cr);
+		cairo_set_source_rgba(cr, 0, 0, 0, .40);
+		cairo_stroke(cr);
+		cairo_pattern_destroy(body);
+		sui_rounded(cr, .34, .35, .54, .08, .04);
+		cairo_set_source_rgba(cr, 1, 1, 1, .25);
+		cairo_fill(cr);
+	}
+	return TRUE;
+}
+
+GtkWidget *sui_drive(int size, gboolean usb)
+{
+	GtkWidget *d = gtk_drawing_area_new();
+	gtk_widget_set_size_request(d, size, size);
+	gtk_widget_set_halign(d, GTK_ALIGN_CENTER);
+	g_signal_connect(d, "draw", G_CALLBACK(on_drive_draw), GINT_TO_POINTER(usb));
+	return d;
+}
+
 /* ---- The wallpaper, frosted ---- */
 
 char *sui_default_wallpaper(void)

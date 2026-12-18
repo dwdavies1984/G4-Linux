@@ -32,6 +32,8 @@
 #     keychain     the login keychain: the password handed over on a pipe, the service as
 #                  the account, unlocked, and gone at logout (g4-keychaind stands at
 #                  /usr/libexec for the test, then is taken away)
+#     handoff      the Setup Assistant's hand-over: the first session at once, once only;
+#                  a wrong password, a pipe others could open, or none written: the login window
 set -u
 REPO=$(cd "$(dirname "$0")/../../.." && pwd)
 T=/tmp/g4dm
@@ -942,9 +944,62 @@ t_keychain() {
 	rm -f $kd
 }
 
+# The Setup Assistant's hand-over (/run/g4-setup-handoff): the new account's first session at
+# once, with its password checked by PAM and the keychain's pipe as at any login; once only.
+handoff_write() {   # handoff_write PASSWORD [MODE]: the FIFO, and its writer waiting, as the assistant leaves them
+	rm -f /run/g4-setup-handoff
+	mkfifo -m "${2:-600}" /run/g4-setup-handoff
+	local n=${#U} p=${#1}
+	( printf "\\$(printf %o $n)%s\\$(printf %o $p)%s\\000" "$U" "$1" > /run/g4-setup-handoff ) 2>/dev/null &
+	HW=$!
+}
+t_handoff() {
+	write_conf
+	handoff_write "$PASS"
+	start_dm
+	if wait_until 40 test -e $O/started-$U; then ok "the hand-over: the account's session at once"; else bad "no session from the hand-over"; fi
+	check "...with no login window" test -z "$(greeter_procs)"
+	check "...as the account" session_has "uid=$UID_T($U)"
+	check "...said in the log" in_log "the Setup Assistant hands over to $U's first session"
+	check "the hand-over is gone once read" test ! -e /run/g4-setup-handoff
+	check "its writer has finished" sh -c "! kill -0 $HW 2>/dev/null"
+	logout_ok
+	sleep 2
+	check "after logout, the login window (the hand-over is once only)" sh -c "[ ! -e $O/started-$U ] && [ -n \"\$(pgrep -u g4-greeter)\" ]"
+	check "the password is in no log" sh -c "! grep -qF -- '$PASS' $O/dm.log $O/dm.out"
+	finish
+
+	write_conf
+	handoff_write "not-the-password"
+	start_dm
+	if wait_until 40 greeter_up; then ok "a wrong password in the hand-over: the login window instead"; else bad "no login window"; fi
+	check "...and nobody logged in" test ! -e $O/started-$U
+	check "...said in the log" in_log "the hand-over's login didn't go through"
+	check "...and the hand-over is gone" test ! -e /run/g4-setup-handoff
+	kill $HW 2>/dev/null
+	finish
+
+	write_conf
+	handoff_write "$PASS" 666
+	start_dm
+	if wait_until 40 greeter_up; then ok "a hand-over others could open (0666): ignored, the login window"; else bad "no login window"; fi
+	check "...nobody logged in" test ! -e $O/started-$U
+	check "...said in the log" in_log "isn't root's alone: ignored"
+	check "...and it's removed" test ! -e /run/g4-setup-handoff
+	kill $HW 2>/dev/null
+	finish
+
+	write_conf
+	rm -f /run/g4-setup-handoff; mkfifo -m 600 /run/g4-setup-handoff
+	start_dm
+	if wait_until 40 greeter_up; then ok "a hand-over nobody writes: the login window within seconds"; else bad "no login window"; fi
+	check "...and it's removed" test ! -e /run/g4-setup-handoff
+	finish
+}
+
 # ---- Running them ----
 
-all="cycle wrong faillock refused basic autologin live greeter-kill give-up x-kill dm-kill sigterm bad-greeter xhost power users daemon logcap keychain"
+all="cycle wrong faillock refused basic autologin live greeter-kill give-up x-kill dm-kill sigterm bad-greeter xhost power users daemon logcap keychain handoff"
 [ "$(id -u)" = 0 ] || { echo "tests.sh: run as root (vm.sh test)"; exit 2; }
 [ -x $B/g4-dm ] || { echo "tests.sh: build first (vm.sh build)"; exit 2; }
 for name in ${@:-$all}; do

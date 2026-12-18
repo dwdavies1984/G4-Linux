@@ -786,6 +786,58 @@ static void __attribute__((noreturn)) give_up(const char *why)
 	exit(1);
 }
 
+/* The Setup Assistant's hand-over (dm.h): read once, then gone, whatever came. 1: a whole
+ * request is in req, to be checked as the login window's would be (the keychain is then
+ * unlocked with its password, as at any login); 0: none, or nothing usable. Only a FIFO of
+ * root's that nobody else can open is read; the password is never kept or logged. */
+static bool handoff(void)
+{
+	struct stat st;
+	if (lstat(HANDOFF, &st) != 0)
+		return false;
+	if (!S_ISFIFO(st.st_mode)) {
+		say("%s isn't a pipe: left alone", HANDOFF);
+		return false;
+	}
+	bool ours = st.st_uid == 0 && (st.st_mode & 077) == 0;
+	int fd = ours ? open(HANDOFF, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC) : -1;
+	unlink(HANDOFF);                       /* one time only */
+	struct stat st2;
+	if (fd >= 0 && (fstat(fd, &st2) != 0 || st2.st_ino != st.st_ino || st2.st_dev != st.st_dev)) {
+		close(fd);
+		fd = -1;
+	}
+	if (fd < 0) {
+		say("the Setup Assistant's hand-over isn't root's alone: ignored");
+		return false;
+	}
+	/* Its writer is waiting for us: it writes at once, then closes. */
+	unsigned char buf[sizeof gbuf];
+	size_t len = 0;
+	double until = now() + 5;
+	while (len < sizeof buf && !stopping && now() < until) {
+		if (!wait_event(fd, ms_until(until)))
+			continue;
+		ssize_t n = read(fd, buf + len, sizeof buf - len);
+		if (n > 0)
+			len += (size_t)n;
+		else if (n == 0 || (errno != EAGAIN && errno != EINTR))
+			break;
+	}
+	close(fd);
+	int p = greeter_parse(buf, len, &req);
+	explicit_bzero(buf, sizeof buf);
+	if (p != 1 || req.action != ACT_LOGIN) {
+		explicit_bzero(&req, sizeof req);
+		say("the Setup Assistant's hand-over had no login in it: the login window instead");
+		return false;
+	}
+	char shown[NAME_MAX_LEN];
+	plain_text(shown, sizeof shown, req.name);
+	say("the Setup Assistant hands over to %s's first session", shown);
+	return true;
+}
+
 static void run(void)
 {
 	bool first = true;
@@ -801,7 +853,12 @@ static void run(void)
 		}
 		Login who = {.sock = -1};
 		bool in = false;
-		if (first && conf.autologin[0]) {
+		if (first && handoff()) {
+			in = check(false, &who) > 0;
+			if (!in && !stopping && xsrv.pid)
+				say("the hand-over's login didn't go through: showing the login window");
+		}
+		if (!in && first && conf.autologin[0]) {
 			memset(&req, 0, sizeof req);
 			snprintf(req.name, sizeof req.name, "%s", conf.autologin);
 			say("logging in %s automatically", conf.autologin);
