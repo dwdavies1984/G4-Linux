@@ -3436,6 +3436,9 @@ static void on_g4_menu(GtkWidget *menu, gpointer u)
 	/* As the Mac's Apple menu: the wallpaper, the Dock, the effects and Software Update
 	 * are in System Settings, which says when an update is ready. */
 	menu_add(menu, about_this, G_CALLBACK(about), NULL);
+	/* The welcome film again, whenever someone wants it (first login plays it by itself). */
+	if (g_find_program_in_path("g4-welcome"))
+		menu_add(menu, "Welcome to G4 Linux", G_CALLBACK(on_run), "g4-welcome --replay");
 	menu_line(menu);
 	if (update_ready && !live)
 		menu_add_keys(menu, "System Settings…", "1 update", G_CALLBACK(on_run), "g4-settings update");
