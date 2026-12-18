@@ -3521,6 +3521,27 @@ static void on_force_quit(GtkMenuItem *m, gpointer u)
 	XFlush(dpy);
 }
 
+/* Whether this Mac can sleep: the kernel offers the PMU's own sleep ("deep"), as
+ * g4-sleep and elogind (20-g4linux-sleep.conf) require, and Energy Saver doesn't say
+ * SLEEP=no. Without "deep", sleep would be s2idle, which hangs a G4: Sleep is greyed. */
+static gboolean mac_can_sleep(void)
+{
+	g_autofree char *modes = NULL, *conf = NULL;
+	if (!g_file_get_contents("/sys/power/mem_sleep", &modes, NULL, NULL))
+		return FALSE;
+	g_auto(GStrv) w = g_strsplit_set(g_strstrip(modes), " []", -1);
+	gboolean deep = FALSE;
+	for (char **i = w; *i; i++)
+		if (!strcmp(*i, "deep"))
+			deep = TRUE;
+	if (deep && g_file_get_contents("/etc/g4linux/power.conf", &conf, NULL, NULL)) {
+		g_auto(GStrv) lines = g_strsplit(conf, "\n", -1);
+		for (char **l = lines; *l; l++)
+			if (!strcmp(g_strstrip(*l), "SLEEP=no"))
+				deep = FALSE;
+	}
+	return deep;
+}
 static void on_g4_menu(GtkWidget *menu, gpointer u)
 {
 	(void)u;
@@ -3553,7 +3574,7 @@ static void on_g4_menu(GtkWidget *menu, gpointer u)
 	menu_line(menu);
 	menu_add_keys(menu, "Force Quit…", "⌥⌘⎋", G_CALLBACK(on_force_quit), NULL);
 	menu_line(menu);
-	menu_add(menu, "Sleep", G_CALLBACK(on_run), "loginctl suspend");
+	gtk_widget_set_sensitive(menu_add(menu, "Sleep", G_CALLBACK(on_run), "loginctl suspend"), mac_can_sleep());
 	menu_add(menu, "Restart…", G_CALLBACK(on_restart), NULL);
 	menu_add(menu, "Shut Down…", G_CALLBACK(on_shutdown), NULL);
 	menu_line(menu);

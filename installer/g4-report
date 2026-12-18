@@ -1,8 +1,9 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # g4-report: everything needed to find a hardware or driver problem on this Mac,
-# in one text file: the model, the kernel's messages, drivers, sound, graphics,
-# Wi-Fi, services, and the installer's log.
+# in one text file: the model, the kernel's messages (and the last start-up's end:
+# what it said before a freeze), drivers, sound, graphics, Wi-Fi, services, and the
+# installer's log.
 #
 #   g4-report                 write the report, and say where it is
 #   g4-report --send URL      ...and send it there (a G4 Linux report receiver)
@@ -25,7 +26,7 @@ case "${1:-}" in
 	--send) send="${2:?--send needs a URL}" ;;
 	--web) web=yes; answers="${2:-}" ;;
 	--facts) facts_only=yes ;;
-	-h|--help) sed -n '3,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	-h|--help) sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 	"") ;;
 	*) echo "g4-report: unknown option $1 (try --help)" >&2; exit 2 ;;
 esac
@@ -40,6 +41,20 @@ run() { printf '$ %s\n' "$*"; "$@" 2>&1; }
 DT="${G4_DT:-/proc/device-tree}"
 dtval() { { tr '\0' ' ' < "$1" | tr -cd '[:print:]' | sed 's/ *$//'; } 2>/dev/null; }
 kmsg() { dmesg 2>/dev/null | grep -E "$1" | head -n "${2:-20}"; }
+
+# ---- The last start-up's end: its last words, after a freeze or a forced restart ----
+# sysklogd keeps the kernel's and the services' messages in /var/log/messages, start-up
+# after start-up; a freeze leaves no trace in this start-up's dmesg, but what reached
+# the disk before it is there. Only the kernel's, elogind's, pbbuttonsd's and G4 Linux's
+# own lines, from the start-up before this one, its last 80.
+MESSAGES="${G4_MESSAGES:-/var/log/messages}"
+last_startup_end() {
+	local f
+	for f in "$MESSAGES.1" "$MESSAGES"; do [ -r "$f" ] && cat "$f"; done |
+		grep -a -E ' kernel: | elogind(-daemon)?\[[0-9]+\]: | pbbuttonsd(\[[0-9]+\])?: | g4-[a-z0-9-]+(\[[0-9]+\])?: ' |
+		awk '/ kernel: (\[ *[0-9.]+\] )?Linux version / { prev = cur; cur = "" } { cur = cur $0 "\n" } END { printf "%s", prev }' |
+		tail -n 80
+}
 model_facts() {
 	local model name d drv gpu="" f c n
 	section "model facts"
@@ -229,6 +244,14 @@ if [ -n "$facts_only" ]; then model_facts; exit 0; fi
 
 	section "kernel messages"
 	run dmesg
+
+	section "the last start-up's end"
+	echo "\$ (the start-up before this one, its last lines in $MESSAGES)"
+	last_startup_end
+	# The freeze log (docs/freeze-log.md), where the kernel's command line gives it RAM.
+	for f in /sys/fs/pstore/*; do
+		[ -f "$f" ] && { printf -- '--- %s\n' "$f"; tail -n 60 "$f"; }
+	done
 
 	section "sound"
 	run cat /proc/asound/cards
