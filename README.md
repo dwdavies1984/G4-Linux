@@ -233,8 +233,10 @@ Linux kernel (`kernel/`) are under version 2 only, as the kernel is, and its pat
 other projects follow those projects' licences. Its artwork is under Creative Commons
 Attribution-ShareAlike 4.0 (`LICENSE-artwork`), like Gentoo's artwork; the wallpapers'
 photographs are their photographers', under the licences listed in
-`branding/art/wallpapers/g4/CREDITS.md`. The programs it installs keep their own
-licences.
+`branding/art/wallpapers/g4/CREDITS.md`. The browser's ad and tracker lists are made
+from EasyList and EasyPrivacy by the EasyList authors, under the GNU GPL version 3 or
+Creative Commons Attribution-ShareAlike 3.0 (`browser/blocklist/LICENSE`). The programs
+it installs keep their own licences.
 
 Some things cannot be passed on, so they are not in this repository or in
 public images: Apple's wallpapers, icons and system software, and the

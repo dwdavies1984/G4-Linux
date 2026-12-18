@@ -1,0 +1,22 @@
+The browser's blocker lists (browser/blocklist/g4-*.json, and their compiled form in
+/usr/share/g4-browser/filters) are made by scripts/browser/make-blocklist.py from:
+
+  EasyList     https://easylist.to/easylist/easylist.txt
+  EasyPrivacy  https://easylist.to/easylist/easyprivacy.txt
+
+by The EasyList authors (https://easylist.to/), who license them under the GNU General
+Public License, version 3 or later (https://www.gnu.org/licenses/gpl-3.0.html), or the
+Creative Commons Attribution-ShareAlike 3.0 Unported licence
+(https://creativecommons.org/licenses/by-sa/3.0/), at your choice
+(https://easylist.to/pages/licence.html). G4 Linux passes its lists on under the same
+two licences, at your choice. They were changed: rewritten as WebKit content rules,
+limited to third-party loads, and shortened (SOURCES says which versions, and the
+script says how).
+
+If they are made with --ublock, they also contain uBlock Origin's filters
+(https://github.com/uBlockOrigin/uAssets, by Raymond Hill and contributors), under the
+GNU General Public License, version 3; the lists as a whole are then under GPLv3 only.
+SOURCES lists "ublock-" sources when that is so.
+
+The rest of the browser is G4 Linux's own, under the GNU General Public License,
+version 2 or later (LICENSE at the top of the source tree).

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Check the assembled system image (forge/image.sh's output) before it goes on
 # a CD: every program the dock and menus start, every icon they name, every
 # service in a runlevel, the kernel and its modules, G4 Linux's own programs
@@ -155,7 +156,7 @@ fi
 has_set media && programs="$programs vlc"
 if has_set web; then
   programs="$programs g4-browser"
-  files="$files /usr/share/g4-browser/start.html /usr/share/g4-browser/blocklist.json"
+  files="$files /usr/share/g4-browser/start.html /usr/share/g4-browser/filters/lists /usr/share/g4-browser/filters/ContentRuleList-g4-ads"
 fi
 for p in $programs; do
   have_program "$p" || bad "program $p is missing"

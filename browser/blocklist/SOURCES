@@ -1,0 +1,9 @@
+# Made by scripts/browser/make-blocklist.py on 2026-12-18
+easylist	202612180251	https://easylist.to/easylist/easylist.txt
+easyprivacy	202612180301	https://easylist.to/easylist/easyprivacy.txt
+# list	rules
+g4-networks	339
+g4-ads	23793
+g4-trackers	9911
+g4-patterns	5221
+g4-cosmetic	608

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Package G4 Linux's own sources for its overlay (overlay/). Each local
 # package's ebuild names a tarball; this makes those tarballs from the source
 # tree, puts them where Portage keeps downloads, and writes the Manifests.
@@ -26,6 +27,7 @@ pack() {
       --exclude='*.o' --exclude='*.ppm' --exclude='__pycache__' \
       --exclude="$dir/claude-g4" --exclude="$dir/g4-splash" --exclude="$dir/test-render" \
       --exclude="$dir/g4-browser" --exclude="$dir/tools" \
+      --exclude="$dir/compile-blocklists" --exclude="$dir/filters" --exclude="$dir/filters.tmp" \
       -cf - "$dir" "$@" | gzip -9n > "$out.part"
   mv "$out.part" "$out"
   python3 - "$out" "$ROOT/overlay/$pkg/Manifest" <<'PY'

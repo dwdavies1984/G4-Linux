@@ -2,10 +2,12 @@
  * g4-browser: G4 Linux's web browser, WebKitGTK in a small GTK 3 window.
  *
  * Tabs, one box for addresses and searches (with the pages you've been to),
- * bookmarks, find in page, zoom, an ad and
- * tracker blocker, and a switch for JavaScript. Tuned for a 1 GHz G4 with
- * 1.25 GB: pages draw in software (no GPU compositing), no WebGL, no
- * autoplaying video, and each page's process is asked to stay under 400 MB.
+ * bookmarks, find in page, zoom, an ad and tracker blocker (EasyList and
+ * EasyPrivacy, compiled when the package is built; it can be turned off for a
+ * site), a lighter version of a site on request (the phone's), and a switch for
+ * JavaScript. Tuned for a 1 GHz G4 with 1.25 GB: pages draw in software (no GPU
+ * compositing), no WebGL, no autoplaying video, and each page's process tidies up
+ * against half the Mac's memory. Per-site choices are kept in ~/.config/g4-browser/sites.ini.
  *
  *   g4-browser [URL...]     open the URLs (or the start page) in tabs
  *
@@ -15,12 +17,22 @@
  */
 #include <gtk/gtk.h>
 #include <webkit2/webkit2.h>
+#include <libsoup/soup.h>
 #include <string.h>
 #include <glib/gstdio.h>
+#include <unistd.h>
 
 #define APP_ID "org.g4linux.Browser"
 #define DEFAULT_START "file:///usr/share/g4-browser/start.html"
 #define SEARCH "https://html.duckduckgo.com/html/?q="
+#ifndef FILTERS
+#define FILTERS "/usr/share/g4-browser/filters"   /* the blocker's lists, compiled */
+#endif
+/* "Request lighter version": many sites send a phone far less JavaScript. Safari on an
+ * iPhone, as it's WebKit too, so a site's WebKit code paths are the ones it gets. The
+ * browser's own User-Agent stays the honest one everywhere else. */
+#define LIGHTER_UA "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 " \
+	"(KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1"
 
 typedef struct {
 	GtkApplicationWindow *window;
@@ -34,8 +46,9 @@ typedef struct {
 } Browser;
 
 static WebKitWebContext *context;
-static WebKitSettings *settings;
-static WebKitUserContentManager *content;
+static WebKitSettings *settings, *lighter;   /* lighter: the same, with the phone's User-Agent */
+static GPtrArray *filters;                   /* the blocker's lists, compiled */
+static GList *views;                         /* every tab, for lists that arrive late */
 static gboolean javascript = TRUE;
 static char *START_PAGE;   /* the person's own start page, or ours */
 
@@ -218,6 +231,106 @@ static void toggle_mark(Browser *b)
 	g_string_free(out, TRUE);
 }
 
+/* ---- Per-site choices: the blocker off, or the lighter version ---- */
+
+static GKeyFile *sites;   /* [example.co.nz] blocking=false / lighter=true */
+
+static char *sites_path(void)
+{
+	return g_build_filename(g_get_user_config_dir(), "g4-browser", "sites.ini", NULL);
+}
+
+static void load_sites(void)
+{
+	sites = g_key_file_new();
+	g_autofree char *path = sites_path();
+	g_key_file_load_from_file(sites, path, G_KEY_FILE_KEEP_COMMENTS, NULL);
+}
+
+/* The site an address is part of: its registered name (shop.example.co.nz is
+ * example.co.nz), so a choice also holds for the site's sign-in and checkout pages. */
+static char *site_of(const char *uri)
+{
+	if (!uri || !(g_str_has_prefix(uri, "http://") || g_str_has_prefix(uri, "https://")))
+		return NULL;
+	g_autoptr(GUri) u = g_uri_parse(uri, G_URI_FLAGS_NONE, NULL);
+	const char *host = u ? g_uri_get_host(u) : NULL;
+	if (!host || !*host)
+		return NULL;
+	const char *base = soup_tld_get_base_domain(host, NULL);
+	return g_ascii_strdown(base ? base : host, -1);
+}
+
+static gboolean site_says(const char *site, const char *key, gboolean otherwise)
+{
+	g_autoptr(GError) err = NULL;
+	gboolean v = site ? g_key_file_get_boolean(sites, site, key, &err) : otherwise;
+	return err ? otherwise : v;
+}
+
+static void site_set(const char *site, const char *key, gboolean value, gboolean otherwise)
+{
+	if (value == otherwise) {
+		g_key_file_remove_key(sites, site, key, NULL);
+		gsize n = 1;
+		g_auto(GStrv) keys = g_key_file_get_keys(sites, site, &n, NULL);
+		if (keys && n == 0)
+			g_key_file_remove_group(sites, site, NULL);
+	} else {
+		g_key_file_set_boolean(sites, site, key, value);
+	}
+	g_autofree char *path = sites_path(), *dir = g_path_get_dirname(path);
+	g_mkdir_with_parents(dir, 0700);
+	g_key_file_save_to_file(sites, path, NULL);
+}
+
+/* A tab's blocker on or off: its own content manager, with the lists or without. */
+static void set_blocking(WebKitWebView *v, gboolean on)
+{
+	if (GPOINTER_TO_INT(g_object_get_data(G_OBJECT(v), "blocking")) == on)
+		return;
+	WebKitUserContentManager *ucm = webkit_web_view_get_user_content_manager(v);
+	if (on)
+		for (guint i = 0; i < filters->len; i++)
+			webkit_user_content_manager_add_filter(ucm, filters->pdata[i]);
+	else
+		webkit_user_content_manager_remove_all_filters(ucm);
+	g_object_set_data(G_OBJECT(v), "blocking", GINT_TO_POINTER(on));
+}
+
+static gboolean load_again(gpointer data)
+{
+	WebKitWebView *v = data;
+	const char *uri = g_object_get_data(G_OBJECT(v), "load-again");
+	if (uri)
+		webkit_web_view_load_uri(v, uri);
+	g_object_set_data(G_OBJECT(v), "load-again", NULL);
+	g_object_unref(v);
+	return G_SOURCE_REMOVE;
+}
+
+/* The site's choices for a tab about to show it. A page already on its way with the
+ * other User-Agent is asked for again (not a form's reply: that would send it twice). */
+static void apply_site(WebKitWebView *v, const char *uri, gboolean asked_already)
+{
+	g_autofree char *site = site_of(uri);
+	set_blocking(v, site_says(site, "blocking", TRUE));
+	WebKitSettings *want = site_says(site, "lighter", FALSE) ? lighter : settings;
+	if (webkit_web_view_get_settings(v) == want)
+		return;
+	webkit_web_view_set_settings(v, want);
+	if (asked_already && uri && g_strcmp0(uri, g_object_get_data(G_OBJECT(v), "posted"))) {
+		g_object_set_data_full(G_OBJECT(v), "load-again", g_strdup(uri), g_free);
+		g_idle_add(load_again, g_object_ref(v));
+	}
+}
+
+static void load_in(WebKitWebView *v, const char *uri)
+{
+	apply_site(v, uri, FALSE);
+	webkit_web_view_load_uri(v, uri);
+}
+
 /* ---- Keeping the window in step with the current tab ---- */
 
 /* ---- Videos in mpv ---- */
@@ -311,6 +424,8 @@ static void on_load_changed(WebKitWebView *v, WebKitLoadEvent ev, Browser *b)
 	const char *uri = webkit_web_view_get_uri(v);
 	if (ev != WEBKIT_LOAD_FINISHED && uri && *uri)
 		g_object_set_data_full(G_OBJECT(v), "wanted", g_strdup(uri), g_free);
+	if (ev != WEBKIT_LOAD_FINISHED)
+		apply_site(v, uri, ev != WEBKIT_LOAD_COMMITTED);
 	if (ev == WEBKIT_LOAD_FINISHED)
 		remember(uri, webkit_web_view_get_title(v));
 	if (v == current_view(b))
@@ -456,11 +571,13 @@ static void on_download_started(WebKitWebContext *ctx, WebKitDownload *d, gpoint
 static gboolean on_decide_policy(WebKitWebView *v, WebKitPolicyDecision *dec,
 				 WebKitPolicyDecisionType type, Browser *b)
 {
-	(void)v;
 	if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) {
 		/* A middle click, or one with Ctrl or Command held: the link opens in a new tab. */
 		WebKitNavigationAction *act = webkit_navigation_policy_decision_get_navigation_action(
 			WEBKIT_NAVIGATION_POLICY_DECISION(dec));
+		WebKitURIRequest *req = webkit_navigation_action_get_request(act);
+		gboolean post = !g_strcmp0(webkit_uri_request_get_http_method(req), "POST");
+		g_object_set_data_full(G_OBJECT(v), "posted", post ? g_strdup(webkit_uri_request_get_uri(req)) : NULL, g_free);
 		if (webkit_navigation_action_get_navigation_type(act) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED &&
 		    (webkit_navigation_action_get_mouse_button(act) == 2 ||
 		     webkit_navigation_action_get_modifiers(act) & (GDK_CONTROL_MASK | GDK_SUPER_MASK | GDK_MOD4_MASK))) {
@@ -485,13 +602,29 @@ static void on_tab_close(GtkButton *button, WebKitWebView *v)
 	webkit_web_view_try_close(v);
 }
 
+static void on_view_gone(gpointer data, GObject *gone)
+{
+	(void)data;
+	views = g_list_remove(views, gone);
+}
+
 static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *related, gboolean focus)
 {
+	/* Each tab has its own content manager, so the blocker can be off on one site only.
+	 * No video or sound starts by itself, muted or not: the G4's time is the page's. */
+	g_autoptr(WebKitUserContentManager) ucm = webkit_user_content_manager_new();
+	g_autoptr(WebKitWebsitePolicies) policies = webkit_website_policies_new_with_policies(
+		"autoplay", WEBKIT_AUTOPLAY_DENY, NULL);
 	WebKitWebView *v = related ?
 		WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "related-view", related,
-					     "settings", settings, "user-content-manager", content, NULL)) :
+					     "settings", webkit_web_view_get_settings(related),
+					     "user-content-manager", ucm, "website-policies", policies, NULL)) :
 		WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "web-context", context,
-					     "settings", settings, "user-content-manager", content, NULL));
+					     "settings", settings, "user-content-manager", ucm,
+					     "website-policies", policies, NULL));
+	views = g_list_prepend(views, v);
+	g_object_weak_ref(G_OBJECT(v), on_view_gone, NULL);
+	set_blocking(v, TRUE);
 
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
 	GtkWidget *label = gtk_label_new("New tab");
@@ -525,7 +658,7 @@ static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *relate
 	if (focus)
 		gtk_notebook_set_current_page(b->tabs, n);
 	if (!related)
-		webkit_web_view_load_uri(v, uri ? uri : START_PAGE);
+		load_in(v, uri ? uri : START_PAGE);
 	if (!uri && !related)
 		gtk_widget_grab_focus(GTK_WIDGET(b->address));
 	return v;
@@ -545,7 +678,7 @@ static void go(GtkEntry *e, Browser *b)
 	WebKitWebView *v = current_view(b);
 	if (!v)
 		v = new_tab(b, NULL, NULL, TRUE);
-	webkit_web_view_load_uri(v, uri);
+	load_in(v, uri);
 	gtk_widget_grab_focus(GTK_WIDGET(v));
 }
 
@@ -567,7 +700,7 @@ static void on_open_mark(GtkMenuItem *item, Browser *b)
 	WebKitWebView *v = current_view(b);
 	if (!v)
 		v = new_tab(b, NULL, NULL, TRUE);
-	webkit_web_view_load_uri(v, uri);
+	load_in(v, uri);
 }
 
 static void on_clear_history(GtkMenuItem *i, Browser *b)
@@ -591,6 +724,14 @@ static void on_menu_show(GtkWidget *menu, Browser *b)
 	const char *uri = v ? webkit_web_view_get_uri(v) : NULL;
 	gtk_menu_item_set_label(GTK_MENU_ITEM(mark), mark_index(uri) >= 0 ? "Remove this bookmark" : "Bookmark this page");
 	gtk_widget_set_sensitive(mark, worth_keeping(uri));
+	g_autofree char *site = site_of(uri);
+	GtkWidget *block = g_object_get_data(G_OBJECT(menu), "block-item"), *light = g_object_get_data(G_OBJECT(menu), "light-item");
+	gtk_menu_item_set_label(GTK_MENU_ITEM(block), site_says(site, "blocking", TRUE) ?
+				"Turn off blocking for this site" : "Turn on blocking for this site");
+	gtk_menu_item_set_label(GTK_MENU_ITEM(light), site_says(site, "lighter", FALSE) ?
+				"Request full version" : "Request lighter version");
+	gtk_widget_set_sensitive(block, site && filters->len);
+	gtk_widget_set_sensitive(light, site != NULL);
 	kids = gtk_container_get_children(GTK_CONTAINER(menu));
 	int pos = g_list_index(kids, mark) + 1;
 	g_list_free(kids);
@@ -633,6 +774,60 @@ static void on_javascript(GtkCheckMenuItem *item, Browser *b)
 	(void)b;
 	javascript = gtk_check_menu_item_get_active(item);
 	webkit_settings_set_enable_javascript(settings, javascript);
+	webkit_settings_set_enable_javascript(lighter, javascript);
+}
+
+/* The blocker off (or on again) for the site in front: every tab of it, and this page again. */
+static void on_blocking(GtkMenuItem *i, Browser *b)
+{
+	(void)i;
+	WebKitWebView *v = current_view(b);
+	g_autofree char *site = v ? site_of(webkit_web_view_get_uri(v)) : NULL;
+	if (!site)
+		return;
+	gboolean on = !site_says(site, "blocking", TRUE);
+	site_set(site, "blocking", on, TRUE);
+	for (GList *l = views; l; l = l->next) {
+		g_autofree char *s = site_of(webkit_web_view_get_uri(l->data));
+		if (!g_strcmp0(s, site))
+			set_blocking(l->data, on);
+	}
+	webkit_web_view_reload(v);
+}
+
+/* The site as a phone would have it (or not), from now on: this page asked for again. */
+static void on_lighter(GtkMenuItem *i, Browser *b)
+{
+	(void)i;
+	WebKitWebView *v = current_view(b);
+	const char *uri = v ? webkit_web_view_get_uri(v) : NULL;
+	g_autofree char *site = site_of(uri), *again = g_strdup(uri);
+	if (!site)
+		return;
+	site_set(site, "lighter", !site_says(site, "lighter", FALSE), FALSE);
+	load_in(v, again);
+}
+
+static void on_about(GtkMenuItem *i, Browser *b)
+{
+	(void)i;
+	GtkWidget *d = gtk_about_dialog_new();
+	GtkAboutDialog *a = GTK_ABOUT_DIALOG(d);
+	gtk_about_dialog_set_program_name(a, "Web browser");
+	gtk_about_dialog_set_logo_icon_name(a, "web-browser");
+	gtk_about_dialog_set_comments(a, "G4 Linux's web browser: WebKitGTK, tuned for the G4.\n"
+		"Its blocker uses EasyList and EasyPrivacy, by the EasyList authors, under the "
+		"GNU GPL version 3 or Creative Commons Attribution-ShareAlike 3.0.");
+	gtk_about_dialog_set_license_type(a, GTK_LICENSE_GPL_2_0);
+	gtk_about_dialog_set_website(a, "https://g4linux.com");
+	const char *lists[] = {"EasyList and EasyPrivacy, The EasyList authors https://easylist.to/", NULL, NULL};
+	g_autofree char *sources = NULL;
+	if (g_file_get_contents(FILTERS "/SOURCES", &sources, NULL, NULL) && strstr(sources, "\nublock-"))
+		lists[1] = "uBlock Origin's filters, Raymond Hill and contributors https://github.com/uBlockOrigin/uAssets";
+	gtk_about_dialog_add_credit_section(a, "Ad and tracker lists", lists);
+	gtk_window_set_transient_for(GTK_WINDOW(d), GTK_WINDOW(b->window));
+	gtk_dialog_run(GTK_DIALOG(d));
+	gtk_widget_destroy(d);
 }
 
 static void on_new_tab(GtkMenuItem *i, Browser *b) { (void)i; new_tab(b, NULL, NULL, TRUE); }
@@ -670,6 +865,15 @@ static GtkWidget *build_menu(Browser *b)
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mark);
 	g_object_set_data(G_OBJECT(menu), "mark-item", mark);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+	GtkWidget *block = gtk_menu_item_new_with_label("Turn off blocking for this site");
+	g_signal_connect(block, "activate", G_CALLBACK(on_blocking), b);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), block);
+	g_object_set_data(G_OBJECT(menu), "block-item", block);
+	GtkWidget *light = gtk_menu_item_new_with_label("Request lighter version");
+	gtk_widget_set_tooltip_text(light, "Asks this site for the version it sends phones: often much less for the G4 to run");
+	g_signal_connect(light, "activate", G_CALLBACK(on_lighter), b);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), light);
+	g_object_set_data(G_OBJECT(menu), "light-item", light);
 	GtkWidget *js = gtk_check_menu_item_new_with_label("JavaScript (off: faster, simpler pages)");
 	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(js), javascript);
 	g_signal_connect(js, "toggled", G_CALLBACK(on_javascript), b);
@@ -678,6 +882,10 @@ static GtkWidget *build_menu(Browser *b)
 	GtkWidget *clear = gtk_menu_item_new_with_label("Clear history");
 	g_signal_connect(clear, "activate", G_CALLBACK(on_clear_history), b);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), clear);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+	GtkWidget *about = gtk_menu_item_new_with_label("About the Web browser");
+	g_signal_connect(about, "activate", G_CALLBACK(on_about), b);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), about);
 	g_signal_connect(menu, "show", G_CALLBACK(on_menu_show), b);
 	gtk_widget_show_all(menu);
 	return menu;
@@ -841,32 +1049,127 @@ static Browser *new_window(GtkApplication *app)
 	return b;
 }
 
-/* ---- The blocker: ad and tracker domains, as WebKit content rules ---- */
+/* ---- The blocker: EasyList and EasyPrivacy, as WebKit content rules ---- */
 
-static void on_filter_saved(GObject *store, GAsyncResult *res, gpointer data)
+/* The lists are compiled when the package is built (scripts/browser/make-blocklist.py
+ * makes them, compile-blocklists compiles them; a G4 would take minutes) and read from
+ * /usr/share, shared by every page's process. Only if this WebKit can't read them (a
+ * newer WebKit than the one they were compiled with) does a copy go to the person's
+ * cache, where WebKit compiles it again from the rules inside it, once. */
+static int lists_waiting;
+
+static void add_list(WebKitUserContentFilter *f)
 {
-	(void)data;
+	g_ptr_array_add(filters, webkit_user_content_filter_ref(f));
+	for (GList *l = views; l; l = l->next)
+		if (g_object_get_data(G_OBJECT(l->data), "blocking"))
+			webkit_user_content_manager_add_filter(webkit_web_view_get_user_content_manager(l->data), f);
+}
+
+static char *user_filters(void)
+{
+	return g_build_filename(g_get_user_cache_dir(), "g4-browser", "filters", NULL);
+}
+
+/* A note in the cache that this WebKit can't read the shipped lists, so start-up
+ * doesn't try them again: "<WebKit version> <the lists' date>". */
+static char *stale_note(void)
+{
+	GStatBuf st = {0};
+	g_stat(FILTERS "/SOURCES", &st);
+	return g_strdup_printf("%u.%u.%u %ld", webkit_get_major_version(), webkit_get_minor_version(),
+			       webkit_get_micro_version(), (long)st.st_mtime);
+}
+
+static void on_user_list(GObject *store, GAsyncResult *res, gpointer data)
+{
+	g_autofree char *id = data;
 	g_autoptr(GError) err = NULL;
-	WebKitUserContentFilter *f = webkit_user_content_filter_store_save_finish(
+	WebKitUserContentFilter *f = webkit_user_content_filter_store_load_finish(
 		WEBKIT_USER_CONTENT_FILTER_STORE(store), res, &err);
 	if (f) {
-		webkit_user_content_manager_add_filter(content, f);
+		add_list(f);
 		webkit_user_content_filter_unref(f);
 	} else {
-		g_warning("ad blocker not loaded: %s", err->message);
+		g_warning("blocker list %s not loaded: %s", id, err->message);
 	}
+	lists_waiting--;
+}
+
+/* From the person's cache, copied there from /usr/share when that copy is newer. */
+static void load_user_list(const char *id)
+{
+	g_autofree char *dir = user_filters(), *name = g_strconcat("ContentRuleList-", id, NULL);
+	g_autofree char *from = g_build_filename(FILTERS, name, NULL), *to = g_build_filename(dir, name, NULL);
+	GStatBuf a, b;
+	if (g_stat(from, &a) == 0 && (g_stat(to, &b) != 0 || a.st_mtime > b.st_mtime)) {
+		g_mkdir_with_parents(dir, 0700);
+		g_autoptr(GFile) src = g_file_new_for_path(from);
+		g_autoptr(GFile) dst = g_file_new_for_path(to);
+		g_file_copy(src, dst, G_FILE_COPY_OVERWRITE, NULL, NULL, NULL, NULL);
+	}
+	g_autoptr(WebKitUserContentFilterStore) store = webkit_user_content_filter_store_new(dir);
+	lists_waiting++;
+	webkit_user_content_filter_store_load(store, id, NULL, on_user_list, g_strdup(id));
+}
+
+static void on_shipped_list(GObject *store, GAsyncResult *res, gpointer data)
+{
+	g_autofree char *id = data;
+	g_autoptr(GError) err = NULL;
+	WebKitUserContentFilter *f = webkit_user_content_filter_store_load_finish(
+		WEBKIT_USER_CONTENT_FILTER_STORE(store), res, &err);
+	if (f) {
+		add_list(f);
+		webkit_user_content_filter_unref(f);
+	} else {
+		g_message("blocker list %s: %s; compiling it again for this WebKit", id, err->message);
+		g_autofree char *dir = user_filters(), *path = g_build_filename(dir, "stale", NULL), *note = stale_note();
+		g_mkdir_with_parents(dir, 0700);
+		g_file_set_contents(path, note, -1, NULL);
+		load_user_list(id);
+	}
+	lists_waiting--;
+}
+
+static gboolean lists_late(gpointer data)
+{
+	*(gboolean *)data = TRUE;
+	return G_SOURCE_REMOVE;
 }
 
 static void load_blocker(void)
 {
-	g_autofree char *json = NULL;
-	gsize len;
-	if (!g_file_get_contents("/usr/share/g4-browser/blocklist.json", &json, &len, NULL))
+	filters = g_ptr_array_new_with_free_func((GDestroyNotify)webkit_user_content_filter_unref);
+	g_autofree char *dir = user_filters(), *path = g_build_filename(dir, "stale", NULL);
+	g_autofree char *old = g_build_filename(dir, "ContentRuleList-g4-blocklist", NULL);
+	g_unlink(old);   /* the 73 rules browsers before December 2026 compiled at every start */
+	g_autofree char *list = NULL;
+	if (!g_file_get_contents(FILTERS "/lists", &list, NULL, NULL))
 		return;
-	g_autofree char *dir = g_build_filename(g_get_user_cache_dir(), "g4-browser", "filters", NULL);
-	g_autoptr(WebKitUserContentFilterStore) store = webkit_user_content_filter_store_new(dir);
-	g_autoptr(GBytes) bytes = g_bytes_new(json, len);
-	webkit_user_content_filter_store_save(store, "g4-blocklist", bytes, NULL, on_filter_saved, NULL);
+	g_autofree char *note = stale_note(), *was = NULL;
+	gboolean stale = g_file_get_contents(path, &was, NULL, NULL) && !strcmp(g_strstrip(was), note);
+	g_autoptr(WebKitUserContentFilterStore) shipped = webkit_user_content_filter_store_new(FILTERS);
+	g_auto(GStrv) ids = g_strsplit(list, "\n", -1);
+	for (int i = 0; ids[i]; i++) {
+		char *id = g_strstrip(ids[i]);
+		if (!*id || *id == '#')
+			continue;
+		if (stale) {
+			load_user_list(id);
+		} else {
+			lists_waiting++;
+			webkit_user_content_filter_store_load(shipped, id, NULL, on_shipped_list, g_strdup(id));
+		}
+	}
+	/* The first page waits for the lists (they're mapped, not read: a moment), but not
+	 * for a list being compiled again: that one joins the tabs when it's ready. */
+	gboolean late = FALSE;
+	guint timer = g_timeout_add_seconds(3, lists_late, &late);
+	while (lists_waiting > 0 && !late)
+		g_main_context_iteration(NULL, TRUE);
+	if (!late)
+		g_source_remove(timer);
 }
 
 /* ---- Start-up ---- */
@@ -882,6 +1185,25 @@ static gboolean sandbox_works(void)
 		NULL, NULL, NULL, NULL, &status, NULL) && g_spawn_check_wait_status(status, NULL);
 }
 
+/* The same settings, to be given another User-Agent. */
+static WebKitSettings *copy_settings(WebKitSettings *from)
+{
+	WebKitSettings *to = webkit_settings_new();
+	guint n;
+	g_autofree GParamSpec **props = g_object_class_list_properties(G_OBJECT_GET_CLASS(from), &n);
+	for (guint i = 0; i < n; i++) {
+		GParamFlags f = props[i]->flags;
+		if (!(f & G_PARAM_READABLE) || !(f & G_PARAM_WRITABLE) || (f & (G_PARAM_CONSTRUCT_ONLY | G_PARAM_DEPRECATED)))
+			continue;
+		GValue v = G_VALUE_INIT;
+		g_value_init(&v, props[i]->value_type);
+		g_object_get_property(G_OBJECT(from), props[i]->name, &v);
+		g_object_set_property(G_OBJECT(to), props[i]->name, &v);
+		g_value_unset(&v);
+	}
+	return to;
+}
+
 static void setup(GApplication *app, gpointer data)
 {
 	(void)app; (void)data;
@@ -894,11 +1216,16 @@ static void setup(GApplication *app, gpointer data)
 		"base-data-directory", data_dir, "base-cache-directory", cache_dir, NULL);
 	webkit_website_data_manager_set_itp_enabled(data_mgr, TRUE);
 
-	/* 1.25 GB in all: ask each page's process to stay small. */
+	/* Each page's process is asked to tidy up as it grows, against half the Mac's memory
+	 * (640 MB on 1.25 GB, 256 MB on 512 MB): gently from 60%, hard from 80%. WebKit counts
+	 * resident memory, shared libraries and all (about 150 MB for a page that's just
+	 * started on a G4), so lower points kept heavy pages in constant collecting and
+	 * purging while their scripts ran. The system's own memory pressure still applies. */
+	guint64 ram_mb = (guint64)sysconf(_SC_PHYS_PAGES) * (guint64)sysconf(_SC_PAGESIZE) / (1024 * 1024);
 	WebKitMemoryPressureSettings *mem = webkit_memory_pressure_settings_new();
-	webkit_memory_pressure_settings_set_memory_limit(mem, 400);
-	webkit_memory_pressure_settings_set_conservative_threshold(mem, 0.33);
-	webkit_memory_pressure_settings_set_strict_threshold(mem, 0.5);
+	webkit_memory_pressure_settings_set_memory_limit(mem, MAX(ram_mb / 2, 256));
+	webkit_memory_pressure_settings_set_conservative_threshold(mem, 0.6);
+	webkit_memory_pressure_settings_set_strict_threshold(mem, 0.8);
 
 	context = WEBKIT_WEB_CONTEXT(g_object_new(WEBKIT_TYPE_WEB_CONTEXT,
 		"website-data-manager", data_mgr, "memory-pressure-settings", mem, NULL));
@@ -915,6 +1242,9 @@ static void setup(GApplication *app, gpointer data)
 	webkit_cookie_manager_set_accept_policy(cm, WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY);
 	g_object_unref(data_mgr);
 
+	/* WebKit's cache model stays "web browser": for 1 to 1.5 GB of memory that's a 64 MB
+	 * memory cache (32 MB below 1 GB) and two pages kept for Back, and a disk cache of up
+	 * to 1 GB (less on a fuller disk). */
 	settings = webkit_settings_new();
 	webkit_settings_set_hardware_acceleration_policy(settings, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
 	webkit_settings_set_enable_webgl(settings, FALSE);
@@ -924,10 +1254,11 @@ static void setup(GApplication *app, gpointer data)
 	webkit_settings_set_enable_javascript(settings, javascript);
 	webkit_settings_set_default_font_family(settings, "DejaVu Sans");
 	webkit_settings_set_monospace_font_family(settings, "DejaVu Sans Mono");
-
-	content = webkit_user_content_manager_new();
+	lighter = copy_settings(settings);
+	webkit_settings_set_user_agent(lighter, LIGHTER_UA);
 	load_history();
 	load_marks();
+	load_sites();
 	load_blocker();
 }
 
