@@ -895,7 +895,7 @@ void handle_button(XButtonEvent *e)
 		 * (Not for the lights: a window behind can be closed without coming forward;
 		 * nor for the wheel.) */
 		int lx = e->x_root - c->x, ly = e->y_root - c->y;
-		bool light = c->title && ly < TITLE_H && button_at(c, lx, ly) >= 0;
+		bool light = c->title && ly < title_h(c) && button_at(c, lx, ly) >= 0;
 		if (!light && e->button >= Button1 && e->button <= Button3 && c->type != T_DOCK)
 			activate(c, e->time, false);
 		XAllowEvents(dpy, ReplayPointer, e->time);

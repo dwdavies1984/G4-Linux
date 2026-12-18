@@ -26,8 +26,9 @@
 @define-color g4_sidebar_heading #7e7e83;
 @define-color g4_panel #424245;
 @define-color g4_panel_border #262628;
-@define-color g4_sidebar_glass rgba(44, 45, 48, 0.74);
-@define-color g4_menu_glass rgba(42, 42, 46, 0.70);
+@define-color g4_sidebar_glass rgba(44, 45, 48, 0.62);
+@define-color g4_menu_glass rgba(42, 42, 46, 0.62);
+@define-color g4_menu_glass_border rgba(255, 255, 255, 0.12);
 @define-color g4_sidebar_backdrop #2d2e30;    /* (a glass window behind others: its sidebar solid) */
 
 @define-color g4_text #e5e5e7;

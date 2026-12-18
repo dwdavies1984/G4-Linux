@@ -18,7 +18,7 @@ all: g4-music
 g4-music: $(OBJS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJS) $(LDLIBS)
 
-%.o: %.c music.h g4menu.h g4glass.h
+%.o: %.c music.h g4menu.h g4glass.h g4frame.h
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 install: g4-music

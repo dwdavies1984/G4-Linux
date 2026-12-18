@@ -33,8 +33,9 @@
 @define-color g4_panel #fafafb;               /* a panel set into a toolbar (Music's now playing) */
 @define-color g4_panel_border #cdcdd1;
 /* Frosted glass (the compositor draws the frost; these tint it): the solid colours above stay the look without glass */
-@define-color g4_sidebar_glass rgba(232, 232, 234, 0.74);
-@define-color g4_menu_glass rgba(240, 240, 242, 0.72);
+@define-color g4_sidebar_glass rgba(232, 232, 234, 0.60);
+@define-color g4_menu_glass rgba(240, 240, 242, 0.60);
+@define-color g4_menu_glass_border rgba(0, 0, 0, 0.18);
 @define-color g4_sidebar_backdrop #f6f6f6;    /* (a glass window behind others: its sidebar solid) */
 
 /* Words */

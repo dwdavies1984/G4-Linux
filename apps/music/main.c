@@ -23,6 +23,7 @@
 #include "music.h"
 #include "g4menu.h"
 #include "g4glass.h"
+#include "g4frame.h"
 #include <locale.h>
 #include <math.h>
 #include <stdlib.h>
@@ -34,6 +35,8 @@ char *library_override;
 /* What the window shows: a page of the library, the radio, the CD or a playlist; and over
  * it, perhaps, an album's page. */
 typedef enum { P_RECENT, P_ARTISTS, P_ALBUMS, P_SONGS, P_COVERS, P_RADIO, P_CD, P_PLAYLIST, P_MOST } Page;
+#define TOP_ROW 52                 /* the toolbar's height, and the lights' row at the sidebar's top */
+
 static const char *const PAGES[] = {"recent", "artists", "albums", "songs", "covers", "radio", "cd", "playlist", "most"};
 static const char *const PAGE_TITLES[] = {"Recently Added", "Artists", "Albums", "Songs", "Covers", "Radio", "Audio CD", "", "Most Played"};
 
@@ -1572,7 +1575,7 @@ static const char *CSS =
 	".g4-music .music-toolbar scale highlight { background-color: alpha(@g4_text, 0.55); border: none; }"
 	".g4-music .music-toolbar scale slider { min-width: 13px; min-height: 13px; margin: -6px; border-radius: 7px; }"
 	".g4-music .music-sidebar { min-width: 196px; }"
-	".g4-music .music-sidebar entry.search { margin: 12px 10px 2px 10px; }"
+	".g4-music .music-sidebar entry.search { margin: 0 10px 2px 10px; }"
 	".g4-music .music-sidebar row { min-height: 26px; }"
 	".g4-music .album-page { padding: 10px 30px 30px 30px; }"
 	".g4-music .album-page button.back { padding: 2px 4px; margin: 0 0 10px -4px; min-height: 0; border-color: transparent;"
@@ -1720,14 +1723,6 @@ static void g4_colour_fallback(void)
 	}
 }
 
-/* g4-wm: the title bar in the toolbar's colour, with no line between them (the theme's "unified" look). */
-static void on_realize_frame_style(GtkWidget *w, gpointer u)
-{
-	(void)u;
-	gdk_property_change(gtk_widget_get_window(w), gdk_atom_intern_static_string("_G4_FRAME_STYLE"),
-			    gdk_atom_intern_static_string("UTF8_STRING"), 8, GDK_PROP_MODE_REPLACE, (const guchar *)"unified", 7);
-}
-
 static void build_window(void)
 {
 	/* The menu bar names the app from its window's class: Music. */
@@ -1743,7 +1738,6 @@ static void build_window(void)
 	gtk_style_context_add_class(gtk_widget_get_style_context(app_window), "g4-music");
 	g_signal_connect(app_window, "key-press-event", G_CALLBACK(on_key), NULL);
 	g_signal_connect(app_window, "delete-event", G_CALLBACK(on_delete), NULL);
-	g_signal_connect(app_window, "realize", G_CALLBACK(on_realize_frame_style), NULL);
 
 	g4_colour_fallback();
 	GtkCssProvider *css = gtk_css_provider_new();
@@ -1752,8 +1746,11 @@ static void build_window(void)
 						  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 	g_object_unref(css);
 
-	GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	/* No title bar (g4frame.h): the sidebar runs the full height, the lights over its top; the toolbar shares that
+	 * top row, over the pages. */
+	GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_container_add(GTK_CONTAINER(app_window), outer);
+	GtkWidget *column = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 
 	/* The toolbar: previous, play, next; the now-playing panel in the middle; the volume and Up Next. */
 	GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -1792,14 +1789,13 @@ static void build_window(void)
 	g_signal_connect(volume, "value-changed", G_CALLBACK(on_volume), NULL);
 	gtk_box_pack_start(GTK_BOX(vol), volume, FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(top), vol, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(outer), top, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(column), top, FALSE, FALSE, 0);
 
-	/* The sidebar: Search, then the library, the radio, a CD, the playlists. */
-	GtkWidget *body = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-	gtk_box_pack_start(GTK_BOX(outer), body, TRUE, TRUE, 0);
+	/* The sidebar: room for the lights, Search, then the library, the radio, a CD, the playlists. */
 	side_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(side_box), "g4-sidebar");
 	gtk_style_context_add_class(gtk_widget_get_style_context(side_box), "music-sidebar");
+	gtk_box_pack_start(GTK_BOX(side_box), g4_frame_lights_space(TOP_ROW), FALSE, FALSE, 0);
 	search = gtk_search_entry_new();
 	gtk_entry_set_placeholder_text(GTK_ENTRY(search), "Search");
 	gtk_entry_set_width_chars(GTK_ENTRY(search), 12);
@@ -1813,7 +1809,8 @@ static void build_window(void)
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(side_sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_container_add(GTK_CONTAINER(side_sw), sidebar);
 	gtk_box_pack_start(GTK_BOX(side_box), side_sw, TRUE, TRUE, 0);
-	gtk_box_pack_start(GTK_BOX(body), side_box, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(outer), side_box, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(outer), column, TRUE, TRUE, 0);
 
 	/* The pages */
 	stack = gtk_stack_new();
@@ -1856,10 +1853,11 @@ static void build_window(void)
 	gtk_stack_add_named(GTK_STACK(stack), album_page, "album");
 	empty = make_empty();
 	gtk_stack_add_named(GTK_STACK(stack), empty, "empty");
-	gtk_box_pack_start(GTK_BOX(body), stack, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(column), stack, TRUE, TRUE, 0);
 
-	/* Frosted glass behind the sidebar, when the compositor draws it (g4glass.h) */
+	/* Frosted glass behind the sidebar, when the compositor draws it (g4glass.h); no title bar (g4frame.h) */
 	g4_glass_attach(GTK_WINDOW(app_window), side_box);
+	g4_frame_integrate(GTK_WINDOW(app_window), side_box, TOP_ROW);
 
 	gtk_widget_show_all(app_window);
 	fill_sidebar();

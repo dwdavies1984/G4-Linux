@@ -88,7 +88,9 @@ struct Client {
 	/* What kind of window, and how it's dressed */
 	int type;
 	bool csd_motif;             /* _MOTIF_WM_HINTS says: no decorations */
-	int frame_style;            /* _G4_FRAME_STYLE: FS_USUAL, FS_UNIFIED, FS_DARK */
+	int frame_style;            /* _G4_FRAME_STYLE: FS_USUAL, FS_UNIFIED, FS_DARK, FS_INTEGRATED */
+	int row_h;                  /* integrated: the height of the program's top row (its toolbar's) */
+	unsigned long frame_bg;     /* integrated: what is under the lights, 0xAARRGGBB (0: the toolbar's colour) */
 	bool decorated;             /* has our title bar now */
 	bool shaped;                /* the program gave its window a shape */
 
@@ -186,7 +188,7 @@ extern bool dirty_stack, dirty_lists, dirty_workarea, dirty_titles;
 /* ---- Atoms ---- */
 enum {
 	WM_PROTOCOLS, WM_DELETE_WINDOW, WM_TAKE_FOCUS, WM_STATE, WM_CHANGE_STATE, WM_CLIENT_LEADER,
-	UTF8_STRING, MANAGER, MOTIF_WM_HINTS, GTK_FRAME_EXTENTS, G4_FRAME, G4_WM_TIME, G4_SNAP, G4_WM_SNAP, G4_ASSIST, G4_SWITCHER, G4_FORCE_QUIT, G4_APPEARANCE, G4_MOVE_TO, G4_FRAME_STYLE,
+	UTF8_STRING, MANAGER, MOTIF_WM_HINTS, GTK_FRAME_EXTENTS, G4_FRAME, G4_WM_TIME, G4_SNAP, G4_WM_SNAP, G4_ASSIST, G4_SWITCHER, G4_FORCE_QUIT, G4_APPEARANCE, G4_MOVE_TO, G4_FRAME_STYLE, G4_FRAME_BG,
 	NET_SUPPORTED, NET_SUPPORTING_WM_CHECK, NET_WM_NAME, NET_WM_VISIBLE_NAME, NET_WM_ICON_NAME,
 	NET_CLIENT_LIST, NET_CLIENT_LIST_STACKING, NET_NUMBER_OF_DESKTOPS, NET_DESKTOP_GEOMETRY,
 	NET_DESKTOP_VIEWPORT, NET_CURRENT_DESKTOP, NET_DESKTOP_NAMES, NET_ACTIVE_WINDOW, NET_WORKAREA,
@@ -255,9 +257,17 @@ void read_type(Client *c);
 void read_motif(Client *c);
 /* _G4_FRAME_STYLE (UTF8_STRING, on the program's window): "unified", the title bar flat in the colour of the
  * program's toolbar below it, with no line between them; "dark", a dark bar with no title (a calculator's
- * display running up behind the lights); else the usual bar. */
-enum { FS_USUAL, FS_UNIFIED, FS_DARK };
+ * display running up behind the lights); "integrated" (or "integrated:ROW"), no title bar at all: the program's
+ * own sidebar and toolbar run to the top of the window, and only the lights are drawn, over its top-left corner,
+ * in the middle of its first ROW pixels (52, the modern toolbar's, unless said), on the colour it gives in
+ * _G4_FRAME_BG (CARDINAL 0xAARRGGBB, the colour of what is under them: its sidebar's) or its toolbar's; else the
+ * usual bar. */
+enum { FS_USUAL, FS_UNIFIED, FS_DARK, FS_INTEGRATED };
+#define INTEGRATED_W 74     /* the lights' corner, integrated: wide enough for the three and their marks */
 void read_frame_style(Client *c);
+void read_frame_bg(Client *c);
+int title_w(Client *c);
+int title_h(Client *c);
 void read_transient(Client *c);
 void read_strut(Client *c);
 void read_user_time(Client *c);

@@ -405,7 +405,7 @@ static gboolean on_query_tooltip(GtkWidget *w, int x, int y, gboolean kb, GtkToo
 GtkWidget *panel_new(void)
 {
 	panel = gtk_drawing_area_new();
-	gtk_widget_set_size_request(panel, 380, 42);
+	gtk_widget_set_size_request(panel, 340, 42);
 	gtk_widget_set_valign(panel, GTK_ALIGN_CENTER);
 	gtk_widget_add_events(panel, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK);
 	gtk_widget_set_has_tooltip(panel, TRUE);

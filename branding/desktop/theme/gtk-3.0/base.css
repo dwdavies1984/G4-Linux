@@ -473,3 +473,5 @@ window.g4-glass, window.g4-glass:backdrop, window.g4-glass.background, window.g4
 	background-color: transparent; }
 window.g4-glass.popup menu, window.g4-glass.popup .menu, window.g4-glass.popup .context-menu,
 window.g4-glass.popup menu:backdrop, window.g4-glass.popup .menu:backdrop, window.g4-glass.popup .context-menu:backdrop { background-color: @g4_menu_glass; }
+/* (g4-wm gives GTK's menus .solid-csd, not .csd, so their rounding is said here: g4glass.h frosts to the same radius) */
+window.g4-glass.popup menu, window.g4-glass.popup .menu, window.g4-glass.popup .context-menu { border-radius: 6px; border: 1px solid @g4_menu_glass_border; }

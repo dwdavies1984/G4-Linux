@@ -264,13 +264,33 @@ void read_frame_style(Client *c)
 	unsigned long n, after;
 	unsigned char *v = NULL;
 	c->frame_style = FS_USUAL;
+	c->row_h = 52;
 	if (XGetWindowProperty(dpy, c->win, A(G4_FRAME_STYLE), 0, 8, False, A(UTF8_STRING), &type, &fmt, &n, &after, &v) == Success &&
 	    v && fmt == 8) {
 		if (n == 7 && !memcmp(v, "unified", 7))
 			c->frame_style = FS_UNIFIED;
 		else if (n == 4 && !memcmp(v, "dark", 4))
 			c->frame_style = FS_DARK;
+		else if (n >= 10 && !memcmp(v, "integrated", 10)) {
+			c->frame_style = FS_INTEGRATED;
+			if (n > 11 && v[10] == ':') {
+				char num[8] = "";
+				memcpy(num, v + 11, MIN(n - 11, sizeof num - 1));
+				int r = atoi(num);
+				if (r >= 24 && r <= 120)
+					c->row_h = r;
+			}
+		}
 	}
+	if (v)
+		XFree(v);
+}
+
+void read_frame_bg(Client *c)
+{
+	unsigned long n;
+	long *v = get_cardinals(c->win, A(G4_FRAME_BG), XA_CARDINAL, &n, 1);
+	c->frame_bg = v && n >= 1 ? (unsigned long)v[0] & 0xffffffffUL : 0;
 	if (v)
 		XFree(v);
 }
@@ -1077,6 +1097,7 @@ void manage(Window w, bool adopting)
 	read_type(c);
 	read_motif(c);
 	read_frame_style(c);
+	read_frame_bg(c);
 	read_net_state(c);
 	read_strut(c);
 	read_user_time(c);
@@ -1121,6 +1142,8 @@ void manage(Window w, bool adopting)
 		XAddToSaveSet(dpy, w);     /* (X refuses it for a window of g4-wm's own) */
 	XSetWindowBorderWidth(dpy, w, 0);
 	XReparentWindow(dpy, w, c->frame, c->ext.l, c->ext.t);
+	if (c->title && c->frame_style == FS_INTEGRATED)
+		XRaiseWindow(dpy, c->title);        /* (the lights over the program's window, which reaches the top) */
 
 	XSaveContext(dpy, w, ctx_client, (XPointer)c);
 	c->next = clients;
@@ -1362,6 +1385,11 @@ void property_changed(Client *c, Atom a, int state)
 		update_decoration(c);
 	} else if (a == A(G4_FRAME_STYLE)) {
 		read_frame_style(c);
+		c->title_gen++;
+		if (c->frame)
+			update_decoration(c);       /* (integrated or not: another top edge) */
+	} else if (a == A(G4_FRAME_BG)) {
+		read_frame_bg(c);
 		c->title_gen++;
 		frame_redraw(c);
 	} else if (a == A(NET_WM_STRUT) || a == A(NET_WM_STRUT_PARTIAL)) {

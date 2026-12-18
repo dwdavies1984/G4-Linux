@@ -60,9 +60,14 @@ void frame_init(void)
 
 Extents decor_extents(Client *c)
 {
-	(void)c;
-	return (Extents){BORDER, BORDER, TITLE_H, BORDER};
+	/* Integrated: no title bar, the program's window up to the top edge */
+	return (Extents){BORDER, BORDER, c->frame_style == FS_INTEGRATED ? BORDER : TITLE_H, BORDER};
 }
+
+/* The title bar's window: the whole width, or (integrated) only the lights' corner, as tall as the program's
+ * top row. */
+int title_w(Client *c) { return c->frame_style == FS_INTEGRATED ? MIN(INTEGRATED_W, frame_width(c)) : frame_width(c); }
+int title_h(Client *c) { return c->frame_style == FS_INTEGRATED ? BORDER + c->row_h : TITLE_H; }
 
 /* A colour as a pixel of the frame's visual (opaque, if it has alpha). */
 static unsigned long pixel(Client *c, unsigned rgb)
@@ -103,14 +108,14 @@ int frame_height(Client *c) { return c->h + c->ext.t + c->ext.b; }
 /* ---- The traffic lights ---- */
 
 static double btn_x(int b) { return BTN_X0 + b * BTN_PITCH; }
-#define BTN_Y (TITLE_H / 2.0)
+static double btn_y(Client *c) { return c->frame_style == FS_INTEGRATED ? BORDER + c->row_h / 2.0 : TITLE_H / 2.0; }
 
 int button_at(Client *c, int x, int y)
 {
 	if (!c->decorated || c->fullscreen)
 		return -1;
 	for (int b = 0; b < B_COUNT; b++) {
-		double dx = x + 0.5 - btn_x(b), dy = y + 0.5 - BTN_Y;
+		double dx = x + 0.5 - btn_x(b), dy = y + 0.5 - btn_y(c);
 		if (dx * dx + dy * dy <= (BTN_D / 2.0 + 1.5) * (BTN_D / 2.0 + 1.5))
 			return b;
 	}
@@ -122,7 +127,9 @@ bool in_button_group(Client *c, int x, int y)
 {
 	if (!c->decorated || c->fullscreen)
 		return false;
-	return x >= btn_x(0) - BTN_D / 2 - 4 && x <= btn_x(B_COUNT - 1) + BTN_D / 2 + 4 && y >= 2 && y < TITLE_H - 2;
+	double y0 = btn_y(c);
+	return x >= btn_x(0) - BTN_D / 2 - 4 && x <= btn_x(B_COUNT - 1) + BTN_D / 2 + 4 && y >= y0 - BTN_D / 2 - 5 &&
+	       y < y0 + BTN_D / 2 + 5;
 }
 
 bool button_enabled(Client *c, int b)
@@ -139,7 +146,7 @@ static void draw_button(cairo_t *cr, Client *c, int b)
 {
 	bool on = button_enabled(c, b) && (c->focused || c->hover);
 	unsigned disc = on ? btn_disc[b] : C_BTN_OFF, rim = on ? btn_rim[b] : C_BTN_OFF_RIM;
-	double x = btn_x(b), y = BTN_Y, r = BTN_D / 2.0;
+	double x = btn_x(b), y = btn_y(c), r = BTN_D / 2.0;
 	double dim = c->pressed == b && c->pressed_in && on ? 0.8 : 1.0;
 	cairo_arc(cr, x, y, r, 0, 2 * M_PI);
 	cairo_set_source_rgb(cr, ((rim >> 16) & 0xff) / 255.0 * dim, ((rim >> 8) & 0xff) / 255.0 * dim, (rim & 0xff) / 255.0 * dim);
@@ -209,6 +216,36 @@ static void paint_title(Client *c, cairo_t *cr, int w)
 	} else {
 		r = 0;
 		cairo_rectangle(cr, 1, 1, w - 2, TITLE_H - 1);
+	}
+	if (c->frame_style == FS_INTEGRATED) {
+		/* Only the lights, on the colour of what the program has under them (its sidebar's, which may be
+		 * see-through over frosted glass: the frame then has transparency too), the frame's edge round the
+		 * corner as before */
+		unsigned long bg = c->frame_bg;
+		int h = title_h(c);
+		cairo_save(cr);
+		cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+		if (bg >> 24)
+			cairo_set_source_rgba(cr, ((bg >> 16) & 0xff) / 255.0, ((bg >> 8) & 0xff) / 255.0, (bg & 0xff) / 255.0,
+					      (bg >> 24) / 255.0);
+		else
+			set_source(cr, look.toolbar);
+		cairo_new_path(cr);
+		cairo_move_to(cr, 1, h);
+		if (r > 1) {
+			cairo_line_to(cr, 1, r);
+			cairo_arc(cr, r, r, r - 1, M_PI, 1.5 * M_PI);
+		} else {
+			cairo_line_to(cr, 1, 1);
+		}
+		cairo_line_to(cr, w, 1);
+		cairo_line_to(cr, w, h);
+		cairo_close_path(cr);
+		cairo_fill(cr);
+		cairo_restore(cr);
+		for (int b = 0; b < B_COUNT; b++)
+			draw_button(cr, c, b);
+		return;
 	}
 	if (c->frame_style != FS_USUAL) {
 		/* Flat, in the toolbar's colour (or dark), with no highlight and no line: the bar and the program's
@@ -281,12 +318,12 @@ void frame_redraw(Client *c)
 {
 	if (!c->title)
 		return;
-	int w = frame_width(c);
-	unsigned key = title_key(c);
+	int w = title_w(c), h = title_h(c);
+	unsigned key = title_key(c) ^ (unsigned)h << 20;
 	if (c->title_pm && c->title_pm_w == w && c->title_key == key)
 		return;
-	Pixmap pm = XCreatePixmap(dpy, c->frame, w, TITLE_H, c->depth);
-	cairo_surface_t *s = cairo_xlib_surface_create(dpy, pm, c->visual, w, TITLE_H);
+	Pixmap pm = XCreatePixmap(dpy, c->frame, w, h, c->depth);
+	cairo_surface_t *s = cairo_xlib_surface_create(dpy, pm, c->visual, w, h);
 	cairo_t *cr = cairo_create(s);
 	paint_title(c, cr, w);
 	cairo_destroy(cr);
@@ -403,7 +440,7 @@ void frame_decorate(Client *c)
 		memset(&a, 0, sizeof a);
 		a.event_mask = ButtonPressMask | ButtonReleaseMask | PointerMotionMask | EnterWindowMask | LeaveWindowMask;
 		a.background_pixmap = None;
-		c->title = XCreateWindow(dpy, c->frame, 0, 0, frame_width(c), TITLE_H, 0, CopyFromParent, InputOutput,
+		c->title = XCreateWindow(dpy, c->frame, 0, 0, title_w(c), title_h(c), 0, CopyFromParent, InputOutput,
 					 CopyFromParent, CWEventMask | CWBackPixmap, &a);
 		XSaveContext(dpy, c->title, ctx_client, (XPointer)c);
 		c->title_key = ~0u;
@@ -454,8 +491,11 @@ void frame_layout(Client *c)
 		frame_shape(c);
 	XMoveResizeWindow(dpy, c->frame, c->x, c->y, fw, fh);
 	XMoveResizeWindow(dpy, c->win, c->ext.l, c->ext.t, c->w, c->h);
-	if (c->title)
-		XMoveResizeWindow(dpy, c->title, 0, 0, fw, TITLE_H);
+	if (c->title) {
+		XMoveResizeWindow(dpy, c->title, 0, 0, title_w(c), title_h(c));
+		if (c->frame_style == FS_INTEGRATED)
+			XRaiseWindow(dpy, c->title);        /* (over the program's window, which reaches the top) */
+	}
 	XMoveResizeWindow(dpy, c->grip, c->x - GRIP, c->y - GRIP, fw + 2 * GRIP, fh + 2 * GRIP);
 	if (!ours)
 		frame_shape(c);
