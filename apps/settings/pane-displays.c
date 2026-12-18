@@ -894,7 +894,7 @@ static void load_wall_thumb(void)
 		g_strstrip(file);
 	if (!file || !g_file_test(file, G_FILE_TEST_IS_REGULAR)) {
 		g_free(file);
-		file = sys_path(DATA "/wallpapers/split-apple.jpg");
+		file = sys_path(DATA "/wallpapers/aoraki-dusk.jpg");
 	}
 	g_autofree char *dir = g_path_get_dirname(file), *base = g_path_get_basename(file);
 	g_autofree char *small = g_build_filename(dir, "thumbs", base, NULL);

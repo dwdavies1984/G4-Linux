@@ -44,7 +44,7 @@ static char *current_wallpaper(void)
 			return chosen;
 		g_free(chosen);
 	}
-	const char *first[] = {"/wallpapers/split-apple.jpg", "/wallpapers/tasman.jpg", "/wallpapers/AltiVec.jpg"};
+	const char *first[] = {"/wallpapers/aoraki-dusk.jpg", "/wallpapers/split-apple.jpg", "/wallpapers/tasman.jpg", "/wallpapers/AltiVec.jpg"};
 	for (guint i = 0; i < G_N_ELEMENTS(first); i++) {
 		g_autofree char *rel = g_strconcat(DATA, first[i], NULL);
 		char *p = sys_path(rel);
