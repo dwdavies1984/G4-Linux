@@ -17,10 +17,6 @@ Users found sleep worked "with radeonfb compiled in" for this reason.
   seconds). It has been in via-pmu all along (__fake_sleep), with no way to set
   it; with it a display driver's sleep and wake can be tried without the risk of
   a machine that never wakes.
-- The 12-inch PowerBook G4 1.5 GHz (PowerBook6,8) was missing from the table of
-  PowerMacs, so it ran as an "Unknown Intrepid-based" machine with no flags: it
-  could never sleep (nor be treated as a laptop, nor power its FireWire down).
-  Its siblings' (PowerBook6,4) flags.
 
 Nothing changes until a display driver says the machine can wake (see 0011).
 
@@ -45,17 +41,6 @@ index 2cc257f75..a8265e511 100644
  	return 0;
  }
  
-@@ -2328,6 +2335,10 @@ static struct pmac_mb_def pmac_mb_defs[] = {
- 		PMAC_TYPE_UNKNOWN_INTREPID,	intrepid_features,
- 		PMAC_MB_MAY_SLEEP | PMAC_MB_HAS_FW_POWER | PMAC_MB_MOBILE,
- 	},
-+	{	"PowerBook6,8",			"PowerBook G4 12\"",
-+		PMAC_TYPE_UNKNOWN_INTREPID,	intrepid_features,
-+		PMAC_MB_MAY_SLEEP | PMAC_MB_HAS_FW_POWER | PMAC_MB_MOBILE,
-+	},
- #else /* CONFIG_PPC64 */
- 	{	"PowerMac7,2",			"PowerMac G5",
- 		PMAC_TYPE_POWERMAC_G5,		g5_features,
 diff --git a/drivers/macintosh/via-pmu.c b/drivers/macintosh/via-pmu.c
 index 8c652c150..33b01f1fc 100644
 --- a/drivers/macintosh/via-pmu.c
