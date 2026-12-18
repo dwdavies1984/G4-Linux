@@ -11,7 +11,8 @@
 #   g4emu.sh live                  start the CD's live desktop (direct boot), the disk attached
 #                                  (G4EMU_ISO=another CD, a copy of a release's say, with its
 #                                  initramfs in $WORK/setup-test/live; G4EMU_APPEND=its menu's
-#                                  kernel arguments)
+#                                  kernel arguments; G4EMU_KERNEL, G4EMU_INITRD: the kernel and
+#                                  initramfs to start, a release's own, say, to match its modules)
 #   g4emu.sh disk                  start from the installed disk (Open Firmware, GRUB)
 #   g4emu.sh shot NAME             the screen -> out/setup/emulated/NAME.png
 #   g4emu.sh key KEY...            keys through the monitor (ret, tab, spc, down, shift-tab...)
@@ -29,7 +30,8 @@ DISK=$E/disk.img
 SOCK=$E/monitor.sock
 SERIAL=$E/serial.log
 SHOTS=$REPO/out/setup/emulated
-KERNEL=$REPO/out/kernel/current/vmlinux
+KERNEL=${G4EMU_KERNEL:-$REPO/out/kernel/current/vmlinux}
+INITRD=${G4EMU_INITRD:-$E/live/initramfs.xz}
 mkdir -p "$E" "$SHOTS"
 
 mon() { echo "$*" | socat - "UNIX-CONNECT:$SOCK" > /dev/null 2>&1; }
@@ -50,13 +52,15 @@ make-cd)
 	sfs=${2:-$WORK/live/root.sfs}
 	[ -f "$sfs" ] || { echo "no $sfs" >&2; exit 1; }
 	log "Building the PowerPC programs in the build root"
+	# (in_chroot: the G4's processor for qemu, QEMU_CPU, which sudo alone would drop; the
+	# build root's own programs use AltiVec)
 	sudo rm -rf "$BR/tmp/g4setup-ppc"; sudo mkdir -p "$BR/tmp/g4setup-ppc"
 	sudo cp -a "$REPO/apps/setup/." "$BR/tmp/g4setup-ppc/"
 	chroot_mount "$BR"
-	sudo chroot "$BR" /bin/bash -c 'cd /tmp/g4setup-ppc && make clean >/dev/null && nice make -j4 CFLAGS="-O2 -pipe -mcpu=7450 -maltivec -mabi=altivec" 2>&1 | grep -E "warning|error"; file g4-installer g4-setup-assistant' || exit 1
+	in_chroot "$BR" 'cd /tmp/g4setup-ppc && make clean >/dev/null && nice make -j4 CFLAGS="-O2 -pipe -mcpu=7450 -maltivec -mabi=altivec" 2>&1 | grep -E "warning|error"; file g4-installer g4-setup-assistant' || exit 1
 	# g4-dm with the Setup Assistant's hand-over (apps/dm), newer than the image's
 	sudo rm -rf "$BR/tmp/g4dm-ppc"; sudo mkdir -p "$BR/tmp/g4dm-ppc"; sudo cp -a "$REPO/apps/dm/." "$BR/tmp/g4dm-ppc/"
-	sudo chroot "$BR" /bin/bash -c 'cd /tmp/g4dm-ppc && make clean >/dev/null && nice make -j4 CFLAGS="-O2 -pipe -mcpu=7450 -maltivec -mabi=altivec" 2>&1 | grep -E "warning|error"; file g4-dm' || exit 1
+	in_chroot "$BR" 'cd /tmp/g4dm-ppc && make clean >/dev/null && nice make -j4 CFLAGS="-O2 -pipe -mcpu=7450 -maltivec -mabi=altivec" 2>&1 | grep -E "warning|error"; file g4-dm' || exit 1
 	log "Unpacking $sfs"
 	sudo rm -rf "$E/root" && sudo unsquashfs -n -q -d "$E/root" "$sfs" > /dev/null || exit 1
 	R=$E/root
@@ -67,7 +71,6 @@ make-cd)
 	sudo install -m 755 "$REPO/installer/g4-install" "$R/usr/sbin/g4-install"
 	sudo install -m 755 "$REPO/installer/g4-live.initd" "$R/etc/init.d/g4-live"
 	sudo install -m 644 "$REPO/installer/live/dock.conf" "$REPO/installer/live/root_profile" "$R/usr/share/g4linux/live/"
-	[ -x "$R/usr/bin/setpriv" ] || echo "   (no setpriv on this image: the keychain is made at the first login instead)"
 	log "Packing the test system"
 	mkdir -p "$E/live"; rm -f "$E/live/root.sfs"
 	sudo mksquashfs "$R" "$E/live/root.sfs" -comp xz -Xbcj powerpc -b 1M -noappend -no-progress -quiet || exit 1
@@ -79,7 +82,7 @@ make-cd)
 live)
 	[ -f "$DISK" ] || truncate -s 10G "$DISK"   # (G4 Linux needs 8 GB and a little more)
 	qemu -drive "file=$ISO,format=raw,if=ide,index=2,media=cdrom,readonly=on" \
-		-kernel "$KERNEL" -initrd "$E/live/initramfs.xz" -append "g4linux.live ${G4EMU_APPEND:-} console=tty0 console=ttyS0" ;;
+		-kernel "$KERNEL" -initrd "$INITRD" -append "g4linux.live ${G4EMU_APPEND:-} console=tty0 console=ttyS0" ;;
 disk)
 	bootpart=$(parted -sm "$DISK" print 2>/dev/null | awk -F: '$6 == "bootstrap" { print $1 }' | tail -n 1)
 	qemu -boot c -prom-env "boot-device=hd:${bootpart:-2},\\System\\Library\\CoreServices\\grub.elf" ;;
