@@ -1,4 +1,6 @@
 # The base of a G4 Linux PowerBook: boot, hardware, networking, admin tools.
+# system-4 (G4 Linux 27, on a CD-R): git (and Perl with it), Vim, tmux, htop, WireGuard's tools
+# and gentoolkit move to the App Store; nano stays the editor, Activity Monitor shows processes.
 EAPI=8
 
 DESCRIPTION="G4 Linux: the base system for the PowerBook G4"
@@ -28,16 +30,10 @@ RDEPEND="
 	net-misc/dhcpcd
 	net-wireless/b43-fwcutter
 	net-firewall/nftables
-	net-vpn/wireguard-tools
 	net-misc/openssh
 	net-misc/curl
 	dev-libs/openssl
 	app-editors/nano
-	app-editors/vim
-	app-misc/tmux
-	sys-process/htop
-	app-portage/gentoolkit
-	dev-vcs/git
 	app-arch/unzip
 	app-arch/7zip
 	media-sound/alsa-utils

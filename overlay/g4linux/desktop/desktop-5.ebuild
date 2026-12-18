@@ -1,4 +1,5 @@
 # G4 Linux: the graphical desktop.
+# desktop-5: no picom: g4-compositor is G4 Linux's one compositor.
 EAPI=8
 
 DESCRIPTION="G4 Linux's Mac-style desktop: X.Org, its window manager, menu bar and Dock, and login screen"
@@ -50,7 +51,6 @@ RDEPEND="
 	g4linux/terminal
 	g4linux/diskutil
 	g4linux/activity
-	x11-misc/picom
 	g4linux/polkit-agent
 	x11-themes/apple-cursor
 	media-fonts/inter

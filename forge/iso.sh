@@ -73,8 +73,15 @@ if sudo mount -o loop,ro "$ISO" "$m" 2>/dev/null; then
   sudo umount "$m"
 fi
 rmdir "$m"
+# G4 Linux fits a CD-R (the user's requirement since G4 Linux 27): an 80-minute CD-R holds
+# 703 MiB, and 700 keeps a margin. G4_ALLOW_DVD=1 lets a bigger personal build through.
 if [ "$size" -gt $((700 * 1048576)) ]; then
-  echo "   larger than a 700 MB CD-R: burn it to a DVD-R (the PowerBook's drive reads both)"
+  if [ "${G4_ALLOW_DVD:-0}" = 1 ]; then
+    echo "   larger than a 700 MB CD-R: burn it to a DVD-R (G4_ALLOW_DVD=1)"
+  else
+    echo "the CD image is $((size / 1048576)) MiB, over a CD-R's 700: trim the disc (docs/park/disc-size.md), or G4_ALLOW_DVD=1 for a personal build" >&2
+    exit 1
+  fi
 fi
 exit
 }
