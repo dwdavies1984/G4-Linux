@@ -2,7 +2,7 @@
 
 [![Check](https://github.com/dwdavies1984/G4-Linux/actions/workflows/check.yml/badge.svg)](https://github.com/dwdavies1984/G4-Linux/actions/workflows/check.yml) · [Homepage](https://g4linux.com) · [Using G4 Linux](docs/USING.md) · [Discussions](https://github.com/dwdavies1984/G4-Linux/discussions)
 
-**The AI-built Linux for Apple's G4 laptops**, the PowerBook G4 and iBook G4.
+**The AI-built Linux for every G4 Mac**: the PowerBook G4 and iBook G4, the iMac G4 and eMac, every Power Mac G4, the G4 Cube and the Mac mini G4.
 G4 Linux is developed with Claude, an AI from Anthropic, and orchestrated by
 Dylan Davies: Claude reads decades-old driver code, finds the bugs, writes the
 fixes and proves them on a real PowerBook. It stands on Linux, Gentoo and
@@ -20,7 +20,7 @@ AltiVec; the build VM is still called velocity-forge.)
 **The first release is out:
 [G4 Linux 2026.12.0](https://github.com/dwdavies1984/G4-Linux/releases/latest).**
 It is made for the 12-inch PowerBook G4 first, and tested from disc to desktop
-in QEMU's emulated G4. The other G4 laptops have their drivers built in:
+in QEMU's emulated G4. Every other G4 Mac has its drivers built in:
 [tell us how yours runs](https://github.com/dwdavies1984/G4-Linux/discussions).
 
 ## Which Macs
@@ -31,6 +31,11 @@ in QEMU's emulated G4. The other G4 laptops have their drivers built in:
 | PowerBook G4 15- and 17-inch aluminium (2003-2005) | ATI Mobility Radeon 9600/9700 (radeon) | Up to 2 GB of memory |
 | iBook G4 (2003-2005) | ATI Radeon 9200/9550 (radeon) | |
 | PowerBook G4 Titanium (2001-2002) | ATI Rage 128 (framebuffer) or Radeon 7500/9000 (radeon) | The first models' original AirPort card has no Linux driver any more: use Ethernet or a USB Wi-Fi stick |
+| iMac G4 (2002-2004) | NVIDIA GeForce2 MX / GeForce4 MX (nouveau) or GeForce FX 5200 (nouveau, as the 12-inch PowerBook) | |
+| eMac (2002-2005) | NVIDIA GeForce2 MX, or ATI Radeon 7500/9200/9600 (radeon) | |
+| Power Mac G4 (1999-2004) | Whatever card it has: ATI Rage 128 to Radeon 9800, NVIDIA GeForce2 MX to GeForce4 Ti | Dual processors too |
+| Power Mac G4 Cube (2000) | ATI Rage 128 Pro or the optional Radeon / GeForce2 MX | No fan: keep it cool; its speakers are USB |
+| Mac mini G4 (2005) | ATI Radeon 9200 (radeon) | |
 
 The installer and the desktop work out which machine they are on from its
 firmware. The screen's size comes from the panel itself, 1024x768 to 1680x1050.
@@ -106,7 +111,7 @@ bin/forge qemu-cd         # boot it interactively: watch at vnc://localhost:5901
 4. The installer asks for a disk (erase it, or use free space beside Mac OS X),
    your name, login and password, the keyboard, the time zone, and whether to
    keep DVD playback. Nothing changes until you confirm.
-5. Restart, holding the trackpad button so the CD comes out. G4 Linux starts at
+5. Restart, holding the trackpad (or mouse) button so the CD comes out. G4 Linux starts at
    a graphical login.
 
 ### From a USB stick instead of a CD

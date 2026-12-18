@@ -1,7 +1,7 @@
 # G4 Linux 27 Tasman: the plan
 
 G4 Linux 27, the first release of 2027: a bigger release, built over a longer stretch and tested by more people before it ships.
-It has two aims. Every G4 laptop (and the Mac mini) should work as well as the 12-inch
+It has two aims. Every G4 Mac (the laptops, the iMac G4 and eMac, every Power Mac G4, the Cube and the Mac mini) should work as well as the 12-inch
 PowerBook does. And everything on screen, from login to shutdown, should be G4 Linux's
 own.
 

@@ -36,7 +36,8 @@ A short guide to G4 Linux on a PowerBook G4 or iBook G4.
 
 ## The desktop
 
-- **The menu bar.** The **G4 menu** has About This PowerBook (or iBook),
+- **The menu bar.** The **G4 menu** has About This PowerBook (or iBook, iMac, eMac,
+  Power Mac, Cube or Mac mini),
   Software Update, Wallpaper, the minimise effect, Sleep, Restart, Shut Down,
   Lock Screen and Log Out. Next to it are the program in front (Hide, Hide
   Others, Quit), then **Programs**, **Go** and **Window**. On the right:
@@ -81,8 +82,32 @@ The AirPort Extreme needs Broadcom's firmware, which isn't open source: G4
 Linux carries it switched off. The installer asks, and if you say yes, Wi-Fi
 works from the first start, with the networks you joined on the disc
 remembered. Said no, or trying the disc? Choose **Turn On Wi-Fi…** in the Wi-Fi
-menu. USB Wi-Fi sticks from Ralink, Atheros, Realtek and MediaTek work straight
-away.
+menu.
+
+**No AirPort Extreme?** The first PowerBook G4s, the Titaniums of 2001-2002, have
+the original AirPort card (802.11b). It can only use WEP, which anyone nearby can
+break, and Linux has dropped its driver, so G4 Linux doesn't use it. Many Power
+Macs, iMacs and eMacs have no AirPort card at all. On any of them, use Ethernet,
+or one of these:
+
+- **A USB Wi-Fi adapter** with one of these chips, whose drivers and firmware are in
+  G4 Linux and are at home on big-endian computers like the G4: Atheros AR9271
+  (the Alfa AWUS036NHA, or the TP-Link TL-WN722N version 1), Ralink RT3070, RT3572
+  or RT5370 (many small "RT5370" adapters, the Alfa AWUS036NH) and Atheros AR9170
+  (the Netgear WNDA3100 v1, the TP-Link TL-WN821N v2). Plug it in and it appears in
+  the Wi-Fi menu. Realtek RTL8188 and RTL8192 and MediaTek MT7601 adapters have
+  drivers too, but the chips above are the surest. Skip adapters that need a driver
+  from the maker's website (most "AC" adapters): there's none for PowerPC.
+- **A Broadcom CardBus card** (BCM4306 or BCM4318, such as the Linksys WPC54G v1-v3)
+  in a Titanium's PC Card slot: it uses the same driver and firmware as the AirPort
+  Extreme.
+
+## Sleep
+
+Closing a PowerBook's or iBook's lid turns the screen off; the Mac sleeps where G4
+Linux has proven it can wake it again, model by model. The first 17-inch PowerBook
+(2003, with the GeForce4 graphics) can never sleep under Linux: its lid locks the
+screen instead, and turns it off.
 
 ## Software Update
 
@@ -158,7 +183,7 @@ A hardware report for your model helps everyone.
 
 ## Helping
 
-G4 Linux is tuned for each G4 laptop, model by model. **Help Improve G4 Linux**,
+G4 Linux is tuned for each G4 Mac, model by model. **Help Improve G4 Linux**,
 from the App Store, lets yours help:
 
 - **Send a Report**: a few quick checks (sound, the keys, Wi-Fi, the trackpad,

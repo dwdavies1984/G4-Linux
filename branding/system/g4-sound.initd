@@ -3,10 +3,16 @@
 # G4 Linux: the sound driver this Mac needs, and levels to hear it by.
 #
 # Linux's Apple sound driver (snd-aoa) takes the Macs whose sound chip names a
-# layout-id, or one of the five device-ids it knows, and udev loads it for
-# them. The others need the older snd-powermac, which nothing loads by itself:
-# the 12-inch PowerBook G4 of 2003 (a TAS3004, "snapper", device-id 40), the
-# Titaniums, the emulator's Power Mac.
+# layout-id, or one of the five device-ids it knows (14 the Power Mac G4 Digital
+# Audio, 22 the Mirrored Drive Doors, 31 the first 12-inch PowerBook, 35 the first
+# 15-inch, 44 the 2004 iBook G4), and udev loads it for them: the TAS3004 ("tas"),
+# Onyx and Topaz (the 2005 PowerBooks' analog and digital outputs) and the Mac
+# mini's Toonie. The others have a sound node of an older kind, which the older
+# snd-powermac drives and nothing loads by itself: Screamer (the first Power Mac
+# G4s), Burgundy, DACA, Tumbler (TAS3001: the first Titaniums, the 2002 iMac G4)
+# and the TAS3004 as "snapper" (the 12-inch PowerBook G4 of 2003, device-id 40).
+# A G4 with no sound node at all (the Cube, whose speakers are USB; the emulator)
+# gets neither: USB sound is udev's (snd-usb-audio).
 
 description="Loads the sound driver this Mac needs"
 
@@ -16,14 +22,18 @@ depend() {
 }
 
 start() {
-	local d id driver=snd-powermac c
+	local d id driver="" c desktop=""
+	local dt="${G4_DT:-/sys/firmware/devicetree/base}" asound="${G4_ASOUND:-/proc/asound}" alsa="${G4_ALSA:-/var/lib/alsa}"
+	# A desktop Mac (Power Mac, iMac, eMac, Cube, Mac mini): its line out is unmuted too.
+	case "$({ tr -d '\0' < "$dt/model"; } 2>/dev/null)" in PowerMac*|RackMac*) desktop=1 ;; esac
 	# /proc/device-tree is a link: find goes into the tree itself.
-	for d in $(find /sys/firmware/devicetree/base -type d -name sound 2>/dev/null); do
+	for d in $(find "$dt" -type d -name sound 2>/dev/null); do
 		if [ -e "$d/layout-id" ]; then driver=""; break; fi
 		if [ -e "$d/device-id" ]; then
 			id=$(od -An -tu4 --endian=big "$d/device-id" | tr -d ' ')
 			case "$id" in 14|22|31|35|44) driver=""; break ;; esac
 		fi
+		driver=snd-powermac
 	done
 	if [ -n "$driver" ]; then
 		ebegin "Loading this Mac's sound driver ($driver)"
@@ -46,8 +56,8 @@ start() {
 	#   its top there (shell/volume.h); tried by ear on a 12-inch.
 	# Levels saved otherwise (G4 Linux before 2026.12.3) are put right, once:
 	# alsasound restores them after this.
-	local state=/var/lib/alsa/asound.state
-	if [ -e "$state" ] && [ ! -e /var/lib/alsa/.g4-levels ]; then
+	local state="$alsa/asound.state"
+	if [ -e "$state" ] && [ ! -e "$alsa/.g4-levels" ]; then
 		# Each control is read whole (its range comes after its values), and the
 		# file twice: first to see whether the TAS3004's compressor is there.
 		awk 'function out(  i, top, f) {
@@ -75,14 +85,14 @@ start() {
 			/^\tcontrol\.[0-9]+ [{]$/ { n = 0; blk = ""; inside = 1 }
 			inside { line[++n] = $0; blk = blk "\n" $0; if ($0 ~ /^\t[}]$/) { inside = 0; out() }; next }
 			FNR != NR { print }' "$state" "$state" > "$state.new" && mv "$state.new" "$state"
-		touch /var/lib/alsa/.g4-levels
+		touch "$alsa/.g4-levels"
 	fi
 
 	# The first start, before any levels were saved: the drivers begin with
 	# the PCM level at 0, which is silence, and the tone cut (above).
 	[ -e "$state" ] && return 0
 	udevadm settle -t 10 2>/dev/null
-	for c in /proc/asound/card[0-9]*; do
+	for c in "$asound"/card[0-9]*; do
 		[ -d "$c" ] || continue
 		c=${c##*card}
 		# 0 dB for PCM where its top is boost (a TI chip's 176 or 177 steps).
@@ -104,6 +114,14 @@ start() {
 			amixer -q -c "$c" sset Master 70% unmute 2>/dev/null
 		fi
 		amixer -q -c "$c" sset Speaker unmute 2>/dev/null
+		# A desktop's line out and headphones (snd-powermac's Screamer calls the
+		# first "Line out", its Tumbler and Snapper "Line Out", snd-aoa "Line-Out"):
+		# its speakers are often plugged in there, and they start muted.
+		if [ -n "$desktop" ]; then
+			for out in "Line out" "Line Out" "Line-Out" Headphone; do
+				amixer -q -c "$c" sset "$out" unmute 2>/dev/null
+			done
+		fi
 		amixer -q -c "$c" sset Bass 50% 2>/dev/null
 		amixer -q -c "$c" sset Treble 50% 2>/dev/null
 		# Recording from the built-in microphone (Voice Memos, screen recording): the
@@ -116,6 +134,6 @@ start() {
 			amixer -q -c "$c" sset Mic 0 2>/dev/null
 		fi
 	done
-	touch /var/lib/alsa/.g4-levels
+	touch "$alsa/.g4-levels"
 	return 0
 }

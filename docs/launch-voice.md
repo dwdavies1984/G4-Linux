@@ -1,6 +1,6 @@
 # G4 Linux: the launch film and the voice
 
-Dylan's direction (18 December 2026): the story is **software and hardware in one device, a truly singular experience**. G4 Linux is made for one family of machines only, the G4 laptops, and every layer from the kernel to the Dock is made to work as one. The launch film takes its *delivery* from the classic designer-narrated product films: calm, intimate, about intent and care rather than features. Our own words and pictures throughout. The narrator is our own voice, never an imitation of a real person's.
+Dylan's direction (18 December 2026): the story is **software and hardware in one device, a truly singular experience**. G4 Linux is made for one family of machines only, the G4 Macs, and every layer from the kernel to the Dock is made to work as one. The launch film takes its *delivery* from the classic designer-narrated product films: calm, intimate, about intent and care rather than features. Our own words and pictures throughout. The narrator is our own voice, never an imitation of a real person's.
 
 ## How that kind of film works
 

@@ -15,7 +15,7 @@
 # runs it by itself whenever one comes up, if its owner said yes before.
 set -uo pipefail
 
-# 5.100.138: the version for the BCM4306 and BCM4318 in every G4 laptop.
+# 5.100.138: the version for the BCM4306 and BCM4318 of every G4 Mac's AirPort Extreme.
 ARCHIVE=broadcom-wl-5.100.138.tar.bz2
 # The original host (lwfinger.com) no longer serves it; OpenWrt's source
 # mirrors keep the same archive. The SHA-512 below is checked whichever answers.

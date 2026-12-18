@@ -79,9 +79,12 @@ static GtkWidget *machine_picture(int size)
 {
 	g_autofree char *file = g_strdup_printf(DATA "/icons/models/%s.png", machine_icon);
 	GdkPixbuf *p = gdk_pixbuf_new_from_file_at_scale(file, size, size, TRUE, NULL);
-	if (!p)
+	/* No picture of this model: a PowerBook for a laptop, the icon theme's computer for a
+	 * desktop (models.txt's icons: powerbook-..., ibook-... for the laptops). */
+	gboolean laptop = g_str_has_prefix(machine_icon, "powerbook") || g_str_has_prefix(machine_icon, "ibook");
+	if (!p && laptop)
 		p = gdk_pixbuf_new_from_file_at_scale(DATA "/icons/powerbook.png", size, size, TRUE, NULL);
-	if (!p)
+	if (!p && laptop)
 		p = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), "computer-laptop", size, 0, NULL);
 	GtkWidget *img = p ? gtk_image_new_from_pixbuf(p) : gtk_image_new_from_icon_name("computer", GTK_ICON_SIZE_DIALOG);
 	if (p)
@@ -966,7 +969,7 @@ static void activate(GtkApplication *app, gpointer u)
 	gtk_style_context_add_class(gtk_widget_get_style_context(which), "dim-label");
 	gtk_box_pack_start(GTK_BOX(words), title, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(words), which, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(words), wrapped("G4 Linux is being tuned for every G4 laptop, one model at a time. "
+	gtk_box_pack_start(GTK_BOX(words), wrapped("G4 Linux is being tuned for every G4 Mac, one model at a time. "
 		"Yours can help: send a report of how it runs, or let the G4 Linux team work on it with you."), FALSE, FALSE, 6);
 	gtk_widget_set_valign(words, GTK_ALIGN_CENTER);
 	gtk_box_pack_start(GTK_BOX(head), words, TRUE, TRUE, 0);

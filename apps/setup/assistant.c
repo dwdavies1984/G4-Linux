@@ -656,9 +656,16 @@ static void wifi_fill(void)
 	gtk_widget_set_visible(wifi_box, have);
 	gtk_widget_set_visible(wifi_none, !have);
 	if (!have) {
+		/* The Titaniums' AirPort card is the original one (802.11b, Lucent): it has had no
+		 * Linux driver for years, and could only use WEP, which anyone nearby can break. */
+		gboolean titanium = g_str_has_prefix(sui_machine()->model, "PowerBook3,");
 		gtk_label_set_text(GTK_LABEL(wifi_none), online()
 			? "This Mac is connected by Ethernet. You can join Wi-Fi later from the menu bar."
-			: "No Wi-Fi was found. If you have an Ethernet cable, connect it now, or join a network later from the menu bar.");
+			: titanium
+			? "This PowerBook's AirPort card is the first kind, which can't join today's networks safely. Connect an "
+			  "Ethernet cable now, or plug in a USB Wi-Fi adapter (Help lists ones that work), then join from the menu bar."
+			: "No Wi-Fi was found. Connect an Ethernet cable now, or plug in a USB Wi-Fi adapter (Help lists ones that "
+			  "work), or join a network later from the menu bar.");
 		return;
 	}
 	const char *connected = NULL;

@@ -559,9 +559,13 @@ static GtkWidget *machine_picture(int size)
 {
 	g_autofree char *file = g_strdup_printf(DATA "/icons/models/%s.png", machine.icon);
 	GdkPixbuf *p = gdk_pixbuf_new_from_file_at_scale(file, size, size, TRUE, NULL);
-	if (!p)
+	/* No picture of this model: a PowerBook for a laptop, the icon theme's computer for a
+	 * desktop (models.txt's icons: powerbook-..., ibook-... for the laptops). */
+	gboolean laptop = g_str_has_prefix(machine.icon, "powerbook") || g_str_has_prefix(machine.icon, "ibook") ||
+			  g_str_has_prefix(machine.id, "PowerBook");
+	if (!p && laptop)
 		p = gdk_pixbuf_new_from_file_at_scale(DATA "/icons/powerbook.png", size, size, TRUE, NULL);
-	if (!p)
+	if (!p && laptop)
 		p = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), "computer-laptop", size, 0, NULL);
 	if (!p)
 		p = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), "computer", size, 0, NULL);
@@ -3395,7 +3399,7 @@ int main(int argc, char **argv)
 	gtk_window_set_title(GTK_WINDOW(window), "System Information");
 	gtk_window_set_default_size(GTK_WINDOW(window), width, height);
 	gtk_window_set_position(GTK_WINDOW(window), GTK_WIN_POS_CENTER);
-	gtk_window_set_icon_name(GTK_WINDOW(window), "computer-laptop");
+	gtk_window_set_icon_name(GTK_WINDOW(window), g_str_has_prefix(machine.id, "PowerBook") ? "computer-laptop" : "computer");
 	gtk_style_context_add_class(gtk_widget_get_style_context(window), "g4-si");
 	g_signal_connect(window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
 	g_signal_connect(window, "key-press-event", G_CALLBACK(on_key), NULL);

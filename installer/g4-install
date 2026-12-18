@@ -568,20 +568,42 @@ of_controller() {
 	return 1
 }
 
+# DISK's unit on its controller: libata gives a parallel ATA disk the SCSI id of its
+# device number (host:channel:id:lun), 0 the master and 1 the slave.
+of_unit() {
+	local t
+	t=$(readlink -f "/sys/block/${1#/dev/}/device" 2>/dev/null) || return 1
+	t=${t##*/}
+	case "$t" in *:*:*:*) t=${t#*:}; t=${t#*:}; echo "${t%%:*}" ;; *) return 1 ;; esac
+}
+
 # The firmware's boot-device for GRUB: "hd", the firmware's own name for the
 # internal disk, when that is where it is going, and GRUB by its path, which
 # needs nothing of the partition but its files. (Typed by hand on a PowerBook
-# G4 12-inch, it starts G4 Linux.)
+# G4 12-inch, it starts G4 Linux.) A Power Mac's second internal disk shares
+# hd's controller as its slave (Apple's own aliases name it ultra1:
+# ".../ata-4@1f000/@1"), or sits on another controller: its own path then.
 boot_device() {
-	local n="${BOOTPART##*[!0-9]}" ctl hd dev=""
+	local n="${BOOTPART##*[!0-9]}" ctl hd dev="" unit
 	ctl=$(of_controller "$DISK")
+	unit=$(of_unit "$DISK")
 	hd=$(tr -d '\0' < /proc/device-tree/aliases/hd 2>/dev/null)
-	note "firmware: controller ${ctl:-?}, hd ${hd:-?}, ofpathname $(ofpathname "$DISK" 2>/dev/null || echo ?)"
-	if [ -n "$ctl" ] && [ -n "$hd" ] && [ "${hd#"$ctl"/}" != "$hd" ]; then
+	note "firmware: controller ${ctl:-?}, unit ${unit:-?}, hd ${hd:-?}, ofpathname $(ofpathname "$DISK" 2>/dev/null || echo ?)"
+	if [ -n "$ctl" ] && [ -n "$hd" ] && [ "${hd#"$ctl"/}" != "$hd" ] && [ "${hd##*@}" = "${unit:-0}" ]; then
 		dev=hd
 	else
 		dev=$(ofpathname "$DISK" 2>/dev/null)
 		case "$dev" in */disk@*|*/sd@*) ;; *) dev="" ;; esac
+		# No answer from ofpathname: the firmware's own alias for that unit of that
+		# controller if it has one (ide1, ultra1), else the controller and the unit.
+		if [ -z "$dev" ] && [ -n "$ctl" ] && [ -n "$unit" ]; then
+			local a v
+			for a in /proc/device-tree/aliases/*; do
+				v=$(tr -d '\0' < "$a" 2>/dev/null)
+				case "$v" in "$ctl/disk@$unit"|"$ctl/@$unit") dev=$v; break ;; esac
+			done
+			[ -n "$dev" ] || dev="$ctl/@$unit"
+		fi
 	fi
 	[ -n "$dev" ] || return 1
 	printf '%s:%s,\\System\\Library\\CoreServices\\grub.elf\n' "$dev" "$n"

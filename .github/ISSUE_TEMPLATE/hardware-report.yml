@@ -1,13 +1,13 @@
 name: Hardware report
-description: Tell us how G4 Linux runs on your PowerBook or iBook.
+description: Tell us how G4 Linux runs on your G4 Mac.
 title: "Hardware report: "
 labels: ["hardware report"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thank you! Every report helps G4 Linux run its best on every G4 laptop.
-        The fetch in Terminal and **About This PowerBook** (or iBook) in the G4 menu show most of what's asked here.
+        Thank you! Every report helps G4 Linux run its best on every G4 Mac.
+        The fetch in Terminal and **About This PowerBook** (or iMac, Power Mac...) in the G4 menu show most of what's asked here.
   - type: input
     id: model
     attributes:
@@ -27,7 +27,7 @@ body:
     id: graphics
     attributes:
       label: Graphics and screen
-      placeholder: "ATI Mobility Radeon 9700, 1280x854"
+      placeholder: "ATI Mobility Radeon 9700, 1280x854 (a desktop: the card, and the screen and how it's connected)"
   - type: checkboxes
     id: works
     attributes:
@@ -40,8 +40,10 @@ body:
         - label: Ethernet
         - label: Sound and the volume keys
         - label: Brightness keys
-        - label: Battery shown in the menu bar
-        - label: Sleep when the lid closes
+        - label: Battery shown in the menu bar (laptops)
+        - label: Sleep when the lid closes (laptops)
+        - label: A second screen (desktops: DVI, ADC or VGA)
+        - label: Both processors (dual Power Macs)
         - label: USB drives
         - label: DVD playback
   - type: textarea
