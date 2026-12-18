@@ -6,9 +6,10 @@
 # scrot taken just after it wakes shows the window again at once.
 #   scripts/tests/compositor-scrot.sh [COMPOSITOR.c]
 cd "$(dirname "$0")/../.."
+. scripts/tests/own-procs.sh   # (processes stopped only by what was saved: no pattern kills)
 SRC=${1:-shell/g4-compositor.c}
 T=$(mktemp -d /tmp/compositor-scrot.XXXXXX); mkdir -p $T/home/.config/g4linux $T/wm; chmod 700 $T/home
-stop() { pkill -f "$T/g4-compositor" 2>/dev/null; for k in $(seq 1 50); do pgrep -f "$T/g4-compositor" >/dev/null || break; sleep 0.2; done; }
+stop() { comp_stop; }
 cleanup() { stop; kill $W $WM 2>/dev/null; sleep 0.3; kill $X 2>/dev/null; wait 2>/dev/null; rm -rf $T; }
 trap cleanup EXIT
 sed 's/if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) {/if (0) {/' "$SRC" > $T/c.c
@@ -25,7 +26,7 @@ xsetroot -solid '#3a5a80'
 $T/wm/g4-wm >$T/wm.log 2>&1 & WM=$!; sleep 1
 # The test window: a light grey one at 300,200, 300x200 (xclicks).
 $T/xclicks window ScrotTest 300 200 300 200 >/dev/null & W=$!; sleep 1.5
-$T/g4-compositor --debug 2>$T/comp.log & sleep 2
+setsid $T/g4-compositor --debug 2>$T/comp.log & COMP=$!; sleep 2
 grep -q "renderer" $T/comp.log || { echo "   the compositor didn't start: $(tail -1 $T/comp.log)"; exit 2; }
 shot() { if command -v scrot >/dev/null; then scrot -o $T/$1.png; else import -window root $T/$1.png; fi; }
 # How much of the window's middle (200x100 of it) is its own light grey, in percent.

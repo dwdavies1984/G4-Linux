@@ -9,10 +9,11 @@
 #   scripts/tests/compositor-activity.sh [COMPOSITOR.c] [VAR=value...]
 # Exits 0 if the screen was right after each, 1 if not, 2 if the scene didn't start.
 cd "$(dirname "$0")/../.."
+. scripts/tests/own-procs.sh   # (processes stopped only by what was saved: no pattern kills)
 SRC=${1:-shell/g4-compositor.c}; [ $# -gt 0 ] && shift
 T=$(mktemp -d /tmp/compositor-activity.XXXXXX); mkdir -p $T/act $T/wm $T/home/.config/g4linux; chmod 700 $T/home
-stop() { pkill -f "$T/g4-compositor" 2>/dev/null; for k in 1 2 3 4 5 6 7 8 9 10; do pgrep -f "$T/g4-compositor" >/dev/null || break; sleep 0.2; done; }
-cleanup() { stop; pkill -f "$T/" 2>/dev/null; sleep 0.3; kill $X 2>/dev/null; wait 2>/dev/null; rm -rf $T; }
+stop() { comp_stop; }
+cleanup() { stop; group_stop "$ACT"; kill $WM 2>/dev/null; sleep 0.3; kill $X 2>/dev/null; wait 2>/dev/null; rm -rf $T; }
 trap cleanup EXIT
 sed 's/if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) {/if (0) {/' "$SRC" > $T/c.c
 gcc -O2 -std=gnu11 -o $T/g4-compositor $T/c.c $(pkg-config --cflags --libs gl x11 xcomposite xdamage xfixes xext cairo) -lm 2>&1 | grep error && exit 2
@@ -27,11 +28,11 @@ Xvfb :$D -screen 0 1024x768x24 -nolisten tcp +extension Composite >/dev/null 2>&
 for k in 1 2 3 4 5 6 7 8 9 10; do [ -e /tmp/.X11-unix/X$D ] && break; sleep 0.3; done
 export DISPLAY=:$D
 xsetroot -solid '#3a5a80'
-$T/wm/g4-wm >$T/wm.log 2>&1 & sleep 1
+$T/wm/g4-wm >$T/wm.log 2>&1 & WM=$!; sleep 1
 wmctrl -n 2
-env "$@" $T/g4-compositor --debug 2>$T/comp.log & C=$!; sleep 1.5
+env "$@" setsid $T/g4-compositor --debug 2>$T/comp.log & COMP=$!; C=$!; sleep 1.5
 grep -q "renderer" $T/comp.log || { echo "the compositor didn't start: $(tail -1 $T/comp.log)"; exit 2; }
-$T/act/g4-activity >$T/act.log 2>&1 &
+setsid $T/act/g4-activity >$T/act.log 2>&1 & ACT=$!
 for k in $(seq 1 30); do aw=$(xdotool search --onlyvisible --classname g4-activity 2>/dev/null | head -1); [ -n "$aw" ] && break; sleep 0.5; done
 [ -z "$aw" ] && { echo "Activity Monitor didn't open: $(head -2 $T/act.log)"; exit 2; }
 sleep 2

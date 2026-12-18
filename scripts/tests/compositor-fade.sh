@@ -7,9 +7,10 @@
 # when that changes); at opacity 0 the desktop shows, and with no opacity the window.
 #   scripts/tests/compositor-fade.sh [COMPOSITOR.c]
 cd "$(dirname "$0")/../.."
+. scripts/tests/own-procs.sh   # (processes stopped only by what was saved: no pattern kills)
 SRC=${1:-shell/g4-compositor.c}
 T=$(mktemp -d /tmp/compositor-fade.XXXXXX); mkdir -p $T/home/.config/g4linux; chmod 700 $T/home
-stop() { pkill -f "$T/g4-compositor" 2>/dev/null; for k in $(seq 1 50); do pgrep -f "$T/g4-compositor" >/dev/null || break; sleep 0.2; done; }
+stop() { comp_stop; }
 cleanup() { stop; kill $PW $CW 2>/dev/null; sleep 0.3; kill $X 2>/dev/null; wait 2>/dev/null; rm -rf $T; }
 trap cleanup EXIT
 sed 's/if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) {/if (0) {/' "$SRC" > $T/c.c
@@ -23,7 +24,7 @@ Xvfb :$D -screen 0 1024x768x24 -nolisten tcp +extension Composite >/dev/null 2>&
 for k in 1 2 3 4 5 6 7 8 9 10; do [ -e /tmp/.X11-unix/X$D ] && break; sleep 0.3; done
 export DISPLAY=:$D
 # (No wallpaper pixmap: the compositor's own plain desktop, 31,36,51.)
-G4_PACE=33 $T/g4-compositor --debug 2>$T/comp.log & sleep 2
+G4_PACE=33 setsid $T/g4-compositor --debug 2>$T/comp.log & COMP=$!; sleep 2
 grep -q "renderer" $T/comp.log || { echo "   the compositor didn't start: $(tail -1 $T/comp.log)"; exit 2; }
 # Under it: a window whose bar moves along a step every 100 ms (xpaced, not asking to be told).
 $T/xpaced 100 100 60 none >/dev/null & PW=$!; sleep 1

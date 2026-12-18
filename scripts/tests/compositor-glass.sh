@@ -12,9 +12,10 @@
 # a menu that says nothing shows what's behind it, as before.
 #   scripts/tests/compositor-glass.sh [COMPOSITOR.c]
 cd "$(dirname "$0")/../.."
+. scripts/tests/own-procs.sh   # (processes stopped only by what was saved: no pattern kills)
 SRC=${1:-shell/g4-compositor.c}
 T=$(mktemp -d /tmp/compositor-glass.XXXXXX); mkdir -p $T/home/.config/g4linux; chmod 700 $T/home
-stop() { pkill -f "$T/g4-compositor" 2>/dev/null; for k in $(seq 1 50); do pgrep -f "$T/g4-compositor" >/dev/null || break; sleep 0.2; done; }
+stop() { comp_stop; }
 cleanup() { stop; kill $WALL $WALL2 $GREEN $GREEN2 $MENU $MENU2 $FR $FI $FE $CM 2>/dev/null; sleep 0.3; kill $X 2>/dev/null; wait 2>/dev/null; rm -rf $T; }
 trap cleanup EXIT
 sed 's/if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) {/if (0) {/' "$SRC" > $T/c.c
@@ -29,7 +30,7 @@ for k in 1 2 3 4 5 6 7 8 9 10; do [ -e /tmp/.X11-unix/X$D ] && break; sleep 0.3;
 export DISPLAY=:$D
 # The wallpaper: red on the left, blue on the right.
 $T/xglass wall c82828 2828c8 >/dev/null & WALL=$!; sleep 1
-G4_PACE=33 $T/g4-compositor --debug 2>$T/comp.log & sleep 2
+G4_PACE=33 setsid $T/g4-compositor --debug 2>$T/comp.log & COMP=$!; sleep 2
 grep -q "renderer" $T/comp.log || { echo "   the compositor didn't start: $(tail -1 $T/comp.log)"; exit 2; }
 fail=0
 px() { convert $T/$1.png -crop 1x1+$2+$3 -format '%[fx:int(255*r)] %[fx:int(255*g)] %[fx:int(255*b)]' info:; }
@@ -91,20 +92,20 @@ shot d2 1.5
 near "the frosted yellow under the menu, Dark" "$(px d2 200 250)" "176 176 120"
 echo "6. glass=0: _G4_GLASS taken away, the window behind shows through the menu"
 echo glass=0 > $HOME/.config/g4linux/effects
-pkill -USR1 -f "$T/g4-compositor"
+comp_signal USR1
 shot e 1.2
 v=$(xprop -root _G4_GLASS 2>&1)
 case "$v" in *"not found"*|*"no such atom"*) echo "   ok: no _G4_GLASS";; *) echo "   WRONG: _G4_GLASS still there: $v"; fail=1;; esac
 near "through the menu, the green window (no frost)" "$(px e 200 250)" "140 220 140"
 echo "7. glass on again; a menu that says nothing of glass shows what's behind it"
 echo glass=1 > $HOME/.config/g4linux/effects
-pkill -USR1 -f "$T/g4-compositor"
+comp_signal USR1
 kill $MENU 2>/dev/null; $T/xglass menu 100 100 220 300 none >/dev/null & MENU2=$!
 shot f 1.2
 near "through a menu without glass, the green window" "$(px f 200 250)" "140 220 140"
 echo "8. the compositor killed (SIGKILL: nothing cleared): programs count glass off, also once another"
 echo "   compositor, with no glass, holds the selection (a stale _G4_GLASS left on the root)"
-for p in $(pgrep -f "$T/g4-compositor"); do kill -9 $p; done; sleep 1
+kill -9 -- -"$COMP" 2>/dev/null; COMP=; sleep 1
 s=$($T/glassstate); [ "$s" = off ] && echo "   ok: with no compositor, glass off" || { echo "   WRONG: with no compositor, glass $s"; fail=1; }
 $T/xglass cm >/dev/null & CM=$!; sleep 0.5
 v=$(xprop -root _G4_GLASS | awk -F' = ' '{print $2}')

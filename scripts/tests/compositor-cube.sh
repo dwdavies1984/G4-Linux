@@ -7,10 +7,11 @@
 # and Option-drag still moves a window (g4-wm's).
 #   scripts/tests/compositor-cube.sh [COMPOSITOR.c]
 cd "$(dirname "$0")/../.."
+. scripts/tests/own-procs.sh   # (processes stopped only by what was saved: no pattern kills)
 SRC=${1:-shell/g4-compositor.c}
 T=$(mktemp -d /tmp/compositor-cube.XXXXXX); mkdir -p $T/home/.config/g4linux $T/wm; chmod 700 $T/home
 # (The compositor runs as a watchdog and its child: both go, by their path.)
-stop() { pkill -f "$T/g4-compositor" 2>/dev/null; for k in 1 2 3 4 5 6 7 8 9 10; do pgrep -f "$T/g4-compositor" >/dev/null || break; sleep 0.2; done; }
+stop() { comp_stop; }
 cleanup() { stop; kill $DK $WN $WM 2>/dev/null; sleep 0.3; kill $X 2>/dev/null; wait 2>/dev/null; rm -rf $T; }
 trap cleanup EXIT
 sed 's/if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) {/if (0) {/' "$SRC" > $T/c.c
@@ -30,7 +31,7 @@ echo "   (workspaces: $(xprop -root _NET_NUMBER_OF_DESKTOPS | awk '{print $3}'))
 $T/xclicks desktop 100 100 64 80 > $T/desk.txt & DK=$!
 $T/xclicks window CubeTestWin 500 300 300 200 > $T/win.txt & WN=$!
 sleep 1.5
-$T/g4-compositor --debug 2>$T/comp.log & sleep 2
+setsid $T/g4-compositor --debug 2>$T/comp.log & COMP=$!; sleep 2
 grep -q "renderer" $T/comp.log || { echo "   the compositor didn't start: $(tail -1 $T/comp.log)"; exit 2; }
 grep "shortcuts" $T/comp.log | tail -1 | sed 's/^g4-compositor: /   /'
 fail=0

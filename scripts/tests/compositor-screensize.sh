@@ -9,11 +9,12 @@
 # what it says, and the screen checked against the windows' pictures (screentruth).
 #   scripts/tests/compositor-screensize.sh [COMPOSITOR.c]
 cd "$(dirname "$0")/../.."
+. scripts/tests/own-procs.sh   # (processes stopped only by what was saved: no pattern kills)
 SRC=${1:-shell/g4-compositor.c}
 BR=/home/dylandavies.linux/work/buildroot-ppc
 T=$(mktemp -d /tmp/compositor-screensize.XXXXXX); mkdir -p $T/wm $T/home; chmod 700 $T/home
 PIDS=()
-cleanup() { kill "${PIDS[@]}" 2>/dev/null; pkill -f "[c]hromium-bsu.*-na" 2>/dev/null; pkill -f "$T/" 2>/dev/null; sleep 0.3; kill $XE $XV 2>/dev/null; wait 2>/dev/null; rm -rf $T; }
+cleanup() { kill "${PIDS[@]}" 2>/dev/null; group_stop "$G"; comp_stop; sleep 0.3; kill $XE $XV 2>/dev/null; wait 2>/dev/null; rm -rf $T; }
 trap cleanup EXIT
 sed 's/if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) {/if (0) {/' "$SRC" > $T/c.c
 gcc -O2 -std=gnu11 -o $T/g4-compositor $T/c.c $(pkg-config --cflags --libs gl x11 xcomposite xdamage xfixes xext cairo) -lm 2>&1 | grep error && exit 2
@@ -30,7 +31,7 @@ DISPLAY=:$V Xephyr :$E -screen 1024x768 -resizeable -nolisten tcp >$T/xephyr.log
 export DISPLAY=:$E
 $T/setroot $T/w1024.png
 $T/wm/g4-wm >/dev/null 2>&1 & PIDS+=($!); sleep 1
-$T/g4-compositor --debug 2>$T/comp.log & C=$!; PIDS+=($C); sleep 2
+setsid $T/g4-compositor --debug 2>$T/comp.log & COMP=$!; C=$!; PIDS+=($C); sleep 2
 grep -q renderer $T/comp.log || { echo "the compositor didn't start: $(tail -2 $T/comp.log)"; exit 2; }
 grep -m1 renderer $T/comp.log | cut -c1-120
 xterm -geometry 60x14+60+80 -e top -d 0.5 & PIDS+=($!)
@@ -52,16 +53,16 @@ $T/setroot $T/w1024.png; check "the full-size wallpaper back"
 import -window root $T/back.png
 echo "   (the screen now: $(xdpyinfo | sed -n 's/.*dimensions: *\([0-9x]*\) pixels.*/\1/p'))"
 echo "Chromium B.S.U. in a window (it asks to bypass the compositor):"
-HOME=$T/home chromium-bsu -v 2 -na >$T/game1.log 2>&1 & G=$!
+HOME=$T/home setsid chromium-bsu -v 2 -na >$T/game1.log 2>&1 & G=$!
 n=0; while [ -z "$(xdotool search --onlyvisible --classname chromium-bsu 2>/dev/null)" ] && [ $n -lt 40 ]; do sleep 0.5; n=$((n+1)); done
 gw=$(xdotool search --onlyvisible --classname chromium-bsu | head -1); [ -n "$gw" ] && xdotool windowactivate --sync $gw 2>/dev/null; sleep 3
 alive && grep -q "draws straight to the screen" $T/comp.log && echo "   ok: it draws straight to the screen" || { echo "   WRONG: it doesn't draw straight to the screen (or the compositor stopped)"; fail=1; }
-kill $G; sleep 1.5; check "the game gone"
+group_stop $G; G=; sleep 1.5; check "the game gone"
 echo "Chromium B.S.U. full screen (SDL switches the screen to 800x600):"
-HOME=$T/home chromium-bsu -f -v 2 -na >$T/game2.log 2>&1 & G=$!
+HOME=$T/home setsid chromium-bsu -f -v 2 -na >$T/game2.log 2>&1 & G=$!
 sleep 6; echo "   (the screen: $(xdpyinfo | sed -n 's/.*dimensions: *\([0-9x]*\) pixels.*/\1/p'))"
 alive && echo "   ok: the compositor running" || { echo "   WRONG: the compositor stopped"; fail=1; }
-kill $G; sleep 3; echo "   (the screen after: $(xdpyinfo | sed -n 's/.*dimensions: *\([0-9x]*\) pixels.*/\1/p'))"
+group_stop $G; G=; sleep 3; echo "   (the screen after: $(xdpyinfo | sed -n 's/.*dimensions: *\([0-9x]*\) pixels.*/\1/p'))"
 check "the game gone, the screen back"
 grep -E "the screen is|fills the screen|compositing again|straight to the screen|composited again" $T/comp.log | sed 's/^g4-compositor: /   (compositor) /'
 grep -ciE "x error|badmatch" $T/comp.log | sed 's/^/   X errors in its log: /'

@@ -19,6 +19,9 @@
  *                                    "the wallpaper inside" is the frame showing exactly what
  *                                    was there before (X fills a new window from what's behind),
  *                                    over 25% of it (a program's own drawing may match some)
+ *   FF_SAVE=NAME                     (to see what matched) NAME-before.ppm, NAME-first.ppm and
+ *                                    NAME-last.ppm: the frame's place as it was before, when it
+ *                                    first showed, and at the end
  *   firstframes --wallpaper RRGGBB   the wallpaper that colour, as g4-shell puts one up
  *                                    (a pixmap on the root window, _XROOTPMAP_ID)
  * Prints: "shown at T ms, done at T ms, N of M pictures with the wallpaper inside (at
@@ -36,6 +39,23 @@
 
 static int quiet(Display *d, XErrorEvent *e) { (void)d; (void)e; return 0; }
 
+/* Part of a picture of the screen (or all of it) as a PPM file: x0, y0 within the image. */
+static void save_ppm(XImage *im, int x0, int y0, int w, int h, const char *name, const char *what)
+{
+	char path[512];
+	snprintf(path, sizeof path, "%s-%s.ppm", name, what);
+	FILE *f = fopen(path, "wb");
+	if (!f) return;
+	fprintf(f, "P6\n%d %d\n255\n", w, h);
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++) {
+			unsigned long v = XGetPixel(im, x0 + x, y0 + y);
+			unsigned char c[3] = {(unsigned char)(v >> 16), (unsigned char)(v >> 8), (unsigned char)v};
+			fwrite(c, 1, 3, f);
+		}
+	fclose(f);
+}
+
 static double now(void)
 {
 	struct timespec ts;
@@ -52,6 +72,8 @@ static int has_state(Display *d, Window w)
 	if (data) XFree(data);
 	return ok;
 }
+
+static int is_shown_now(long title, long title_n) { return title_n && title * 2 < title_n; }
 
 /* The window's top-level ancestor: its frame, once g4-wm has put it in one. (Caught just as
  * it was being reparented, a program's own window looks like a top-level of its own.) */
@@ -129,6 +151,9 @@ int main(int argc, char **argv)
 	if (kids) { memcpy(before, kids, sizeof(Window) * n0); XFree(kids); }
 	double start = now(), seen = 0, shown = 0, done = 0;
 	Window frame = 0, lost = 0;
+	const char *save = getenv("FF_SAVE");
+	XImage *last_im = NULL;
+	int saved_first = 0, lx0 = 0, ly0 = 0, lw = 0, lh = 0;
 	int fx = 0, fy = 0, fw = 0, fh = 0, pictures = 0, bad = 0;
 	double worst = 0;
 	while (now() - start < limit) {
@@ -183,7 +208,17 @@ int main(int argc, char **argv)
 				if (growing && (x < mx || x >= W - mx || y < 20 + my || y >= H - my)) continue;
 				rest += wp; rest_n++;
 			}
-		XDestroyImage(im);
+		if (save && is_shown_now(title, title_n) && !saved_first) {
+			save_ppm(im, 0, 0, x1 - x0, y1 - y0, save, "first");
+			if (before_im) save_ppm(before_im, x0, y0, x1 - x0, y1 - y0, save, "before");
+			saved_first = 1;
+		}
+		if (save) {
+			if (last_im) XDestroyImage(last_im);
+			last_im = im; lx0 = x0; ly0 = y0; lw = x1 - x0; lh = y1 - y0;
+		} else {
+			XDestroyImage(im);
+		}
 		pictures++;
 		if (getenv("FF_DEBUG") && pictures % 20 == 1)
 			fprintf(stderr, "%.0f ms: picture %d of %lx at %d,%d\n", (now() - start) * 1000, pictures, frame, fx, fy);
@@ -201,6 +236,7 @@ int main(int argc, char **argv)
 		}
 		usleep(8000);
 	}
+	if (save && last_im) { save_ppm(last_im, 0, 0, lw, lh, save, "last"); (void)lx0; (void)ly0; }
 	if (!seen) { printf("no new window in %.0f s\n", limit); return 2; }
 	if (!shown) {
 		printf("a window came but never showed in %.0f s (frame %lx at %d,%d %dx%d; %d pictures)\n", limit, frame,

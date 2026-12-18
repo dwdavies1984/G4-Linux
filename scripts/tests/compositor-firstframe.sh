@@ -10,11 +10,12 @@
 #   scripts/tests/compositor-firstframe.sh [COMPOSITOR.c] [NOCOMP=1] [APPS="terminal text ..."] [WMDIR=apps/wm]
 #     [BEHIND=1: judged against the screen as it was before, as on a real desktop]
 cd "$(dirname "$0")/../.."
+. scripts/tests/own-procs.sh   # (processes stopped only by what was saved: no pattern kills)
 SRC=${1:-shell/g4-compositor.c}; shift 2>/dev/null
 for kv in "$@"; do export "$kv"; done
 APPS=${APPS:-"terminal text calculator notes stickies settings files activity contacts calendar reminders dictionary fontbook passwords archive"}
 T=$(mktemp -d /tmp/compositor-firstframe.XXXXXX); mkdir -p $T/home/.config/g4linux $T/wm $T/apps; chmod 700 $T/home
-cleanup() { pkill -f "$T/" 2>/dev/null; sleep 0.3; kill $WM $X 2>/dev/null; wait 2>/dev/null; rm -rf $T; }
+cleanup() { comp_stop; [ -n "$APP" ] && group_stop "$APP"; sleep 0.3; kill $WM $X 2>/dev/null; wait 2>/dev/null; rm -rf $T; }
 trap cleanup EXIT
 if [ -z "$NOCOMP" ]; then
 	# (Its trace on, to say when and why each window was shown.)
@@ -41,7 +42,7 @@ Xvfb :$D -screen 0 1024x768x24 -nolisten tcp +extension Composite >/dev/null 2>&
 $T/firstframes --wallpaper ff00ff
 $T/wm/g4-wm >$T/wm.log 2>&1 & WM=$!; sleep 1.5
 if [ -z "$NOCOMP" ]; then
-	$T/g4-compositor --debug 2>$T/comp.log & sleep 2
+	setsid $T/g4-compositor --debug 2>$T/comp.log & COMP=$!; sleep 2
 	grep -q renderer $T/comp.log || { echo "the compositor didn't start: $(tail -1 $T/comp.log)"; exit 2; }
 fi
 echo "${NOCOMP:+(no compositor) }apps built here:$built"
@@ -50,12 +51,12 @@ try() {    # name, command... (NODRAW=1: it must show, the wallpaper in it only 
 	local name=$1; shift
 	$T/firstframes 12 ${BEHIND:+behind} > $T/ff.txt & local F=$!
 	sleep 0.2
-	dbus-run-session -- "$@" > $T/app.log 2>&1 & local A=$!
+	setsid dbus-run-session -- "$@" > $T/app.log 2>&1 & local A=$!; APP=$A     # (its own group: it and all it starts)
 	wait $F; local e=$?
 	local last=$(tail -1 $T/ff.txt)
 	if [ $e = 0 ] || { [ -n "$NODRAW" ] && [ $e = 1 ]; }; then echo "   ok: $name: $last"
 	else echo "   FAILED: $name: $last"; grep "wallpaper inside" $T/ff.txt | head -3; fail=1; fi
-	pkill -P $A 2>/dev/null; kill $A 2>/dev/null; pkill -f "$T/apps/" 2>/dev/null; pkill -x xterm 2>/dev/null; pkill -f "$T/xnodraw" 2>/dev/null
+	group_stop $A; APP=
 	sleep 1.2
 }
 for ab in $built; do

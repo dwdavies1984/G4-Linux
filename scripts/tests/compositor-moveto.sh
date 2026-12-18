@@ -5,9 +5,10 @@
 # and then, it's drawn there, wherever X has it meanwhile; without it, where X has it.
 #   scripts/tests/compositor-moveto.sh [COMPOSITOR.c]
 cd "$(dirname "$0")/../.."
+. scripts/tests/own-procs.sh   # (processes stopped only by what was saved: no pattern kills)
 SRC=${1:-shell/g4-compositor.c}
 T=$(mktemp -d /tmp/compositor-moveto.XXXXXX); mkdir -p $T/home/.config/g4linux; chmod 700 $T/home
-stop() { pkill -f "$T/g4-compositor" 2>/dev/null; for k in $(seq 1 50); do pgrep -f "$T/g4-compositor" >/dev/null || break; sleep 0.2; done; }
+stop() { comp_stop; }
 cleanup() { stop; kill $CW 2>/dev/null; sleep 0.3; kill $X 2>/dev/null; wait 2>/dev/null; rm -rf $T; }
 trap cleanup EXIT
 sed 's/if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) {/if (0) {/' "$SRC" > $T/c.c
@@ -21,7 +22,7 @@ for k in 1 2 3 4 5 6 7 8 9 10; do [ -e /tmp/.X11-unix/X$D ] && break; sleep 0.3;
 export DISPLAY=:$D
 # A light grey window (224,224,224) at 300,200, 200x150; no window manager: exactly there.
 $T/xclicks window MoveTest 300 200 200 150 >/dev/null & CW=$!; sleep 1
-G4_PACE=33 $T/g4-compositor --debug 2>$T/comp.log & sleep 2
+G4_PACE=33 setsid $T/g4-compositor --debug 2>$T/comp.log & COMP=$!; sleep 2
 grep -q "renderer" $T/comp.log || { echo "   the compositor didn't start: $(tail -1 $T/comp.log)"; exit 2; }
 win=$(xwininfo -root -tree | awk '/"MoveTest"/ {print $1; exit}')
 fail=0

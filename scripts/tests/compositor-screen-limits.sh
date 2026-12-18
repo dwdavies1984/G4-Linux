@@ -8,9 +8,10 @@
 # than draw garbage; without the limit it keeps going.
 #   compositor-screen-limits.sh [COMPOSITOR.c]
 cd "$(dirname "$0")/../.."
+. scripts/tests/own-procs.sh   # (processes stopped only by what was saved: no pattern kills)
 SRC=${1:-shell/g4-compositor.c}
 T=$(mktemp -d /tmp/compositor-limits.XXXXXX)
-cleanup() { pkill -f "$T/" 2>/dev/null; sleep 0.3; kill $XE $XV 2>/dev/null; wait 2>/dev/null; rm -rf $T; }
+cleanup() { comp_stop; sleep 0.3; kill $XE $XV 2>/dev/null; wait 2>/dev/null; rm -rf $T; }
 trap cleanup EXIT
 sed 's/if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) {/if (0) {/' "$SRC" > $T/c.c
 gcc -O2 -std=gnu11 -o $T/g4-compositor $T/c.c $(pkg-config --cflags --libs gl x11 xcomposite xdamage xfixes xext cairo) -lm 2>&1 | grep error && exit 2
@@ -29,15 +30,15 @@ grep -q "larger than this chip can composite" $T/a.log && [ $rc = 1 ] &&
 	ok "2560x1024 on a 2048 chip: it doesn't start ($(grep -m1 -o 'the screen, .*' $T/a.log))" || no "2560x1024 on a 2048 chip: rc $rc, $(tail -2 $T/a.log)"
 xrandr -s 1024x768 2>/dev/null; sleep 1
 echo "(the screen: $(xdpyinfo | sed -n 's/.*dimensions: *\([0-9x]*\) pixels.*/\1/p'))"
-G4_CHIP_MAX=2048 $T/g4-compositor --debug 2>$T/b.log & C=$!; sleep 3
+G4_CHIP_MAX=2048 setsid $T/g4-compositor --debug 2>$T/b.log & COMP=$!; C=$!; sleep 3
 kill -0 $C 2>/dev/null && grep -q renderer $T/b.log && ok "1024x768 on a 2048 chip: it runs" || no "1024x768: $(tail -2 $T/b.log)"
 xrandr -s 2560x1024 2>/dev/null; sleep 3
-if kill -0 $C 2>/dev/null; then no "grown to 2560x1024: still running"; kill $C
+if kill -0 $C 2>/dev/null; then no "grown to 2560x1024: still running"; comp_stop
 else grep -q "larger than this chip can composite" $T/b.log && ok "grown to 2560x1024: it stops, and says why" || no "grown: stopped, but $(tail -1 $T/b.log)"; fi
 xrandr -s 1024x768 2>/dev/null; sleep 1
-$T/g4-compositor --debug 2>$T/c.log & C=$!; sleep 3
+setsid $T/g4-compositor --debug 2>$T/c.log & COMP=$!; C=$!; sleep 3
 xrandr -s 2560x1024 2>/dev/null; sleep 3
 kill -0 $C 2>/dev/null && ok "without the limit (llvmpipe's own): it keeps going at 2560x1024" || no "without the limit: stopped: $(tail -2 $T/c.log)"
-kill $C 2>/dev/null
+comp_stop
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

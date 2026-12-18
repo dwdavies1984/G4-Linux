@@ -6,9 +6,10 @@
 # settings and redraws all of it): they must be the same.
 #   scripts/tests/compositor-wobbly.sh [COMPOSITOR.c]
 cd "$(dirname "$0")/../.."
+. scripts/tests/own-procs.sh   # (processes stopped only by what was saved: no pattern kills)
 SRC=${1:-shell/g4-compositor.c}
 T=$(mktemp -d /tmp/compositor-wobbly.XXXXXX); mkdir -p $T/home/.config/g4linux $T/wm; chmod 700 $T/home
-stop() { pkill -f "$T/g4-compositor" 2>/dev/null; for k in $(seq 1 50); do pgrep -f "$T/g4-compositor" >/dev/null || break; sleep 0.2; done; }
+stop() { comp_stop; }
 cleanup() { stop; kill $CW $WM 2>/dev/null; sleep 0.3; kill $X 2>/dev/null; wait 2>/dev/null; rm -rf $T; }
 trap cleanup EXIT
 sed 's/if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) {/if (0) {/' "$SRC" > $T/c.c
@@ -24,7 +25,7 @@ for k in 1 2 3 4 5 6 7 8 9 10; do [ -e /tmp/.X11-unix/X$D ] && break; sleep 0.3;
 export DISPLAY=:$D
 $T/wm/g4-wm >$T/wm.log 2>&1 & WM=$!; sleep 1
 $T/xclicks window WobblyTest 300 200 300 200 >/dev/null & CW=$!; sleep 1
-G4_PACE=33 $T/g4-compositor --debug 2>$T/comp.log & sleep 2
+G4_PACE=33 setsid $T/g4-compositor --debug 2>$T/comp.log & COMP=$!; sleep 2
 grep -q "wobbly 1" $T/comp.log || { echo "   the compositor didn't start with wobbly on: $(tail -1 $T/comp.log)"; exit 2; }
 fail=0
 for run in 1 2; do
@@ -34,7 +35,7 @@ for run in 1 2; do
 	for k in $(seq 1 20); do xdotool mousemove $((x0 + (run == 1 ? 10 : -10) * k)) $((y0 + (run == 1 ? 6 : -6) * k)); sleep 0.03; done
 	xdotool mouseup 1 keyup alt; sleep 2.5
 	import -window root $T/settled.png
-	kill -USR1 $(pgrep -f "$T/g4-compositor" | tail -1); sleep 1
+	comp_signal USR1; sleep 1     # (the watchdog ignores it; the compositor reads its effects again)
 	import -window root $T/whole.png
 	d=$(compare -metric AE -fuzz 2% $T/settled.png $T/whole.png /dev/null 2>&1 | cut -d' ' -f1)
 	[ "${d%%.*}" -le 20 ] && echo "   ok: drag $run: settled, nothing left behind ($d pixels differ from the screen drawn whole)" ||

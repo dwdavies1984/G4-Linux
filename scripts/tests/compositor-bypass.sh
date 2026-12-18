@@ -6,10 +6,11 @@
 # after each step, what the compositor says it did, and the screen checked (screentruth).
 #   scripts/tests/compositor-bypass.sh [COMPOSITOR.c] [VAR=value...]
 cd "$(dirname "$0")/../.."
+. scripts/tests/own-procs.sh   # (processes stopped only by what was saved: no pattern kills)
 SRC=${1:-shell/g4-compositor.c}; [ $# -gt 0 ] && shift
 T=$(mktemp -d /tmp/compositor-bypass.XXXXXX); mkdir -p $T/wm $T/home; chmod 700 $T/home
 PIDS=()
-cleanup() { kill "${PIDS[@]}" 2>/dev/null; pkill -f "$T/" 2>/dev/null; sleep 0.3; kill $X 2>/dev/null; wait 2>/dev/null; rm -rf $T; }
+cleanup() { comp_stop; kill "${PIDS[@]}" 2>/dev/null; sleep 0.3; kill $X 2>/dev/null; wait 2>/dev/null; rm -rf $T; }
 trap cleanup EXIT
 sed 's/if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) {/if (0) {/' "$SRC" > $T/c.c
 gcc -O2 -std=gnu11 -o $T/g4-compositor $T/c.c $(pkg-config --cflags --libs gl x11 xcomposite xdamage xfixes xext cairo) -lm 2>&1 | grep error && exit 2
@@ -22,7 +23,7 @@ Xvfb :$D -screen 0 1024x768x24 -nolisten tcp +extension Composite >/dev/null 2>&
 sleep 1; export DISPLAY=:$D
 xsetroot -solid '#3a5a80'
 $T/wm/g4-wm >/dev/null 2>&1 & PIDS+=($!); sleep 1
-env "$@" $T/g4-compositor --debug 2>$T/comp.log & PIDS+=($!); sleep 1.5
+env "$@" setsid $T/g4-compositor --debug 2>$T/comp.log & COMP=$!; PIDS+=($!); sleep 1.5
 grep -q renderer $T/comp.log || { echo "the compositor didn't start"; exit 2; }
 xterm -class BypassGame -geometry 60x18+80+90 -e top -d 0.3 & PIDS+=($!)
 xlogo -geometry 220x220+700+420 & PIDS+=($!)
