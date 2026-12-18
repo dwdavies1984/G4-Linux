@@ -539,6 +539,14 @@ static char *strip_field_codes(const char *exec)
 	return g_strstrip(g_string_free(s, FALSE));
 }
 
+/* The App Store's catalogue while the programs are found: its line about a program, by
+ * name, for one whose launcher says nothing of itself (and the menu's programs). */
+static GKeyFile *sr_store_conf;
+static char *sr_blurb(const char *name)
+{
+	return sr_store_conf && name ? g_key_file_get_string(sr_store_conf, name, "blurb", NULL) : NULL;
+}
+
 static void sr_add_launcher(const char *path, GKeyFile *k)
 {
 	const char *g = "Desktop Entry";
@@ -557,9 +565,10 @@ static void sr_add_launcher(const char *path, GKeyFile *k)
 	g_autofree char *comment = g_key_file_get_locale_string(k, g, "Comment", NULL, NULL);
 	g_autofree char *generic = g_key_file_get_locale_string(k, g, "GenericName", NULL, NULL);
 	g_autofree char *keys = g_key_file_get_locale_string(k, g, "Keywords", NULL, NULL);
+	g_autofree char *blurb = comment || generic ? NULL : sr_blurb(h->name);
 	/* What it is, then (after a separator) the words it's also found by. */
-	h->detail = g_strdup_printf("%s\x1f%s %s", comment ? comment : generic ? generic : "", generic ? generic : "",
-				    keys ? keys : "");
+	h->detail = g_strdup_printf("%s\x1f%s %s", comment ? comment : generic ? generic : blurb ? blurb : "",
+				    generic ? generic : "", keys ? keys : "");
 	g_ptr_array_add(sr_programs, h);
 }
 
@@ -569,7 +578,10 @@ static gboolean sr_have_program(const char *name, const char *cmd)
 	for (guint i = 0; i < sr_programs->len; i++) {
 		Hit *h = sr_programs->pdata[i];
 		g_autofree char *other = program_of(h->cmd);
-		if (!g_ascii_strcasecmp(h->name, name) || (prog && other && !strcmp(prog, other) && strcmp(prog, "g4-terminal")))
+		/* (Programs run in Terminal, and g4-shell's own, Launchpad and Software Update,
+		 * are told apart by their whole command, below.) */
+		if (!g_ascii_strcasecmp(h->name, name) ||
+		    (prog && other && !strcmp(prog, other) && strcmp(prog, "g4-terminal") && strcmp(prog, "g4-shell")))
 			return TRUE;
 		/* The very same command (a terminal program too: the menu's Wi-Fi Networks is Wi-Fi). */
 		if (h->cmd && !strcmp(h->cmd, cmd))
@@ -587,6 +599,10 @@ static void sr_load_programs(void)
 	if (sr_programs)
 		g_ptr_array_unref(sr_programs);
 	sr_programs = g_ptr_array_new_with_free_func(hit_free);
+	sr_store_conf = g_key_file_new();
+	g_autofree char *cached = g_build_filename(g_get_user_cache_dir(), "g4linux", "store.conf", NULL);
+	if (!g_key_file_load_from_file(sr_store_conf, cached, G_KEY_FILE_NONE, NULL))
+		g_key_file_load_from_file(sr_store_conf, DATA "/shell/store.conf", G_KEY_FILE_NONE, NULL);
 	each_launcher(sr_add_launcher);
 	/* The menus' programs too (menu.conf, what packages added, the App Store's). */
 	g_autoptr(GKeyFile) k = settings("menu.conf");
@@ -610,8 +626,10 @@ static void sr_load_programs(void)
 			const char *open = prog && !strcmp(prog, "g4-shell") ? strstr(cmd, "--open ") : NULL;
 			h->icon = open ? g_strdup_printf("g4-%.*s", (int)strcspn(open + 7, " "), open + 7)
 				       : g_strdup(kn && kn->icon ? kn->icon : prog ? prog : "program");
-			/* Found by its whole menu name too ("Geany (code)") and its submenu's. */
-			h->detail = g_strdup_printf("\x1f%s %s", *n, *g);
+			/* What it is (the App Store's line, if it has one); found by its whole menu
+			 * name too ("Geany (code)") and its submenu's. */
+			g_autofree char *blurb = sr_blurb(bare);
+			h->detail = g_strdup_printf("%s\x1f%s %s", blurb ? blurb : "", *n, *g);
 			g_ptr_array_add(sr_programs, h);
 		}
 	}
@@ -625,6 +643,7 @@ static void sr_load_programs(void)
 		h->detail = g_strdup("Every program, in a grid\x1f" "applications programs apps all grid");
 		g_ptr_array_add(sr_programs, h);
 	}
+	g_clear_pointer(&sr_store_conf, g_key_file_unref);
 }
 
 /* System Settings' panes (apps/settings/main.c's table: keep the two in step). */
@@ -681,6 +700,25 @@ static int by_score(gconstpointer a, gconstpointer b)
 {
 	const Hit *x = *(Hit *const *)a, *y = *(Hit *const *)b;
 	return x->score != y->score ? y->score - x->score : g_utf8_collate(x->name, y->name);
+}
+
+/* A program run in Terminal (a menu's htop, say), not one of its own. */
+static gboolean sr_in_terminal(const Hit *h)
+{
+	g_autofree char *p = program_of(h->cmd);
+	return p && (!strcmp(p, "g4-terminal") || !strcmp(p, "xfce4-terminal"));
+}
+
+/* Programs: the best match first; as good a match, a launcher's (in Applications) before
+ * a menu's, and a program of its own before one run in Terminal: Activity Monitor before
+ * a menu's "Activity" (htop); then by name. */
+static int by_program(gconstpointer a, gconstpointer b)
+{
+	const Hit *x = *(Hit *const *)a, *y = *(Hit *const *)b;
+	if (x->score != y->score)
+		return y->score - x->score;
+	int rx = (x->path ? 2 : 0) + !sr_in_terminal(x), ry = (y->path ? 2 : 0) + !sr_in_terminal(y);
+	return rx != ry ? ry - rx : g_utf8_collate(x->name, y->name);
 }
 
 /* ------------------------------------------------ Sums and conversions -- */
@@ -1276,12 +1314,39 @@ static void sr_draw_preview(GtkWidget *w, cairo_t *cr, Hit *h, double x0, double
 	pango_layout_set_alignment(l, PANGO_ALIGN_CENTER);
 	sr_show(cr, l, x0 + 20, y, .11, .11, .12, 1);
 	y += 24;
-	g_autofree char *kind = NULL, *more = NULL;
 	if (h->kind == R_PROGRAM) {
+		/* A program as Spotlight shows an application: what it is, a line about it (its
+		 * launcher's, else the App Store's), and where it lives. Never its command. */
 		const char *sep = h->detail ? strchr(h->detail, '\x1f') : NULL;
-		kind = sep && sep != h->detail ? g_strndup(h->detail, sep - h->detail) : g_strdup("Program");
-		more = h->path ? g_strdup(h->path) : g_strdup(h->cmd);
-	} else if (h->kind == R_PANE) {
+		g_autofree char *about = sep && sep != h->detail ? g_strndup(h->detail, sep - h->detail)
+				       : sr_in_terminal(h) ? g_strdup("A program that runs in Terminal.") : NULL;
+		l = sr_text(w, "Application", "Inter 12", (int)width - 40);
+		pango_layout_set_alignment(l, PANGO_ALIGN_CENTER);
+		sr_show(cr, l, x0 + 20, y, 0, 0, 0, .55);
+		y += 26;
+		int lw, lh;
+		if (about && *about) {
+			l = sr_text(w, about, "Inter 12", (int)width - 56);
+			pango_layout_set_height(l, -3);   /* (three lines at most) */
+			pango_layout_set_alignment(l, PANGO_ALIGN_CENTER);
+			pango_layout_get_pixel_size(l, &lw, &lh);
+			sr_show(cr, l, x0 + 28, y, .11, .11, .12, .85);
+			y += lh + 14;
+		}
+		cairo_set_source_rgba(cr, look_dark, look_dark, look_dark, look_dark ? .14 : .1);
+		cairo_rectangle(cr, x0 + 36, y, width - 72, 1);
+		cairo_fill(cr);
+		y += 10;
+		l = sr_text(w, "Where", "Inter 11", 0);
+		pango_layout_get_pixel_size(l, &lw, &lh);
+		sr_show(cr, l, cx - 6 - lw, y, 0, 0, 0, .45);
+		l = sr_text(w, !h->path ? "Programs menu" : strstr(h->path, "/Utilities/") ? "Utilities" : "Applications",
+			    "Inter 11", (int)width / 2 - 30);
+		sr_show(cr, l, cx + 6, y, .11, .11, .12, .9);
+		return;
+	}
+	g_autofree char *kind = NULL, *more = NULL;
+	if (h->kind == R_PANE) {
 		kind = g_strdup("System Settings");
 		more = g_strdup(h->detail);
 	} else if (h->kind == R_WEB) {
@@ -1429,7 +1494,7 @@ static void sr_build(void)
 			h->score = s;
 			g_ptr_array_add(groups[R_PANE], h);
 		}
-		g_ptr_array_sort(groups[R_PROGRAM], by_score);
+		g_ptr_array_sort(groups[R_PROGRAM], by_program);
 		g_ptr_array_sort(groups[R_PANE], by_score);
 		if (sr.files && !strcmp(sr.files->q, trimmed)) {
 			for (guint i = 0; i < sr.files->folders->len; i++)
