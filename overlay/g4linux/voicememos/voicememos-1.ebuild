@@ -7,7 +7,7 @@ inherit toolchain-funcs xdg
 DESCRIPTION="Voice Memos: G4 Linux's voice recorder, with a waveform, trim and Opus files"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/voicememos"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"

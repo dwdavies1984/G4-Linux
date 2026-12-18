@@ -9,7 +9,7 @@ inherit toolchain-funcs
 DESCRIPTION="Help Improve G4 Linux: send a report, or let the G4 Linux team tune this Mac"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/help"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"

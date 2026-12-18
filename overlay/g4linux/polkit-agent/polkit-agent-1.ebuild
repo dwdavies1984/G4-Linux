@@ -7,7 +7,7 @@ inherit toolchain-funcs
 DESCRIPTION="G4 Linux's password prompt for administrators' tasks (a polkit agent)"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/polkit"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"

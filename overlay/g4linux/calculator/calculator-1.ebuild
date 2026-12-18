@@ -7,7 +7,7 @@ inherit toolchain-funcs xdg
 DESCRIPTION="Calculator: G4 Linux's calculator, basic, scientific or for programmers, with a paper tape"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/calculator"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"

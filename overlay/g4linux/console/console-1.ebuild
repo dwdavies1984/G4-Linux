@@ -11,7 +11,7 @@ inherit toolchain-funcs xdg
 DESCRIPTION="Console: G4 Linux's logs, followed, searched and filtered to the errors"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/console"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"

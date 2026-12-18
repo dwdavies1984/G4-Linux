@@ -226,14 +226,18 @@ tethering; common USB Wi-Fi sticks work at once.
 
 ## Licence
 
-G4 Linux's own software is under the GNU General Public License, version 2
-(`LICENSE`), like Gentoo's, and its artwork under Creative Commons
-Attribution-ShareAlike 4.0 (`LICENSE-artwork`), like Gentoo's artwork. The
-programs it installs keep their own licences.
+G4 Linux's own software is free software: you can redistribute it and/or modify it
+under the GNU General Public License, version 2 or (at your option) any later version
+(SPDX: `GPL-2.0-or-later`; the text of version 2 is in `LICENSE`). Its patches to the
+Linux kernel (`kernel/`) are under version 2 only, as the kernel is, and its patches to
+other projects follow those projects' licences. Its artwork is under Creative Commons
+Attribution-ShareAlike 4.0 (`LICENSE-artwork`), like Gentoo's artwork; the wallpapers'
+photographs are their photographers', under the licences listed in
+`branding/art/wallpapers/g4/CREDITS.md`. The programs it installs keep their own
+licences.
 
 Some things cannot be passed on, so they are not in this repository or in
-public images: Apple's wallpapers and icons (the wallpaper window's **Get More
-Wallpapers** button downloads Apple's wallpapers for your own use), and the
+public images: Apple's wallpapers, icons and system software, and the
 firmware for Broadcom's Wi-Fi chips, which the installer fetches. G4 Linux is
 not affiliated with Apple; Mac, PowerBook, iBook and AltiVec are Apple's
 trademarks.

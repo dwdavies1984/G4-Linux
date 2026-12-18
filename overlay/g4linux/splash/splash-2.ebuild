@@ -6,7 +6,7 @@ inherit toolchain-funcs
 DESCRIPTION="G4 Linux's boot screen: the G4 fills with colour as the services start"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/splash"
-LICENSE="GPL-2 CC-BY-SA-4.0"
+LICENSE="GPL-2+ CC-BY-SA-4.0"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror test"

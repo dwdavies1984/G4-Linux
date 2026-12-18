@@ -11,7 +11,7 @@ inherit toolchain-funcs
 DESCRIPTION="g4-dm: G4 Linux's display manager (its login screen)"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/dm"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"

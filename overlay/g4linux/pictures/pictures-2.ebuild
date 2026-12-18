@@ -12,7 +12,7 @@ inherit multilib toolchain-funcs xdg
 DESCRIPTION="Pictures: G4 Linux's picture and PDF viewer, with slideshows and Markup"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/pictures"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"

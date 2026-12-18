@@ -10,7 +10,7 @@ inherit toolchain-funcs xdg
 DESCRIPTION="G4 Linux's login keychain, and Passwords, its Keychain Access"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"

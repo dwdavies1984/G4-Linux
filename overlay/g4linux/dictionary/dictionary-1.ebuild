@@ -14,7 +14,7 @@ inherit toolchain-funcs xdg
 DESCRIPTION="Dictionary: G4 Linux's dictionary and thesaurus, with Look Up"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/dictionary"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"

@@ -10,7 +10,7 @@ inherit toolchain-funcs xdg
 DESCRIPTION="Videos: G4 Linux's video player and library"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/videos"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"

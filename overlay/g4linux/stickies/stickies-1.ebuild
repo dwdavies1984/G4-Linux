@@ -7,7 +7,7 @@ inherit toolchain-funcs xdg
 DESCRIPTION="Stickies: G4 Linux's coloured notes on the desktop"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/stickies"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"

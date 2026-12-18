@@ -7,7 +7,7 @@ inherit toolchain-funcs xdg
 DESCRIPTION="Notes: G4 Linux's notes, with checklists and pictures, kept on the Mac"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/notes"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"

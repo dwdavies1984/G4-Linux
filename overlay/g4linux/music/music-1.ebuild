@@ -6,7 +6,7 @@ inherit toolchain-funcs xdg
 DESCRIPTION="Music: G4 Linux's music player, with a cover view and internet radio"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/music"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"

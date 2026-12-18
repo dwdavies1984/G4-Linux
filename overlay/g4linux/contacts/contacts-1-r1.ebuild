@@ -9,7 +9,7 @@ inherit toolchain-funcs xdg
 DESCRIPTION="Contacts: G4 Linux's address book, with CardDAV sync"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/contacts"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 IUSE="keyring"

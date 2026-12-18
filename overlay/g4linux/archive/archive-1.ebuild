@@ -11,7 +11,7 @@ inherit toolchain-funcs xdg
 DESCRIPTION="Archive Utility: G4 Linux's archive expander and zip maker"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/archive"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"

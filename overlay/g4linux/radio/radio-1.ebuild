@@ -6,7 +6,7 @@ inherit toolchain-funcs
 DESCRIPTION="Radio: internet radio from around the world, light enough for any G4"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/radio"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"

@@ -11,7 +11,7 @@ inherit toolchain-funcs xdg
 DESCRIPTION="Font Book: G4 Linux's fonts, to see, install, remove and turn off"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/fontbook"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"

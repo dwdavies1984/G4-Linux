@@ -6,7 +6,7 @@ inherit toolchain-funcs xdg
 DESCRIPTION="G4 Linux's web browser: WebKitGTK with tabs, an ad blocker and G4 tuning"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/browser"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror test"

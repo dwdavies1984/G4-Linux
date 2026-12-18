@@ -9,7 +9,7 @@ inherit toolchain-funcs
 DESCRIPTION="g4-wm: G4 Linux's window manager, with Mac OS X-style frames"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/wm"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"

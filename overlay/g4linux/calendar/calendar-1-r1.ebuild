@@ -10,7 +10,7 @@ inherit toolchain-funcs xdg
 DESCRIPTION="Calendar: G4 Linux's calendar, with CalDAV sync and alerts"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/calendar"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 IUSE="keyring"

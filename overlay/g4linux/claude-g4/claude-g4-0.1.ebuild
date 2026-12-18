@@ -6,7 +6,7 @@ inherit toolchain-funcs
 DESCRIPTION="Talk to Claude from a terminal: a small agent client written in C"
 SRC_URI="${P}.tar.gz"
 S="${WORKDIR}/${PN}"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror test"

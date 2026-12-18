@@ -10,7 +10,7 @@ inherit multilib toolchain-funcs xdg
 DESCRIPTION="Reminders: G4 Linux's to-do lists, with alerts when they're due"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/reminders"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"

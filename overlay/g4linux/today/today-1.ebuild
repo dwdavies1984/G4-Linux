@@ -10,7 +10,7 @@ inherit toolchain-funcs
 DESCRIPTION="Today: Notification Center's Today view, for G4 Linux"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/today"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"

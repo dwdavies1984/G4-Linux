@@ -7,7 +7,7 @@ inherit toolchain-funcs xdg
 DESCRIPTION="Text: G4 Linux's plain-text editor, one window per document"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/text"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"

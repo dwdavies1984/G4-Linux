@@ -9,7 +9,7 @@ inherit toolchain-funcs xdg
 DESCRIPTION="Disk Utility: erase, partition and check disks, burn discs, make start-up sticks"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/diskutil"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"

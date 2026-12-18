@@ -8,7 +8,7 @@ inherit toolchain-funcs xdg
 DESCRIPTION="Files: G4 Linux's file browser, with icon, list, column, gallery and Cover Flow views"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/files"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"

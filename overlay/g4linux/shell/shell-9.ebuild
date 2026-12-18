@@ -19,7 +19,7 @@ inherit toolchain-funcs
 DESCRIPTION="G4 Linux's menu bar, Dock, wallpaper chooser, login screen and App Store"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/shell"
-LICENSE="GPL-2"
+LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"
