@@ -48,7 +48,6 @@ dev-vcs/git -rust -perforce -subversion -tk
 media-libs/libplacebo -shaderc opengl
 
 # VLC with its Qt 6 interface and Winamp-style skins; DVD menus, no encoders.
-media-video/vlc gui skins dvd ffmpeg alsa X xml truetype fontconfig libass lua mad mp3 ogg opus vorbis flac theora vpx dav1d matroska png jpeg svg taglib libsamplerate soxr modplug gme sid bidi archive dbus udev -encode -x264 -x265 -twolame -jack -pulseaudio -wayland -vaapi -vdpau -gstreamer -chromecast -upnp -zeroconf -samba -nfs -sftp -srt -live -projectm -fluidsynth -vnc -keyring
 dev-qt/qtbase gui widgets X opengl dbus libinput sql sqlite -wayland -vulkan -libproxy -accessibility
 dev-qt/qtdeclarative -jit
 

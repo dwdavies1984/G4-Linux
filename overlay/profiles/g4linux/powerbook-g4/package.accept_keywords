@@ -50,8 +50,6 @@ dev-libs/yyjson ~ppc
 
 # VLC 3.0.24, the first VLC 3 with a Qt 6 interface, is only keyworded for
 # other architectures so far; its Qt 6 libraries are in ppc testing.
-=media-video/vlc-3.0.24 amd64
-=net-libs/librist-0.2.11 amd64
 dev-qt/qtbase ~ppc
 dev-qt/qtdeclarative ~ppc
 dev-qt/qtsvg ~ppc
