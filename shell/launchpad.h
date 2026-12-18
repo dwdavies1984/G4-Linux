@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * launchpad.h: Launchpad (G4 Linux 27), in g4-shell, as Catalina's.
+ * launchpad.h: Launchpad (G4 Linux 27), in g4-shell, as the Mac's.
  *
  * Every program at once, in pages of seven by five over the wallpaper, blurred and
  * dimmed, with a search field at the top and a dot for each page. It comes from the
@@ -14,7 +14,7 @@
  * out. The order is kept in ~/.config/g4linux/launchpad.
  *
  * The programs are Search's (search.h): the menu's, and the launchers in /Applications;
- * those in /Applications/Utilities start in a Utilities folder, as Catalina's in Other.
+ * those in /Applications/Utilities start in a Utilities folder, as the Mac's in Other.
  *
  * Speed. It lives in g4-shell, rather than as a program of its own, because a GTK
  * program takes the 1 GHz G4 most of a second just to start (GTK, fonts, the icon
@@ -27,7 +27,7 @@
  * With the compositor, it doesn't draw its opening and closing at all: it's drawn once,
  * as it will look, and g4-compositor fades and zooms the whole of it in and out
  * (_NET_WM_WINDOW_OPACITY and _G4_WINDOW_ZOOM, set each frame), the blurred wallpaper
- * over the desktop as Catalina's. Drawn here frame by frame, the 12-inch PowerBook
+ * over the desktop as the Mac's. Drawn here frame by frame, the 12-inch PowerBook
  * opened it at under 4 frames a second: each frame the whole screen again, its page
  * dots and the search field's curves drawn in software by X (134 ms a frame, and
  * g4-shell 63). Without a compositor it appears at once.
@@ -1415,7 +1415,7 @@ static void lp_shape(void)
 	cairo_region_destroy(reg);
 }
 
-/* The search field, as Catalina's: a small rounded one of frosted glass, white text. */
+/* The search field, as the Mac's: a small rounded one of frosted glass, white text. */
 static const char *LP_CSS =
 	".g4-lp entry { background: rgba(255,255,255,.20); border: 1px solid rgba(255,255,255,.28); border-radius: 6px;"
 	"  color: #fff; caret-color: #fff; font-family: Inter; font-size: 12px; min-height: 22px; padding: 0 6px;"

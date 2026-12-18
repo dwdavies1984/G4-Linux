@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Files: G4 Linux's file browser, as Catalina's Finder (on a G4: see window.c,
+/* Files: G4 Linux's file browser, as the Mac's Finder (on a G4: see window.c,
  * gallery.c and the rest for how each part keeps quick on one).
  *
  *   g4-files [--view icons|list|columns|gallery|covers] [PATH|URI...]
@@ -246,7 +246,7 @@ static gboolean draw_glyph(GtkWidget *w, cairo_t *cr, gpointer data)
 		cairo_line_to(cr, .5, .7);
 		cairo_close_path(cr);
 		cairo_fill(cr);
-	} else if (!strcmp(name, "home")) {            /* the sidebar's own: line drawings, as Catalina's */
+	} else if (!strcmp(name, "home")) {            /* the sidebar's own: line drawings, as the Mac's */
 		cairo_set_line_width(cr, 1.5 / s);
 		cairo_move_to(cr, .1, .5);
 		cairo_line_to(cr, .5, .14);

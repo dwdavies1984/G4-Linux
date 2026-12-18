@@ -425,7 +425,7 @@ static void on_dock_scale(GtkRange *r, gpointer u) { (void)r; (void)u; on_dock_c
 static void on_mag_switch(GObject *o, GParamSpec *ps, gpointer u) { (void)o; (void)ps; (void)u; on_dock_changed(); }
 
 /* The Dock's style and glass, ~/.config/g4linux/dock-style: Style=modern (the default:
- * Catalina's rounded, lighter Dock, a dot under each open program) or classic (nearly
+ * the Mac's rounded, lighter Dock, a dot under each open program) or classic (nearly
  * square corners, darker glass, a triangle under each); Shade=0 (light white frost) to 100 (dark smoke),
  * and without it, the style's own (80 classic, 20 modern). Each is kept when the
  * other changes. g4-shell reads the file only as it starts (load_dock_style). */
@@ -618,7 +618,7 @@ static void on_processor(GObject *o, GParamSpec *ps, gpointer key)
 	shell_open("menubar");
 }
 
-/* ---- Hot Corners, as Catalina's: a choice at each corner of a little screen ---- */
+/* ---- Hot Corners, as the Mac's: a choice at each corner of a little screen ---- */
 
 static const char *const hc_corners[4] = {"top-left", "top-right", "bottom-left", "bottom-right"};
 static const char *const hc_ids[] = {"none", "mission-control", "application-windows", "desktop", "launchpad",

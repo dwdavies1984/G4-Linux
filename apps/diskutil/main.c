@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Disk Utility: G4 Linux's disk tool, after Mac OS X 10.15 Catalina's.
+/* Disk Utility: G4 Linux's disk tool, after Mac OS X 10.15's.
  *
  *   g4-diskutil                  the window (one runs at a time; a second start shows it)
  *

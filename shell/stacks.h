@@ -447,7 +447,7 @@ static char *sp_more_label(void)
 }
 
 /* The fan's rows: the first nearest the Dock, rising and leaning away from the Dock's
- * middle a little more at each step, as Catalina's. */
+ * middle a little more at each step, as the Mac's. */
 static void fan_layout(int ax, int top)
 {
 	sp.right = ax < SW / 2;
@@ -494,7 +494,7 @@ static void fan_layout(int ax, int top)
 	}
 }
 
-/* A rounded label, as Catalina's: light grey, or blue under the pointer. */
+/* A rounded label, as the Mac's: light grey, or blue under the pointer. */
 static void pill(cairo_t *cr, double x, double y, double w, double h, gboolean hot)
 {
 	rounded(cr, x, y + 1, w, h, h / 2);

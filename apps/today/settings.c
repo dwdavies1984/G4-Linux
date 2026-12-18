@@ -36,7 +36,7 @@ void tset_load(void)
 		tset.order[k] = k;
 		tset.shown[k] = TRUE;
 	}
-	/* (Catalina's: Cupertino, New York, London, Tokyo. Ours, from New Zealand.) */
+	/* (the Mac's: Cupertino, New York, London, Tokyo. Ours, from New Zealand.) */
 	static const char *const def[4] = {"Sydney", "London", "New York", "Tokyo"};
 	for (int i = 0; i < 4; i++)
 		tset.clocks[i] = g_strdup(def[i]);

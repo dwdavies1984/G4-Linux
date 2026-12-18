@@ -9,7 +9,7 @@
  *   By hand           the helper's "set-time SECONDS" (the system clock and the Mac's
  *                     own), only while network time is off.
  *   The clock         ~/.config/g4linux/clock, for the menu bar's clock (told with
- *                     g4-shell --open clock), as Catalina's Clock tab: show-clock=yes,
+ *                     g4-shell --open clock), as the Mac's Clock tab: show-clock=yes,
  *                     show-weekday=yes, show-date=no, 24-hour=no, flash-separators=no
  *                     ("Thu 9:46 AM"). */
 #define _GNU_SOURCE
@@ -391,7 +391,7 @@ GtkWidget *datetime_build(void)
 	manual_row = group_row(g, "Date and time", set);
 	row_note(page, "Automatically: from time servers on the internet (chrony), each time the Mac starts and every so often after.");
 
-	/* The menu bar's clock: Catalina's Clock tab. */
+	/* The menu bar's clock: the Mac's Clock tab. */
 	g = group_new(page, "Clock");
 	clock_switch = switch_new(FALSE, G_CALLBACK(on_24), NULL);
 	for (guint i = 0; i < G_N_ELEMENTS(clock_opts); i++) {

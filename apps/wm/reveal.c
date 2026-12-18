@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Full screen, as Catalina has it: the window has the whole screen, the menu bar and the
+/* Full screen, as the Mac has it: the window has the whole screen, the menu bar and the
  * Dock out of the way; the pointer at the top edge of the screen brings the menu bar over
  * it, at the bottom edge the Dock, and they go again once the pointer has left them (not
  * while one of their menus is open, nor while a button is held).

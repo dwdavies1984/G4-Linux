@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* The switcher, as Catalina's Command-Tab: a rounded panel in the middle of the screen,
+/* The switcher, as the Mac's Command-Tab: a rounded panel in the middle of the screen,
  * each program's icon (one per program, as the Dock has them: apps.c), the one most
  * recently used first, the chosen one's name under it.
  *
@@ -30,7 +30,7 @@
 #include <X11/extensions/shape.h>
 
 #define MAX_APPS 32
-#define ICON 96                   /* (Catalina's are 128 on a much bigger screen) */
+#define ICON 96                   /* (the Mac's are 128 on a much bigger screen) */
 #define CELL_PAD 12
 #define PAD 16
 #define LABEL_H 28
@@ -341,7 +341,7 @@ static void draw(void)
 	int w = swr.r.w, h = swr.r.h;
 	cairo_surface_t *img = cairo_image_surface_create(swr.argb ? CAIRO_FORMAT_ARGB32 : CAIRO_FORMAT_RGB24, w, h);
 	cairo_t *cr = cairo_create(img);
-	/* The panel: Catalina's frosted grey, light or dark (more opaque than its own,
+	/* The panel: the Mac's frosted grey, light or dark (more opaque than its own,
 	 * which is blurred behind), with a fine edge; in Dark a faint light one inside it. */
 	if (swr.argb) {
 		cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);

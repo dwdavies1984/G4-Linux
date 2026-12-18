@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Books: G4 Linux's e-book reader, as Catalina's Books (g4-books).
+/* Books: G4 Linux's e-book reader, as the Mac's Books (g4-books).
  *
  * EPUBs (and PDFs, opened in Pictures) in ~/Books: a library of their covers, Reading
  * Now, and a reader that lays the books out itself, with Pango: an EPUB is a zip of

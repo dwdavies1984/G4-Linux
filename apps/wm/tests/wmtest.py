@@ -2229,7 +2229,7 @@ def t_fullscreen_game(s):
 
 
 def t_fullscreen_reveal(s):
-    """Full screen, as Catalina has it: the pointer at the top edge brings the menu bar over
+    """Full screen, as the Mac has it: the pointer at the top edge brings the menu bar over
     the full-screen window (a click on its very top row reaches it), at the bottom edge the
     Dock; they go again once the pointer has left, not while a menu of theirs is open."""
     bar = dock(s, 'Menu Bar', 0, 24, top=24, events=X.ButtonPressMask)

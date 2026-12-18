@@ -2062,7 +2062,7 @@ static void expo_layout(void)
 
 /* ---- The overview's keys ----
  * Mission Control (All Windows), the front program's windows and the desktop: F9, F10
- * and F11 (as on Panther and Tiger), and Control-Up and Control-Down (Catalina's). On
+ * and F11 (as on Panther and Tiger), and Control-Up and Control-Down (the modern Mac's). On
  * the 15- and 17-inch aluminium PowerBooks (PowerBook5,1 to 5,9) F9 and F10 dim and
  * brighten the keyboard's light, so there it's Control-Up, Control-Down and F11.
  * ~/.config/g4linux/shortcuts, which System Settings > Keyboard > Shortcuts writes (and
@@ -2406,7 +2406,7 @@ static void expo_click(int x, int y)
 }
 
 /* ---- Mission Control's Spaces bar (All Windows, F9) ----
- * As Catalina's: along the top, a picture of each desktop (workspace) with its name
+ * As the Mac's: along the top, a picture of each desktop (workspace) with its name
  * under it, the one shown outlined in the accent colour, and + at the right for one
  * more. A click on a desktop closes the overview and goes there; a window dragged from
  * the grid onto one is sent there (_NET_WM_DESKTOP, which g4-wm honours), and dropped

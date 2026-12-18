@@ -1058,7 +1058,7 @@ static GtkWidget *form_row(GtkWidget *grid, int row, const char *caption, GtkWid
 static GtkWidget *build_account(void)
 {
 	GtkWidget *p = page_new(NULL, NULL, "Create a Computer Account",
-				"Fill out the following to make your account. Its password also unlocks your keychain, "
+				"Fill out the following to make your account. Its password also unlocks Passwords, "
 				"where G4 Linux keeps your other passwords.");
 	/* (no icon in the header: the picture is the page's) */
 	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 26);
@@ -1208,7 +1208,7 @@ static gboolean make_keychain(const struct passwd *pw, const char *password, cha
 		return TRUE;        /* (no keychain on this system: g4-dm makes it at the first login if it comes) */
 	char rt[] = "/run/g4-setup-kc.XXXXXX";
 	if (!mkdtemp(rt) || chown(rt, pw->pw_uid, pw->pw_gid) != 0 || chmod(rt, 0700) != 0) {
-		*err = g_strdup("Couldn't make a folder for the keychain service.");
+		*err = g_strdup("Couldn't make a folder for your login passwords' service.");
 		return FALSE;
 	}
 	g_autofree char *home = g_strdup_printf("HOME=%s", pw->pw_dir), *xrt = g_strdup_printf("XDG_RUNTIME_DIR=%s", rt);
@@ -1248,7 +1248,7 @@ static gboolean make_keychain(const struct passwd *pw, const char *password, cha
 	g_unlink(sock);
 	g_rmdir(rt);
 	if (!ok)
-		*err = g_strdup("The keychain couldn't be made. The login window makes it at your first login instead.");
+		*err = g_strdup("Your login passwords couldn't be set up. The login window sets them up at your first login instead.");
 	return ok;
 }
 
@@ -1384,7 +1384,7 @@ static gboolean make_steps(char **errp)
 	}
 	write_as(marker, mk, strlen(mk), 0644, uid, gid);
 
-	SAY("Making your keychain…");
+	SAY("Setting up your login passwords…");
 	g_autofree char *kc_err = NULL;
 	if (!make_keychain(pw, acct_pw, &kc_err))
 		g_printerr("g4-setup-assistant: %s\n", kc_err);     /* (not fatal: g4-dm makes it at login) */

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* draw.c: Disk Utility's own pictures, drawn so they look the same in any theme: the
  * toolbar's glyphs, each kind of disk in colour (the details' big icon) and in outline
- * (the sidebar's, as Catalina draws them), and the program's icon. */
+ * (the sidebar's, as the Mac draws them), and the program's icon. */
 #include "diskutil.h"
 #include <math.h>
 #include <string.h>
@@ -267,7 +267,7 @@ static void vgrad(cairo_t *cr, double y0, double y1, guint32 a, guint32 b)
 	cairo_pattern_destroy(p);
 }
 
-/* A drive as Catalina draws its disks: a box seen from a little above, its top in the
+/* A drive as the Mac draws its disks: a box seen from a little above, its top in the
  * disk's colour and its front a darker band with a light. */
 static void hard_disk(cairo_t *cr, guint32 top0, guint32 top1, guint32 front0, guint32 front1)
 {

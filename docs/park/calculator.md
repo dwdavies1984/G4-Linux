@@ -6,10 +6,10 @@
   WM_CLASS ("g4-calculator", "Calculator") (checked with xprop), and --help, --version, --self-test, --basic/--scientific/--programmer.
 - Sums are in _Decimal128. Display formatting is written here: 16 significant digits, whole numbers exact up to 20 digits, e-notation past that.
   Transcendental functions run in long double and are rounded back to 18 digits. In degrees, right angles are exact.
-- Modes: Basic, Scientific (the Catalina layout; 2nd gives inverses, yˣ, 2ˣ, log_y, log₂; Rad/Deg key with a "Rad" note; memory with an "M" note; brackets),
+- Modes: Basic, Scientific (the modern Mac's layout; 2nd gives inverses, yˣ, 2ˣ, log_y, log₂; Rad/Deg key with a "Rad" note; memory with an "M" note; brackets),
   Programmer (Hex/Dec/Oct, 8/16/32/64 bits, Signed, AND OR NOR XOR NOT 2's, << >> X<<Y X>>Y, RoL RoR, byte and word flip, mod, FF and 00,
   and a 64-bit view where clicking a bit flips it).
-- Look: dark like Catalina (colours sampled from out/reference/catalina): orange operation column, the waiting operation lit white,
+- Look: dark like the Mac's (colours sampled from out/reference/catalina): orange operation column, the waiting operation lit white,
   AC/C, thin DejaVu Sans ExtraLight digits that shrink to fit, and an in-window dark menu bar: File/Edit/View/Window.
   There is also a right-click menu on the display. The window can't be resized; mode, angles, tape, separators, base, bits and signed are saved in ~/.config/g4linux/calculator.conf.
 - Paper tape window: Clear, Save As… (text) and Print… (GtkPrintOperation). Ctrl-T toggles it. Saving and PDF export are verified through the test hook.

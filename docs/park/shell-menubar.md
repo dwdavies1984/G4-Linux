@@ -1,4 +1,4 @@
-# Parked: the menu bar as Catalina's, Launchpad's keys, Hot Corners (2026-12-17)
+# Parked: the menu bar as the modern Mac's, Launchpad's keys, Hot Corners (2026-12-17)
 
 **Not committed.** The working tree's shell builds with 0 warnings: native in the VM, and
 System Settings too. The PowerPC build hasn't been run since this work began.
@@ -21,13 +21,13 @@ without them.
 ## Done and tested on screen (VM)
 
 Tests are in `out/shell-u27/bench/`. Screenshots are `out/shell-u27/m*.png`, `m-options.png`
-and `m1-compare.png` (Catalina's bar above ours).
+and `m1-compare.png` (the Mac's bar above ours).
 
 **Menu bar** (`menubar-test.sh`: 16/16)
 
 - **Order.** The recording's stop button, Help and the processor come first. Then Wi-Fi,
   Sound, Battery, the clock, Search and ☰.
-- **Spacing.** Every gap is 16 px ±1, as measured by `bar-gaps.py`. Catalina's are about
+- **Spacing.** Every gap is 16 px ±1, as measured by `bar-gaps.py`. The Mac's are about
   15 px.
 - **Glyph sizes.** Wi-Fi is 20×14 and the battery 24×12; ☰ is 18 wide.
 - **Steady figures.** The clock and the percentage use tabular figures, so they don't move
@@ -37,7 +37,7 @@ and `m1-compare.png` (Catalina's bar above ours).
 
 - The picture only, by default. There's a bolt while charging, and it turns red at 10% or
   under.
-- Its menu ends as Catalina's does: "Show Percentage" and "Open Energy Saver Preferences…".
+- Its menu ends as the Mac's does: "Show Percentage" and "Open Energy Saver Preferences…".
 - Energy Saver has a "Menu Bar" group:
   - "Show battery status in the menu bar" (`battery=`).
   - "Show the percentage" (`battery-percentage=`).

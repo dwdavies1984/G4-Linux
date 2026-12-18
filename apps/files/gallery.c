@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Gallery view, Catalina's replacement for Cover Flow: the chosen item large, a strip
+/* Gallery view, the modern Finder's replacement for Cover Flow: the chosen item large, a strip
  * of small pictures of the rest along the bottom (the chosen one lit and kept in
  * view), and the preview pane at the right (preview.c).
  *
@@ -817,7 +817,7 @@ void gallery_select(Gallery *g, GList *files, gboolean scroll)
 				break;
 			}
 	}
-	/* Nothing chosen: the first item, as Catalina's gallery always shows one. */
+	/* Nothing chosen: the first item, as the Mac's gallery always shows one. */
 	if (first < 0 && g->rows->len) {
 		first = 0;
 		((Entry *)g->rows->pdata[0])->sel = 1;

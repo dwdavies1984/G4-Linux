@@ -1,4 +1,4 @@
-# Files: G4 Linux's file browser, as Catalina's Finder: icons, list, columns, gallery and
+# Files: G4 Linux's file browser, as the Mac's Finder: icons, list, columns, gallery and
 # Cover Flow, tabs, tags, Recents, the preview pane, Quick View and Get Info, every
 # change to files made through GIO (g4-files). Its session copy (g4-files --daemon)
 # draws the desktop: ~/Desktop's files and the disks plugged in, over g4-shell's wallpaper.

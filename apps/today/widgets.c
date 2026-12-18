@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* The widgets, each a card as Catalina's: a small heading in capitals, and under it
+/* The widgets, each a card as the Mac's: a small heading in capitals, and under it
  *   Calendar     today's events on a timeline around now (the hour before to three
  *                after), all-day events above it, and what's later below
  *   Reminders    those due today, and late ones, each with a ring to tick

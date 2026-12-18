@@ -72,7 +72,7 @@ def main():
         check(s.wm.poll() is None, 'g4-wm still running')
         time.sleep(1)
         s.shot('desktop-shell-after' + ('-comp' if with_comp else ''))
-        # Full screen, Catalina's way: the real menu bar brought over it at the top edge,
+        # Full screen, the Mac's way: the real menu bar brought over it at the top edge,
         # staying while one of its menus is open.
         bar = [c for c in s.clients() if '_NET_WM_WINDOW_TYPE_DOCK' in
                [s.name(a) for a in (s.prop(s.win(c), '_NET_WM_WINDOW_TYPE') or [])] and s.geom(c)[1] == 0][0]

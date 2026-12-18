@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * g4-store: the App Store, as Catalina's. Finds, installs and removes software from G4
+ * g4-store: the App Store, as the Mac's. Finds, installs and removes software from G4
  * Linux's repository, with the `g4` command underneath (as root through pkexec, which
  * asks for the owner's password): nothing here installs anything itself.
  *
@@ -1818,7 +1818,7 @@ static GtkWidget *side(const char *title, const char *where, const char *icon_na
 	return box;
 }
 
-/* Catalina's look, in the theme's colours (Light and Dark both). */
+/* The Mac's look, in the theme's colours (Light and Dark both). */
 static const char *CSS =
 	".store-side { background: alpha(@theme_fg_color, 0.05); border-right: 1px solid alpha(@theme_fg_color, 0.12); }"
 	".store-side list { background: transparent; }"

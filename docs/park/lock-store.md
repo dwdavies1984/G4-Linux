@@ -35,7 +35,7 @@ new g4-lock-ui is ready in 1.3 s and answers ping.
   compositor had stepped aside for.
 - New `overlay/.shchk/lock/vm/mac-rehearsal.sh [COMMIT]`: 16/0 with 494b50d. It rehearses
   the PowerBook steps below exactly.
-- Existing suites: catalina 9/0, extra (no FAIL), security 34/0, empty-password (no FAIL).
+- Existing suites: the look suite 9/0, extra (no FAIL), security 34/0, empty-password (no FAIL).
 - `scripts/tests/compositor-lock.sh` (the effects builder's gate) passes with 73806bd.
   Note: it builds g4-lock from the working tree, so from now on it also tests this
   fail-safe.
@@ -57,7 +57,7 @@ locker waits for the test build to finish, then takes over.
 1. **Lock** (go-ahead first):
    `node scripts/g4-remote.mjs run "/var/tmp/gpu/asuser.sh 'pkill -KILL -u dylan -x g4-lock; setsid /var/tmp/g4-lock-test/g4-lock --now > /tmp/g4-lock-test.log 2>&1 < /dev/null & sleep 1; scrot -o /tmp/lock-1s.png; sleep 2; scrot -o /tmp/lock-3s.png; g4-lock --status'"`
    Expect `locked`.
-2. **Look:** `get /tmp/lock-1s.png` and `/tmp/lock-3s.png`. Expect the Catalina lock
+2. **Look:** `get /tmp/lock-1s.png` and `/tmp/lock-3s.png`. Expect the modern lock
    screen (frosted wallpaper, his picture, name, Enter Password) or plain black; never
    the desktop. In `/tmp/g4-lock-test.log`, expect "a compositor is drawing the screen:
    the lock screen goes in its overlay window too". In session.log, expect "g4-lock's
@@ -110,7 +110,7 @@ locker waits for the test build to finish, then takes over.
   session.
 
 ## 3. Software Update pane (apps/settings): done
-- `pane-update.c`: Catalina's layout and states (checking, available with notes, Update
+- `pane-update.c`: the Mac's layout and states (checking, available with notes, Update
   Now with progress, done with Restart… when g4-update installs a kernel, up to date,
   offline/Check Again), "Automatically keep my Mac up to date", and Advanced… (check now,
   the log, the standalone window).

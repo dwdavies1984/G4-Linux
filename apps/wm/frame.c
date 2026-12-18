@@ -272,7 +272,7 @@ static void paint_title(Client *c, cairo_t *cr, int w)
 		set_source(cr, C_BAR_OFF);
 		cairo_fill(cr);
 	}
-	/* A highlight along the top, as light catches it (faint in Dark, as Catalina's). */
+	/* A highlight along the top, as light catches it (faint in Dark, as the Mac's). */
 	cairo_set_source_rgba(cr, 1, 1, 1, on ? look.bar_shine_on : look.bar_shine_off);
 	cairo_rectangle(cr, MAX(r, 1), 1, w - 2 * MAX(r, 1), 1);
 	cairo_fill(cr);

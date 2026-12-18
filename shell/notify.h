@@ -922,7 +922,7 @@ static gboolean note_on_bar(GtkWidget *w, GdkEventButton *e, gpointer u)
 static gboolean note_draw_icon(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)u;
-	/* Catalina's: three lines with a dot before each, 18 across (from the item's left:
+	/* The Mac's: three lines with a dot before each, 18 across (from the item's left:
 	 * the menu bar's items are evenly spaced by their drawings' own widths). */
 	double h = gtk_widget_get_allocated_height(w), x = 0, y = floor(h / 2) - 5;
 	gboolean dark = gtk_style_context_has_class(gtk_widget_get_style_context(bar), "dark");

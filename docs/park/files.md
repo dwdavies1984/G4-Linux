@@ -1,4 +1,4 @@
-# Files (apps/files): Catalina Finder work, done 2026-12-17
+# Files (apps/files): the modern Finder's layout, done 2026-12-17
 
 Not committed. Builds warning-free for PowerPC (`bin/forge br /var/db/repos/g4linux/.shchk/files/build.sh clean`) and natively.
 `out/park/files-wip/` and `docs/park/files-wip/` are superseded: their code is now in apps/files.
@@ -20,7 +20,7 @@ Markup (Pictures can't mark up) and Share (Mail isn't ready).
 ## Known limits
 - Group By shows sections in Icons and List only.
   - Columns keeps the grouped order without titles.
-  - Gallery and Cover Flow have no groups, as in Catalina.
+  - Gallery and Cover Flow have no groups, as on the Mac.
   - A grouped List view is flat: folders don't open in place.
 - Only the seven colours can be set as tags. Other tags are kept and shown as a hollow dot.
 - Rotate Left on JPEG:

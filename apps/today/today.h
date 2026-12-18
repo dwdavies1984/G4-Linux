@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * Today (g4-today): Notification Center's Today view, as Catalina's. A panel of frosted
+ * Today (g4-today): Notification Center's Today view, as the Mac's. A panel of frosted
  * glass slides in from the right under the menu bar, the height of the screen above the
  * Dock: Today and Notifications along the top, Night Shift and Do Not Disturb, the date
  * in large type with a line about the day, then the widgets: Calendar (today's events

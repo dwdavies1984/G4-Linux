@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Tags: Catalina's seven colours, kept where other Linux programs look for tags: the
+/* Tags: the Mac's seven colours, kept where other Linux programs look for tags: the
  * user.xdg.tags extended attribute, the names separated by commas ("Red,Work"). Tags
  * of other names are kept as they are and shown as a hollow dot. A disk with no room
  * for extended attributes (FAT, say) simply has no tags: ops.c says so if asked.
@@ -133,7 +133,7 @@ double tags_dots_width(guint8 tags, double r)
 	return n ? 2 * r + (n - 1) * r * 1.15 + 2 : 0;
 }
 
-/* Overlapping dots, as Catalina draws several tags: each ringed in the colour behind
+/* Overlapping dots, as the Mac draws several tags: each ringed in the colour behind
  * it, so where they overlap they stay apart. */
 void tags_draw_dots(cairo_t *cr, guint8 tags, double x, double cy, double r, guint32 ring)
 {

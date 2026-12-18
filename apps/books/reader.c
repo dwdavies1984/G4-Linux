@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* The reader, as Catalina's Books': a book's pages (two side by side when the window is
+/* The reader, as the Mac's Books': a book's pages (two side by side when the window is
  * wide, or one long scrolling column), its title along the top; Contents, the look (Aa:
  * text size, White, Sepia, Gray or Night, the font, justified text, scrolling) and
  * bookmarks in the toolbar. Click or press the arrow keys (or the space bar) to turn

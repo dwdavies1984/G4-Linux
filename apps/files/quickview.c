@@ -2,7 +2,7 @@
 /* Quick View: the space bar shows what the chosen file holds without opening it.
  * Pictures scaled to fit, the start of a text file, a PDF's first page (drawn by
  * mutool, as big as the window), and for anything else its big icon, name, kind and
- * size. Along the top, as Catalina's Quick Look: Rotate Left, Markup (in Pictures),
+ * size. Along the top, as the Mac's Quick Look: Rotate Left, Markup (in Pictures),
  * Share, and Open with Pictures (or the program that opens it). The window never
  * takes the keyboard, so the arrow keys keep moving through the files and it follows;
  * space or Escape closes it. When the file shown changes (Markup saved), it's read again.
@@ -452,7 +452,7 @@ static void on_area_size(GtkWidget *a, GdkRectangle *al, QuickView *q)
 		q->grow_id = g_timeout_add(300, grow_now, q);
 }
 
-/* As Catalina's: a PDF's window is tall, for a page that stands upright. */
+/* As the Mac's: a PDF's window is tall, for a page that stands upright. */
 static gboolean is_pdf_entry(Entry *e)
 {
 	return e && e->type && !strcmp(e->type, "application/pdf");

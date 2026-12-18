@@ -52,15 +52,15 @@
 #define PAD 6                 /* around them */
 #define DOCK_H (ICON + 2 * PAD)
 #define TAG_ROOM 34            /* above the magnified icons, for the name of the one under the pointer */
-#define DOCK_UP (dock_classic ? 5 : 0)   /* Classic floats this far above the screen's edge; Catalina's sits on it */
+#define DOCK_UP (dock_classic ? 5 : 0)   /* Classic floats this far above the screen's edge; Modern sits on it */
 /* The Dock's look (~/.config/g4linux/dock-style, Style=classic or modern): classic, the
  * default, is the flatter bar of Mac OS X's early years, with nearly square corners,
  * darker glass and a small triangle under each open program; modern is today's
  * rounded, lighter one. */
-static gboolean dock_classic = FALSE;   /* Catalina's Dock (Modern) by default; Classic in System Settings */
+static gboolean dock_classic = FALSE;   /* the modern Dock (Modern) by default; Classic in System Settings */
 static int dock_shade = 20;   /* the glass, 0 (light, frosted white) to 100 (dark, smoky): Shade= in dock-style */
 static gboolean dock_shade_chosen;   /* (Shade= set: else Dark starts the glass smoky) */
-#define RADIUS (dock_classic ? 6 : 7)   /* Catalina: the top corners only */
+#define RADIUS (dock_classic ? 6 : 7)   /* Modern: the top corners only */
 
 /* The main display: the one with the menu bar and the Dock (RandR's primary output, or
  * the one at the screen's top left), MX, MY its place and SW, SH its size; RW, RH the
@@ -829,7 +829,7 @@ static double dock_light;
 static void paint_dock_glass(void)
 {
 	int x = 0, y = SH - DOCK_H - DOCK_UP, w = SW;
-	/* Catalina blurs much harder: no detail left, just the colour behind (made once). */
+	/* The Mac blurs much harder: no detail left, just the colour behind (made once). */
 	cairo_surface_t *f = frost(x, y, w, DOCK_H, dock_classic ? 13 : 28, &dock_light);
 	if (dock_glass)
 		cairo_surface_destroy(dock_glass);
@@ -838,7 +838,7 @@ static void paint_dock_glass(void)
 	cairo_set_source_surface(cr, f, 0, 0);
 	cairo_paint(cr);
 	/* The glass's shade, as chosen: dark smoke at one end, white frost at the other. (In Dark, where no shade
-	 * was chosen, smoky, as Catalina's Dock is.) */
+	 * was chosen, smoky, as the Mac's Dock is.) */
 	double dark = (look_dark && !dock_shade_chosen ? 85 : dock_shade) / 100.0;
 	if (dark > .5) {
 		cairo_set_source_rgba(cr, 0.05, 0.06, 0.09, (dark - .5) * 2 * (dock_light < .35 ? .62 : .78));
@@ -848,7 +848,7 @@ static void paint_dock_glass(void)
 		cairo_paint(cr);
 	}
 	if (!dock_classic) {
-		/* Catalina's vibrancy: the wallpaper's colour comes up through the frost, so
+		/* The Mac's vibrancy: the wallpaper's colour comes up through the frost, so
 		 * the glass is tinted by what's behind it, not a white panel. Made once. */
 		cairo_surface_flush(dock_glass);
 		unsigned char *px = cairo_image_surface_get_data(dock_glass);
@@ -1357,7 +1357,7 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 				set_look(cr, 0xffffff, 0x000000, look_dark ? .30 : .25);
 				cairo_rectangle(cr, rx, 12, 1, DOCK_H - 24);
 				cairo_fill(cr);
-			} else {   /* Catalina's: one thin line, most of the Dock's height (dark; light in Dark) */
+			} else {   /* The Mac's: one thin line, most of the Dock's height (dark; light in Dark) */
 				set_look(cr, 0x000000, 0xffffff, look_dark ? .30 : .42);
 				cairo_rectangle(cr, floor(rx), 6, 1, DOCK_H - 12);   /* (whole pixels: a plain fill) */
 				cairo_fill(cr);
@@ -4324,7 +4324,7 @@ static void ink(GtkWidget *w, cairo_t *cr, double alpha)
 static gboolean draw_battery(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)u;
-	/* As Catalina's: 24 by 12 with the nub at the right, the charge inside (red when
+	/* As the Mac's: 24 by 12 with the nub at the right, the charge inside (red when
 	 * it's low), and a bolt over it while charging. */
 	double y = floor((gtk_widget_get_allocated_height(w) - 12) / 2.);
 	cairo_set_line_width(cr, 1);
@@ -4356,7 +4356,7 @@ static gboolean draw_battery(GtkWidget *w, cairo_t *cr, gpointer u)
 static gboolean draw_wifi(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)u;
-	/* Catalina's size: 20 across, 14 high (a quarter circle, its point at the bottom). */
+	/* The Mac's size: 20 across, 14 high (a quarter circle, its point at the bottom). */
 	double x = gtk_widget_get_allocated_width(w) / 2., y = gtk_widget_get_allocated_height(w) / 2. + 7;
 	cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT);
 	for (int i = 3; i >= 1; i--) {
@@ -4521,7 +4521,7 @@ static void conf_set(const char *name, const char *key, const char *value)
 	g_string_free(out, TRUE);
 }
 
-/* The clock, as Catalina's Date & Time > Clock (~/.config/g4linux/clock, from System
+/* The clock, as the Mac's Date & Time > Clock (~/.config/g4linux/clock, from System
  * Settings): "Thu 9:46 AM" unless told otherwise.
  *   24-hour=no  show-weekday=yes  show-date=no  flash-separators=no  show-clock=yes
  * In this Mac's time zone (/etc/timezone, read again when System Settings changes it:
@@ -4869,7 +4869,7 @@ static void make_bar(void)
 	}
 	globalmenu_start(row, programs, go, win);
 
-	/* The right-hand side, as Catalina's: the extras first (the recording's stop button,
+	/* The right-hand side, as the Mac's: the extras first (the recording's stop button,
 	 * Help, the processor when it's asked for), then Wi-Fi, Sound, the battery, the clock,
 	 * Search and the notifications. Each drawing is as wide as what it draws and each
 	 * item has the same padding (.g4-right), so they're all the same distance apart. */

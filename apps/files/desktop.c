@@ -15,7 +15,7 @@
  *
  * Where each icon is, is remembered (~/.config/g4linux/desktop-places: how far from the
  * top right of the space between the menu bar and the Dock); Clean Up, Sort By and Use
- * Stacks are in the empty desktop's menu, as in Catalina's View menu.
+ * Stacks are in the empty desktop's menu, as in the Mac's View menu.
  *
  * ~/.config/g4linux/files.conf, as Finder > Preferences > General:
  *   [Desktop]
@@ -346,7 +346,7 @@ static int stack_group(Entry *e)
 	if (e->is_dir || e->is_app)
 		return -1;
 	if (g_str_has_prefix(e->name, "Screen Shot ") || g_str_has_prefix(e->name, "Screenshot"))
-		return N_CATS;              /* Screenshots, as Catalina keeps them */
+		return N_CATS;              /* Screenshots, as the Mac keeps them */
 	switch (e->cat) {
 	case CAT_FOLDER:
 	case CAT_APP:
@@ -929,7 +929,7 @@ static void draw_stack(Desktop *d, cairo_t *cr, Item *s, double x, double y)
 {
 	gboolean dark = dark_theme();
 	if (g_hash_table_contains(d->open_stacks, s->key)) {
-		/* Open: a box with an arrow pointing down at its files (Catalina's). */
+		/* Open: a box with an arrow pointing down at its files (the Mac's). */
 		double bw = 54, bh = 42, bx = x + (ICON - bw) / 2, by = y + (ICON - bh) / 2 + 6, cx = x + ICON / 2.0, cy = by + bh / 2;
 		rounded(cr, bx, by, bw, bh, 7);
 		if (dark)

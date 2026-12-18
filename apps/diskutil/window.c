@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* window.c: Disk Utility's window, laid out as Catalina's: a toolbar of what can be done
+/* window.c: Disk Utility's window, laid out as the Mac's: a toolbar of what can be done
  * along the top (Image, First Aid, Partition, Erase, Restore, Burn, Mount, Eject, Info),
  * the disks and their volumes down the left (Internal, External, Disc, Disk Images), and
  * on the right the chosen one: its picture, name and kind, its size in a box, how its
@@ -354,7 +354,7 @@ static gboolean bar_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 		}
 	}
 	cairo_restore(cr);
-	/* The legend, three to a row as Catalina sets it out */
+	/* The legend, three to a row as the Mac sets it out */
 	double col = BW / 3, y = H + 16;
 	for (guint i = 0; i < segs->len; i++) {
 		Seg *s = &g_array_index(segs, Seg, i);
@@ -952,7 +952,7 @@ static GtkWidget *build_toolbar(void)
 	GtkWidget *tb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(tb), "du-toolbar");
 	gtk_style_context_add_class(gtk_widget_get_style_context(tb), "g4-toolbar");
-	/* Image: new and open, side by side under one name, as Catalina's Volume + and - */
+	/* Image: new and open, side by side under one name, as the Mac's Volume + and - */
 	GtkWidget *iv = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
 	GtkWidget *pair = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(pair), "linked");

@@ -131,7 +131,7 @@ void search_start(Loader *l);
 void search_forget(Loader *l);
 void search_tags_changed(GList *files, guint8 *tags);  /* a tag index kept up to date */
 
-/* ---- Tags: Catalina's seven colours, in the user.xdg.tags extended attribute ---- */
+/* ---- Tags: the Mac's seven colours, in the user.xdg.tags extended attribute ---- */
 
 #define N_TAGS 7
 #define TAG_OTHER 0x80

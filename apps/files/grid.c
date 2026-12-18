@@ -287,7 +287,7 @@ static void draw_label(Grid *g, cairo_t *cr, Entry *e, int i, gboolean focus)
 	cairo_move_to(cr, lr.x, lr.y);
 	pango_cairo_show_layout(cr, l);
 	if (e->tags) {
-		/* Its tags' dots, just before the name's first line, as Catalina puts them. */
+		/* Its tags' dots, just before the name's first line, as the Mac puts them. */
 		PangoLayoutIter *it = pango_layout_get_iter(l);
 		PangoRectangle log;
 		pango_layout_iter_get_line_extents(it, NULL, &log);
@@ -346,7 +346,7 @@ static gboolean on_draw(GtkWidget *a, cairo_t *cr, Grid *g)
 		if (bot < v || top > v + H)
 			continue;
 		if (sc->title) {
-			/* The section's title over a hairline, as Catalina's groups have. */
+			/* The section's title over a hairline, as the Mac's groups have. */
 			if (!g->head_layout) {
 				g->head_layout = gtk_widget_create_pango_layout(a, NULL);
 				PangoFontDescription *fd = pango_font_description_from_string("Inter Bold 12px");

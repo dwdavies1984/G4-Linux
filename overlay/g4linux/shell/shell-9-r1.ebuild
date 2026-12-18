@@ -1,4 +1,4 @@
-# shell-9 (G4 Linux 27): the App Store as Catalina's (Discover, Create, Work, Play,
+# shell-9 (G4 Linux 27): the App Store as the Mac's (Discover, Create, Work, Play,
 # Develop, Categories and Updates; an app's page with its screenshots, size and licence);
 # the Mac's screenshots (Command-Shift-3 and 4, with the shutter's
 # sound and the floating picture) and screen recording (Command-Shift-5's toolbar: ffmpeg,

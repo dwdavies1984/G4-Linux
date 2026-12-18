@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * g4-login: G4 Linux's login window, as Catalina's: the wallpaper blurred and dimmed
+ * g4-login: G4 Linux's login window, as the Mac's: the wallpaper blurred and dimmed
  * behind; the person's round picture in the middle, their name under it, and a
  * rounded password field ("Enter Password"; an arrow inside it once typing starts,
  * ⇪ when Caps Lock is on; a wrong password shakes it). With more than one account,
@@ -1021,7 +1021,7 @@ int main(int argc, char **argv)
 	if (arrow)
 		gdk_window_set_cursor(root, arrow);
 
-	/* The field: Catalina's, a rounded rectangle, frosted, white words. */
+	/* The field: the Mac's, a rounded rectangle, frosted, white words. */
 	g4_colour_fallback();
 	GtkCssProvider *css = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(css,

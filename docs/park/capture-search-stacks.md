@@ -28,7 +28,7 @@ Updated 2026-12-17: run on a screen and fixed. Ready for the PowerBook. Not comm
 | Search: keyboard focus, programs, a sum (`2*(3+4)^2` = 98), a conversion (30 °C = 86 °F) | 10–13 |
 | Search: files newest first, a pane (wifi finds Wi-Fi), a picture's preview | 14–18 |
 | Search opens: Return (`g4-settings wifi`); Command-Return reveals in Files; the web row (`g4-run web g4-browser https://duckduckgo.com/?q=…`) | (log) |
-| Fan (Catalina's lean, picture prints, hover, "3 More in Files"); grid with scrolling; stack menu | 20–24 |
+| Fan (the Mac's lean, picture prints, hover, "3 More in Files"); grid with scrolling; stack menu | 20–24 |
 | A folder dragged onto the Dock's right end: drop marker; the new stack; dock.conf rewritten; survives a restart; Remove from Dock | 70–74 |
 | Command-Shift-3 (thumbnail slides in; click opens g4-pictures) | 30, 31 |
 | Command-Shift-4 (drag with size readout); Space for a window; window shot with the compositor | 32, 33, saved/ |
@@ -90,7 +90,7 @@ Updated 2026-12-17: run on a screen and fixed. Ready for the PowerBook. Not comm
 - **g4-compositor** won't run on Xvfb's software OpenGL. Window shots "with the compositor"
   were tested with out/shell-u27/bench/fakecm.c, which owns `_NET_WM_CM_S0` and redirects
   windows automatically. That is the same path g4-shell takes (XCompositeNameWindowPixmap).
-- **The fan's arc** follows Catalina's (leaning towards the nearer screen edge). Without the
+- **The fan's arc** follows the Mac's (leaning towards the nearer screen edge). Without the
   compositor it's shaped from its own alpha over a copy of the screen under it; this was
   tested without a compositor only.
 

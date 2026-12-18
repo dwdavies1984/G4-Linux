@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* The library window, as Catalina's TV app (light or dark, by the theme): Watch Now
+/* The library window, as the Mac's TV app (light or dark, by the theme): Watch Now
  * (Continue Watching, with how far you got; Recently Added) and Library (every video in
  * ~/Videos and its folders, and the screen recordings on the Desktop), each a card with
  * its thumbnail, name and length. A card plays its video in a player window.

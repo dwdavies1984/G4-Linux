@@ -2,7 +2,7 @@
 /* The photo grid: one widget that draws what's in view, with a scroll bar of its own
  * (a library of thousands is far taller than the 32,767 pixels an X window can be).
  *
- * Its styles, as Catalina's:
+ * Its styles, as the Mac's:
  *   Years      a card a year: its number and a band of small photos from through it
  *   Months     a card a month: one photo large and a band of small ones beside it
  *   Days       a heading a day, then its photos in rows of one height, each its own shape

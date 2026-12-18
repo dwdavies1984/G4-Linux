@@ -3,7 +3,7 @@
  * the battery (the menu bar's Energy Saver: /etc/g4linux/energy, changed through
  * `pkexec /usr/bin/g4-power --set`, which needs no password for the person at the
  * Mac), and when the display turns off and the password is asked for (g4-lock's
- * display-sleep and require-password, in ~/.config/g4linux/lock). And, as Catalina's,
+ * display-sleep and require-password, in ~/.config/g4linux/lock). And, as the Mac's,
  * the battery in the menu bar: ~/.config/g4linux/menubar's battery= and
  * battery-percentage= (the battery's own menu has Show Percentage too), told to g4-shell
  * with g4-shell --open menubar. */

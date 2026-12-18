@@ -1980,7 +1980,7 @@ static gboolean sr_glass_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	return FALSE;
 }
 
-/* The window's ground: the wallpaper behind it, frosted, lightened as Catalina's. */
+/* The window's ground: the wallpaper behind it, frosted, lightened as the Mac's. */
 static gboolean sr_win_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)u;

@@ -73,7 +73,7 @@ libxkbfile-dev, xinput, x11-utils.
 3. Not verifiable in the VM: real ALSA cards (the Sound pane's card list and mixer), libinput
    tapping on real hardware, elogind SetBrightness on a real backlight, real VGA hotplug.
    Check those on the PowerBook when Dylan says so.
-4. Possible later polish: Catalina-style tabs inside panes (Displays: Display/Arrangement/
+4. Possible later polish: tabs inside panes, as the Mac's (Displays: Display/Arrangement/
    Night Tint; Date & Time: Date & Time/Time Zone/Clock).
 
 ## Integration still needed (patches in out/settings/integration/, not applied)

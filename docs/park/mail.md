@@ -1,6 +1,6 @@
 # Mail (g4-mail): status 2026-12-17
 
-Mail is a working email program in Catalina's three-column layout, with our own icons and words. It
+Mail is a working email program in the Mac's three-column layout, with our own icons and words. It
 builds with no warnings for x86-64 (the VM) and for PowerPC (the build root, WebKitGTK 2.52.6,
 OpenSSL 4.1.1). The 83 unit tests pass on both. It has been tested end to end against a local Dovecot and
 submission server. Nothing is committed (the engine is in d206c5d; everything since is uncommitted).

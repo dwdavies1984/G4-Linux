@@ -4,7 +4,7 @@ The app is built and tested in the forge VM, on image files only. Nothing is com
 
 ## Done and verified
 
-- **apps/diskutil/**, a Catalina-style window:
+- **apps/diskutil/**, a window in the modern layout:
   - A toolbar: Image (new and open), First Aid, Partition, Erase, Restore, Burn, Mount/Unmount, Eject and Info.
   - A sidebar of disks and their volumes, under Internal, External, Disc and Disk Images, with eject buttons.
   - Details: the disk's picture, name and kind, its size in a box, a usage bar with a legend, and an info grid.

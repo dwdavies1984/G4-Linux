@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Finder Preferences, as Catalina's (Files > Preferences…, Command-comma, or
+/* Finder Preferences, as the Mac's (Files > Preferences…, Command-comma, or
  * g4-files --preferences): General, Tags, Sidebar and Advanced along the top. And View
  * Options (Command-J): the Icons view's icon size, grid spacing, text size, label
  * position and previews, and the sort, for a window or the desktop.

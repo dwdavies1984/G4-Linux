@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Books (g4-books): G4 Linux's e-book reader, as Catalina's Books.
+/* Books (g4-books): G4 Linux's e-book reader, as the Mac's Books.
  *
  *   g4-books                 the library (~/Books)
  *   g4-books FILE.epub…      read them (a PDF opens in Pictures)

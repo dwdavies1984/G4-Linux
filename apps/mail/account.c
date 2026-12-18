@@ -991,8 +991,8 @@ const char *secret_where_kind(gboolean signin)
 	const char *what = signin ? "sign-in" : "password";
 #ifdef HAVE_KEYCHAIN
 	if (keychain_ok())
-		return signin ? "Your sign-in is kept in your login keychain (Passwords)."
-			      : "Your password is kept in your login keychain (Passwords).";
+		return signin ? "Your sign-in is kept with your login passwords (Passwords)."
+			      : "Your password is kept with your login passwords (Passwords).";
 #endif
 #ifdef HAVE_LIBSECRET
 	if (keyring_ok())

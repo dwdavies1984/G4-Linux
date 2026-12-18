@@ -25,8 +25,8 @@
  *   - The 15- and 17-inch aluminium PowerBooks (PowerBook5,1-5,9, the ones with a lit
  *     keyboard) turn its light on and off with F8 and dim and brighten it with F9 and
  *     F10. There, Mission Control and an application's windows are Control-Up and
- *     Control-Down (Catalina's), Show Desktop is F11, and Launchpad has no key (as on
- *     Catalina, where Show Launchpad is unassigned).
+ *     Control-Down (the modern Mac's), Show Desktop is F11, and Launchpad has no key (as on
+ *     the modern Mac, where Show Launchpad is unassigned).
  *   - On every other G4 (the 12-inch PowerBook, the iBooks, the Titanium PowerBooks, the
  *     Mac mini) F9, F10 and F11 are the overview (as on Panther and Tiger), Control-Up
  *     and Control-Down work too, and F8 is Launchpad.

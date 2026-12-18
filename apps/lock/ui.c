@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-lock-ui: the lock screen people see, as the login screen looks (g4-login), as
- * Catalina's: the wallpaper frosted and dimmed behind; the time at the top in the
+ * the Mac's: the wallpaper frosted and dimmed behind; the time at the top in the
  * middle, the battery and Wi-Fi at the top right; the person's round picture and name
  * in the middle, and the password field (an arrow in it once typing starts, ⇪ when Caps
  * Lock is on; a wrong password shakes it). Light or Dark as the person chose
@@ -518,7 +518,7 @@ static void render(int x, int y, int w, int h)
 		int i = (int)((now() - shake_start) / .045);
 		off = i < (int)G_N_ELEMENTS(SHAKE) ? SHAKE[i] : 0;
 	}
-	/* The field: Catalina's, a rounded rectangle, frosted (darker in Dark). */
+	/* The field: the Mac's, a rounded rectangle, frosted (darker in Dark). */
 	double bx = floor(cx() - BOX_W / 2.) + off, by = box_y();
 	bool waiting = !strcmp(state, "wait"), busy = !strcmp(state, "busy");
 	rounded(cr, bx + .5, by + .5, BOX_W - 1, BOX_H - 1, 7);

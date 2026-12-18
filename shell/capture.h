@@ -5,7 +5,7 @@
  *   Command-Shift-3          the whole screen
  *   Command-Shift-4          a part of it, dragged out with a crosshair (its size beside
  *                            the pointer); Space for a window instead; Escape to stop
- *   Command-Shift-5          the toolbar, as Catalina's: capture the screen, a window or
+ *   Command-Shift-5          the toolbar, as the Mac's: capture the screen, a window or
  *                            a part; record the screen or a part; Options (where to
  *                            save, a timer, the microphone, the pointer and clicks)
  *   ...with Control          to the clipboard instead of a file
@@ -2452,7 +2452,7 @@ static gboolean tb_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	cairo_set_source_rgba(cr, 0, 0, 0, 0);
 	cairo_paint(cr);
 	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
-	/* Dark glass, as Catalina's: smoky, with a hairline inside its edge. */
+	/* Dark glass, as the Mac's: smoky, with a hairline inside its edge. */
 	rounded(cr, .5, .5, tb.width - 1, TB_H - 1, 12);
 	cairo_set_source_rgba(cr, .17, .17, .18, glass ? .86 : 1);
 	cairo_fill_preserve(cr);
@@ -2608,7 +2608,7 @@ static void tb_set_mode(int mode)
 		pick_close();
 		/* Without the picking window, the toolbar keeps the keyboard (Escape, Return), and
 		 * the pointer, with a camera: a click anywhere else takes the screen (or starts
-		 * recording it), as on Catalina. (Our own windows, the Dock, still get theirs.) */
+		 * recording it), as on the Mac. (Our own windows, the Dock, still get theirs.) */
 		grab_release();
 		if (!tb.camera)
 			tb.camera = camera_cursor();
@@ -2921,7 +2921,7 @@ static gboolean tb_release(GtkWidget *w, GdkEventButton *e, gpointer u)
 	else if (hot >= 0 && hot < TB_MODES)
 		tb_set_mode(hot);
 	else if (hot == HOT_ACTION || hot == HOT_SCREEN)
-		tb_act();                /* (the screen clicked: as the button, as Catalina does) */
+		tb_act();                /* (the screen clicked: as the button, as the Mac does) */
 	else
 		gtk_widget_queue_draw(tb.win);
 	return TRUE;

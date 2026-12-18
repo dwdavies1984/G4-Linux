@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* The window, as Catalina's Finder: the toolbar (back and forward, the four views,
+/* The window, as the Mac's Finder: the toolbar (back and forward, the four views,
  * Group By, the action menu, Tags, search), the tab bar, the sidebar (Favourites with
  * Recents, Locations, Tags), the views with the preview pane at their right, the path
  * bar and the status line; and going places, choosing, opening, tabs and the keyboard.
@@ -1800,7 +1800,7 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 		menu_add(menu, w, "Get Info", "info", TRUE);
 		menu_add(menu, w, "Rename", "rename", n == 1 && !in_trash && !e->is_app);
 		if (compress_can(w, sel)) {
-			/* As Catalina: Compress "name", or Compress N Items (Archive Utility). */
+			/* As the Mac: Compress "name", or Compress N Items (Archive Utility). */
 			char *cl = compress_label(sel);
 			menu_add(menu, w, cl, "compress", TRUE);
 			g_free(cl);
@@ -1829,7 +1829,7 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 		for (GList *l = sel; l && taggable; l = l->next)
 			taggable = g_file_peek_path(((Entry *)l->data)->file) != NULL;
 		if (taggable) {
-			/* Catalina's row of colours, then Tags… for the popover. */
+			/* The Mac's row of colours, then Tags… for the popover. */
 			menu_sep(menu);
 			if (prefs.tags_menu)     /* (the colours Preferences > Tags puts in menus) */
 				gtk_menu_shell_append(GTK_MENU_SHELL(menu), tags_menu_item(w));
@@ -1851,7 +1851,7 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 		menu_sep(menu);
 		menu_add(menu, w, "Paste Items", "paste", !in_trash && !virt && ops_can_paste());
 		menu_sep(menu);
-		/* View, as Catalina's View menu: the four views, Covers, the preview, the
+		/* View, as the Mac's View menu: the four views, Covers, the preview, the
 		 * sidebar, Group By. */
 		GtkWidget *sub = gtk_menu_new();
 		const char *names[] = {"as Icons", "as List", "as Columns", "as Gallery", "as Covers"};
@@ -2009,7 +2009,7 @@ void win_set_mode(Win *w, ViewMode mode)
 	else if (mode != VIEW_COLUMNS)
 		columns_set_root(w->columns, NULL, NULL);
 	gtk_widget_set_visible(w->size_scale, mode == VIEW_ICONS && scale_fits(w));
-	/* Catalina has no groups in Gallery or Cover Flow. */
+	/* The Mac has no groups in Gallery or Cover Flow. */
 	gtk_widget_set_sensitive(w->group_btn, mode != VIEW_GALLERY && mode != VIEW_COVERS);
 	preview_place(w);
 	if (sel)
@@ -2156,7 +2156,7 @@ gboolean win_key(Win *w, GdkEventKey *e)
 			win_set_mode(w, (ViewMode)(k - GDK_KEY_1));
 			return TRUE;
 		case GDK_KEY_f:
-			if (shift) {   /* Shift-Cmd-F: Recents, as Catalina's Go menu */
+			if (shift) {   /* Shift-Cmd-F: Recents, as the Mac's Go menu */
 				GFile *r = virtual_place(-1);
 				win_go(w, r, TRUE, NULL);
 				g_object_unref(r);
@@ -2415,7 +2415,7 @@ static const char *device_glyph(GIcon *icon)
 	return "drive";
 }
 
-/* A place in the sidebar. Catalina draws them as simple grey line pictures (white when
+/* A place in the sidebar. The Mac draws them as simple grey line pictures (white when
    chosen): glyph names one of Files' own (main.c); without one, the theme's icon is used. */
 static void add_place(Win *w, const char *section, const char *name, GIcon *icon, const char *glyph, GFile *file, GMount *mount,
 		      GVolume *vol)
@@ -2486,7 +2486,7 @@ static void sidebar_build(Win *w)
 		gtk_widget_destroy(k->data);
 	g_list_free(kids);
 
-	/* Favourites first, as Catalina's Finder: Recents, Programs, then the home folders */
+	/* Favourites first, as the Mac's Finder: Recents, Programs, then the home folders */
 	const char *fav = "Favourites", *loc = "Locations", *tagsec = "Tags";
 	/* (each one Finder Preferences > Sidebar shows) */
 	if (prefs.side & SIDE_RECENTS) {
@@ -2924,7 +2924,7 @@ static void pathbar_update(Win *w)
 
 /* ---- Narrow windows ----
  * A window can be snapped into a third of a 1024-pixel screen (about 340 pixels), as
- * Catalina's Finder can. The toolbar sits in a scrolled window that never scrolls,
+ * the Mac's Finder can. The toolbar sits in a scrolled window that never scrolls,
  * so it asks for no width of its own; when it is given less than it needs, it folds:
  * first the search field becomes a button (which opens the field again when clicked),
  * then Tags, the action menu, Group By and the view buttons go, right to left, into a
@@ -4127,7 +4127,7 @@ static Win *tab_new(Frame *f, GFile *location, ViewMode mode, Win *like)
 	if (like)
 		memcpy(w->show_preview, like->show_preview, sizeof w->show_preview);
 	else {
-		/* As Catalina: the preview shows in Columns and Gallery to begin with. */
+		/* As the Mac: the preview shows in Columns and Gallery to begin with. */
 		w->show_preview[VIEW_COLUMNS] = w->show_preview[VIEW_GALLERY] = TRUE;
 	}
 

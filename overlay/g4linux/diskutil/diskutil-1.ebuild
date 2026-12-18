@@ -1,4 +1,4 @@
-# Disk Utility: G4 Linux's disk tool, after Catalina's: erase and format (MS-DOS FAT32,
+# Disk Utility: G4 Linux's disk tool, after the Mac's: erase and format (MS-DOS FAT32,
 # ExFAT, Mac OS Extended, ext4; MBR, GUID or Apple Partition Map), partition removable
 # disks, First Aid, burn discs at a chosen (slow) speed and verify them, restore an image
 # to a USB stick (a G4 Linux start-up stick), and disk images (g4-diskutil). Through

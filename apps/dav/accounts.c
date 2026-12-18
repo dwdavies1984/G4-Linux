@@ -257,7 +257,7 @@ const char *password_where(void)
 {
 #ifdef HAVE_KEYCHAIN
 	if (keychain_ok())
-		return "Passwords are kept in your login keychain (Passwords).";
+		return "Passwords are kept with your login passwords (Passwords).";
 #endif
 #ifdef HAVE_LIBSECRET
 	if (keyring_works != 0 && keyring_running())

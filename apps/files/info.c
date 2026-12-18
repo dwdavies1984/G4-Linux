@@ -342,7 +342,7 @@ void info_show(GtkWindow *parent, GFile *file)
 	gtk_box_pack_start(GTK_BOX(hdr), hv, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(box), hdr, FALSE, FALSE, 6);
 	if (path && !trash) {
-		/* Tags, under the name, as Catalina's Get Info has them: a dot a colour. */
+		/* Tags, under the name, as the Mac's Get Info has them: a dot a colour. */
 		GtkWidget *th = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 		gtk_box_pack_start(GTK_BOX(th), label_new("Tags:", "key", 0), FALSE, FALSE, 0);
 		GList *one = g_list_prepend(NULL, file);
