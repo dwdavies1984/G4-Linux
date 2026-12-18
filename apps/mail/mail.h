@@ -14,7 +14,8 @@
  *   smtp.c      the SMTP protocol: sending
  *   store.c     the local cache (SQLite): folders, headers, recently read messages
  *   sync.c      each account's worker threads: keeping the cache up to date, IDLE
- *   account.c   accounts: settings, known providers, autoconfig, passwords
+ *   account.c   accounts: settings, known providers, autoconfig, passwords, logging in
+ *   oauth.c     signing in with Google and Microsoft (OAuth 2.0 in the browser, PKCE)
  *   icons.c     the toolbar's and sidebar's pictures, drawn with cairo
  *   window.c    the main window: toolbar, favourites bar, sidebar, message list
  *   viewer.c    the message itself: header, body (WebKit or text), attachments
@@ -150,6 +151,7 @@ enum {
 	MAIL_ERR_CANCELLED,
 	MAIL_ERR_TIMEOUT,
 	MAIL_ERR_NO_PASSWORD,
+	MAIL_ERR_SIGNIN,       /* signed in with Google or Microsoft, and that sign-in has ended: sign in again */
 };
 
 typedef struct {
@@ -217,7 +219,10 @@ void imap_header_free(ImapHeader *h);
 
 typedef struct Imap Imap;
 typedef void (*ImapUntagged)(Imap *im, const char *kind, guint32 num, Node *data, gpointer user);
-Imap *imap_connect(const char *host, int port, gboolean tls, const char *user, const char *password, GError **err);
+/* secret: the password, or with bearer an OAuth access token (SASL XOAUTH2, or
+ * OAUTHBEARER where only that is offered) */
+Imap *imap_connect(const char *host, int port, gboolean tls, const char *user, const char *secret, gboolean bearer,
+		   GError **err);
 void imap_close(Imap *im);
 gboolean imap_has(Imap *im, const char *cap);
 const char *imap_tls_summary(Imap *im);
@@ -250,9 +255,10 @@ gboolean imap_refusal_is_auth(const char *text);   /* "[ALERT] Application-speci
 void node_free(Node *n);
 
 /* ---- smtp.c ---- */
-gboolean smtp_send(const char *host, int port, gboolean tls, const char *user, const char *password,
+gboolean smtp_send(const char *host, int port, gboolean tls, const char *user, const char *secret, gboolean bearer,
 		   const char *from, GPtrArray *rcpts, GBytes *msg, GError **err);
-gboolean smtp_check(const char *host, int port, gboolean tls, const char *user, const char *password, GError **err);
+gboolean smtp_check(const char *host, int port, gboolean tls, const char *user, const char *secret, gboolean bearer,
+		    GError **err);
 
 /* ---- account.c ---- */
 typedef enum { SEC_TLS, SEC_STARTTLS } Security;   /* never in the clear */
@@ -268,6 +274,7 @@ typedef struct Account {
 	Security smtp_sec;
 	char *signature;
 	char *provider;                /* "gmail", "icloud"... or "other" */
+	gboolean oauth;                /* signed in with Google or Microsoft: the keychain keeps a refresh token */
 	gboolean server_saves_sent;    /* Gmail and Outlook keep their own copy */
 	gboolean enabled;
 	/* while running */
@@ -312,6 +319,7 @@ const Provider *provider_for_email(const char *email);
  * typed in by hand at imap.gmail.com is still Google's). NULL: none Mail knows. */
 const Provider *provider_for_account(const Account *a);
 const AppPassword *app_password_for(const Account *a);
+void account_use_provider(Account *a, const Provider *p);   /* its servers, ports, user names */
 /* An app password as pasted: the spaces it's shown with (and any other white space,
  * non-breaking too) taken out. */
 char *app_password_clean(const char *typed);
@@ -319,11 +327,52 @@ char *app_password_clean(const char *typed);
  * then guesses). Blocking: call from a thread. Fills host, port, security, user. */
 gboolean autoconfig_find(Account *a, GString *log, GError **err);
 
-/* Passwords: the Secret Service when there is one; otherwise a file only you can read. */
+/* Logging in as the account, with its password or (signed in with Google or Microsoft)
+ * an access token, refreshed and tried once more if the server refuses one Mail had
+ * kept. Blocking: from a thread. */
+Imap *account_imap_connect(Account *a, GError **err);
+gboolean account_smtp(Account *a, GPtrArray *rcpts, GBytes *msg, GError **err);   /* msg NULL: only log in */
+
+/* Passwords (and sign-in tokens): the login keychain, else the Secret Service, else a
+ * file only you can read. */
 gboolean secret_store(const char *acct_id, const char *password, GError **err);
+gboolean secret_store_labelled(const char *acct_id, const char *secret, const char *label, GError **err);
 char *secret_lookup(const char *acct_id);     /* wipe_free() it */
 void secret_forget(const char *acct_id);
 const char *secret_where(void);               /* for people: where they're kept */
+const char *secret_where_kind(gboolean signin);   /* the same, for a sign-in with Google or Microsoft */
+
+/* ---- oauth.c ---- */
+/* "google" or "microsoft": the provider's sign-in, if Mail has one for it */
+const char *oauth_service_for_provider(const Provider *p);
+const char *oauth_service_for(const Account *a);
+const char *oauth_name(const char *service);              /* "Google", "Microsoft" */
+/* G4 Linux's registration with that provider is in oauth.conf (shipped empty until it is) */
+gboolean oauth_configured(const char *service);
+
+/* The sign-in, in the default browser (never inside Mail: Google refuses embedded
+ * views): Mail listens on 127.0.0.1 at a random port and opens the provider's page;
+ * the provider sends the browser back there with a code, which Mail exchanges (with
+ * its PKCE verifier) for tokens. done() runs on the calling thread's main context,
+ * once, unless the flow is cancelled first. */
+typedef struct OAuthFlow OAuthFlow;
+typedef void (*OAuthDone)(const char *refresh_token, const char *access_token, int expires_in, const GError *err,
+			  gpointer user);
+OAuthFlow *oauth_signin(const char *service, const char *login_hint, OAuthDone done, gpointer user, GError **err);
+const char *oauth_flow_url(OAuthFlow *f);
+gboolean oauth_flow_reopen(OAuthFlow *f, GError **err);   /* the page again, in the browser */
+void oauth_flow_cancel(OAuthFlow *f);                      /* no done(); the port closes */
+
+/* An access token for the account (from memory while it lasts, else from its refresh
+ * token). force: a new one (the server refused the last). *fresh: it was just made.
+ * MAIL_ERR_SIGNIN: the provider ended the sign-in (revoked, expired): sign in again.
+ * Blocking: from a thread. */
+char *oauth_access_token(Account *a, gboolean force, gboolean *fresh, GError **err);
+void oauth_remember(const char *acct_id, const char *access_token, int expires_in);
+void oauth_forget(const char *acct_id);
+/* for the tests */
+char *oauth_json_get(const char *json, const char *key);   /* a top-level string or number */
+char *oauth_pkce_challenge(const char *verifier);          /* BASE64URL(SHA-256) */
 
 /* ---- store.c ---- */
 typedef struct {
@@ -477,7 +526,9 @@ gboolean compose_any_open(void);
 /* ---- prefs.c ---- */
 void prefs_show(int page);
 void setup_account_sheet(GtkWindow *parent);
-void password_sheet(GtkWindow *parent, Account *a, const char *why);   /* an app password's, where that's all that works */
+/* an app password's where that's all that works; signing in again where the account
+ * signs in with Google or Microsoft */
+void password_sheet(GtkWindow *parent, Account *a, const char *why);
 void cert_sheet(GtkWindow *parent, Account *a, CertInfo *c);
 void account_info_sheet(GtkWindow *parent, Account *a);
 

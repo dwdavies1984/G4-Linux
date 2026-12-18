@@ -322,9 +322,16 @@ static void show_account(Account *a)
 	ap.saves = gtk_check_button_new_with_label("The provider keeps its own copy of messages sent");
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ap.saves), a->server_saves_sent);
 	form_row(g, r++, NULL, ap.saves);
-	GtkWidget *pw = gtk_button_new_with_label("Change Password…");
+	GtkWidget *pw = gtk_button_new_with_label(a->oauth ? "Sign In Again…" : "Change Password…");
 	g_signal_connect(pw, "clicked", G_CALLBACK(on_change_password), NULL);
-	form_row(g, r++, "Password:", pw);
+	if (a->oauth) {
+		char *t = g_strdup_printf("Signed in with %s", oauth_name(oauth_service_for(a)));
+		form_row(g, r++, "Sign-In:", note(t));
+		g_free(t);
+		form_row(g, r++, NULL, pw);
+	} else {
+		form_row(g, r++, "Password:", pw);
+	}
 	char *c = a->tls_summary ? g_strdup_printf("Connected securely: %s", a->tls_summary)
 				 : g_strdup(a->status ? a->status : "Not connected yet.");
 	ap.conn = note(c);
@@ -856,6 +863,168 @@ static void app_password_sheet(GtkWindow *parent, const char *id, const AppPassw
 	gtk_widget_destroy(d);
 }
 
+/* ---- Signing in with Google or Microsoft: the sheet while the browser has it ---- */
+
+typedef void (*SignInDone)(const char *refresh, const char *access, int expires_in, const GError *err, gpointer user);
+typedef struct {
+	GtkWidget *dlg;
+	OAuthFlow *flow;
+	SignInDone done;
+	gpointer user;
+} SignIn;
+
+static void signin_flow_done(const char *refresh, const char *access, int expires_in, const GError *err, gpointer u)
+{
+	SignIn *si = u;
+	gtk_widget_destroy(si->dlg);
+	si->done(refresh, access, expires_in, err, si->user);
+	g_free(si);
+}
+
+static void on_signin_response(GtkDialog *d, int r, SignIn *si)
+{
+	if (r == 1) {
+		/* (the browser was closed, or the tab lost) */
+		GError *e = NULL;
+		if (!oauth_flow_reopen(si->flow, &e)) {
+			message_dialog(GTK_WINDOW(d), GTK_MESSAGE_WARNING, "Mail couldn’t open the page.", e->message);
+			g_error_free(e);
+		}
+		return;
+	}
+	/* Cancel: the port closes, and whatever the browser does next goes nowhere */
+	oauth_flow_cancel(si->flow);
+	gtk_widget_destroy(si->dlg);
+	GError *e = g_error_new_literal(MAIL_ERROR, MAIL_ERR_CANCELLED, "Cancelled.");
+	si->done(NULL, NULL, 0, e, si->user);
+	g_error_free(e);
+	g_free(si);
+}
+
+static gboolean on_signin_delete(GtkWidget *w, GdkEvent *ev, SignIn *si)
+{
+	(void)ev;
+	on_signin_response(GTK_DIALOG(w), GTK_RESPONSE_CANCEL, si);
+	return TRUE;
+}
+
+/* Opens the provider's page in the browser and shows "Finish signing in in Browser…"
+ * until it's done or cancelled; then done(), once. FALSE: it couldn't start (said). */
+static gboolean signin_start(GtkWindow *parent, const char *svc, const char *email, SignInDone done, gpointer user)
+{
+	SignIn *si = g_new0(SignIn, 1);
+	si->done = done;
+	si->user = user;
+	GError *e = NULL;
+	si->flow = oauth_signin(svc, email, signin_flow_done, si, &e);
+	if (!si->flow) {
+		message_dialog(parent, GTK_MESSAGE_WARNING, "Mail couldn’t start signing in.", e ? e->message : NULL);
+		g_clear_error(&e);
+		g_free(si);
+		return FALSE;
+	}
+	si->dlg = gtk_dialog_new_with_buttons("Sign In", parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+					      "Open the Page Again", 1, "Cancel", GTK_RESPONSE_CANCEL, NULL);
+	add_class(si->dlg, "g4mail-aux");
+	gtk_window_set_default_size(GTK_WINDOW(si->dlg), 420, -1);
+	gtk_dialog_set_default_response(GTK_DIALOG(si->dlg), GTK_RESPONSE_CANCEL);
+	GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(si->dlg));
+	gtk_container_set_border_width(GTK_CONTAINER(area), 18);
+	gtk_box_set_spacing(GTK_BOX(area), 8);
+	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+	GtkWidget *sp = gtk_spinner_new();
+	gtk_spinner_start(GTK_SPINNER(sp));
+	gtk_box_pack_start(GTK_BOX(row), sp, FALSE, FALSE, 0);
+	GtkWidget *h = gtk_label_new("Finish signing in in Browser…");
+	add_class(h, "big");
+	gtk_label_set_xalign(GTK_LABEL(h), 0);
+	gtk_box_pack_start(GTK_BOX(row), h, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(area), row, FALSE, FALSE, 0);
+	char *t = g_strdup_printf("Mail opened %s’s sign-in page in Browser. Sign in there%s%s and allow Mail access; "
+				  "this closes by itself when you’re done.", oauth_name(svc), email && *email ? " as " : "",
+				  email ? email : "");
+	gtk_box_pack_start(GTK_BOX(area), note(t), FALSE, FALSE, 0);
+	g_free(t);
+	t = g_strdup_printf("Mail never sees your %s password: only %s’s page does.", oauth_name(svc), oauth_name(svc));
+	gtk_box_pack_start(GTK_BOX(area), note(t), FALSE, FALSE, 0);
+	g_free(t);
+	g_signal_connect(si->dlg, "response", G_CALLBACK(on_signin_response), si);
+	g_signal_connect(si->dlg, "delete-event", G_CALLBACK(on_signin_delete), si);
+	gtk_widget_show_all(si->dlg);
+	return TRUE;
+}
+
+/* ---- An account whose sign-in has ended: sign in again ---- */
+
+static void again_done(const char *refresh, const char *access, int expires_in, const GError *err, gpointer u)
+{
+	char *id = u;
+	Account *a = account_by_id(id);
+	if (a && !err) {
+		const char *svc = oauth_service_for(a);
+		char *label = g_strdup_printf("Mail sign-in (%s)", oauth_name(svc));
+		GError *e = NULL;
+		if (!secret_store_labelled(a->id, refresh, label, &e)) {
+			message_dialog(main_window, GTK_MESSAGE_WARNING, "Mail couldn’t keep the sign-in.", e ? e->message : NULL);
+			g_clear_error(&e);
+		} else {
+			oauth_remember(a->id, access, expires_in);
+			if (!a->oauth) {
+				a->oauth = TRUE;
+				accounts_save();
+			}
+			g_clear_pointer(&a->status, g_free);
+			sync_restart(a);
+			window_show_status(a);
+		}
+		g_free(label);
+	} else if (a && err && err->code != MAIL_ERR_CANCELLED) {
+		message_dialog(main_window, GTK_MESSAGE_WARNING, "Mail isn’t signed in.", err->message);
+	}
+	if (asking)
+		g_hash_table_remove(asking, id);
+	g_free(id);
+}
+
+static void signin_again_sheet(GtkWindow *parent, char *id, const char *svc, const char *why)
+{
+	Account *a = account_by_id(id);
+	const char *name = oauth_name(svc);
+	char *b = g_strdup_printf("Sign in with %s…", name);
+	GtkWidget *d = gtk_dialog_new_with_buttons("Sign In", parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+						   "Cancel", GTK_RESPONSE_CANCEL, b, GTK_RESPONSE_OK, NULL);
+	g_free(b);
+	add_class(d, "g4mail-aux");
+	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
+	GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(d));
+	gtk_container_set_border_width(GTK_CONTAINER(area), 18);
+	gtk_box_set_spacing(GTK_BOX(area), 8);
+	char *t = g_strdup_printf(a->oauth ? "Sign in to %s again." : "Sign in with %s.", name);
+	GtkWidget *h = gtk_label_new(t);
+	g_free(t);
+	add_class(h, "big");
+	gtk_label_set_xalign(GTK_LABEL(h), 0);
+	gtk_box_pack_start(GTK_BOX(area), h, FALSE, FALSE, 0);
+	t = a->oauth ? g_strdup_printf("Mail is no longer signed in to %s for %s, so it can’t get or send your mail. "
+				       "Sign in again in Browser to carry on.", name, a->email)
+		     : g_strdup_printf("%s only lets mail programs sign in through its own page, in Browser: a password won’t "
+				       "work for %s.", name, a->email);
+	gtk_box_pack_start(GTK_BOX(area), note(t), FALSE, FALSE, 0);
+	g_free(t);
+	if (why) {
+		/* (the worker's words already name the provider) */
+		gtk_box_pack_start(GTK_BOX(area), note(why), FALSE, FALSE, 0);
+	}
+	gtk_widget_show_all(d);
+	int r = gtk_dialog_run(GTK_DIALOG(d));
+	gtk_widget_destroy(d);
+	a = account_by_id(id);
+	if (r != GTK_RESPONSE_OK || !a || !signin_start(parent, svc, a->email, again_done, id)) {
+		g_hash_table_remove(asking, id);
+		g_free(id);
+	}
+}
+
 void password_sheet(GtkWindow *parent, Account *a, const char *why)
 {
 	if (!asking)
@@ -865,6 +1034,27 @@ void password_sheet(GtkWindow *parent, Account *a, const char *why)
 	char *id = g_strdup(a->id);
 	g_hash_table_add(asking, g_strdup(id));
 	const AppPassword *apw = app_password_for(a);
+	const Provider *prov = provider_for_account(a);
+	const char *svc = oauth_service_for_provider(prov);
+	if ((a->oauth || (prov && prov->needs_oauth)) && svc && oauth_configured(svc)) {
+		/* signed in with Google or Microsoft (or only that works): sign in again; the
+		 * sheet's done callback lets go of id */
+		signin_again_sheet(parent, id, svc, why);
+		return;
+	}
+	if (a->oauth && apw) {
+		/* (this G4 Linux can't sign in with Google any more: an app password instead) */
+		a->oauth = FALSE;
+		accounts_save();
+	} else if (prov && prov->needs_oauth) {
+		message_dialog(parent, GTK_MESSAGE_INFO, "Outlook sign-in arrives in an update.",
+			       "Microsoft lets mail programs sign in to Outlook.com, Hotmail and Live addresses only through its own "
+			       "sign-in page, and Mail’s sign-in for Microsoft comes in an update to G4 Linux. Until then, you can "
+			       "read your mail at outlook.com in Browser.");
+		g_hash_table_remove(asking, id);
+		g_free(id);
+		return;
+	}
 	if (apw) {
 		/* only an app password works there: say so, and how to get one */
 		app_password_sheet(parent, id, apw, why);
@@ -923,7 +1113,8 @@ void password_sheet(GtkWindow *parent, Account *a, const char *why)
 void account_info_sheet(GtkWindow *parent, Account *a)
 {
 	GtkWidget *d = gtk_dialog_new_with_buttons(a->desc, parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-						   "Change Password…", 2, "Try Again", 1, "Close", GTK_RESPONSE_CLOSE, NULL);
+						   a->oauth ? "Sign In Again…" : "Change Password…", 2, "Try Again", 1, "Close",
+						   GTK_RESPONSE_CLOSE, NULL);
 	add_class(d, "g4mail-aux");
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_CLOSE);
 	GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(d));
@@ -966,10 +1157,17 @@ typedef struct {
 	GtkWidget *ihost, *iport, *isec, *iuser, *ohost, *oport, *osec, *ouser;
 	GtkWidget *provider_list;
 	const Provider *provider;
-	GtkWidget *ap_holder, *pw_caption;
-	const AppPassword *apw;        /* the address's provider takes only app passwords: asked for up front */
-	gboolean apw_shown;
+	GtkWidget *ap_holder, *pw_caption, *where;
+	int mode;                      /* M_...: what the form asks for */
+	const Provider *shown;         /* the provider it's showing that for */
+	const AppPassword *apw;        /* M_APW: the provider's app passwords, asked for up front */
+	const char *svc;               /* M_OAUTH: "google" or "microsoft" */
+	gboolean prefer_apw;           /* Google: "Use an app password instead" */
 	gboolean busy, manual_shown;
+	/* signed in in the browser: pass is the access token */
+	gboolean bearer;
+	char *refresh;
+	int expires_in;
 	/* the thread's answer */
 	Account *a;
 	char *pass;
@@ -982,10 +1180,13 @@ typedef struct {
 
 static gboolean setup_done_cb(gpointer u);
 
+enum { M_NONE, M_PLAIN, M_APW, M_OAUTH, M_SOON };
+
 static void setup_free(Setup *s)
 {
 	account_free(s->a);
 	wipe_free(s->pass);
+	wipe_free(s->refresh);
 	g_clear_error(&s->err);
 	cert_info_free(s->cert);
 	g_free(s->log);
@@ -1025,7 +1226,7 @@ static gpointer setup_thread(gpointer u)
 		ok = autoconfig_find(a, log, &s->err);
 	if (ok) {
 		const char *user = a->imap_user && *a->imap_user ? a->imap_user : a->email;
-		Imap *im = imap_connect(a->imap_host, a->imap_port, a->imap_sec == SEC_TLS, user, s->pass, &s->err);
+		Imap *im = imap_connect(a->imap_host, a->imap_port, a->imap_sec == SEC_TLS, user, s->pass, s->bearer, &s->err);
 		if (!im) {
 			ok = FALSE;
 			if (s->err->code == MAIL_ERR_CERT)
@@ -1038,7 +1239,7 @@ static gpointer setup_thread(gpointer u)
 	}
 	if (ok) {
 		const char *user = a->smtp_user && *a->smtp_user ? a->smtp_user : a->email;
-		ok = smtp_check(a->smtp_host, a->smtp_port, a->smtp_sec == SEC_TLS, user, s->pass, &s->err);
+		ok = smtp_check(a->smtp_host, a->smtp_port, a->smtp_sec == SEC_TLS, user, s->pass, s->bearer, &s->err);
 		if (!ok && s->err->code == MAIL_ERR_CERT)
 			s->cert = conn_take_cert_problem();
 		if (!ok)
@@ -1054,7 +1255,7 @@ static gpointer setup_thread(gpointer u)
 static void set_busy(Setup *s, gboolean busy, const char *text)
 {
 	s->busy = busy;
-	gtk_widget_set_sensitive(s->signin, !busy);
+	gtk_widget_set_sensitive(s->signin, !busy && s->mode != M_SOON);
 	if (busy)
 		gtk_spinner_start(GTK_SPINNER(s->spinner));
 	else
@@ -1096,30 +1297,111 @@ static const Provider *setup_provider(Setup *s)
 	return p ? p : s->provider;
 }
 
-/* Where only an app password works, the form says so before anything is tried: why,
- * the three steps, the button to the page, and the field becomes App Password. */
+static void setup_update_provider(Setup *s, gboolean force);
+
+static gboolean on_setup_link(GtkLabel *l, const char *uri, Setup *s)
+{
+	(void)l;
+	s->prefer_apw = !strcmp(uri, "app-password");
+	setup_update_provider(s, TRUE);
+	return TRUE;
+}
+
+static GtkWidget *link_label(Setup *s, const char *uri, const char *text)
+{
+	char *m = g_markup_printf_escaped("<a href=\"%s\">%s</a>", uri, text);
+	GtkWidget *l = gtk_label_new(NULL);
+	gtk_label_set_markup(GTK_LABEL(l), m);
+	g_free(m);
+	gtk_label_set_xalign(GTK_LABEL(l), 0);
+	gtk_widget_set_margin_top(l, 2);
+	add_class(l, "note");
+	g_signal_connect(l, "activate-link", G_CALLBACK(on_setup_link), s);
+	return l;
+}
+
+/* Google and Microsoft: sign in in the browser (or, without G4 Linux's registration
+ * with Microsoft yet, say that it's coming) */
+static GtkWidget *oauth_panel(Setup *s, const Provider *p, const char *svc, gboolean ready)
+{
+	GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+	add_class(v, "app-password");
+	const char *name = oauth_name(svc);
+	char *t = ready ? g_strdup_printf("Sign in with your %s.", !strcmp(svc, "google") ? "Google Account" : "Microsoft account")
+			: g_strdup("Outlook sign-in arrives in an update.");
+	GtkWidget *h = gtk_label_new(t);
+	g_free(t);
+	add_class(h, "big");
+	gtk_label_set_xalign(GTK_LABEL(h), 0);
+	gtk_label_set_line_wrap(GTK_LABEL(h), TRUE);
+	gtk_box_pack_start(GTK_BOX(v), h, FALSE, FALSE, 0);
+	t = ready ? g_strdup_printf("Mail opens %s’s sign-in page in Browser. Sign in there and allow Mail to read and send your "
+				    "mail; Mail carries on by itself when you’re done. Mail never sees your %s password.", name, name)
+		  : g_strdup("Microsoft lets mail programs sign in to Outlook.com, Hotmail and Live addresses only through its own "
+			     "sign-in page, and Mail’s sign-in for Microsoft comes in an update to G4 Linux. Until then, you can "
+			     "read your mail at outlook.com in Browser.");
+	gtk_box_pack_start(GTK_BOX(v), note(t), FALSE, FALSE, 0);
+	g_free(t);
+	if (ready && p && p->app_password)
+		gtk_box_pack_start(GTK_BOX(v), link_label(s, "app-password", "Use an app password instead"), FALSE, FALSE, 0);
+	return v;
+}
+
+/* What the form asks for, before anything is tried:
+ *   M_OAUTH  Google or Microsoft, with G4 Linux registered with them: Sign in with ...
+ *   M_SOON   Microsoft before that: it says sign-in arrives in an update
+ *   M_APW    a provider that takes only app passwords: why, three steps, the button to
+ *            the page, and the field becomes App Password
+ *   M_PLAIN  the rest: a password */
 static void setup_update_provider(Setup *s, gboolean force)
 {
 	const Provider *p = setup_provider(s);
-	const AppPassword *apw = p ? p->app_password : NULL;
-	if (!force && s->apw_shown && apw == s->apw)
+	const char *svc = oauth_service_for_provider(p);
+	gboolean ready = svc && oauth_configured(svc);
+	int mode = ready && !(s->prefer_apw && p->app_password) ? M_OAUTH
+		 : svc && !ready && p->needs_oauth ? M_SOON
+		 : p && p->app_password ? M_APW : M_PLAIN;
+	if (!force && mode == s->mode && p == s->shown)
 		return;
-	s->apw = apw;
-	s->apw_shown = TRUE;
+	s->mode = mode;
+	s->shown = p;
+	s->apw = mode == M_APW ? p->app_password : NULL;
+	s->svc = mode == M_OAUTH ? svc : NULL;
 	gtk_container_foreach(GTK_CONTAINER(s->ap_holder), destroy_child, NULL);
-	if (apw) {
-		gtk_box_pack_start(GTK_BOX(s->ap_holder), app_password_panel(apw), FALSE, FALSE, 0);
-		gtk_widget_show_all(s->ap_holder);
-		gtk_widget_hide(s->note_l);
-	} else {
+	if (mode == M_PLAIN) {
 		gtk_widget_hide(s->ap_holder);
 		gtk_label_set_text(GTK_LABEL(s->note_l), p && p->note ? p->note : "Mail looks up the settings for your address.");
 		gtk_widget_show(s->note_l);
+	} else {
+		if (mode == M_APW) {
+			gtk_box_pack_start(GTK_BOX(s->ap_holder), app_password_panel(s->apw), FALSE, FALSE, 0);
+			if (ready) {
+				char *t = g_strdup_printf("Sign in with %s instead", oauth_name(svc));
+				gtk_box_pack_start(GTK_BOX(s->ap_holder), link_label(s, "oauth", t), FALSE, FALSE, 0);
+				g_free(t);
+			}
+		} else {
+			gtk_box_pack_start(GTK_BOX(s->ap_holder), oauth_panel(s, p, svc, mode == M_OAUTH), FALSE, FALSE, 0);
+		}
+		gtk_widget_show_all(s->ap_holder);
+		gtk_widget_hide(s->note_l);
 	}
-	gtk_label_set_text(GTK_LABEL(s->pw_caption), apw ? "App Password:" : "Password:");
-	char *ph = apw && apw->length ? g_strdup_printf("%d characters", apw->length) : NULL;
+	/* the password's row: not there for a sign-in in the browser */
+	gboolean pw = mode == M_PLAIN || mode == M_APW;
+	gtk_widget_set_visible(s->password, pw);
+	gtk_widget_set_visible(s->pw_caption, pw);
+	gtk_entry_set_activates_default(GTK_ENTRY(s->email), mode == M_OAUTH);   /* (Return: sign in) */
+	gtk_label_set_text(GTK_LABEL(s->where), secret_where_kind(mode == M_OAUTH));
+	gtk_widget_set_visible(s->where, mode != M_SOON);
+	gtk_label_set_text(GTK_LABEL(s->pw_caption), mode == M_APW ? "App Password:" : "Password:");
+	char *ph = s->apw && s->apw->length ? g_strdup_printf("%d characters", s->apw->length) : NULL;
 	gtk_entry_set_placeholder_text(GTK_ENTRY(s->password), ph);
 	g_free(ph);
+	char *b = mode == M_OAUTH ? g_strdup_printf("Sign in with %s…", oauth_name(svc)) : g_strdup("Sign In");
+	gtk_button_set_label(GTK_BUTTON(s->signin), b);
+	g_free(b);
+	gtk_widget_set_sensitive(s->signin, mode != M_SOON && !s->busy);
+	gtk_widget_set_visible(s->signin, mode != M_SOON);   /* (nothing to sign in to yet) */
 	gtk_label_set_text(GTK_LABEL(s->status), "");
 }
 
@@ -1136,10 +1418,20 @@ static gboolean setup_done_cb(gpointer u)
 			g_free(a->desc);
 			a->desc = g_strdup(s->provider && s->provider->imap_host ? s->provider->label : a->email);
 		}
+		a->oauth = s->bearer;
 		g_ptr_array_add(accounts, a);
 		accounts_save();       /* (gives it its id) */
 		GError *e = NULL;
-		if (!secret_store(a->id, s->pass, &e)) {
+		if (s->bearer) {
+			/* the refresh token where the password would be; the access token in memory */
+			char *label = g_strdup_printf("Mail sign-in (%s)", oauth_name(oauth_service_for(a)));
+			if (!secret_store_labelled(a->id, s->refresh, label, &e)) {
+				message_dialog(GTK_WINDOW(s->dlg), GTK_MESSAGE_WARNING, "Mail couldn’t keep the sign-in.", e ? e->message : NULL);
+				g_clear_error(&e);
+			}
+			g_free(label);
+			oauth_remember(a->id, s->pass, s->expires_in);
+		} else if (!secret_store(a->id, s->pass, &e)) {
 			message_dialog(GTK_WINDOW(s->dlg), GTK_MESSAGE_WARNING, "Mail couldn’t keep the password.", e ? e->message : NULL);
 			g_clear_error(&e);
 		}
@@ -1174,16 +1466,27 @@ static gboolean setup_done_cb(gpointer u)
 	} else {
 		const char *msg = s->err ? s->err->message : "Mail couldn’t sign in.";
 		gboolean auth = s->err && s->err->code == MAIL_ERR_AUTH;
+		const Provider *found = auth ? provider_for_account(s->a) : NULL;
 		const AppPassword *apw = auth ? app_password_for(s->a) : NULL;
 		char *t;
-		if (apw && !s->apw) {
+		if (s->bearer) {
+			/* signed in, but the mail server said no */
+			const char *name = oauth_name(s->svc);
+			t = g_strdup_printf("You’re signed in to %s, but its mail server didn’t let Mail in: %s%s", name, msg,
+					    s->svc && !strcmp(s->svc, "microsoft")
+						    ? " (In Outlook.com’s settings, under Forwarding and IMAP, let devices and apps use IMAP.)"
+						    : "");
+		} else if (found && s->mode == M_PLAIN && (found->app_password || found->needs_oauth || oauth_service_for_provider(found))) {
 			/* found only by looking the address up (your own domain, its mail kept by
-			 * Google): now the form asks for an app password, and says how */
-			s->provider = provider_for_account(s->a);
+			 * Google or Microsoft): now the form asks for what they take, and says how */
+			s->provider = found;
 			setup_update_provider(s, TRUE);
 			gtk_entry_set_text(GTK_ENTRY(s->password), "");
-			t = g_strdup_printf("Your address’s mail is kept by %s, which needs an app password. (%s said: %s)",
-					    apw->who, apw->who, msg);
+			const char *who = oauth_service_for_provider(found) ? oauth_name(oauth_service_for_provider(found)) : found->label;
+			t = g_strdup_printf(s->mode == M_OAUTH ? "Your address’s mail is kept by %s: sign in with %s above. (%s said: %s)"
+				: s->mode == M_APW ? "Your address’s mail is kept by %s, which needs an app password. (%s said: %s)"
+						   : "Your address’s mail is kept by %s. (%s said: %s)",
+				who, who, who, msg);
 		} else if (apw) {
 			t = g_strdup_printf("%s didn’t accept that app password. Check you copied all of it, or make a new one, "
 					    "and paste it above. (%s said: %s)", apw->who, apw->who, msg);
@@ -1198,12 +1501,41 @@ static gboolean setup_done_cb(gpointer u)
 	/* show what was tried, to change by hand (not when it's only the app password a
 	 * provider Mail knows refused: its settings are right) */
 	gboolean known = s->a && provider_for_account(s->a) && s->err && s->err->code == MAIL_ERR_AUTH;
-	if (!s->manual_shown && !known)
+	if (!s->manual_shown && !known && !s->bearer)
 		show_manual(s, s->a);
 	account_free(s->a);
 	s->a = NULL;
 	g_clear_error(&s->err);
+	/* (a sign-in the server refused is started again from the browser) */
+	s->bearer = FALSE;
+	wipe_free(s->refresh);
+	s->refresh = NULL;
+	wipe_free(s->pass);
+	s->pass = NULL;
 	return G_SOURCE_REMOVE;
+}
+
+/* Back from the browser: tokens (then the servers are tried with the access token, as
+ * with a password), or why not. */
+static void setup_signed_in(const char *refresh, const char *access, int expires_in, const GError *err, gpointer u)
+{
+	Setup *s = u;
+	if (err) {
+		set_busy(s, FALSE, err->code == MAIL_ERR_CANCELLED ? NULL : err->message);
+		return;
+	}
+	wipe_free(s->pass);
+	wipe_free(s->refresh);
+	s->pass = g_strdup(access);
+	s->refresh = g_strdup(refresh);
+	s->expires_in = expires_in;
+	s->bearer = TRUE;
+	account_free(s->a);
+	s->a = setup_account(s);
+	/* the provider's own servers (an address at your own domain too) */
+	account_use_provider(s->a, setup_provider(s));
+	set_busy(s, TRUE, "Signed in. Checking your mail…");
+	s->thread = g_thread_new("mail-setup", setup_thread, s);
 }
 
 static void start_signin(Setup *s)
@@ -1212,6 +1544,15 @@ static void start_signin(Setup *s)
 	const char *pass = gtk_entry_get_text(GTK_ENTRY(s->password));
 	if (!addr_valid(email)) {
 		gtk_label_set_text(GTK_LABEL(s->status), "Enter your email address.");
+		return;
+	}
+	if (s->mode == M_SOON)
+		return;
+	if (s->mode == M_OAUTH) {
+		char *em = g_strstrip(g_strdup(email));
+		if (signin_start(GTK_WINDOW(s->dlg), s->svc, em, setup_signed_in, s))
+			set_busy(s, TRUE, "Waiting for you to sign in in Browser…");
+		g_free(em);
 		return;
 	}
 	if (s->apw) {
@@ -1254,10 +1595,10 @@ static void on_setup_response(GtkDialog *d, int r, Setup *s)
 		GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(s->provider_list));
 		int i = row ? gtk_list_box_row_get_index(row) : -1;
 		s->provider = i >= 0 && providers[i].id ? &providers[i] : NULL;
+		gtk_widget_show(s->signin);
 		setup_update_provider(s, TRUE);
 		gtk_stack_set_visible_child_name(GTK_STACK(s->stack), "form");
 		gtk_widget_hide(gtk_dialog_get_widget_for_response(GTK_DIALOG(s->dlg), 2));
-		gtk_widget_show(s->signin);
 		gtk_dialog_set_default_response(GTK_DIALOG(s->dlg), 1);
 		gtk_widget_grab_focus(s->name);
 		return;
@@ -1388,7 +1729,8 @@ void setup_account_sheet(GtkWindow *parent)
 	s->status = note("");
 	gtk_box_pack_start(GTK_BOX(st), s->status, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(fv), st, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(fv), note(secret_where()), FALSE, FALSE, 0);
+	s->where = note(secret_where());
+	gtk_box_pack_start(GTK_BOX(fv), s->where, FALSE, FALSE, 0);
 	gtk_stack_add_named(GTK_STACK(s->stack), fv, "form");
 
 	gtk_dialog_add_button(GTK_DIALOG(s->dlg), "Cancel", GTK_RESPONSE_CANCEL);

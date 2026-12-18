@@ -1709,7 +1709,7 @@ void ui_event(Event *e)
 		if (a) {
 			g_free(a->status);
 			a->status = g_strdup(e->text);
-			if (e->code == MAIL_ERR_AUTH || e->code == MAIL_ERR_NO_PASSWORD)
+			if (e->code == MAIL_ERR_AUTH || e->code == MAIL_ERR_NO_PASSWORD || e->code == MAIL_ERR_SIGNIN)
 				password_sheet(main_window, a, e->text);
 		}
 		set_status();

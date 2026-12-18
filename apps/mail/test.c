@@ -9,11 +9,20 @@
  *   mail-test autoconfig EMAIL          find the settings
  *   mail-test apppw HOST                against scripts/tests/mail-fake-provider.py: Gmail's
  *                                       and Yahoo's refusals, and their app passwords
+ *   mail-test oauth HOST                against it too: signing in with Google and Microsoft
+ *                                       in the (stand-in) browser, XOAUTH2 and OAUTHBEARER,
+ *                                       refreshing, revoked, denied, a stranger's request, Cancel
+ *   mail-test oauth-off                 with G4_MAIL_OAUTH_CONF empty: what's said instead
  *
  * The password comes from G4_MAIL_TEST_PASSWORD, never the command line. */
 #include "mail.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <curl/curl.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 static int fails, passes;
 
@@ -452,6 +461,47 @@ static void t_app_password_units(void)
 	      "googlemail.com is Google's, app password up front");
 }
 
+/* ---- Signing in with Google and Microsoft: the parts that need no server ---- */
+
+static void t_oauth_units(void)
+{
+	/* RFC 7636, appendix B */
+	char *c = oauth_pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk");
+	SAME(c, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+	g_free(c);
+	const char *j = "{ \"access_token\" : \"ya29.a\\\"b\\\\c\\/d\", \"expires_in\": 3599,"
+			" \"nested\": {\"refresh_token\": \"no\", \"a\": [1, {\"b\": \"}\"}]},"
+			" \"refresh_token\":\"1//0e\", \"u\": \"\\u00e9\\ud83d\\ude00\", \"t\": true }";
+	char *v = oauth_json_get(j, "access_token");
+	SAME(v, "ya29.a\"b\\c/d");
+	g_free(v);
+	v = oauth_json_get(j, "expires_in");
+	SAME(v, "3599");
+	g_free(v);
+	v = oauth_json_get(j, "refresh_token");
+	SAME(v, "1//0e");   /* the top level's, not the nested one */
+	g_free(v);
+	v = oauth_json_get(j, "u");
+	SAME(v, "é😀");
+	g_free(v);
+	v = oauth_json_get(j, "t");
+	SAME(v, "true");
+	g_free(v);
+	CHECK(!oauth_json_get(j, "b") && !oauth_json_get(j, "missing") && !oauth_json_get("[1]", "a") && !oauth_json_get("", "a"),
+	      "absent keys");
+	v = oauth_json_get("{\"error\":\"invalid_grant\",\"error_codes\":[70000],\"error_description\":\"AADSTS70000: no\"}",
+			   "error_description");
+	SAME(v, "AADSTS70000: no");
+	g_free(v);
+	v = oauth_json_get("{\"a\":\"unterminated", "a");   /* (whatever it is, no crash) */
+	g_free(v);
+	const Provider *g = provider_by_id("gmail"), *o = provider_by_id("outlook"), *y = provider_by_id("yahoo");
+	SAME(oauth_service_for_provider(g), "google");
+	SAME(oauth_service_for_provider(o), "microsoft");
+	CHECK(!oauth_service_for_provider(y), "Yahoo: no sign-in of Mail's");
+	SAME(oauth_name("microsoft"), "Microsoft");
+}
+
 /* ---- Against a server ---- */
 
 static Account *test_account(int argc, char **argv, int first)
@@ -481,7 +531,7 @@ static int t_imap(int argc, char **argv)
 		return 2;
 	GError *e = NULL;
 	gint64 t0 = g_get_monotonic_time();
-	Imap *im = imap_connect(argv[2], atoi(argv[3]), !strcmp(argv[4], "tls"), argv[5], g_getenv("G4_MAIL_TEST_PASSWORD"), &e);
+	Imap *im = imap_connect(argv[2], atoi(argv[3]), !strcmp(argv[4], "tls"), argv[5], g_getenv("G4_MAIL_TEST_PASSWORD"), FALSE, &e);
 	if (!im) {
 		printf("connect: %s (code %d)\n", e->message, e->code);
 		CertInfo *c = conn_take_cert_problem();
@@ -555,7 +605,7 @@ static int t_smtp(int argc, char **argv)
 	GPtrArray *r = g_ptr_array_new();
 	g_ptr_array_add(r, argv[7]);
 	gint64 t0 = g_get_monotonic_time();
-	gboolean ok = smtp_send(argv[2], atoi(argv[3]), !strcmp(argv[4], "tls"), argv[5], g_getenv("G4_MAIL_TEST_PASSWORD"),
+	gboolean ok = smtp_send(argv[2], atoi(argv[3]), !strcmp(argv[4], "tls"), argv[5], g_getenv("G4_MAIL_TEST_PASSWORD"), FALSE,
 				argv[6], r, b, &e);
 	printf("smtp: %s in %d ms\n", ok ? "sent" : e->message, (int)((g_get_monotonic_time() - t0) / 1000));
 	return ok ? 0 : 1;
@@ -599,7 +649,7 @@ static int t_sync(int argc, char **argv)
 			ImapSelected s;
 			GError *er = NULL;
 			char *pw = secret_lookup(a->id);
-			Imap *im = imap_connect(a->imap_host, a->imap_port, TRUE, a->imap_user, pw, &er);
+			Imap *im = imap_connect(a->imap_host, a->imap_port, TRUE, a->imap_user, pw, FALSE, &er);
 			wipe_free(pw);
 			if (im && imap_select(im, "INBOX", TRUE, &s, &er))
 				want = s.exists;
@@ -698,7 +748,7 @@ static Account *fake_account(const char *id, const char *provider, const char *e
 static void try_imap(Account *a, const char *pass, int want_code, const char *want_text)
 {
 	GError *e = NULL;
-	Imap *im = imap_connect(a->imap_host, a->imap_port, TRUE, a->imap_user, pass, &e);
+	Imap *im = imap_connect(a->imap_host, a->imap_port, TRUE, a->imap_user, pass, FALSE, &e);
 	if (want_code < 0) {
 		CHECK(im != NULL, "%s: IMAP signs in (%s)", a->email, e ? e->message : "");
 		if (im) {
@@ -719,7 +769,7 @@ static void try_imap(Account *a, const char *pass, int want_code, const char *wa
 static void try_smtp(Account *a, const char *pass, int want_code, const char *want_text)
 {
 	GError *e = NULL;
-	gboolean ok = smtp_check(a->smtp_host, a->smtp_port, TRUE, a->smtp_user, pass, &e);
+	gboolean ok = smtp_check(a->smtp_host, a->smtp_port, TRUE, a->smtp_user, pass, FALSE, &e);
 	if (want_code < 0) {
 		CHECK(ok, "%s: SMTP signs in (%s)", a->email, e ? e->message : "");
 	} else {
@@ -786,6 +836,332 @@ static int t_apppw(const char *host)
 	return fails ? 1 : 0;
 }
 
+/* The fake provider's /admin: a GET, its JSON */
+static size_t on_admin_data(char *p, size_t size, size_t n, void *u)
+{
+	g_string_append_len(u, p, size * n);
+	return size * n;
+}
+
+static char *admin(const char *host, const char *what)
+{
+	char *url = g_strdup_printf("https://%s:12443/admin/%s", host, what);
+	GString *b = g_string_new(NULL);
+	CURL *c = curl_easy_init();
+	curl_easy_setopt(c, CURLOPT_URL, url);
+	curl_easy_setopt(c, CURLOPT_CAINFO, g_getenv("SSL_CERT_FILE"));
+	curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_admin_data);
+	curl_easy_setopt(c, CURLOPT_WRITEDATA, b);
+	curl_easy_perform(c);
+	curl_easy_cleanup(c);
+	g_free(url);
+	return g_string_free(b, FALSE);
+}
+
+static int stat_of(const char *host, const char *key)
+{
+	char *j = admin(host, "stats"), *v = oauth_json_get(j, key);
+	int n = v ? atoi(v) : -1;
+	g_free(v);
+	g_free(j);
+	return n;
+}
+
+typedef struct {
+	gboolean done;
+	char *refresh, *access, *msg;
+	int expires, code;
+} Signed;
+
+static void on_signed(const char *refresh, const char *access, int expires_in, const GError *err, gpointer u)
+{
+	Signed *r = u;
+	r->done = TRUE;
+	r->refresh = g_strdup(refresh);
+	r->access = g_strdup(access);
+	r->expires = expires_in;
+	r->code = err ? err->code : -1;
+	r->msg = err ? g_strdup(err->message) : NULL;
+}
+
+static void signed_clear(Signed *r)
+{
+	g_free(r->refresh);
+	g_free(r->access);
+	g_free(r->msg);
+	memset(r, 0, sizeof *r);
+}
+
+static void spin(int ms, gboolean *until)
+{
+	gint64 end = g_get_monotonic_time() + (gint64)ms * 1000;
+	while ((!until || !*until) && g_get_monotonic_time() < end) {
+		while (g_main_context_iteration(NULL, FALSE))
+			;
+		g_usleep(10000);
+	}
+}
+
+/* Sign in in the stand-in browser; the flow's answer in r */
+static OAuthFlow *sign_in(const char *svc, const char *email, Signed *r, int wait_ms)
+{
+	signed_clear(r);
+	GError *e = NULL;
+	OAuthFlow *f = oauth_signin(svc, email, on_signed, r, &e);
+	CHECK(f != NULL, "%s: the sign-in starts (%s)", svc, e ? e->message : "");
+	g_clear_error(&e);
+	if (f && wait_ms)
+		spin(wait_ms, &r->done);
+	return f;
+}
+
+static void keep(Account *a, Signed *r)
+{
+	if (!r->refresh || !r->access)
+		return;   /* (the sign-in failed: said already) */
+	char *label = g_strdup_printf("Mail sign-in (%s)", oauth_name(oauth_service_for(a)));
+	secret_store_labelled(a->id, r->refresh, label, NULL);
+	oauth_remember(a->id, r->access, r->expires);
+	g_free(label);
+}
+
+static gboolean imap_ok(Account *a, int *code, char **msg)
+{
+	GError *e = NULL;
+	Imap *im = account_imap_connect(a, &e);
+	if (code)
+		*code = e ? e->code : -1;
+	if (msg)
+		*msg = e ? g_strdup(e->message) : NULL;
+	gboolean ok = im != NULL;
+	if (im) {
+		GPtrArray *fs = g_ptr_array_new();
+		ok = imap_list(im, fs, NULL) && fs->len >= 2;
+		g_ptr_array_free(fs, TRUE);
+	} else {
+		printf("  IMAP %s: %s\n", a->email, e ? e->message : "?");
+	}
+	imap_close(im);
+	g_clear_error(&e);
+	return ok;
+}
+
+static gboolean send_ok(Account *a, const char *subject)
+{
+	Outgoing o = {0};
+	o.from_name = "Test";
+	o.from_addr = a->email;
+	o.to = "mere@example.org";
+	o.subject = (char *)subject;
+	o.body = "Sent by mail-test oauth.\n";
+	GBytes *b = build_message(&o, NULL);
+	GPtrArray *r = g_ptr_array_new();
+	g_ptr_array_add(r, "mere@example.org");
+	GError *e = NULL;
+	gboolean ok = b && account_smtp(a, r, b, &e);
+	if (!ok)
+		printf("  SMTP %s: %s\n", a->email, e ? e->message : "?");
+	g_clear_error(&e);
+	g_ptr_array_free(r, TRUE);
+	if (b)
+		g_bytes_unref(b);
+	g_free(o.msgid);
+	return ok;
+}
+
+/* the port a flow waits on, from its page's redirect_uri */
+static int flow_port(OAuthFlow *f)
+{
+	const char *u = strstr(oauth_flow_url(f), "redirect_uri=");
+	const char *p = u ? strstr(u, "%3A") : NULL;
+	p = p ? strstr(p + 3, "%3A") : NULL;
+	return p ? atoi(p + 3) : 0;
+}
+
+/* a GET to the port, as anything else on this computer could send: the status, or 0 */
+static int knock(int port, const char *path)
+{
+	int fd = socket(AF_INET, SOCK_STREAM, 0);
+	struct sockaddr_in a = {0};
+	a.sin_family = AF_INET;
+	a.sin_port = htons(port);
+	a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	int status = 0;
+	if (connect(fd, (struct sockaddr *)&a, sizeof a) == 0) {
+		char *rq = g_strdup_printf("GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", path);
+		if (write(fd, rq, strlen(rq)) > 0) {
+			char buf[512] = "";
+			ssize_t n = read(fd, buf, sizeof buf - 1);
+			if (n > 12)
+				status = atoi(buf + 9);
+		}
+		g_free(rq);
+	}
+	close(fd);
+	return status;
+}
+
+static int t_oauth(const char *host)
+{
+	CHECK(oauth_configured("google") && oauth_configured("microsoft"), "the test oauth.conf is read");
+	g_free(admin(host, "mode?m=consent"));
+	Signed r = {0};
+
+	/* Google: the whole sign-in */
+	printf("-- Google: sign in in the browser\n");
+	sign_in("google", "kiri.test@gmail.com", &r, 20000);
+	CHECK(r.done && r.code < 0, "signed in with Google (%s)", r.msg ? r.msg : "");
+	CHECK(r.refresh && g_str_has_prefix(r.refresh, "1//0fake-") && r.access && r.expires == 3599, "tokens back");
+	CHECK(stat_of(host, "code") == 1 && stat_of(host, "bad_state_or_pkce") == 0, "the code exchanged once, PKCE checked");
+	Account *g = fake_account("o1", "gmail", "kiri.test@gmail.com", host, 12993, 12465);
+	g->oauth = TRUE;
+	keep(g, &r);
+	int x0 = stat_of(host, "xoauth2");
+	CHECK(imap_ok(g, NULL, NULL), "Gmail IMAP with the token");
+	CHECK(send_ok(g, "Kia ora from XOAUTH2"), "Gmail SMTP with the token");
+	CHECK(stat_of(host, "xoauth2") == x0 + 2, "XOAUTH2, where both are offered");
+	CHECK(stat_of(host, "sent") >= 1, "the message arrived");
+
+	/* the server refuses the kept token (it ran out early): a fresh one, once */
+	printf("-- the token refused: refreshed\n");
+	int rf = stat_of(host, "refresh"), bad = stat_of(host, "bearer_refused");
+	g_free(admin(host, "expire?user=kiri.test@gmail.com"));
+	CHECK(imap_ok(g, NULL, NULL), "IMAP again after a refresh");
+	CHECK(stat_of(host, "refresh") == rf + 1 && stat_of(host, "bearer_refused") == bad + 1, "one refusal, one refresh");
+	g_free(admin(host, "expire?user=kiri.test@gmail.com"));
+	CHECK(send_ok(g, "After the refresh"), "SMTP again after a refresh");
+	CHECK(stat_of(host, "refresh") == rf + 2, "SMTP refreshed too");
+
+	/* the kept token about to run out: refreshed before it's used */
+	gboolean fresh = TRUE;
+	char *tok = oauth_access_token(g, FALSE, &fresh, NULL);
+	CHECK(tok && !fresh, "the kept token, from memory");
+	oauth_remember(g->id, tok, 60);
+	wipe_free(tok);
+	rf = stat_of(host, "refresh");
+	bad = stat_of(host, "bearer_refused");
+	CHECK(imap_ok(g, NULL, NULL), "IMAP with a token refreshed ahead of time");
+	CHECK(stat_of(host, "refresh") == rf + 1 && stat_of(host, "bearer_refused") == bad, "refreshed before, never refused");
+
+	/* OAUTHBEARER where only that is offered */
+	printf("-- OAUTHBEARER\n");
+	Account *b = fake_account("o3", "gmail", "kiri.test@gmail.com", host, 12996, 12467);
+	b->oauth = TRUE;
+	char *rt = secret_lookup(g->id);
+	secret_store(b->id, rt, NULL);
+	wipe_free(rt);
+	int ob = stat_of(host, "oauthbearer");
+	CHECK(imap_ok(b, NULL, NULL) && send_ok(b, "Kia ora from OAUTHBEARER"), "IMAP and SMTP by OAUTHBEARER");
+	g_free(admin(host, "expire?user=kiri.test@gmail.com"));
+	CHECK(imap_ok(b, NULL, NULL), "OAUTHBEARER refused (invalid_token), refreshed, in");
+	CHECK(stat_of(host, "oauthbearer") >= ob + 4, "OAUTHBEARER used (%d)", stat_of(host, "oauthbearer") - ob);
+
+	/* revoked: sign in again */
+	printf("-- revoked\n");
+	g_free(admin(host, "revoke?user=kiri.test@gmail.com"));
+	int code = 0;
+	char *msg = NULL;
+	CHECK(!imap_ok(g, &code, &msg) && code == MAIL_ERR_SIGNIN && msg && strstr(msg, "Token has been expired or revoked"),
+	      "revoked: sign in again (code %d: %s)", code, msg ? msg : "");
+	g_free(msg);
+	sync_start(g);
+	Event *ev = wait_event(30, EV_ERROR);
+	CHECK(ev && ev->code == MAIL_ERR_SIGNIN, "the worker says so too, for the window's sign-in sheet (%d: %s)", ev ? ev->code : -1,
+	      ev ? ev->text : "none");
+	if (ev)
+		event_free(ev);
+	sync_stop(g);
+	sign_in("google", g->email, &r, 20000);
+	CHECK(r.done && r.code < 0, "signed in again");
+	keep(g, &r);
+	CHECK(imap_ok(g, NULL, NULL), "and in");
+	sync_start(g);
+	ev = wait_event(30, EV_ONLINE);
+	CHECK(ev != NULL, "the worker connects again");
+	if (ev)
+		event_free(ev);
+	sync_stop(g);
+
+	/* Microsoft: Outlook's IMAP, SMTP with STARTTLS, refresh tokens that rotate */
+	printf("-- Microsoft\n");
+	sign_in("microsoft", "rangi.test@outlook.com", &r, 20000);
+	CHECK(r.done && r.code < 0 && r.refresh && g_str_has_prefix(r.refresh, "M.C5fake-"), "signed in with Microsoft (%s)",
+	      r.msg ? r.msg : "");
+	Account *m = fake_account("o2", "outlook", "rangi.test@outlook.com", host, 12995, 12587);
+	m->smtp_sec = SEC_STARTTLS;
+	m->oauth = TRUE;
+	keep(m, &r);
+	CHECK(imap_ok(m, NULL, NULL), "Outlook IMAP with the token");
+	CHECK(send_ok(m, "Kia ora from Outlook"), "Outlook SMTP (STARTTLS) with the token");
+	char *old = secret_lookup(m->id);
+	oauth_forget(m->id);
+	CHECK(imap_ok(m, NULL, NULL), "refreshed");
+	char *now = secret_lookup(m->id);
+	CHECK(old && now && strcmp(old, now), "the new refresh token kept");
+	oauth_forget(m->id);
+	CHECK(imap_ok(m, NULL, NULL), "and it works (the old one is used up)");
+	wipe_free(old);
+	wipe_free(now);
+	g_free(admin(host, "revoke?user=rangi.test@outlook.com"));
+	CHECK(!imap_ok(m, &code, &msg) && code == MAIL_ERR_SIGNIN && msg && strstr(msg, "AADSTS70000") && !strstr(msg, "Trace ID"),
+	      "Microsoft's revoked: sign in again, its first words only (%s)", msg ? msg : "");
+	g_free(msg);
+	/* a password to Outlook: refused, as Microsoft does */
+	GError *e = NULL;
+	Imap *im = imap_connect(host, 12995, TRUE, m->email, "a-password", FALSE, &e);
+	CHECK(!im && e && e->code == MAIL_ERR_AUTH, "Outlook refuses a password (%s)", e ? e->message : "");
+	imap_close(im);
+	g_clear_error(&e);
+
+	/* the person says no */
+	printf("-- denied\n");
+	g_free(admin(host, "mode?m=deny"));
+	sign_in("google", "kiri.test@gmail.com", &r, 20000);
+	CHECK(r.done && r.code == MAIL_ERR_SIGNIN && r.msg && strstr(r.msg, "didn’t allow"), "denied (%s)", r.msg ? r.msg : "");
+
+	/* someone else knocks on the port; then Cancel */
+	printf("-- a stranger's request, then Cancel\n");
+	g_free(admin(host, "mode?m=hang"));
+	int a0 = stat_of(host, "authorize");
+	OAuthFlow *f = sign_in("google", "kiri.test@gmail.com", &r, 0);
+	gint64 end = g_get_monotonic_time() + 10 * G_USEC_PER_SEC;
+	while (stat_of(host, "authorize") == a0 && g_get_monotonic_time() < end)
+		spin(100, NULL);
+	int port = f ? flow_port(f) : 0;
+	CHECK(port > 1024, "it waits on a port of its own (%d)", port);
+	CHECK(knock(port, "/?code=4%2F0stolen&state=not-ours") == 400, "a request without Mail's state is refused");
+	CHECK(knock(port, "/favicon.ico") == 404, "anything else: not found");
+	spin(300, NULL);
+	CHECK(!r.done, "and Mail keeps waiting for its own");
+	oauth_flow_cancel(f);
+	spin(1500, NULL);
+	CHECK(!r.done, "Cancel: no answer comes");
+	CHECK(knock(port, "/") == 0, "Cancel: the port is closed");
+	g_free(admin(host, "mode?m=consent"));
+	signed_clear(&r);
+	g_usleep(300000);
+	printf("%d passed, %d failed\n", passes, fails);
+	return fails ? 1 : 0;
+}
+
+/* G4_MAIL_OAUTH_CONF empty, as G4 Linux ships until it's registered */
+static int t_oauth_off(void)
+{
+	CHECK(!oauth_configured("google") && !oauth_configured("microsoft"), "no client IDs");
+	GError *e = NULL;
+	OAuthFlow *f = oauth_signin("microsoft", "rangi.test@outlook.com", on_signed, NULL, &e);
+	CHECK(!f && e && strstr(e->message, "can’t sign in to Microsoft yet"), "no sign-in without one (%s)", e ? e->message : "");
+	g_clear_error(&e);
+	Account *g = fake_account("o9", "gmail", "kiri.test@gmail.com", "localhost", 12993, 12465);
+	g->oauth = TRUE;
+	char *t = oauth_access_token(g, FALSE, NULL, &e);
+	CHECK(!t && e && e->code == MAIL_ERR_SIGNIN, "an account signed in before: sign in again (%s)", e ? e->message : "");
+	g_clear_error(&e);
+	CHECK(app_password_for(g) != NULL, "and Google's falls back to its app password");
+	printf("%d passed, %d failed\n", passes, fails);
+	return fails ? 1 : 0;
+}
+
 static int t_autoconfig(const char *email)
 {
 	Account *a = account_new();
@@ -819,6 +1195,7 @@ int main(int argc, char **argv)
 		t_build();
 		t_imap_parse();
 		t_app_password_units();
+		t_oauth_units();
 		printf("%d passed, %d failed\n", passes, fails);
 		r = fails ? 1 : 0;
 	} else if (!strcmp(what, "imap")) {
@@ -829,6 +1206,10 @@ int main(int argc, char **argv)
 		r = t_sync(argc, argv);
 	} else if (!strcmp(what, "idle") && argc >= 4) {
 		r = t_idle(argc, argv);
+	} else if (!strcmp(what, "oauth")) {
+		r = t_oauth(argc > 2 ? argv[2] : "localhost");
+	} else if (!strcmp(what, "oauth-off")) {
+		r = t_oauth_off();
 	} else if (!strcmp(what, "apppw")) {
 		r = t_apppw(argc > 2 ? argv[2] : "localhost");
 	} else if (!strcmp(what, "autoconfig") && argc >= 3) {

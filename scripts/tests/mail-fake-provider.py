@@ -12,6 +12,22 @@ Logging in answers as the real providers do, word for word where we have their w
           via your web browser", and SMTP's 534 5.7.9 and 535 5.7.8.
   Yahoo   IMAPS 12994, SMTPS 12466: Yahoo's capabilities, "LOGIN Invalid credentials",
           and SMTP's 535 5.7.0.
+  Outlook IMAPS 12995, SMTP+STARTTLS 12587: Exchange Online's greeting and capabilities
+          (AUTH=XOAUTH2 only for tokens), "NO AUTHENTICATE failed.", SMTP's 535 5.7.3 and,
+          for a password, 535 5.7.139 basic authentication is disabled.
+  Bearer  IMAPS 12996, SMTPS 12467: Gmail's, offering OAUTHBEARER and not XOAUTH2.
+
+Signing in with a token (OAuth 2.0), https://localhost:12443:
+  /google/authorize, /google/token, /microsoft/authorize, /microsoft/token
+          as the providers': the client ID, the loopback redirect, PKCE (S256 only), the
+          scope, and Google's access_type=offline are all checked. Whoever login_hint
+          names "signs in" and consents at once. Refresh tokens; Microsoft's rotate.
+  /admin/mode?m=consent|deny|hang|slow    what /authorize does next
+  /admin/expire?user=U   U's access tokens stop working (Mail must refresh)
+  /admin/revoke?user=U   U's refresh tokens too (Mail must ask to sign in again)
+  /admin/stats           counts, as JSON, for the tests
+XOAUTH2 and OAUTHBEARER are refused as Gmail and Outlook refuse them: Gmail with a "+"
+challenge (base64 JSON, status 401) and then the NO; Outlook with the NO at once.
 
 After logging in there is a small mailbox (Gmail's folder names, the Inbox empty), enough
 for Mail to sync and idle; it isn't Gmail's whole IMAP.
@@ -22,7 +38,11 @@ The people are fictional; their passwords are in USERS below (test values only).
                                   go there too)
 """
 import base64
+import hashlib
+import json
 import os
+import secrets
+import urllib.parse
 import socket
 import ssl
 import sys
@@ -41,6 +61,43 @@ USERS = {
 }
 
 LOG_LOCK = threading.Lock()
+
+# ---- OAuth: the state shared by the token server and the mail servers ----
+
+CLIENTS = {   # the test oauth.conf's (made by mail-app-password.sh); nothing real
+    "google": {"id": "g4-test-client.apps.googleusercontent.com", "secret": "g4-test-secret",
+               "scope": "https://mail.google.com/"},
+    "microsoft": {"id": "00000000-0000-4000-8000-00000000a4a4", "secret": None,
+                  "scope": "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access"},
+}
+OAUTH = {"mode": "consent", "codes": {}, "access": {}, "refresh": {},
+         "stats": {"authorize": 0, "code": 0, "refresh": 0, "refused_refresh": 0, "xoauth2": 0, "oauthbearer": 0,
+                   "bearer_refused": 0, "sent": 0, "bad_state_or_pkce": 0}}
+OLOCK = threading.Lock()
+
+
+def stat(k):
+    with OLOCK:
+        OAUTH["stats"][k] += 1
+
+
+def token_ok(user, token, svc):
+    with OLOCK:
+        t = OAUTH["access"].get(token)
+        return bool(t and t["user"].lower() == user.lower() and t["svc"] == svc and t["until"] > time.time())
+
+
+def new_tokens(user, svc, refresh=None):
+    access = "ya29.fake-" + secrets.token_urlsafe(24) if svc == "google" else "EwBfake-" + secrets.token_urlsafe(40)
+    OAUTH["access"][access] = {"user": user, "svc": svc, "until": time.time() + 3599}
+    out = {"access_token": access, "expires_in": 3599, "token_type": "Bearer", "scope": CLIENTS[svc]["scope"]}
+    if refresh is None or svc == "microsoft":
+        r = ("1//0fake-" if svc == "google" else "M.C5fake-") + secrets.token_urlsafe(32)
+        OAUTH["refresh"][r] = {"user": user, "svc": svc, "revoked": False}
+        if refresh:
+            OAUTH["refresh"][refresh]["revoked"] = True   # (a rotated one is used up)
+        out["refresh_token"] = r
+    return out
 
 
 def log(*a):
@@ -97,6 +154,18 @@ PROFILES = {
                     ("(\\HasNoChildren \\Sent)", "[Gmail]/Sent Mail"), ("(\\HasNoChildren \\Junk)", "[Gmail]/Spam"),
                     ("(\\HasNoChildren \\Trash)", "[Gmail]/Bin")],
     },
+    "outlook": {
+        "greeting": "* OK The Microsoft Exchange IMAP4 service is ready. [TQBXADQAUABSADAAMwBDAEEAMAAxADIAMwAuAG4AYQBtAHAAcgBkADAAMwAuAHAAcgBvAGQALgBvAHUAdABsAG8AbwBrAC4AYwBvAG0A]",
+        "caps": "IMAP4 IMAP4rev1 AUTH=PLAIN AUTH=XOAUTH2 SASL-IR UIDPLUS ID UNSELECT CHILDREN IDLE NAMESPACE LITERAL+",
+        "caps_after": "IMAP4 IMAP4rev1 AUTH=PLAIN AUTH=XOAUTH2 SASL-IR UIDPLUS MOVE ID UNSELECT CHILDREN IDLE NAMESPACE LITERAL+",
+        "ok": "AUTHENTICATE completed.",
+        "app_required": "NO LOGIN failed.",
+        "web": "NO LOGIN failed.",
+        "bad": "NO LOGIN failed.",
+        "folders": [("(\\HasNoChildren)", "INBOX"), ("(\\HasNoChildren \\Drafts)", "Drafts"),
+                    ("(\\HasNoChildren \\Sent)", "Sent"), ("(\\HasNoChildren \\Trash)", "Deleted"),
+                    ("(\\HasNoChildren \\Junk)", "Junk"), ("(\\HasNoChildren \\Archive)", "Archive")],
+    },
     "yahoo": {
         "greeting": "* OK [CAPABILITY IMAP4rev1 ID MOVE NAMESPACE XYMHIGHESTMODSEQ UIDPLUS LITERAL+ CHILDREN X-MSG-EXT "
                     "UNSELECT OBJECTID] IMAP4rev1 imapgate-1.8.1_01.20166 imap1009.mail.ne1.yahoo.com",
@@ -112,6 +181,63 @@ PROFILES = {
                     ("(\\HasNoChildren \\Junk)", "Bulk"), ("(\\HasNoChildren \\Archive)", "Archive")],
     },
 }
+
+
+PROFILES["bearer"] = dict(PROFILES["gmail"])
+PROFILES["bearer"]["caps"] = "IMAP4rev1 UNSELECT IDLE NAMESPACE ID CHILDREN SASL-IR AUTH=OAUTHBEARER"
+
+
+def sasl_bearer(mech, resp):
+    """(user, token) from an XOAUTH2 or OAUTHBEARER initial response, or None."""
+    try:
+        raw = base64.b64decode(resp).decode("utf-8")
+    except Exception:
+        return None
+    if mech == "XOAUTH2":
+        f = dict(x.split("=", 1) for x in raw.split("\x01") if "=" in x)
+        user, auth = f.get("user"), f.get("auth", "")
+    else:   # OAUTHBEARER: gs2 header "n,a=user," then key=value pairs
+        head, _, rest = raw.partition("\x01")
+        user = next((x[2:] for x in head.split(",") if x.startswith("a=")), None)
+        f = dict(x.split("=", 1) for x in rest.split("\x01") if "=" in x)
+        auth = f.get("auth", "")
+        if not f.get("host") or not f.get("port"):
+            return None
+    if not user or not auth.startswith("Bearer "):
+        return None
+    return user, auth[7:]
+
+
+def svc_of(profile):
+    return "microsoft" if profile == "outlook" else "google"
+
+
+def imap_bearer(profile):
+    def hook(ln, tag, mech, ir, p):
+        if mech not in ("XOAUTH2", "OAUTHBEARER") or ("AUTH=" + mech) not in p["caps"].split():
+            ln.send(tag + " NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)")
+            return None
+        if ir is None:
+            ln.send("+ ")
+            ir = ln.readline()
+        stat(mech.lower())
+        got = sasl_bearer(mech, ir or "")
+        if got and token_ok(got[0], got[1], svc_of(profile)):
+            ln.send("* CAPABILITY " + p["caps_after"])
+            ln.send(tag + " OK " + p["ok"].format(user=got[0]))
+            return got[0]
+        stat("bearer_refused")
+        if profile == "outlook":
+            ln.send(tag + " NO AUTHENTICATE failed.")
+            return None
+        err = {"status": "401", "schemes": "bearer", "scope": "https://mail.google.com/"} if mech == "XOAUTH2" else \
+            {"status": "invalid_token", "scope": "https://mail.google.com/", "openid-configuration":
+             "https://accounts.google.com/.well-known/openid-configuration"}
+        ln.send("+ " + base64.b64encode(json.dumps(err, separators=(",", ":")).encode()).decode())
+        ln.readline()   # (the client's empty answer, or ^A)
+        ln.send(tag + " NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)")
+        return None
+    return hook
 
 
 def check_password(user, password):
@@ -316,6 +442,17 @@ SMTP_PROFILES = {
                      "530 5.7.0  https://support.google.com/mail/?p=WantAuthError g4test0001 - gsmtp",
         "sent": "250 2.0.0 OK  1734567890 g4test0001 - gsmtp",
     },
+    "outlook": {
+        "greeting": "220 MW4PR03CA0123.outlook.office365.com Microsoft ESMTP MAIL Service ready at Fri, 18 Dec 2026 07:00:00 +0000",
+        "ehlo": ["MW4PR03CA0123.outlook.office365.com Hello [127.0.0.1]", "SIZE 157286400", "PIPELINING", "DSN",
+                 "ENHANCEDSTATUSCODES", "AUTH LOGIN XOAUTH2", "8BITMIME", "BINARYMIME", "CHUNKING", "SMTPUTF8"],
+        "ok": "235 2.7.0 Authentication successful",
+        "app_required": "535 5.7.139 Authentication unsuccessful, basic authentication is disabled. [MW4PR03CA0123.namprd03.prod.outlook.com 2026-12-18T07:00:00.000Z 08DD1234567890AB]",
+        "bad": "535 5.7.139 Authentication unsuccessful, basic authentication is disabled. [MW4PR03CA0123.namprd03.prod.outlook.com 2026-12-18T07:00:00.000Z 08DD1234567890AB]",
+        "bearer_bad": "535 5.7.3 Authentication unsuccessful [MW4PR03CA0123.namprd03.prod.outlook.com 2026-12-18T07:00:00.000Z 08DD1234567890AB]",
+        "need_auth": "530 5.7.57 Client not authenticated to send mail. [MW4PR03CA0123.namprd03.prod.outlook.com]",
+        "sent": "250 2.0.0 OK <fake@outlook.com> [Hostname=MW4PR03MB1234.namprd03.prod.outlook.com]",
+    },
     "yahoo": {
         "greeting": "220 smtp.mail.yahoo.com ESMTP ready",
         "ehlo": ["hermes--production-ne1-7b767b77cc-abcde Hello [127.0.0.1] [127.0.0.1])", "PIPELINING",
@@ -327,6 +464,36 @@ SMTP_PROFILES = {
         "sent": "250 OK , completed",
     },
 }
+
+
+SMTP_PROFILES["bearer"] = dict(SMTP_PROFILES["gmail"])
+SMTP_PROFILES["bearer"]["ehlo"] = [x if not x.startswith("AUTH") else "AUTH PLAIN OAUTHBEARER" for x in SMTP_PROFILES["gmail"]["ehlo"]]
+
+
+def smtp_bearer(profile):
+    def hook(ln, mech, ir, p):
+        auth_line = next(x for x in p["ehlo"] if x.startswith("AUTH"))
+        if mech not in auth_line.split()[1:]:
+            ln.send("504 5.7.4 Unrecognized authentication type")
+            return None
+        if ir is None:
+            ln.send("334 ")
+            ir = ln.readline()
+        stat(mech.lower())
+        got = sasl_bearer(mech, ir or "")
+        if got and token_ok(got[0], got[1], svc_of(profile)):
+            ln.send(p["ok"])
+            return got[0]
+        stat("bearer_refused")
+        if profile == "outlook":
+            ln.send(p["bearer_bad"])
+            return None
+        err = {"status": "401", "schemes": "bearer", "scope": "https://mail.google.com/"}
+        ln.send("334 " + base64.b64encode(json.dumps(err, separators=(",", ":")).encode()).decode())
+        ln.readline()
+        ln.send(p["bad"])
+        return None
+    return hook
 
 
 def smtp_session(conn, profile, auth_hook=None, starttls_ctx=None):
@@ -411,6 +578,7 @@ def smtp_session(conn, profile, auth_hook=None, starttls_ctx=None):
                     break
                 body.append(l2[1:] if l2.startswith("..") else l2)
             os.makedirs(os.path.join(DIR, "sent"), exist_ok=True)
+            stat("sent")
             with open(os.path.join(DIR, "sent", "%d.eml" % int(time.time() * 1000)), "w") as f:
                 f.write("X-Fake-From: %s\nX-Fake-To: %s\nX-Fake-User: %s\n" % (sender, " ".join(rcpts), user))
                 f.write("\n".join(body) + "\n")
@@ -465,16 +633,148 @@ def listen(port, handler, tls_from_start=True):
     threading.Thread(target=loop, daemon=True).start()
 
 
-EXTRA = []   # (more listeners: mail-fake-provider's OAuth part adds itself here)
+# ---- The token server ----
+
+def http_session(c):
+    ln = Line(c)
+    req = ln.readline()
+    if not req:
+        return
+    headers = {}
+    while True:
+        h = ln.readline()
+        if h is None:
+            return
+        if not h:
+            break
+        k, _, v = h.partition(":")
+        headers[k.strip().lower()] = v.strip()
+    body = ln.read(int(headers.get("content-length", "0"))) or b""
+    method, target, _ = req.split(" ", 2)
+    url = urllib.parse.urlsplit(target)
+    q = dict(urllib.parse.parse_qsl(url.query))
+    form = dict(urllib.parse.parse_qsl(body.decode())) if method == "POST" else {}
+
+    def answer(status, obj=None, location=None, text=None):
+        data = json.dumps(obj).encode() if obj is not None else (text or "").encode()
+        head = "HTTP/1.1 %d %s\r\n" % (status, {200: "OK", 302: "Found", 400: "Bad Request", 401: "Unauthorized",
+                                                   404: "Not Found"}.get(status, "?"))
+        if location:
+            head += "Location: %s\r\n" % location
+        head += "Content-Type: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (
+            "application/json" if obj is not None else "text/html", len(data))
+        c.sendall(head.encode() + data)
+
+    parts = url.path.strip("/").split("/")
+    log("http", method, url.path)
+    if parts[0] == "admin":
+        with OLOCK:
+            if parts[1] == "mode":
+                OAUTH["mode"] = q.get("m", "consent")
+            elif parts[1] in ("expire", "revoke"):
+                for t in OAUTH["access"].values():
+                    if t["user"].lower() == q.get("user", "").lower():
+                        t["until"] = 0
+                if parts[1] == "revoke":
+                    for t in OAUTH["refresh"].values():
+                        if t["user"].lower() == q.get("user", "").lower():
+                            t["revoked"] = True
+            answer(200, dict(OAUTH["stats"], mode=OAUTH["mode"]))
+        return
+    if len(parts) != 2 or parts[0] not in CLIENTS:
+        answer(404, {"error": "not_found"})
+        return
+    svc, what = parts
+    cl = CLIENTS[svc]
+    if what == "authorize" and method == "GET":
+        stat("authorize")
+        ru = q.get("redirect_uri", "")
+        problems = []
+        if q.get("client_id") != cl["id"]:
+            problems.append("client_id")
+        if not (ru.startswith("http://127.0.0.1:") if svc == "google" else ru.startswith("http://localhost:")):
+            problems.append("redirect_uri")
+        if q.get("response_type") != "code":
+            problems.append("response_type")
+        if q.get("code_challenge_method") != "S256" or len(q.get("code_challenge", "")) != 43:
+            problems.append("pkce")
+        if q.get("scope") != cl["scope"]:
+            problems.append("scope")
+        if not q.get("state"):
+            problems.append("state")
+        if svc == "google" and q.get("access_type") != "offline":
+            problems.append("access_type")
+        if problems:
+            log("authorize refused:", problems)
+            answer(400, text="<p>Error 400: invalid_request (%s)</p>" % " ".join(problems))
+            return
+        mode = OAUTH["mode"]
+        if mode == "hang":
+            answer(200, text="<p>Sign in (this test page waits for ever)</p>")
+            return
+        if mode == "slow":
+            time.sleep(6)
+        sep = "&" if "?" in ru else "?"
+        if mode == "deny":
+            answer(302, location=ru + sep + urllib.parse.urlencode({"error": "access_denied", "state": q["state"]}))
+            return
+        code = "4/0fake-" + secrets.token_urlsafe(16)
+        with OLOCK:
+            OAUTH["codes"][code] = {"user": q.get("login_hint", "nobody@example.com"), "svc": svc,
+                                    "challenge": q["code_challenge"], "redirect": ru, "used": False}
+        answer(302, location=ru + sep + urllib.parse.urlencode({"state": q["state"], "code": code, "scope": cl["scope"]}))
+        return
+    if what == "token" and method == "POST":
+        if form.get("client_id") != cl["id"] or (cl["secret"] and form.get("client_secret") != cl["secret"]) or \
+                (not cl["secret"] and "client_secret" in form):
+            answer(401, {"error": "invalid_client", "error_description": "The OAuth client was not found."})
+            return
+        g = form.get("grant_type")
+        with OLOCK:
+            if g == "authorization_code":
+                cd = OAUTH["codes"].get(form.get("code", ""))
+                v = form.get("code_verifier", "")
+                ch = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).decode().rstrip("=")
+                if not cd or cd["used"] or cd["svc"] != svc or cd["redirect"] != form.get("redirect_uri") or \
+                        ch != cd["challenge"] or not 43 <= len(v) <= 128:
+                    OAUTH["stats"]["bad_state_or_pkce"] += 1
+                    answer(400, {"error": "invalid_grant", "error_description": "Bad Request"})
+                    return
+                cd["used"] = True
+                OAUTH["stats"]["code"] += 1
+                answer(200, new_tokens(cd["user"], svc))
+                return
+            if g == "refresh_token":
+                r = OAUTH["refresh"].get(form.get("refresh_token", ""))
+                if not r or r["revoked"] or r["svc"] != svc:
+                    OAUTH["stats"]["refused_refresh"] += 1
+                    d = "Token has been expired or revoked." if svc == "google" else \
+                        "AADSTS70000: The provided value for the 'refresh_token' is not valid.\r\nTrace ID: 0f00 " \
+                        "Correlation ID: 0f00 Timestamp: 2026-12-18 07:00:00Z"
+                    obj = {"error": "invalid_grant", "error_description": d}
+                    if svc == "microsoft":
+                        obj.update({"error_codes": [70000], "timestamp": "2026-12-18 07:00:00Z", "trace_id": "0f00",
+                                    "correlation_id": "0f00", "error_uri": "https://login.microsoftonline.com/error?code=70000"})
+                    answer(400, obj)
+                    return
+                OAUTH["stats"]["refresh"] += 1
+                answer(200, new_tokens(r["user"], svc, refresh=form["refresh_token"]))
+                return
+        answer(400, {"error": "unsupported_grant_type"})
+        return
+    answer(404, {"error": "not_found"})
 
 
 def main():
-    listen(12993, lambda c: imap_session(c, "gmail"))
-    listen(12465, lambda c: smtp_session(c, "gmail"))
+    listen(12993, lambda c: imap_session(c, "gmail", imap_bearer("gmail")))
+    listen(12465, lambda c: smtp_session(c, "gmail", smtp_bearer("gmail")))
     listen(12994, lambda c: imap_session(c, "yahoo"))
     listen(12466, lambda c: smtp_session(c, "yahoo"))
-    for f in EXTRA:
-        f()
+    listen(12995, lambda c: imap_session(c, "outlook", imap_bearer("outlook")))
+    listen(12587, lambda c, ctx: smtp_session(c, "outlook", smtp_bearer("outlook"), starttls_ctx=ctx), tls_from_start=False)
+    listen(12996, lambda c: imap_session(c, "bearer", imap_bearer("bearer")))
+    listen(12467, lambda c: smtp_session(c, "bearer", smtp_bearer("bearer")))
+    listen(12443, http_session)
     log("listening")
     print("fake providers listening", flush=True)
     while True:

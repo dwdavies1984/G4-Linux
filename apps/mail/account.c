@@ -11,6 +11,9 @@
  * certificate. Only HTTPS is used: settings fetched in the clear could send your
  * password to someone else's server.
  *
+ * Signing in with Google or Microsoft (oauth.c): the account says Authentication=oauth2,
+ * and what's kept where its password would be is the refresh token.
+ *
  * Passwords: in the login keychain (g4linux/keychain) when its service runs in this
  * session; else in the Secret Service (a keyring) when Mail is built with libsecret
  * and one is running; otherwise in ~/.local/share/g4linux/mail/passwords, a file
@@ -70,8 +73,8 @@ const Provider providers[] = {
 	 "Yahoo needs an app password: Account Security, Create app password.", FALSE, &AP_YAHOO},
 	{"outlook", "Outlook.com", "outlook.com hotmail.com live.com msn.com passport.com hotmail.co.nz outlook.co.nz live.co.nz",
 	 "outlook.office365.com", "smtp-mail.outlook.com", 993, 587, SEC_TLS, SEC_STARTTLS, TRUE,
-	 "Since September 2024 Microsoft only lets mail programs sign in to Outlook.com through its own web page (OAuth2), "
-	 "which Mail can’t do yet. A password will be refused.", TRUE, NULL},
+	 "Since September 2024 Microsoft only lets mail programs sign in to Outlook.com through its own sign-in page. "
+	 "A password will be refused.", TRUE, NULL},
 	{"fastmail", "Fastmail", "fastmail.com fastmail.fm fastmail.net fastmail.org fastmail.co.uk fastmail.us messagingengine.com",
 	 "imap.fastmail.com", "smtp.fastmail.com", 993, 465, SEC_TLS, SEC_TLS, FALSE,
 	 "Fastmail needs an app password: Settings, Privacy & Security, Manage app passwords.", FALSE, &AP_FASTMAIL},
@@ -193,6 +196,7 @@ Account *account_copy(const Account *a)
 	c->smtp_sec = a->smtp_sec;
 	c->signature = g_strdup(a->signature);
 	c->provider = g_strdup(a->provider);
+	c->oauth = a->oauth;
 	c->server_saves_sent = a->server_saves_sent;
 	c->enabled = a->enabled;
 	return c;
@@ -253,6 +257,9 @@ void accounts_load(void)
 		if (a->smtp_port <= 0)
 			a->smtp_port = a->smtp_sec == SEC_TLS ? 465 : 587;
 		a->server_saves_sent = g_key_file_get_boolean(k, g, "ServerSavesSent", NULL);
+		s = g_key_file_get_string(k, g, "Authentication", NULL);
+		a->oauth = s && !g_ascii_strcasecmp(s, "oauth2");
+		g_free(s);
 		GError *e = NULL;
 		a->enabled = g_key_file_get_boolean(k, g, "Enabled", &e);
 		if (e) {
@@ -306,6 +313,8 @@ void accounts_save(void)
 		S("Provider", a->provider);
 #undef S
 		g_key_file_set_boolean(k, g, "ServerSavesSent", a->server_saves_sent);
+		if (a->oauth)
+			g_key_file_set_string(k, g, "Authentication", "oauth2");
 		g_key_file_set_boolean(k, g, "Enabled", a->enabled);
 		g_free(g);
 	}
@@ -322,6 +331,7 @@ void account_remove(Account *a)
 {
 	sync_stop(a);
 	secret_forget(a->id);
+	oauth_forget(a->id);
 	g_ptr_array_remove(accounts, a);
 	accounts_save();
 	account_free(a);
@@ -539,6 +549,31 @@ static void use_provider(Account *a, const Provider *p)
 	a->smtp_user = g_strdup(a->email);
 	a->server_saves_sent = p->saves_sent;
 	a->provider = g_strdup(p->id);
+	/* For the tests only: G4_MAIL_TEST_PROVIDERS="gmail=localhost:12993:12465,..." puts a
+	 * provider's servers on a stand-in (scripts/tests/mail-fake-provider.py), as
+	 * G4_MAIL_ISPDB does for the lookups, so that a test never reaches the real ones. */
+	const char *t = g_getenv("G4_MAIL_TEST_PROVIDERS");
+	gchar **v = t && *t ? g_strsplit(t, ",", -1) : NULL;
+	for (int i = 0; v && v[i]; i++) {
+		gchar **f = g_strsplit(v[i], ":", -1);
+		char *eq = f[0] ? strchr(f[0], '=') : NULL;
+		if (eq && g_strv_length(f) == 3 && !strncmp(f[0], p->id, eq - f[0]) && !p->id[eq - f[0]]) {
+			g_free(a->imap_host);
+			g_free(a->smtp_host);
+			a->imap_host = g_strdup(eq + 1);
+			a->smtp_host = g_strdup(eq + 1);
+			a->imap_port = atoi(f[1]);
+			a->smtp_port = atoi(f[2]);
+		}
+		g_strfreev(f);
+	}
+	g_strfreev(v);
+}
+
+void account_use_provider(Account *a, const Provider *p)
+{
+	if (p && p->imap_host)
+		use_provider(a, p);
 }
 
 /* The domain that matters in a host name: "aspmx.l.google.com" -> "google.com",
@@ -698,6 +733,80 @@ gboolean autoconfig_find(Account *a, GString *log, GError **err)
 	return ok;
 }
 
+/* ---- Logging in ---- */
+
+/* The password, or an access token: NULL with err (a sign-in that has ended, no network)
+ * only for the latter; a missing password is imap_connect's to report. */
+static char *credential(Account *a, gboolean force, gboolean *fresh, GError **err)
+{
+	if (fresh)
+		*fresh = FALSE;
+	return a->oauth ? oauth_access_token(a, force, fresh, err) : secret_lookup(a->id);
+}
+
+/* A token the server refused after Mail had kept it a while: revoked, or the clock was
+ * off. One more try with a fresh one; refused again, the sign-in has ended. */
+static void signin_ended(Account *a, GError *e)
+{
+	if (a->oauth && e && e->domain == MAIL_ERROR && e->code == MAIL_ERR_AUTH) {
+		e->code = MAIL_ERR_SIGNIN;
+		char *m = g_strdup_printf("%s refused Mail’s sign-in for %s: %s", oauth_name(oauth_service_for(a)), a->email,
+					  e->message);
+		g_free(e->message);
+		e->message = m;
+		oauth_forget(a->id);
+	}
+}
+
+Imap *account_imap_connect(Account *a, GError **err)
+{
+	const char *user = a->imap_user && *a->imap_user ? a->imap_user : a->email;
+	gboolean fresh = FALSE;
+	GError *e = NULL;
+	char *secret = credential(a, FALSE, &fresh, &e);
+	Imap *im = NULL;
+	if (secret || !a->oauth)
+		im = imap_connect(a->imap_host, a->imap_port, a->imap_sec == SEC_TLS, user, secret, a->oauth, &e);
+	if (!im && a->oauth && secret && !fresh && e && e->code == MAIL_ERR_AUTH) {
+		dbg("%s: the kept token was refused: a new one", a->id);
+		g_clear_error(&e);
+		wipe_free(secret);
+		secret = credential(a, TRUE, &fresh, &e);
+		if (secret)
+			im = imap_connect(a->imap_host, a->imap_port, a->imap_sec == SEC_TLS, user, secret, TRUE, &e);
+	}
+	wipe_free(secret);
+	if (!im) {
+		signin_ended(a, e);
+		g_propagate_error(err, e);
+	}
+	return im;
+}
+
+gboolean account_smtp(Account *a, GPtrArray *rcpts, GBytes *msg, GError **err)
+{
+	const char *user = a->smtp_user && *a->smtp_user ? a->smtp_user : a->email;
+	gboolean fresh = FALSE, ok = FALSE;
+	GError *e = NULL;
+	for (int round = 0; round < 2; round++) {
+		char *secret = credential(a, round > 0, &fresh, &e);
+		if (!secret && a->oauth)
+			break;
+		ok = msg ? smtp_send(a->smtp_host, a->smtp_port, a->smtp_sec == SEC_TLS, user, secret, a->oauth, a->email, rcpts, msg, &e)
+			 : smtp_check(a->smtp_host, a->smtp_port, a->smtp_sec == SEC_TLS, user, secret, a->oauth, &e);
+		wipe_free(secret);
+		if (ok || !a->oauth || fresh || !e || e->code != MAIL_ERR_AUTH)
+			break;
+		dbg("%s: the kept token was refused by SMTP: a new one", a->id);
+		g_clear_error(&e);
+	}
+	if (!ok) {
+		signin_ended(a, e);
+		g_propagate_error(err, e);
+	}
+	return ok;
+}
+
 /* ---- Passwords ---- */
 
 #ifdef HAVE_LIBSECRET
@@ -791,9 +900,15 @@ static gboolean keychain_ok(void)
 
 gboolean secret_store(const char *id, const char *password, GError **err)
 {
+	return secret_store_labelled(id, password, "Mail account", err);
+}
+
+gboolean secret_store_labelled(const char *id, const char *password, const char *label_kc, GError **err)
+{
+	(void)label_kc;   /* (the login keychain shows it in Passwords) */
 #ifdef HAVE_KEYCHAIN
 	if (keychain_ok()) {
-		int r = kc_set("mail", id, "", "Mail account", password);
+		int r = kc_set("mail", id, "", label_kc, password);
 		if (r != KC_OK)
 			g_set_error(err, G_IO_ERROR, G_IO_ERROR_FAILED, "The password couldn’t be kept: %s.", kc_strerror(r));
 		return r == KC_OK;
@@ -868,23 +983,30 @@ void secret_forget(const char *id)
 
 const char *secret_where(void)
 {
+	return secret_where_kind(FALSE);
+}
+
+const char *secret_where_kind(gboolean signin)
+{
+	const char *what = signin ? "sign-in" : "password";
 #ifdef HAVE_KEYCHAIN
 	if (keychain_ok())
-		return "Your password is kept in your login keychain (Passwords).";
+		return signin ? "Your sign-in is kept in your login keychain (Passwords)."
+			      : "Your password is kept in your login keychain (Passwords).";
 #endif
 #ifdef HAVE_LIBSECRET
 	if (keyring_ok())
-		return "Your password is kept in your keyring.";
+		return signin ? "Your sign-in is kept in your keyring." : "Your password is kept in your keyring.";
 #endif
-	static char *s;
-	if (!s) {
+	static char *s[2];
+	if (!s[signin]) {
 		char *p = pw_path();
 		char *home = g_strdup(g_get_home_dir());
 		const char *shown = g_str_has_prefix(p, home) ? p + strlen(home) : p;
-		s = g_strdup_printf("There’s no keyring on this computer, so your password is kept in ~%s, a file only you "
-				    "can read. It isn’t encrypted: programs you run can read it.", shown);
+		s[signin] = g_strdup_printf("There’s no keyring on this computer, so your %s is kept in ~%s, a file only you "
+					    "can read. It isn’t encrypted: programs you run can read it.", what, shown);
 		g_free(p);
 		g_free(home);
 	}
-	return s;
+	return s[signin];
 }

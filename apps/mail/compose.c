@@ -438,6 +438,9 @@ static void on_sent(Event *e, gpointer u)
 		set_title(c);
 		if (e->cert && a)
 			cert_sheet(GTK_WINDOW(c->win), a, e->cert);
+		else if (e->code == 3 && a)
+			/* the password, app password or sign-in was refused: ask for it (then Send again) */
+			password_sheet(GTK_WINDOW(c->win), a, e->text);
 		else
 			message_dialog(GTK_WINDOW(c->win), GTK_MESSAGE_WARNING, "The message couldn’t be sent.", e->text);
 	} else {

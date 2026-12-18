@@ -7,6 +7,8 @@
 #                       WebKit, so it starts without loading it)
 #   make LIBSECRET=1    passwords in the keyring (Secret Service) when one runs
 #   make check          the tests that need no server (MIME, encodings, building)
+# oauth.conf: G4 Linux's registrations for signing in with Google and Microsoft
+# (docs/park/mail-oauth.md), installed empty until they exist.
 PREFIX ?= /usr
 LIBDIR ?= $(PREFIX)/lib
 DESTDIR ?=
@@ -20,7 +22,7 @@ LIBSECRET ?= 0
 
 BASE = glib-2.0 gio-2.0 sqlite3 openssl libcurl
 PKGS = gtk+-3.0 $(BASE)
-DEFS =
+DEFS = -DMAIL_OAUTH_CONF='"$(PREFIX)/share/g4linux/mail/oauth.conf"'
 ifeq ($(WEBKIT),1)
 PKGS += gmodule-2.0
 DEFS += -DHAVE_WEBKIT -DMAIL_WEB_MODULE='"$(LIBDIR)/g4-mail/g4-mail-web.so"'
@@ -42,7 +44,7 @@ endif
 override CFLAGS += -std=gnu11 -Wall -Wextra $(DEFS) $(shell $(PKG_CONFIG) --cflags $(PKGS))
 LDLIBS += $(shell $(PKG_CONFIG) --libs $(PKGS)) -lm
 
-CORE = util.c mime.c build.c tls.c imap.c smtp.c store.c account.c sync.c
+CORE = util.c mime.c build.c tls.c imap.c smtp.c store.c account.c oauth.c sync.c
 UI = main.c icons.c window.c viewer.c compose.c prefs.c notify.c contacts.c
 OBJ = $(CORE:.c=.o) $(UI:.c=.o)
 
@@ -73,6 +75,7 @@ install: g4-mail $(WEB)
 	install -Dm755 g4-mail $(DESTDIR)$(PREFIX)/bin/g4-mail
 	$(if $(WEB),install -Dm755 $(WEB) $(DESTDIR)$(LIBDIR)/g4-mail/$(WEB))
 	install -Dm644 g4-mail.desktop $(DESTDIR)$(PREFIX)/share/applications/g4-mail.desktop
+	install -Dm644 oauth.conf $(DESTDIR)$(PREFIX)/share/g4linux/mail/oauth.conf
 
 clean:
 	rm -f g4-mail g4-mail-web.so mail-test *.o

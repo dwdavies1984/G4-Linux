@@ -189,11 +189,7 @@ static gboolean is_net(GError *e)
 
 static Imap *open_imap(Worker *w, GError **err)
 {
-	char *pass = secret_lookup(w->a->id);
-	Imap *im = imap_connect(w->a->imap_host, w->a->imap_port, w->a->imap_sec == SEC_TLS,
-				w->a->imap_user && *w->a->imap_user ? w->a->imap_user : w->a->email, pass, err);
-	wipe_free(pass);
-	return im;
+	return account_imap_connect(w->a, err);
 }
 
 /* The worker's connection, made if need be. FALSE: none, and the problem reported. */
@@ -213,7 +209,7 @@ static gboolean ensure(Worker *w)
 			x->text = g_strdup(e->message);
 			post(x);
 			w->blocked = TRUE;
-		} else if (e->code == MAIL_ERR_AUTH || e->code == MAIL_ERR_NO_PASSWORD) {
+		} else if (e->code == MAIL_ERR_AUTH || e->code == MAIL_ERR_NO_PASSWORD || e->code == MAIL_ERR_SIGNIN) {
 			status(w, e->code, "%s", e->message);
 			w->blocked = TRUE;
 		} else if (e->code != MAIL_ERR_CANCELLED) {
@@ -1144,17 +1140,15 @@ typedef struct {
 static gpointer send_main(gpointer p)
 {
 	Send *s = p;
-	char *pass = secret_lookup(s->a->id);
 	GError *e = NULL;
 	Event *x = g_new0(Event, 1);
 	x->kind = EV_DONE;
 	x->acct = g_strdup(s->a->id);
-	gboolean ok = smtp_send(s->a->smtp_host, s->a->smtp_port, s->a->smtp_sec == SEC_TLS,
-				s->a->smtp_user && *s->a->smtp_user ? s->a->smtp_user : s->a->email, pass, s->a->email,
-				s->rcpts, s->msg, &e);
-	wipe_free(pass);
+	gboolean ok = account_smtp(s->a, s->rcpts, s->msg, &e);
 	if (!ok) {
-		x->code = e->code == MAIL_ERR_CERT ? 2 : 1;
+		/* 3: a sign-in problem, for compose to ask again */
+		x->code = e->code == MAIL_ERR_CERT ? 2
+			: e->code == MAIL_ERR_AUTH || e->code == MAIL_ERR_NO_PASSWORD || e->code == MAIL_ERR_SIGNIN ? 3 : 1;
 		x->text = g_strdup(e->message);
 		if (e->code == MAIL_ERR_CERT)
 			x->cert = conn_take_cert_problem();

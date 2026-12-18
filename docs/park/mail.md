@@ -76,6 +76,27 @@ anything is tried, and again whenever one of them refuses:
   SMTP and the worker). In the window (mail-app.sh with `G4MT_CA`): the sheet, a pasted normal password
   caught, the app password with spaces signing in, and the button opening Google's page.
 
+## Signing in with Google and Microsoft (2026-12-18)
+Built and tested against stand-ins; waiting only for G4 Linux's own registrations, which Dylan makes
+(docs/park/mail-oauth.md has the steps and how it works).
+- **What it is:** OAuth 2.0 in the default browser, with PKCE and a 127.0.0.1 loopback (oauth.c).
+  - Tokens come over Mail's own TLS. The refresh token goes in the login keychain; access tokens stay in
+    memory.
+  - XOAUTH2 for IMAP and SMTP, and OAUTHBEARER where only that is offered.
+- **Adding an account:** "Sign in with Google…" and "Sign in with Microsoft…", then the "Finish signing in
+  in Browser…" sheet, which has Cancel.
+- **When a sign-in ends:** "Sign in to Google again".
+- **oauth.conf ships empty:**
+  - Google accounts keep the app-password sheet.
+  - Outlook.com says its sign-in "arrives in an update".
+- **Fixed on the way:**
+  - imap_connect emptied the capability list before logging in, so Mail always used LOGIN and never
+    AUTHENTICATE PLAIN or SASL-IR.
+  - A sign-in thread's answer could run on that thread, which then joined itself; it is now always queued
+    on the main loop.
+- **Tests:** scripts/tests/mail-app-password.sh test runs `mail-test oauth` (43 checks) and
+  `mail-test oauth-off` (4). The window's sheets are in out/mail/oauth-*.png.
+
 ## Bugs found and fixed while testing
 - Unpadded base64 lost its end.
 - UTF-16 with no BOM was read in the host's byte order.
@@ -89,11 +110,9 @@ anything is tried, and again whenever one of them refuses:
 - GLib's figure-space padding of hours.
 
 ## Not done / not checked
-- **OAuth2** (Outlook.com needs it; Google and Yahoo would prefer it):
-  - our own client IDs (Google's mail scope means verification and a CASA assessment);
-  - a browser sign-in with a loopback redirect and PKCE;
-  - token storage and refresh;
-  - SASL XOAUTH2 or OAUTHBEARER in imap.c and smtp.c.
+- **OAuth2:** built (above). What's left is G4 Linux's registrations with Google and Microsoft, which are
+  Dylan's to make (docs/park/mail-oauth.md), and Google's verification, including a CASA assessment, before
+  it's open to everyone. Yahoo's OAuth isn't done: app passwords work there.
 - **The ebuild isn't test-built:** that needs `bin/forge overlay` (it rewrites every package's tarball and
   Manifest) and an emerge, neither of which I ran in the shared build root.
 - **Not run on a G4:** neither real hardware nor the emulated G4. The memory of WebKit's web process on

@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Sending, by SMTP submission (RFC 6409): TLS from the start on 465, or STARTTLS on
- * 587 (and then only if the server agrees: never in the clear), AUTH PLAIN or LOGIN,
- * one MAIL FROM, a RCPT TO for each person (Bcc included, though it isn't in the
+ * 587 (and then only if the server agrees: never in the clear), AUTH PLAIN or LOGIN
+ * (or, signed in with Google or Microsoft, an access token by XOAUTH2, or OAUTHBEARER
+ * where only that is offered), one MAIL FROM, a RCPT TO for each person (Bcc included, though it isn't in the
  * message), and the message with its lines dot-stuffed. The greeting names no
  * computer: Mail says EHLO [127.0.0.1], as privacy-minded mail programs do. */
 #include "mail.h"
@@ -127,8 +128,36 @@ static void smtp_free(Smtp *s)
 	g_free(s->host);
 }
 
+/* An access token: one line with the initial response; a refusal comes as a 334
+ * challenge (JSON, why), answered with an empty line (XOAUTH2) or ^A (OAUTHBEARER),
+ * then the 535. */
+static gboolean auth_bearer(Smtp *s, const char *mechs, const char *user, const char *token, int port, GError **err)
+{
+	gboolean xo = strstr(mechs, " XOAUTH2 ") != NULL, ob = strstr(mechs, " OAUTHBEARER ") != NULL;
+	if (!xo && !ob) {
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_AUTH, "%s doesn’t take a sign-in token (no XOAUTH2 or OAUTHBEARER).", s->host);
+		return FALSE;
+	}
+	char *raw = xo ? g_strdup_printf("user=%s\001auth=Bearer %s\001\001", user, token)
+		       : g_strdup_printf("n,a=%s,\001host=%s\001port=%d\001auth=Bearer %s\001\001", user, s->host, port, token);
+	char *b = g_base64_encode((guchar *)raw, strlen(raw));
+	wipe_free(raw);
+	dbg("C: AUTH %s ***", xo ? "XOAUTH2" : "OAUTHBEARER");
+	gboolean ok = conn_printf(s->c, err, "AUTH %s %s\r\n", xo ? "XOAUTH2" : "OAUTHBEARER", b) && reply(s, err);
+	wipe_free(b);
+	if (ok && s->code == 334) {
+		dbg("%s: the sign-in token was refused", s->host);
+		ok = conn_printf(s->c, err, "%s\r\n", xo ? "" : "AQ==") && reply(s, err);
+	}
+	if (ok && s->code / 100 != 2) {
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_AUTH, "%s", s->text->str);
+		ok = FALSE;
+	}
+	return ok;
+}
+
 static gboolean smtp_open(Smtp *s, const char *host, int port, gboolean tls, const char *user, const char *pass,
-			  GError **err)
+			  gboolean bearer, GError **err)
 {
 	s->line = g_string_new(NULL);
 	s->text = g_string_new(NULL);
@@ -164,7 +193,9 @@ static gboolean smtp_open(Smtp *s, const char *host, int port, gboolean tls, con
 	const char *auth = ext_arg(s, "AUTH");
 	char *mechs = auth ? g_strdup_printf(" %s ", auth) : g_strdup("");
 	gboolean ok;
-	if (strstr(mechs, " PLAIN ")) {
+	if (bearer) {
+		ok = auth_bearer(s, mechs, user, pass, port, err);
+	} else if (strstr(mechs, " PLAIN ")) {
 		gsize ul = strlen(user), pl = strlen(pass);
 		char *raw = g_malloc(ul + pl + 2);
 		raw[0] = 0;
@@ -193,19 +224,20 @@ static gboolean smtp_open(Smtp *s, const char *host, int port, gboolean tls, con
 	return ok;
 }
 
-gboolean smtp_check(const char *host, int port, gboolean tls, const char *user, const char *pass, GError **err)
+gboolean smtp_check(const char *host, int port, gboolean tls, const char *user, const char *pass, gboolean bearer,
+		    GError **err)
 {
 	Smtp s = {0};
-	gboolean ok = smtp_open(&s, host, port, tls, user, pass, err);
+	gboolean ok = smtp_open(&s, host, port, tls, user, pass, bearer, err);
 	smtp_free(&s);
 	return ok;
 }
 
-gboolean smtp_send(const char *host, int port, gboolean tls, const char *user, const char *pass, const char *from,
-		   GPtrArray *rcpts, GBytes *msg, GError **err)
+gboolean smtp_send(const char *host, int port, gboolean tls, const char *user, const char *pass, gboolean bearer,
+		   const char *from, GPtrArray *rcpts, GBytes *msg, GError **err)
 {
 	Smtp s = {0};
-	gboolean ok = smtp_open(&s, host, port, tls, user, pass, err);
+	gboolean ok = smtp_open(&s, host, port, tls, user, pass, bearer, err);
 	gsize n = 0;
 	const char *d = g_bytes_get_data(msg, &n);
 	if (ok) {

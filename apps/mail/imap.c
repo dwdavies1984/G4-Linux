@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The IMAP protocol (RFC 9051 and 3501), the part a mail program needs: logging in
  * (STARTTLS first where it isn't TLS from the start; AUTHENTICATE PLAIN or LOGIN,
- * only ever inside TLS), LIST with special-use folders and their counts, SELECT with
+ * only ever inside TLS; or, signed in with Google or Microsoft, an access token by
+ * SASL XOAUTH2, or OAUTHBEARER (RFC 7628) where only that is offered), LIST with special-use folders and their counts, SELECT with
  * CONDSTORE, UID SEARCH (ESEARCH when offered), FETCH of headers, structure, previews
  * and whole messages, STORE, MOVE (or COPY and EXPUNGE), APPEND, and IDLE.
  *
@@ -27,6 +28,9 @@ struct Imap {
 	gboolean readonly, expunged, idle_changed;
 	char *code;               /* the last tagged OK's response code: "APPENDUID 5 9" */
 	char *host;
+	int port;
+	gboolean have_line;       /* line holds the next one already (read, then handed back) */
+	guint caps_gen;           /* counts the times the server said its capabilities */
 };
 
 void node_free(Node *n)
@@ -71,6 +75,10 @@ static void skip_sp(Imap *im)
 static gboolean next_line(Imap *im, GError **err)
 {
 	im->pos = 0;
+	if (im->have_line) {
+		im->have_line = FALSE;
+		return TRUE;
+	}
 	return conn_read_line(im->c, im->line, -1, err);
 }
 
@@ -223,6 +231,7 @@ Node *imap_parse_string(const char *s, gsize len)
 
 static void set_caps(Imap *im, const char *list)
 {
+	im->caps_gen++;
 	g_ptr_array_set_size(im->caps, 0);
 	gchar **w = g_strsplit(list, " ", -1);
 	for (int i = 0; w[i]; i++)
@@ -484,6 +493,78 @@ static gboolean cmd_literal(Imap *im, const char *prefix, const char *data, gsiz
 
 /* ---- Logging in ---- */
 
+/* An access token (signed in with Google or Microsoft). XOAUTH2 is what both take and
+ * what every mail program sends them; OAUTHBEARER, the standard, where a server offers
+ * only that. A refused token comes back as a "+" challenge (JSON: Google's status
+ * "401" for one that has run out or was revoked), answered with an empty response
+ * (XOAUTH2) or ^A (OAUTHBEARER), and then the NO. */
+static gboolean authenticate_bearer(Imap *im, const char *user, const char *token, GError **err)
+{
+	gboolean xo = imap_has(im, "AUTH=XOAUTH2"), ob = imap_has(im, "AUTH=OAUTHBEARER");
+	if (!xo && !ob && cmd(im, NULL, NULL, NULL, "CAPABILITY")) {
+		/* (a greeting's capabilities may leave the AUTH= ones out, as Yahoo's do) */
+		xo = imap_has(im, "AUTH=XOAUTH2");
+		ob = imap_has(im, "AUTH=OAUTHBEARER");
+	}
+	if (!xo && !ob) {
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_AUTH, "%s doesn’t take a sign-in token (no XOAUTH2 or OAUTHBEARER).", im->host);
+		return FALSE;
+	}
+	char *raw = xo ? g_strdup_printf("user=%s\001auth=Bearer %s\001\001", user, token)
+		       : g_strdup_printf("n,a=%s,\001host=%s\001port=%d\001auth=Bearer %s\001\001", user, im->host, im->port, token);
+	char *b = g_base64_encode((guchar *)raw, strlen(raw));
+	wipe_free(raw);
+	const char *mech = xo ? "XOAUTH2" : "OAUTHBEARER";
+	gboolean ok;
+	GError *e = NULL;
+	if (imap_has(im, "SASL-IR")) {
+		char *c = g_strdup_printf("AUTHENTICATE %s %s", mech, b);
+		ok = send_cmd(im, c, TRUE, &e);
+		wipe_free(c);
+	} else {
+		char *c = g_strdup_printf("AUTHENTICATE %s", mech);
+		ok = send_cmd(im, c, FALSE, &e) && next_line(im, &e);
+		g_free(c);
+		if (ok && im->line->str[0] == '+')
+			ok = conn_printf(im->c, &e, "%s\r\n", b);
+		else if (ok)
+			im->have_line = TRUE;
+	}
+	wipe_free(b);
+	if (ok)
+		ok = next_line(im, &e);
+	if (ok && im->line->str[0] == '+') {
+		/* refused: what the server says why, for the log; then the NO */
+		gsize n = 0;
+		const char *ch = im->line->str + 1;
+		while (*ch == ' ')
+			ch++;
+		guchar *j = *ch ? g_base64_decode(ch, &n) : NULL;
+		char *js = j ? g_strndup((char *)j, n) : NULL;
+		char *st = js ? oauth_json_get(js, "status") : NULL;
+		dbg("%s: the sign-in token was refused (status %s)", im->host, st ? st : "?");
+		g_free(st);
+		g_free(js);
+		g_free(j);
+		ok = conn_printf(im->c, &e, "%s\r\n", xo ? "" : "AQ==");
+		if (ok && !finish(im, NULL, NULL, &e))
+			ok = FALSE;
+		else if (ok) {
+			g_set_error(&e, MAIL_ERROR, MAIL_ERR_AUTH, "%s refused the sign-in token.", im->host);
+			ok = FALSE;
+		}
+	} else if (ok) {
+		im->have_line = TRUE;
+		ok = finish(im, NULL, NULL, &e);
+	}
+	if (!ok) {
+		if (e && e->domain == MAIL_ERROR && e->code == MAIL_ERR_PROTO)
+			e->code = MAIL_ERR_AUTH;
+		g_propagate_error(err, e);
+	}
+	return ok;
+}
+
 static gboolean authenticate(Imap *im, const char *user, const char *pass, GError **err)
 {
 	if (imap_has(im, "LOGINDISABLED") && !imap_has(im, "AUTH=PLAIN")) {
@@ -555,12 +636,14 @@ static gboolean authenticate(Imap *im, const char *user, const char *pass, GErro
 	return ok;
 }
 
-Imap *imap_connect(const char *host, int port, gboolean tls, const char *user, const char *pass, GError **err)
+Imap *imap_connect(const char *host, int port, gboolean tls, const char *user, const char *pass, gboolean bearer,
+		   GError **err)
 {
 	Imap *im = g_new0(Imap, 1);
 	im->line = g_string_new(NULL);
 	im->caps = g_ptr_array_new_with_free_func(g_free);
 	im->host = g_strdup(host);
+	im->port = port;
 	im->c = conn_open(host, port, tls, 60, err);
 	if (!im->c)
 		goto fail;
@@ -600,11 +683,15 @@ Imap *imap_connect(const char *host, int port, gboolean tls, const char *user, c
 			g_set_error(err, MAIL_ERROR, MAIL_ERR_NO_PASSWORD, "No password.");
 			goto fail;
 		}
-		g_ptr_array_set_size(im->caps, 0);
-		if (!authenticate(im, user, pass, err))
+		/* (the capabilities before logging in choose how; after it, they may be more) */
+		guint gen = im->caps_gen;
+		if (!(bearer ? authenticate_bearer(im, user, pass, err) : authenticate(im, user, pass, err)))
 			goto fail;
-		if (!im->caps->len && !cmd(im, NULL, NULL, err, "CAPABILITY"))
-			goto fail;
+		if (im->caps_gen == gen) {
+			g_ptr_array_set_size(im->caps, 0);
+			if (!cmd(im, NULL, NULL, err, "CAPABILITY"))
+				goto fail;
+		}
 	}
 	if (imap_has(im, "ENABLE") && imap_has(im, "CONDSTORE"))
 		cmd(im, NULL, NULL, NULL, "ENABLE CONDSTORE");
