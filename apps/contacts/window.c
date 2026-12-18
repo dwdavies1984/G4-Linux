@@ -2,6 +2,8 @@
  * each account's and On My Mac's), the people in the middle with search above them, and
  * the card on the right. Drag a person onto a group to add them to it. */
 #include "contacts.h"
+#define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
+#include "g4menu.h"
 
 #include <string.h>
 
@@ -787,6 +789,72 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 	return FALSE;
 }
 
+/* ---- The menu bar's menus (g4menu.h): each item an action of Contacts' ---- */
+
+static void a_about(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; act_about(NULL, NULL); }
+static void a_prefs(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; prefs_open(GTK_WINDOW(main_window), 0); }
+static void a_accounts(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; prefs_open(GTK_WINDOW(main_window), 1); }
+static void a_quit(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; if (main_window) gtk_widget_destroy(main_window); }
+static void a_new(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; window_new_contact(FALSE); }
+static void a_new_company(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; window_new_contact(TRUE); }
+static void a_new_group(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; window_new_group(); }
+static void a_import(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; window_import(NULL); }
+static void a_export(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; act_export_all(NULL, NULL); }
+static void a_refresh(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; window_sync(TRUE); }
+static void a_find(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; gtk_widget_grab_focus(search); }
+
+/* Edit Card (Command-L) and Delete: the card shown, as the keys do */
+static void a_edit_card(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a; (void)v; (void)u;
+	if (cur_person)
+		card_edit(!card_editing());
+}
+
+static void a_delete(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a; (void)v; (void)u;
+	if (cur_person && !card_editing())
+		delete_contact(cur_person);
+}
+
+static const GActionEntry actions[] = {
+	{"about", a_about, NULL, NULL, NULL, {0}}, {"preferences", a_prefs, NULL, NULL, NULL, {0}},
+	{"accounts", a_accounts, NULL, NULL, NULL, {0}}, {"quit", a_quit, NULL, NULL, NULL, {0}},
+	{"close", a_quit, NULL, NULL, NULL, {0}},
+	{"new-contact", a_new, NULL, NULL, NULL, {0}}, {"new-company", a_new_company, NULL, NULL, NULL, {0}},
+	{"new-group", a_new_group, NULL, NULL, NULL, {0}}, {"import", a_import, NULL, NULL, NULL, {0}},
+	{"export", a_export, NULL, NULL, NULL, {0}}, {"refresh", a_refresh, NULL, NULL, NULL, {0}},
+	{"find", a_find, NULL, NULL, NULL, {0}}, {"edit-card", a_edit_card, NULL, NULL, NULL, {0}},
+	{"delete", a_delete, NULL, NULL, NULL, {0}},
+};
+
+static const G4Menu menu[] = {
+	{"Contacts", NULL, NULL},
+	{"About Contacts", "app.about", NULL}, {"-", NULL, NULL},
+	{"Preferences…", "app.preferences", "<Primary>comma"}, {"Accounts…", "app.accounts", NULL}, {"-", NULL, NULL},
+	{"Hide Contacts", "app.hide", "<Primary>h"}, {"-", NULL, NULL}, {"Quit Contacts", "app.quit", "<Primary>q"},
+	{"File", NULL, NULL},
+	{"New Contact", "app.new-contact", "<Primary>n"}, {"New Company", "app.new-company", NULL},
+	{"New Group", "app.new-group", "<Primary><Shift>n"}, {"-", NULL, NULL}, {"Close", "app.close", "<Primary>w"},
+	{"-", NULL, NULL}, {"Import…", "app.import", "<Primary>o"}, {"Export vCards…", "app.export", NULL},
+	{"-", NULL, NULL}, {"Refresh", "app.refresh", "<Primary>r"},
+	{"Edit", NULL, NULL},
+	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
+	{"Delete", "app.delete", NULL}, {"Select All", "app.select-all", "<Primary>a"}, {"-", NULL, NULL},
+	{"Edit Card", "app.edit-card", "<Primary>l"}, {"-", NULL, NULL}, {"Find", "app.find", "<Primary>f"},
+};
+
+static void menus_install(void)
+{
+	static gboolean done;
+	if (done)
+		return;
+	done = TRUE;
+	g_action_map_add_action_entries(G_ACTION_MAP(app), actions, G_N_ELEMENTS(actions), NULL);
+	g4_menus_set(app, menu, G_N_ELEMENTS(menu));
+}
+
 /* ---- The window ---- */
 
 static const char CSS[] =
@@ -897,6 +965,7 @@ void window_new(void)
 	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
 						  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 	g_object_unref(css);
+	menus_install();
 	main_window = gtk_application_window_new(app);
 	gtk_window_set_title(GTK_WINDOW(main_window), "Contacts");
 	gtk_window_set_icon_name(GTK_WINDOW(main_window), "g4-contacts");

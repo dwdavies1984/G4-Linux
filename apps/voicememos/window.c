@@ -8,6 +8,8 @@
  * Recording turns the right side into the recorder: the waveform as it comes, the time,
  * Pause and Done. The waveform canvases are dark in any look, as the Mac's are. */
 #include "voicememos.h"
+#define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
+#include "g4menu.h"
 
 #include <glib/gstdio.h>
 #include <math.h>
@@ -23,7 +25,7 @@ typedef enum { M_IDLE, M_RECORD, M_TRIM } Mode;
 typedef struct {
 	GtkApplication *app;
 	GtkWindow *win;
-	GtkWidget *menubar, *list, *search, *list_stack, *record, *pane_stack;
+	GtkWidget *list, *search, *list_stack, *record, *pane_stack;
 	GtkWidget *title, *date, *wave, *strip, *time, *controls;
 	GtkWidget *b_back, *b_play, *b_fwd, *b_pause, *b_done, *b_trim, *b_delete, *b_cancel, *b_apply;
 	GPtrArray *memos;
@@ -937,48 +939,49 @@ static void update_controls(void)
 
 static void cmd_close(void) { gtk_window_close(w.win); }
 
-static GtkWidget *item(GtkWidget *menu, const char *label, guint key, GdkModifierType mods, void (*cmd)(void))
-{
-	GtkWidget *i = gtk_menu_item_new_with_mnemonic(label);
-	if (key)
-		gtk_accel_label_set_accel(GTK_ACCEL_LABEL(gtk_bin_get_child(GTK_BIN(i))), key, mods);
-	if (cmd)
-		g_signal_connect_swapped(i, "activate", G_CALLBACK(cmd), NULL);
-	gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
-	return i;
-}
+/* The menu bar's menus (g4menu.h): each item an action of Voice Memos' */
+#define ACTION(name, cmd) \
+	static void act_##name(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; cmd(); }
+ACTION(record, cmd_record)
+ACTION(rename, cmd_rename)
+ACTION(show_in_files, cmd_show_in_files)
+ACTION(delete, cmd_delete)
+ACTION(close, cmd_close)
+ACTION(trim, cmd_trim)
+ACTION(play, cmd_play)
+ACTION(back, cmd_back)
+ACTION(ahead, cmd_ahead)
 
-static GtkWidget *submenu(GtkWidget *bar, const char *label)
-{
-	GtkWidget *i = gtk_menu_item_new_with_mnemonic(label);
-	GtkWidget *m = gtk_menu_new();
-	gtk_menu_item_set_submenu(GTK_MENU_ITEM(i), m);
-	gtk_menu_shell_append(GTK_MENU_SHELL(bar), i);
-	return m;
-}
+static const GActionEntry actions[] = {
+	{"new-recording", act_record, NULL, NULL, NULL, {0}}, {"rename", act_rename, NULL, NULL, NULL, {0}},
+	{"show-in-files", act_show_in_files, NULL, NULL, NULL, {0}}, {"delete", act_delete, NULL, NULL, NULL, {0}},
+	{"close", act_close, NULL, NULL, NULL, {0}}, {"quit", act_close, NULL, NULL, NULL, {0}},
+	{"trim", act_trim, NULL, NULL, NULL, {0}},
+	{"play-pause", act_play, NULL, NULL, NULL, {0}}, {"back", act_back, NULL, NULL, NULL, {0}},
+	{"ahead", act_ahead, NULL, NULL, NULL, {0}},
+};
 
-#define C GDK_CONTROL_MASK
+static const G4Menu menu[] = {
+	{"Voice Memos", NULL, NULL},
+	{"Hide Voice Memos", "app.hide", "<Primary>h"}, {"-", NULL, NULL},
+	{"Quit Voice Memos", "app.quit", "<Primary>q"},
+	{"File", NULL, NULL},
+	{"New Recording", "app.new-recording", "<Primary>n"}, {"Rename", "app.rename", "<Primary>r"},
+	{"Show in Files", "app.show-in-files", NULL}, {"-", NULL, NULL},
+	{"Delete", "app.delete", "<Primary>BackSpace"}, {"-", NULL, NULL}, {"Close", "app.close", "<Primary>w"},
+	{"Edit", NULL, NULL},
+	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
+	{"Select All", "app.select-all", "<Primary>a"}, {"-", NULL, NULL},
+	{"Trim Recording", "app.trim", "<Primary>t"},
+	{"Controls", NULL, NULL},
+	{"Play or Pause", "app.play-pause", "space"}, {"Back 15 Seconds", "app.back", "<Primary>Left"},
+	{"Ahead 15 Seconds", "app.ahead", "<Primary>Right"},
+};
 
-static GtkWidget *menus(void)
+static void menus_install(void)
 {
-	GtkWidget *bar = gtk_menu_bar_new();
-	GtkWidget *m = submenu(bar, "_File");
-	item(m, "New Recording", GDK_KEY_n, C, cmd_record);
-	item(m, "Rename", GDK_KEY_r, C, cmd_rename);
-	item(m, "Show in Files", 0, 0, cmd_show_in_files);
-	gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
-	item(m, "Delete", GDK_KEY_BackSpace, C, cmd_delete);
-	gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
-	item(m, "Close", GDK_KEY_w, C, cmd_close);
-	item(m, "Quit Voice Memos", GDK_KEY_q, C, cmd_close);
-	m = submenu(bar, "_Edit");
-	item(m, "Trim Recording", GDK_KEY_t, C, cmd_trim);
-	m = submenu(bar, "_Controls");
-	item(m, "Play or Pause", GDK_KEY_space, 0, cmd_play);
-	item(m, "Back 15 Seconds", GDK_KEY_Left, C, cmd_back);
-	item(m, "Ahead 15 Seconds", GDK_KEY_Right, C, cmd_ahead);
-	gtk_widget_show_all(bar);
-	return bar;
+	g_action_map_add_action_entries(G_ACTION_MAP(w.app), actions, G_N_ELEMENTS(actions), NULL);
+	g4_menus_set(w.app, menu, G_N_ELEMENTS(menu));
 }
 
 static gboolean on_key(GtkWidget *wd, GdkEventKey *e, gpointer u)
@@ -1065,11 +1068,8 @@ static void build(void)
 	w.win = GTK_WINDOW(win);
 	gtk_window_set_title(w.win, "Voice Memos");
 	gtk_window_set_default_size(w.win, 820, 520);
-	gtk_application_window_set_show_menubar(GTK_APPLICATION_WINDOW(win), FALSE);
 	add_class(win, "vm-window");
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-	w.menubar = menus();
-	gtk_box_pack_start(GTK_BOX(box), w.menubar, FALSE, FALSE, 0);
 
 	/* The recordings, and the record button. */
 	GtkWidget *side = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -1283,6 +1283,7 @@ static void on_startup(GApplication *app, gpointer u)
 	g_object_unref(p);
 	g_queue_init(&w.reading);
 	w.player = player_new(on_ended, NULL);
+	menus_install();
 	build();
 	rescan(NULL);
 	if (w.memos->len) {

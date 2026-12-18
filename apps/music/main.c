@@ -16,6 +16,7 @@
  * Settings in ~/.config/g4linux/music.conf.
  */
 #include "music.h"
+#include "g4menu.h"
 #include <locale.h>
 #include <math.h>
 #include <stdlib.h>
@@ -394,6 +395,9 @@ static void on_view(GtkToggleButton *b, gpointer data)
 		return;
 	g_free(view);
 	view = g_strdup(data);
+	GAction *a = g_action_map_lookup_action(G_ACTION_MAP(app), "view");   /* (View's tick) */
+	if (a)
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_string(view));
 	if (source == SRC_RADIO || source == SRC_CD) {
 		/* Back to the library, to see it this way. */
 		GtkListBoxRow *r = gtk_list_box_get_row_at_index(GTK_LIST_BOX(sidebar), 0);
@@ -713,6 +717,11 @@ static void on_volume(GtkRange *r, gpointer u)
 
 static void show_shuffle_repeat(void)
 {
+	GAction *a;   /* (Controls' ticks) */
+	if ((a = g_action_map_lookup_action(G_ACTION_MAP(app), "shuffle")))
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(player_shuffle));
+	if ((a = g_action_map_lookup_action(G_ACTION_MAP(app), "repeat")))
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_int32(player_repeat));
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(shuffle_btn), player_shuffle);
 	gtk_button_set_image(GTK_BUTTON(repeat_btn), icon_image(player_repeat == REPEAT_ONE ? "repeat-one" : "repeat", 16,
 								 player_repeat ? 0x0a78f0 : 0x4a4a4f));
@@ -1272,6 +1281,104 @@ static void on_eject(GtkButton *b, gpointer u)
 	cd_eject();
 }
 
+/* ---- The menu bar's menus (g4menu.h): each item an action of Music's ---- */
+
+#define ACTION(name, ...) \
+	static void a_##name(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; __VA_ARGS__; }
+ACTION(prefs, preferences())
+ACTION(quit, save_settings(); gtk_widget_destroy(app_window))
+ACTION(new_playlist, new_playlist(NULL))
+ACTION(import_cd, if (!cd_importing()) cd_import())
+ACTION(rescan, lib_scan())
+ACTION(remove, act_remove_from(NULL, NULL))
+ACTION(find, gtk_widget_grab_focus(search))
+ACTION(play, on_play())
+ACTION(next, player_next())
+ACTION(previous, player_previous())
+ACTION(reveal, act_reveal(NULL, NULL))
+ACTION(louder, gtk_range_set_value(GTK_RANGE(volume), gtk_range_get_value(GTK_RANGE(volume)) + 0.08))
+ACTION(quieter, gtk_range_set_value(GTK_RANGE(volume), gtk_range_get_value(GTK_RANGE(volume)) - 0.08))
+ACTION(info, act_info(NULL, NULL))
+ACTION(artwork, act_artwork(NULL, NULL))
+ACTION(shuffle, player_set_shuffle(!player_shuffle); show_shuffle_repeat())
+
+static void a_repeat(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a;
+	(void)u;
+	int r = g_variant_get_int32(v);
+	if (r >= REPEAT_OFF && r <= REPEAT_ONE) {
+		player_set_repeat((Repeat)r);
+		show_shuffle_repeat();
+	}
+}
+
+/* View > Songs, Albums, Covers: the library's, as Control-1 to 3 */
+static void a_view(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a;
+	(void)u;
+	if (source == SRC_RADIO || source == SRC_CD)
+		select_source(SRC_MUSIC);
+	ui_select_view(g_variant_get_string(v, NULL));
+}
+
+static const GActionEntry actions[] = {
+	{"preferences", a_prefs, NULL, NULL, NULL, {0}}, {"quit", a_quit, NULL, NULL, NULL, {0}},
+	{"close", a_quit, NULL, NULL, NULL, {0}}, {"new-playlist", a_new_playlist, NULL, NULL, NULL, {0}},
+	{"import-cd", a_import_cd, NULL, NULL, NULL, {0}}, {"look-for-music", a_rescan, NULL, NULL, NULL, {0}},
+	{"remove", a_remove, NULL, NULL, NULL, {0}}, {"find", a_find, NULL, NULL, NULL, {0}},
+	{"view", NULL, "s", "'songs'", a_view, {0}},
+	{"play", a_play, NULL, NULL, NULL, {0}}, {"next", a_next, NULL, NULL, NULL, {0}},
+	{"previous", a_previous, NULL, NULL, NULL, {0}}, {"reveal", a_reveal, NULL, NULL, NULL, {0}},
+	{"louder", a_louder, NULL, NULL, NULL, {0}}, {"quieter", a_quieter, NULL, NULL, NULL, {0}},
+	{"shuffle", NULL, NULL, "false", a_shuffle, {0}}, {"repeat", NULL, "i", "0", a_repeat, {0}},
+	{"album-info", a_info, NULL, NULL, NULL, {0}}, {"album-artwork", a_artwork, NULL, NULL, NULL, {0}},
+};
+
+static const G4Menu menu[] = {
+	{"Music", NULL, NULL},
+	{"Preferences…", "app.preferences", "<Primary>comma"}, {"-", NULL, NULL},
+	{"Hide Music", "app.hide", "<Primary>h"}, {"-", NULL, NULL}, {"Quit Music", "app.quit", "<Primary>q"},
+	{"File", NULL, NULL},
+	{"New Playlist…", "app.new-playlist", "<Primary>n"}, {"-", NULL, NULL},
+	{"Import CD", "app.import-cd", NULL}, {"Look for New Music", "app.look-for-music", NULL}, {"-", NULL, NULL},
+	{"Close", "app.close", "<Primary>w"},
+	{"Edit", NULL, NULL},
+	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
+	{"Remove from Playlist", "app.remove", "BackSpace"}, {"Select All", "app.select-all", "<Primary>a"},
+	{"-", NULL, NULL}, {"Find", "app.find", "<Primary>f"},
+	{"Song", NULL, NULL},
+	{"Get Album Info", "app.album-info", NULL}, {"Get Album Artwork", "app.album-artwork", NULL},
+	{"View", NULL, NULL},
+	{"Songs", "app.view::songs", "<Primary>1"}, {"Albums", "app.view::albums", "<Primary>2"},
+	{"Covers", "app.view::covers", "<Primary>3"},
+	{"Controls", NULL, NULL},
+	{"Play", "app.play", "space"}, {"Next", "app.next", "<Primary>Right"}, {"Previous", "app.previous", "<Primary>Left"},
+	{"Show Current Song", "app.reveal", "<Primary>l"}, {"-", NULL, NULL},
+	{"Increase Volume", "app.louder", "<Primary>Up"}, {"Decrease Volume", "app.quieter", "<Primary>Down"},
+	{"-", NULL, NULL}, {"Shuffle", "app.shuffle", "<Primary>s"},
+	{"{Repeat", NULL, NULL},
+	{"Off", "app.repeat(0)", NULL}, {"All", "app.repeat(1)", NULL}, {"One", "app.repeat(2)", NULL},
+	{"}", NULL, NULL},
+};
+
+static void menus_install(void)
+{
+	static gboolean done;
+	if (done)
+		return;
+	done = TRUE;
+	g_action_map_add_action_entries(G_ACTION_MAP(app), actions, G_N_ELEMENTS(actions), NULL);
+	g4_menus_set(app, menu, G_N_ELEMENTS(menu));
+	g_simple_action_set_state(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(app), "view")),
+				  g_variant_new_string(view ? view : "songs"));
+	g_simple_action_set_state(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(app), "shuffle")),
+				  g_variant_new_boolean(player_shuffle));
+	g_simple_action_set_state(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(app), "repeat")),
+				  g_variant_new_int32(player_repeat));
+}
+
 /* ---- Keys ---- */
 
 static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
@@ -1503,6 +1610,7 @@ static void build_window(void)
 {
 	/* The menu bar names the app from its window's class: Music. */
 	gdk_set_program_class(APP_NAME);
+	menus_install();
 	app_window = gtk_application_window_new(app);
 	gtk_window_set_title(GTK_WINDOW(app_window), APP_NAME);
 	gtk_window_set_role(GTK_WINDOW(app_window), "g4-music");

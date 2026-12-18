@@ -7,6 +7,7 @@
  * (~/.cache/g4linux/books: library.ini and the covers, as PNGs); a book read again only
  * when its file changes. ~/Books is watched: what's put there shows up. */
 #include "books.h"
+#include "g4menu.h"
 #include <glib/gstdio.h>
 #include <string.h>
 
@@ -793,6 +794,42 @@ static void on_side_header(GtkListBoxRow *row, GtkListBoxRow *before, gpointer u
 	}
 }
 
+/* ---- The menu bar's menus (g4menu.h): Books' own (app.*), the library window's (win.*); a book's window
+ * has its own (reader.c), and what one hasn't is dimmed there ---- */
+
+static void a_library(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; library_show(); }
+static void w_find(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; gtk_widget_grab_focus(search); }
+static void w_close(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; if (win) gtk_window_close(GTK_WINDOW(win)); }
+static void w_folder(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; on_show_folder(NULL, NULL); }
+
+static const GActionEntry win_actions[] = {
+	{"find", w_find, NULL, NULL, NULL, {0}}, {"close", w_close, NULL, NULL, NULL, {0}},
+	{"show-folder", w_folder, NULL, NULL, NULL, {0}},
+};
+
+static const G4Menu menu[] = {
+	{"Books", NULL, NULL},
+	{"Hide Books", "app.hide", "<Primary>h"}, {"-", NULL, NULL}, {"Quit Books", "app.quit", "<Primary>q"},
+	{"File", NULL, NULL},
+	{"Show Books Folder", "win.show-folder", NULL}, {"-", NULL, NULL}, {"Close", "win.close", "<Primary>w"},
+	{"Edit", NULL, NULL},
+	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
+	{"Select All", "app.select-all", "<Primary>a"}, {"-", NULL, NULL}, {"Find", "win.find", "<Primary>f"},
+	{"View", NULL, NULL},
+	{"Library", "app.library", "<Primary>l"}, {"-", NULL, NULL},
+	{"Bigger", "win.bigger", "<Primary>plus"}, {"Smaller", "win.smaller", "<Primary>minus"},
+	{"Go", NULL, NULL},
+	{"Next Page", "win.next-page", "Right"}, {"Previous Page", "win.previous-page", "Left"},
+	{"Beginning", "win.beginning", "Home"}, {"-", NULL, NULL}, {"Bookmark", "win.bookmark", "<Primary>d"},
+};
+
+void books_menus_install(void)
+{
+	static const GActionEntry app_actions[] = {{"library", a_library, NULL, NULL, NULL, {0}}};
+	g_action_map_add_action_entries(G_ACTION_MAP(app), app_actions, G_N_ELEMENTS(app_actions), NULL);
+	g4_menus_set(app, menu, G_N_ELEMENTS(menu));
+}
+
 void library_show(void)
 {
 	if (win) {
@@ -819,6 +856,7 @@ void library_show(void)
 		load_cached();
 	}
 	win = gtk_application_window_new(app);
+	g_action_map_add_action_entries(G_ACTION_MAP(win), win_actions, G_N_ELEMENTS(win_actions), NULL);
 	add_class(win, "g4-books");
 	gtk_window_set_title(GTK_WINDOW(win), "Books");
 	gtk_window_set_default_size(GTK_WINDOW(win), 940, 620);

@@ -668,12 +668,31 @@ static void on_from_changed(GtkComboBox *cb, Compose *c)
 	changed(c);
 }
 
+static void act_send(GSimpleAction *a, GVariant *v, gpointer c) { (void)a; (void)v; on_send(c); }
+static void act_attach(GSimpleAction *a, GVariant *v, gpointer c) { (void)a; (void)v; on_attach(c); }
+static void act_save_draft(GSimpleAction *a, GVariant *v, gpointer c) { (void)a; (void)v; save_draft(c); }
+
+/* Close, as Command-W: it asks about the draft first */
+static void act_close(GSimpleAction *a, GVariant *v, gpointer data)
+{
+	(void)a;
+	(void)v;
+	Compose *c = data;
+	if (!on_delete(c->win, NULL, c))
+		compose_destroy(c);
+}
+
 static Compose *compose_window(Account *a)
 {
 	Compose *c = g_new0(Compose, 1);
 	c->attach = g_ptr_array_new_with_free_func((GDestroyNotify)attach_free);
 	c->win = gtk_application_window_new(app);
-	gtk_application_window_set_show_menubar(GTK_APPLICATION_WINDOW(c->win), FALSE);
+	/* the menu bar's Send, Attach Files…, Save and Close are this window's (win.*) */
+	const GActionEntry actions[] = {
+		{"send", act_send, NULL, NULL, NULL, {0}}, {"attach", act_attach, NULL, NULL, NULL, {0}},
+		{"save-draft", act_save_draft, NULL, NULL, NULL, {0}}, {"close", act_close, NULL, NULL, NULL, {0}},
+	};
+	g_action_map_add_action_entries(G_ACTION_MAP(c->win), actions, G_N_ELEMENTS(actions), c);
 	add_class(c->win, "g4mail-aux");
 	add_class(c->win, "g4mail");
 	gtk_window_set_default_size(GTK_WINDOW(c->win), 660, 540);

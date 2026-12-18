@@ -7,6 +7,8 @@
  * touched while the window is hidden; numbers are made into text only for the rows on
  * screen, as they are drawn. */
 #include "activity.h"
+#define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
+#include "g4menu.h"
 
 #include <glib-unix.h>
 #include <math.h>
@@ -86,6 +88,7 @@ static struct {
 static void sync_rows(void);
 static void set_tab(int tab);
 static void set_needs(void);
+static void menus_sync(void);
 
 /* ---- Small things ---- */
 
@@ -404,6 +407,7 @@ static void sync_rows(void)
 	gboolean any = gtk_tree_selection_get_selected(W.sel, NULL, NULL);
 	gtk_widget_set_sensitive(W.stop, any);
 	gtk_widget_set_sensitive(W.info, any);
+	menus_sync();
 }
 
 /* The selected process: its PID and start time. */
@@ -606,6 +610,7 @@ static void sync_title(void)
 static void set_tab(int tab)
 {
 	W.tab = tab;
+	menus_sync();
 	for (int v = 0; v < N_V; v++)
 		gtk_tree_view_column_set_visible(W.cols[v], FALSE);
 	GtkTreeViewColumn *prev = NULL;
@@ -642,6 +647,7 @@ static void set_tab(int tab)
 static void set_show(int show)
 {
 	W.show = show;
+	menus_sync();
 	sync_title();
 	sync_rows();
 	settings_save();
@@ -650,6 +656,7 @@ static void set_show(int show)
 static void set_interval(int seconds)
 {
 	W.interval = seconds;
+	menus_sync();
 	restart_timer();
 	settings_save();
 }
@@ -729,6 +736,7 @@ static void on_selection(GtkTreeSelection *s, gpointer u)
 	gboolean any = gtk_tree_selection_get_selected(s, NULL, NULL);
 	gtk_widget_set_sensitive(W.stop, any);
 	gtk_widget_set_sensitive(W.info, any);
+	menus_sync();
 }
 
 /* ---- The action menu ---- */
@@ -1075,12 +1083,83 @@ static GtkWidget *toolbar(void)
 	return tb;
 }
 
+/* ---- The menu bar's menus (g4menu.h): each item an action of Activity Monitor's ---- */
+
+static void a_close(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; gtk_widget_destroy(GTK_WIDGET(W.win)); }
+static void a_quit(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; g_application_quit(G_APPLICATION(act_app)); }
+static void a_find(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; gtk_widget_grab_focus(W.search); }
+static void a_inspect(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; do_inspect(); }
+static void a_quit_process(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; do_quit(); }
+static void a_signal(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; do_signal(); }
+static void a_tab(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)u; int t = g_variant_get_int32(v); if (t >= 0 && t < N_TABS) set_tab(t); }
+static void a_show(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)u; int s = g_variant_get_int32(v); if (s >= SHOW_MINE && s <= SHOW_OTHERS && s != W.show) set_show(s); }
+static void a_interval(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)u; int i = g_variant_get_int32(v); if (i > 0 && i != W.interval) set_interval(i); }
+
+static const GActionEntry actions[] = {
+	{"close", a_close, NULL, NULL, NULL, {0}}, {"quit", a_quit, NULL, NULL, NULL, {0}},
+	{"find", a_find, NULL, NULL, NULL, {0}}, {"inspect", a_inspect, NULL, NULL, NULL, {0}},
+	{"quit-process", a_quit_process, NULL, NULL, NULL, {0}}, {"send-signal", a_signal, NULL, NULL, NULL, {0}},
+	{"tab", NULL, "i", "0", a_tab, {0}}, {"show", NULL, "i", "1", a_show, {0}},
+	{"interval", NULL, "i", "5", a_interval, {0}},
+};
+
+static const G4Menu menu[] = {
+	{"Activity Monitor", NULL, NULL},
+	{"Hide Activity Monitor", "app.hide", "<Primary>h"}, {"-", NULL, NULL},
+	{"Quit Activity Monitor", "app.quit", "<Primary>q"},
+	{"File", NULL, NULL},
+	{"Close", "app.close", "<Primary>w"},
+	{"Edit", NULL, NULL},
+	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
+	{"Select All", "app.select-all", "<Primary>a"}, {"-", NULL, NULL}, {"Find", "app.find", "<Primary>f"},
+	{"View", NULL, NULL},
+	{"CPU", "app.tab(0)", "<Primary>1"}, {"Memory", "app.tab(1)", "<Primary>2"}, {"Energy", "app.tab(2)", "<Primary>3"},
+	{"Disk", "app.tab(3)", "<Primary>4"}, {"Network", "app.tab(4)", "<Primary>5"}, {"-", NULL, NULL},
+	{"My Processes", "app.show(0)", NULL}, {"All Processes", "app.show(1)", NULL},
+	{"Other Users' Processes", "app.show(2)", NULL}, {"-", NULL, NULL},
+	{"{Update Frequency", NULL, NULL},
+	{"Very Often (1 sec)", "app.interval(1)", NULL}, {"Often (2 sec)", "app.interval(2)", NULL},
+	{"Normally (5 sec)", "app.interval(5)", NULL},
+	{"}", NULL, NULL},
+	{"-", NULL, NULL}, {"Inspect Process", "app.inspect", "<Primary>i"},
+	{"Quit Process…", "app.quit-process", "<Primary><Alt>q"}, {"Send Signal to Process…", "app.send-signal", NULL},
+};
+
+/* The menus' ticks, and what a process chosen allows */
+static void menus_sync(void)
+{
+	GActionMap *m = G_ACTION_MAP(act_app);
+	GAction *a;
+	if ((a = g_action_map_lookup_action(m, "tab")))
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_int32(W.tab));
+	if ((a = g_action_map_lookup_action(m, "show")))
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_int32(W.show));
+	if ((a = g_action_map_lookup_action(m, "interval")))
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_int32(W.interval));
+	gboolean any = W.sel && gtk_tree_selection_get_selected(W.sel, NULL, NULL);
+	static const char *const need[] = {"inspect", "quit-process", "send-signal"};
+	for (guint i = 0; i < G_N_ELEMENTS(need); i++)
+		if ((a = g_action_map_lookup_action(m, need[i])))
+			g_simple_action_set_enabled(G_SIMPLE_ACTION(a), any);
+}
+
+static void menus_install(void)
+{
+	static gboolean done;
+	if (done)
+		return;
+	done = TRUE;
+	g_action_map_add_action_entries(G_ACTION_MAP(act_app), actions, G_N_ELEMENTS(actions), NULL);
+	g4_menus_set(act_app, menu, G_N_ELEMENTS(menu));
+	menus_sync();
+}
+
 static void build(void)
 {
 	W.me = getuid();
+	menus_install();
 	GtkWidget *win = gtk_application_window_new(act_app);
 	W.win = GTK_WINDOW(win);
-	gtk_application_window_set_show_menubar(GTK_APPLICATION_WINDOW(win), FALSE);
 	act_add_class(win, "g4-activity");
 	gtk_window_set_icon_name(W.win, "g4-activity");
 	GdkRectangle wa = {0, 0, 1024, 740};

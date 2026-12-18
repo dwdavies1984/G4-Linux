@@ -5,6 +5,7 @@
  * toolbar: the views, + (add fonts), the tick (turn the font off or on), and Search. Fonts
  * dropped on the window are installed for you. */
 #include "fontbook.h"
+#include "g4menu.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -215,10 +216,13 @@ static void on_custom_changed(GtkTextBuffer *b, Win *w)
 	custom_font(w);
 }
 
+static void win_menus(Win *w);
+
 static void show(Win *w)
 {
 	gboolean any = w->family != NULL;
 	gtk_widget_set_sensitive(w->toggle, any);
+	win_menus(w);
 	if (any) {
 		gboolean on = w->face ? !w->face->disabled : w->family->off < (int)w->family->faces->len;
 		w->quiet = TRUE;
@@ -669,6 +673,87 @@ static void side_header(GtkListBoxRow *row, GtkListBoxRow *before, gpointer u)
 	}
 }
 
+/* ---- The menu bar's menus (g4menu.h): each item an action of the window's (win.*); a font file's window has
+ * Install Font of its own ---- */
+
+static void a_new(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; (void)v; (void)w; gtk_window_present(GTK_WINDOW(fontbook_window())); }
+static void a_add(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; (void)v; on_add(NULL, w); }
+static void a_close(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; (void)v; gtk_widget_destroy(((Win *)w)->win); }
+static void a_find(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; (void)v; gtk_widget_grab_focus(((Win *)w)->search); }
+static void a_remove(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; (void)v; remove_family(w); }
+static void a_bigger(GSimpleAction *a, GVariant *v, gpointer d) { (void)a; (void)v; Win *w = d; set_size(w, w->size + (w->size < 24 ? 2 : 6)); }
+static void a_smaller(GSimpleAction *a, GVariant *v, gpointer d) { (void)a; (void)v; Win *w = d; set_size(w, w->size - (w->size <= 24 ? 2 : 6)); }
+
+/* View > Sample... Info: as the toolbar's buttons */
+static void a_view(GSimpleAction *a, GVariant *v, gpointer d)
+{
+	(void)a;
+	Win *w = d;
+	int i = g_variant_get_int32(v);
+	if (i >= 0 && i < 4)
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w->views[i]), TRUE);
+}
+
+/* Edit > Turned On: the family (or face) chosen, as the toolbar's tick */
+static void a_on(GSimpleAction *a, GVariant *v, gpointer d)
+{
+	(void)a;
+	Win *w = d;
+	if (w->family)
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w->toggle), g_variant_get_boolean(v));
+}
+
+static const GActionEntry win_actions[] = {
+	{"new-window", a_new, NULL, NULL, NULL, {0}}, {"add-fonts", a_add, NULL, NULL, NULL, {0}},
+	{"close", a_close, NULL, NULL, NULL, {0}}, {"find", a_find, NULL, NULL, NULL, {0}},
+	{"remove", a_remove, NULL, NULL, NULL, {0}}, {"turned-on", NULL, NULL, "false", a_on, {0}},
+	{"view", NULL, "i", "0", a_view, {0}},
+	{"bigger", a_bigger, NULL, NULL, NULL, {0}}, {"smaller", a_smaller, NULL, NULL, NULL, {0}},
+};
+
+static const G4Menu menu[] = {
+	{"Font Book", NULL, NULL},
+	{"Hide Font Book", "app.hide", "<Primary>h"}, {"-", NULL, NULL}, {"Quit Font Book", "app.quit", "<Primary>q"},
+	{"File", NULL, NULL},
+	{"New Window", "win.new-window", NULL}, {"-", NULL, NULL}, {"Add Fonts…", "win.add-fonts", "<Primary>o"},
+	{"Install Font", "win.install", NULL}, {"-", NULL, NULL}, {"Close", "win.close", "<Primary>w"},
+	{"Edit", NULL, NULL},
+	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
+	{"Select All", "app.select-all", "<Primary>a"}, {"-", NULL, NULL},
+	{"Turned On", "win.turned-on", NULL}, {"Remove Font Family…", "win.remove", "BackSpace"},
+	{"-", NULL, NULL}, {"Find", "win.find", "<Primary>f"},
+	{"View", NULL, NULL},
+	{"Sample", "win.view(0)", "<Primary>1"}, {"Repertoire", "win.view(1)", "<Primary>2"},
+	{"Custom", "win.view(2)", "<Primary>3"}, {"Info", "win.view(3)", "<Primary>4"}, {"-", NULL, NULL},
+	{"Bigger", "win.bigger", "<Primary>plus"}, {"Smaller", "win.smaller", "<Primary>minus"},
+};
+
+/* The menus' ticks and what can be chosen, as the window is */
+static void win_menus(Win *w)
+{
+	GActionMap *m = G_ACTION_MAP(w->win);
+	GAction *a;
+	if ((a = g_action_map_lookup_action(m, "view")))
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_int32(w->view));
+	if ((a = g_action_map_lookup_action(m, "turned-on"))) {
+		g_simple_action_set_enabled(G_SIMPLE_ACTION(a), w->family != NULL);
+		if (w->family)
+			g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(
+				w->face ? !w->face->disabled : w->family->off < (int)w->family->faces->len));
+	}
+	if ((a = g_action_map_lookup_action(m, "remove")))
+		g_simple_action_set_enabled(G_SIMPLE_ACTION(a), w->family != NULL);
+}
+
+/* (once: the program's, whichever window comes first) */
+static void menus_once(void)
+{
+	static gboolean done;
+	if (!done)
+		g4_menus_set(app, menu, G_N_ELEMENTS(menu));
+	done = TRUE;
+}
+
 GtkWidget *fontbook_window(void)
 {
 	static gboolean listening;
@@ -676,9 +761,11 @@ GtkWidget *fontbook_window(void)
 		fonts_changed(refill_all);
 		listening = TRUE;
 	}
+	menus_once();
 	Win *w = g_new0(Win, 1);
 	w->size = 36;
 	w->win = gtk_application_window_new(app);
+	g_action_map_add_action_entries(G_ACTION_MAP(w->win), win_actions, G_N_ELEMENTS(win_actions), w);
 	add_class(w->win, "g4-fontbook");
 	gtk_window_set_default_size(GTK_WINDOW(w->win), 900, 600);
 	g_signal_connect(w->win, "destroy", G_CALLBACK(on_destroy), w);
@@ -841,6 +928,8 @@ static void on_install(GtkButton *b, FileWin *f)
 	g_free(bad);
 }
 
+static void f_install(GSimpleAction *a, GVariant *v, gpointer f) { (void)a; (void)v; if (gtk_widget_get_sensitive(((FileWin *)f)->button)) on_install(NULL, f); }
+
 static void file_free(FileWin *f)
 {
 	g_free(f->path);
@@ -856,7 +945,10 @@ GtkWidget *file_window(const char *path)
 	}
 	FileWin *f = g_new0(FileWin, 1);
 	f->path = g_strdup(path);
+	menus_once();
 	f->win = gtk_application_window_new(app);
+	static const GActionEntry file_actions[] = {{"install", f_install, NULL, NULL, NULL, {0}}};   /* (File > Install Font) */
+	g_action_map_add_action_entries(G_ACTION_MAP(f->win), file_actions, G_N_ELEMENTS(file_actions), f);
 	add_class(f->win, "g4-fontbook");
 	g_object_set_data_full(G_OBJECT(f->win), "file", f, (GDestroyNotify)file_free);
 	gtk_window_set_title(GTK_WINDOW(f->win), fam->name);

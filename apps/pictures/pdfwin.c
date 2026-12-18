@@ -1213,6 +1213,77 @@ static void on_menu_button(GtkButton *b, PWin *w)
 
 static void scroll_by(PWin *w, double dy) { gtk_adjustment_set_value(w->vadj, gtk_adjustment_get_value(w->vadj) + dy); }
 
+/* ---- The menu bar's menus: this window's actions (win.*), named as a picture window's (window.c has the
+ * menus); what a document hasn't (Slideshow, Move to Trash) is dimmed here ---- */
+
+#define PDF_ACTION(name, ...) \
+	static void p_##name(GSimpleAction *a, GVariant *v, gpointer data) { (void)a; (void)v; PWin *w = data; __VA_ARGS__; }
+PDF_ACTION(close, gtk_window_close(w->win))
+PDF_ACTION(save, if (w->dirty) doc_save(w->doc, NULL))
+PDF_ACTION(print, print_doc(w, NULL))
+PDF_ACTION(undo, if (w->undo_left) doc_undo(w->doc))
+PDF_ACTION(find, gtk_widget_grab_focus(w->search))
+PDF_ACTION(find_next, next_hit(w, 1))
+PDF_ACTION(find_previous, next_hit(w, -1))
+PDF_ACTION(actual, set_zoom(w, Z_FREE, 1))
+PDF_ACTION(fit, set_zoom(w, Z_PAGE, 0))
+PDF_ACTION(width, set_zoom(w, Z_WIDTH, 0))
+PDF_ACTION(zoom_in, zoom_by(w, 1.25))
+PDF_ACTION(zoom_out, zoom_by(w, 1 / 1.25))
+PDF_ACTION(previous, go_page(w, w->last_page - 1))
+PDF_ACTION(next, go_page(w, w->last_page + 1))
+PDF_ACTION(first, go_page(w, 0))
+PDF_ACTION(last, go_page(w, w->npages - 1))
+PDF_ACTION(rotate_left, doc_rotate(w->doc, w->last_page, -1))
+PDF_ACTION(rotate_right, doc_rotate(w->doc, w->last_page, 1))
+PDF_ACTION(markup, set_markup(w, !w->markup_on))
+PDF_ACTION(sidebar, gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w->b_side), !gtk_widget_get_visible(w->side)))
+
+/* Copy: a field's text while typing in one (Find), else the document's */
+static void p_copy(GSimpleAction *a, GVariant *v, gpointer data)
+{
+	(void)a;
+	(void)v;
+	PWin *w = data;
+	GtkWidget *f = gtk_window_get_focus(w->win);
+	if (f && GTK_IS_EDITABLE(f))
+		gtk_editable_copy_clipboard(GTK_EDITABLE(f));
+	else
+		copy_text(w);
+}
+
+/* The ticks, as the window is */
+static void pdf_menus(PWin *w)
+{
+	GAction *a;
+	if ((a = g_action_map_lookup_action(G_ACTION_MAP(w->win), "sidebar")))
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(gtk_widget_get_visible(w->side)));
+	if ((a = g_action_map_lookup_action(G_ACTION_MAP(w->win), "markup")))
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(w->markup_on));
+}
+
+static void pdf_actions_add(PWin *w)
+{
+	static const GActionEntry actions[] = {
+		{"close", p_close, NULL, NULL, NULL, {0}},
+		{"save", p_save, NULL, NULL, NULL, {0}}, {"print", p_print, NULL, NULL, NULL, {0}},
+		{"undo", p_undo, NULL, NULL, NULL, {0}}, {"copy", p_copy, NULL, NULL, NULL, {0}},
+		{"find", p_find, NULL, NULL, NULL, {0}}, {"find-next", p_find_next, NULL, NULL, NULL, {0}},
+		{"find-previous", p_find_previous, NULL, NULL, NULL, {0}},
+		{"actual-size", p_actual, NULL, NULL, NULL, {0}}, {"zoom-to-fit", p_fit, NULL, NULL, NULL, {0}},
+		{"zoom-to-width", p_width, NULL, NULL, NULL, {0}}, {"zoom-in", p_zoom_in, NULL, NULL, NULL, {0}},
+		{"zoom-out", p_zoom_out, NULL, NULL, NULL, {0}},
+		{"previous", p_previous, NULL, NULL, NULL, {0}}, {"next", p_next, NULL, NULL, NULL, {0}},
+		{"first", p_first, NULL, NULL, NULL, {0}}, {"last", p_last, NULL, NULL, NULL, {0}},
+		{"rotate-left", p_rotate_left, NULL, NULL, NULL, {0}}, {"rotate-right", p_rotate_right, NULL, NULL, NULL, {0}},
+		{"markup", NULL, NULL, "false", p_markup, {0}}, {"sidebar", NULL, NULL, "true", p_sidebar, {0}},
+	};
+	g_action_map_add_action_entries(G_ACTION_MAP(w->win), actions, G_N_ELEMENTS(actions), w);
+	g_signal_connect_swapped(w->b_side, "toggled", G_CALLBACK(pdf_menus), w);
+	g_signal_connect_swapped(w->b_markup, "toggled", G_CALLBACK(pdf_menus), w);
+	pdf_menus(w);
+}
+
 static gboolean on_key(GtkWidget *wd, GdkEventKey *e, PWin *w)
 {
 	(void)wd;
@@ -1543,7 +1614,6 @@ static gboolean pdf_open(GtkApplication *app, const char *path, gboolean markup,
 
 	GtkWidget *win = gtk_application_window_new(app);
 	w->win = GTK_WINDOW(win);
-	gtk_application_window_set_show_menubar(GTK_APPLICATION_WINDOW(win), FALSE);
 	add_class(win, "g4-pictures");
 	add_class(win, "g4-pdf");
 	gtk_window_set_icon_name(w->win, "g4-pictures");
@@ -1707,6 +1777,7 @@ static gboolean pdf_open(GtkApplication *app, const char *path, gboolean markup,
 	g_autofree char *title = g_strdup(w->name);
 	gtk_window_set_title(w->win, title);
 	w->doc = doc_open(path, &dh, w);
+	pdf_actions_add(w);
 	gtk_window_present(w->win);
 	gtk_widget_grab_focus(w->view);
 	if (markup)

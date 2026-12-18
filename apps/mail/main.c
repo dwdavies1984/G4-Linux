@@ -372,6 +372,7 @@ static void on_startup(GApplication *ga, gpointer u)
 	gdk_set_program_class(APP_NAME);
 	settings_load();
 	apply_appearance();
+	window_menus_install();
 	accounts_load();
 	notify_init();
 	for (guint i = 0; i < accounts->len; i++)

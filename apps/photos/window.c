@@ -5,6 +5,7 @@
  */
 #include "photos.h"
 #include "db.h"
+#include "g4menu.h"
 
 #include <glib/gstdio.h>
 #include <string.h>
@@ -411,6 +412,9 @@ static void set_view(int v)
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(view_btn[v]), TRUE);
 	setting = FALSE;
 	pset.view = v;
+	GAction *a = g_action_map_lookup_action(G_ACTION_MAP(app), "view");   /* (View's tick) */
+	if (a)
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_int32(v));
 }
 
 /* Years: a year opens Months there; Months: a month opens Days. */
@@ -1341,6 +1345,87 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 	return FALSE;
 }
 
+/* ---- The menu bar's menus (g4menu.h): each item an action of Photos' ---- */
+
+/* Those the right-click menu has (act), by its names: open, fav, rotate, edit, mail, remove, delete, slides */
+static void a_do(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a;
+	(void)u;
+	act(NULL, (gpointer)g_variant_get_string(v, NULL));
+}
+
+static void a_quit(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; gtk_window_close(GTK_WINDOW(main_window)); }
+static void a_new_album(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; new_album(FALSE); }
+static void a_find(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; gtk_widget_grab_focus(search); }
+static void a_info(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; on_info(GTK_BUTTON(info_btn), NULL); }
+
+static void a_zoom(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a;
+	(void)u;
+	gtk_range_set_value(GTK_RANGE(zoom), gtk_range_get_value(GTK_RANGE(zoom)) + g_variant_get_int32(v) * 0.1);
+}
+
+/* View > Years... All Photos: the Library's, as Command-1 to 4 */
+static void a_view(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a;
+	(void)u;
+	int k = g_variant_get_int32(v);
+	if (k < 0 || k > 3)
+		return;
+	source = S_LIBRARY;
+	gtk_entry_set_text(GTK_ENTRY(search), "");
+	set_view(k);
+	first_load = TRUE;
+	if (!g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(stack)), "viewer"))
+		gtk_stack_set_visible_child_name(GTK_STACK(stack), "grid");
+	show_source();
+	select_current();
+}
+
+static const GActionEntry actions[] = {
+	{"quit", a_quit, NULL, NULL, NULL, {0}}, {"close", a_quit, NULL, NULL, NULL, {0}},
+	{"new-album", a_new_album, NULL, NULL, NULL, {0}}, {"find", a_find, NULL, NULL, NULL, {0}},
+	{"info", a_info, NULL, NULL, NULL, {0}}, {"zoom", a_zoom, "i", NULL, NULL, {0}},
+	{"view", NULL, "i", "0", a_view, {0}}, {"do", a_do, "s", NULL, NULL, {0}},
+};
+
+static const G4Menu menu[] = {
+	{"Photos", NULL, NULL},
+	{"Hide Photos", "app.hide", "<Primary>h"}, {"-", NULL, NULL}, {"Quit Photos", "app.quit", "<Primary>q"},
+	{"File", NULL, NULL},
+	{"New Album…", "app.new-album", "<Primary>n"}, {"-", NULL, NULL},
+	{"Play Slideshow", "app.do::slides", NULL}, {"Share in Mail", "app.do::mail", NULL}, {"-", NULL, NULL},
+	{"Close", "app.close", "<Primary>w"},
+	{"Edit", NULL, NULL},
+	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
+	{"Delete Photo…", "app.do::delete", "BackSpace"}, {"Select All", "app.select-all", "<Primary>a"},
+	{"-", NULL, NULL}, {"Find", "app.find", "<Primary>f"},
+	{"Image", NULL, NULL},
+	{"Open", "app.do::open", NULL}, {"-", NULL, NULL},
+	{"Favourite", "app.do::fav", "period"}, {"Rotate Left", "app.do::rotate", "<Primary>r"}, {"-", NULL, NULL},
+	{"Edit in Pictures", "app.do::edit", NULL}, {"Remove from Album", "app.do::remove", NULL},
+	{"View", NULL, NULL},
+	{"Years", "app.view(0)", "<Primary>1"}, {"Months", "app.view(1)", "<Primary>2"},
+	{"Days", "app.view(2)", "<Primary>3"}, {"All Photos", "app.view(3)", "<Primary>4"}, {"-", NULL, NULL},
+	{"Zoom In", "app.zoom(1)", "<Primary>plus"}, {"Zoom Out", "app.zoom(-1)", "<Primary>minus"}, {"-", NULL, NULL},
+	{"Show Info", "app.info", "<Primary>i"},
+};
+
+static void menus_install(void)
+{
+	static gboolean done;
+	if (done)
+		return;
+	done = TRUE;
+	g_action_map_add_action_entries(G_ACTION_MAP(app), actions, G_N_ELEMENTS(actions), NULL);
+	g4_menus_set(app, menu, G_N_ELEMENTS(menu));
+	g_simple_action_set_state(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(app), "view")),
+				  g_variant_new_int32(pset.view));
+}
+
 static void on_grid_key(Grid *g, GdkEventKey *e)
 {
 	(void)g;
@@ -1515,6 +1600,7 @@ void window_new(void)
 						  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 	g_object_unref(css);
 
+	menus_install();
 	main_window = gtk_application_window_new(app);
 	gtk_window_set_title(GTK_WINDOW(main_window), "Photos");
 	gtk_window_set_icon_name(GTK_WINDOW(main_window), "g4-photos");

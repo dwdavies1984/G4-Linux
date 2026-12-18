@@ -9,6 +9,8 @@
  * come, go or change their names. Merge All Windows moves other windows' pages in.
  */
 #include "files.h"
+#define G4MENU_OWN_KEYS   /* (win_key reads them: Command or Control) */
+#include "g4menu.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -38,6 +40,7 @@ static void frames_merge(Win *w);
 static void tab_to_window(Win *w);
 static void next_tab(Win *w, int step);
 static void view_focus(Win *w);
+static void frame_menus(Frame *f);
 static GList *frames;
 static void sidebar_sync(Win *w);
 static void pathbar_update(Win *w);
@@ -1623,6 +1626,8 @@ static void win_do(Win *w, const char *a)
 	} else if (g_str_has_prefix(a, "view")) {
 		win_set_mode(w, (ViewMode)(a[4] - '0'));
 	}
+	if (w->frame && (!strcmp(a, "hidden") || !strcmp(a, "sidebar") || !strcmp(a, "preview")))
+		frame_menus(w->frame);
 }
 
 void win_action(Win *w, const char *action)
@@ -2001,6 +2006,8 @@ void win_set_mode(Win *w, ViewMode mode)
 	g_list_free_full(sel, g_object_unref);
 	view_focus(w);
 	win_selection_changed(w);
+	if (w->frame)
+		frame_menus(w->frame);
 }
 
 static void on_view_btn(GtkToggleButton *b, Win *w)
@@ -3085,6 +3092,8 @@ static void toggle_sidebar(Win *w)
 	else
 		w->side_pref = w->page_width < SIDE_SHOW_FROM ? SIDE_SHOWN : SIDE_AUTO;
 	gtk_widget_set_visible(w->side, w->side_pref != SIDE_HIDDEN);
+	if (w->frame)
+		frame_menus(w->frame);
 }
 
 /* The search button: the field comes back, taking room from what folds. */
@@ -3421,6 +3430,7 @@ static void frame_switch(Frame *f, Win *w)
 	gtk_window_set_title(GTK_WINDOW(f->window), w->title ? w->title : "Files");
 	frame_tabs_changed(w);
 	view_focus(w);
+	frame_menus(f);
 }
 
 void win_present(Win *w)
@@ -3671,16 +3681,179 @@ static gboolean first_frame(GtkWidget *wd, cairo_t *cr, gpointer u)
 	return FALSE;
 }
 
+/* ---- The menu bar's menus (g4menu.h): each item an action of the window's (win.*), for its tab in front ---- */
+
+/* Those win_do does by the same name */
+static void act_do(GSimpleAction *a, GVariant *v, gpointer f)
+{
+	(void)v;
+	if (((Frame *)f)->active)
+		win_do(((Frame *)f)->active, g_action_get_name(G_ACTION(a)));
+}
+
+static void act_find(GSimpleAction *a, GVariant *v, gpointer f) { (void)a; (void)v; if (((Frame *)f)->active) open_search(((Frame *)f)->active); }
+static void act_back(GSimpleAction *a, GVariant *v, gpointer f) { (void)a; (void)v; if (((Frame *)f)->active) go_back(((Frame *)f)->active); }
+static void act_forward(GSimpleAction *a, GVariant *v, gpointer f) { (void)a; (void)v; if (((Frame *)f)->active) go_forward(((Frame *)f)->active); }
+static void act_up(GSimpleAction *a, GVariant *v, gpointer f) { (void)a; (void)v; if (((Frame *)f)->active) go_up(((Frame *)f)->active); }
+static void act_prev_tab(GSimpleAction *a, GVariant *v, gpointer f) { (void)a; (void)v; if (((Frame *)f)->active) next_tab(((Frame *)f)->active, -1); }
+static void act_next_tab(GSimpleAction *a, GVariant *v, gpointer f) { (void)a; (void)v; if (((Frame *)f)->active) next_tab(((Frame *)f)->active, 1); }
+
+/* Go: the places with their own keys (win_key's) */
+static void act_go(GSimpleAction *a, GVariant *v, gpointer f)
+{
+	(void)a;
+	Win *w = ((Frame *)f)->active;
+	const char *p = g_variant_get_string(v, NULL);
+	if (!w)
+		return;
+	if (!strcmp(p, "recents") || !strcmp(p, "trash")) {
+		GFile *r = !strcmp(p, "trash") ? g_file_new_for_uri("trash:///") : virtual_place(-1);
+		win_go(w, r, TRUE, NULL);
+		g_object_unref(r);
+	} else if (!strcmp(p, "documents"))
+		go_special(w, G_USER_DIRECTORY_DOCUMENTS);
+	else if (!strcmp(p, "desktop"))
+		go_special(w, G_USER_DIRECTORY_DESKTOP);
+	else if (!strcmp(p, "downloads"))
+		go_special(w, G_USER_DIRECTORY_DOWNLOAD);
+	else if (!strcmp(p, "home"))
+		go_path(w, g_get_home_dir());
+	else if (!strcmp(p, "computer"))
+		go_path(w, "/");
+	else if (!strcmp(p, "applications"))
+		go_path(w, g_file_test("/Applications", G_FILE_TEST_IS_DIR) ? "/Applications" : "/usr/share/applications");
+}
+
+/* View > as Icons... and the ticks: the tab in front's */
+static void act_view(GSimpleAction *a, GVariant *v, gpointer f)
+{
+	(void)a;
+	int m = g_variant_get_int32(v);
+	if (((Frame *)f)->active && m >= 0 && m < 4)
+		win_set_mode(((Frame *)f)->active, (ViewMode)m);
+}
+
+static void act_toggle(GSimpleAction *a, GVariant *v, gpointer f)
+{
+	(void)v;
+	if (((Frame *)f)->active)
+		win_do(((Frame *)f)->active, g_action_get_name(G_ACTION(a)));   /* (sidebar, preview, hidden) */
+}
+
+/* Edit: a field's text while typing in one (the search), else the files */
+static void act_edit(GSimpleAction *a, GVariant *v, gpointer f)
+{
+	(void)v;
+	Win *w = ((Frame *)f)->active;
+	const char *n = g_action_get_name(G_ACTION(a));
+	GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(((Frame *)f)->window));
+	if (focus && GTK_IS_EDITABLE(focus)) {
+		GtkEditable *e = GTK_EDITABLE(focus);
+		if (!strcmp(n, "cut"))
+			gtk_editable_cut_clipboard(e);
+		else if (!strcmp(n, "copy"))
+			gtk_editable_copy_clipboard(e);
+		else if (!strcmp(n, "paste"))
+			gtk_editable_paste_clipboard(e);
+		else
+			gtk_editable_select_region(e, 0, -1);
+	} else if (w && strcmp(n, "cut"))
+		win_do(w, n);   /* (copy, paste, select-all: Files has no Cut of files, as Finder hasn't) */
+}
+
+static const GActionEntry frame_actions[] = {
+	{"new-window", act_do, NULL, NULL, NULL, {0}}, {"new-folder", act_do, NULL, NULL, NULL, {0}},
+	{"new-tab", act_do, NULL, NULL, NULL, {0}}, {"open", act_do, NULL, NULL, NULL, {0}},
+	{"close-tab", act_do, NULL, NULL, NULL, {0}}, {"info", act_do, NULL, NULL, NULL, {0}},
+	{"rename", act_do, NULL, NULL, NULL, {0}}, {"compress", act_do, NULL, NULL, NULL, {0}},
+	{"duplicate", act_do, NULL, NULL, NULL, {0}}, {"quickview", act_do, NULL, NULL, NULL, {0}},
+	{"trash", act_do, NULL, NULL, NULL, {0}}, {"eject", act_do, NULL, NULL, NULL, {0}},
+	{"tags", act_do, NULL, NULL, NULL, {0}}, {"preferences", act_do, NULL, NULL, NULL, {0}},
+	{"empty-trash", act_do, NULL, NULL, NULL, {0}}, {"view-options", act_do, NULL, NULL, NULL, {0}},
+	{"merge", act_do, NULL, NULL, NULL, {0}}, {"tab-window", act_do, NULL, NULL, NULL, {0}},
+	{"find", act_find, NULL, NULL, NULL, {0}},
+	{"cut", act_edit, NULL, NULL, NULL, {0}}, {"copy", act_edit, NULL, NULL, NULL, {0}},
+	{"paste", act_edit, NULL, NULL, NULL, {0}}, {"select-all", act_edit, NULL, NULL, NULL, {0}},
+	{"view", NULL, "i", "0", act_view, {0}},
+	{"sidebar", NULL, NULL, "true", act_toggle, {0}}, {"preview", NULL, NULL, "false", act_toggle, {0}},
+	{"hidden", NULL, NULL, "false", act_toggle, {0}},
+	{"back", act_back, NULL, NULL, NULL, {0}}, {"forward", act_forward, NULL, NULL, NULL, {0}},
+	{"enclosing", act_up, NULL, NULL, NULL, {0}}, {"go", act_go, "s", NULL, NULL, {0}},
+	{"previous-tab", act_prev_tab, NULL, NULL, NULL, {0}}, {"next-tab", act_next_tab, NULL, NULL, NULL, {0}},
+};
+
+static const G4Menu menu[] = {
+	{"Files", NULL, NULL},
+	{"Preferences…", "win.preferences", "<Primary>comma"}, {"-", NULL, NULL},
+	{"Empty Trash…", "win.empty-trash", "<Primary><Shift>BackSpace"}, {"-", NULL, NULL},
+	{"Hide Files", "app.hide", "<Primary>h"},
+	{"File", NULL, NULL},
+	{"New Window", "win.new-window", "<Primary>n"}, {"New Folder", "win.new-folder", "<Primary><Shift>n"},
+	{"New Tab", "win.new-tab", "<Primary>t"}, {"Open", "win.open", "<Primary>o"},
+	{"Close Window", "win.close-tab", "<Primary>w"}, {"-", NULL, NULL},
+	{"Get Info", "win.info", "<Primary>i"}, {"Rename", "win.rename", NULL}, {"Compress", "win.compress", NULL},
+	{"Duplicate", "win.duplicate", "<Primary>d"}, {"Quick Look", "win.quickview", "<Primary>y"},
+	{"-", NULL, NULL}, {"Move to Trash", "win.trash", "<Primary>BackSpace"}, {"-", NULL, NULL},
+	{"Eject", "win.eject", "<Primary>e"}, {"-", NULL, NULL}, {"Find", "win.find", "<Primary>f"},
+	{"-", NULL, NULL}, {"Tags…", "win.tags", NULL},
+	{"Edit", NULL, NULL},
+	{"Cut", "win.cut", "<Primary>x"}, {"Copy", "win.copy", "<Primary>c"}, {"Paste", "win.paste", "<Primary>v"},
+	{"Select All", "win.select-all", "<Primary>a"},
+	{"View", NULL, NULL},
+	{"as Icons", "win.view(0)", "<Primary>1"}, {"as List", "win.view(1)", "<Primary>2"},
+	{"as Columns", "win.view(2)", "<Primary>3"}, {"as Gallery", "win.view(3)", "<Primary>4"}, {"-", NULL, NULL},
+	{"Show Sidebar", "win.sidebar", "<Primary><Alt>s"}, {"Show Preview", "win.preview", "<Primary><Shift>p"},
+	{"Show Hidden Files", "win.hidden", "<Primary><Shift>period"}, {"-", NULL, NULL},
+	{"Show View Options", "win.view-options", "<Primary>j"},
+	{"Go", NULL, NULL},
+	{"Back", "win.back", "<Primary>bracketleft"}, {"Forward", "win.forward", "<Primary>bracketright"},
+	{"Enclosing Folder", "win.enclosing", "<Primary>Up"}, {"-", NULL, NULL},
+	{"Recents", "win.go::recents", "<Primary><Shift>f"}, {"Documents", "win.go::documents", "<Primary><Shift>o"},
+	{"Desktop", "win.go::desktop", "<Primary><Shift>d"}, {"Downloads", "win.go::downloads", "<Primary><Shift>l"},
+	{"Home", "win.go::home", "<Primary><Shift>h"}, {"Computer", "win.go::computer", "<Primary><Shift>c"},
+	{"Applications", "win.go::applications", "<Primary><Shift>a"}, {"-", NULL, NULL},
+	{"Trash", "win.go::trash", "<Primary><Shift>t"},
+	{"Window", NULL, NULL},
+	{"Minimise", "app.minimise", "<Primary>m"}, {"Zoom", "app.zoom", NULL}, {"-", NULL, NULL},
+	{"Show Previous Tab", "win.previous-tab", "<Primary><Shift>Tab"}, {"Show Next Tab", "win.next-tab", "<Primary>Tab"},
+	{"-", NULL, NULL},
+	{"Move Tab to New Window", "win.tab-window", NULL}, {"Merge All Windows", "win.merge", NULL},
+};
+
+/* The menus' ticks, as the window's tab in front is */
+static void frame_menus(Frame *f)
+{
+	Win *w = f->active;
+	if (!w || !f->window)
+		return;
+	GActionMap *m = G_ACTION_MAP(f->window);
+	GAction *a;
+	if ((a = g_action_map_lookup_action(m, "view")))
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_int32(w->mode));
+	if ((a = g_action_map_lookup_action(m, "sidebar")) && w->side)
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(gtk_widget_get_visible(w->side)));
+	if ((a = g_action_map_lookup_action(m, "preview")))
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(w->show_preview[w->mode]));
+	if ((a = g_action_map_lookup_action(m, "hidden")))
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(w->show_hidden));
+}
+
+/* (once, for every window: the menu bar's model is the program's) */
+void files_menus_install(void)
+{
+	g4_menus_set(app, menu, G_N_ELEMENTS(menu));
+}
+
 static Frame *frame_new(void)
 {
 	Frame *f = g_new0(Frame, 1);
-	f->window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	f->window = gtk_application_window_new(app);
+	g_action_map_add_action_entries(G_ACTION_MAP(f->window), frame_actions, G_N_ELEMENTS(frame_actions), f);
 	add_class(f->window, "g4-files");
 	int ww = 880, wh = 540;
 	first_window_size(&ww, &wh);
 	gtk_window_set_default_size(GTK_WINDOW(f->window), ww, wh);
 	gtk_window_set_icon_name(GTK_WINDOW(f->window), "g4-files");
-	gtk_application_add_window(app, GTK_WINDOW(f->window));
 	g_signal_connect(f->window, "destroy", G_CALLBACK(on_frame_destroy), f);
 	g_signal_connect(f->window, "key-press-event", G_CALLBACK(on_frame_key), f);
 	g_signal_connect(f->window, "focus-in-event", G_CALLBACK(on_frame_focus), f);

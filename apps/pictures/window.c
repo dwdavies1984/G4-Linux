@@ -5,6 +5,8 @@
 #include "pictures.h"
 #include "imgmarkup.h"
 #include "pdf.h"
+#define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
+#include "g4menu.h"
 
 #include <gmodule.h>
 #include <math.h>
@@ -47,6 +49,8 @@ Settings settings = {TRUE, FALSE, 4};
 
 static void show_index(Win *w, int i);
 static void set_fullscreen(Win *w, gboolean on);
+static void win_menus(Win *w);
+static void win_actions_add(Win *w);
 static void sync_info(Win *w);
 
 /* ---- Settings: ~/.config/g4linux/pictures.conf ---- */
@@ -595,6 +599,7 @@ static void slide_restart(Win *w)
 static void set_slideshow(Win *w, gboolean on)
 {
 	w->slideshow = on;
+	win_menus(w);
 	if (on)
 		set_fullscreen(w, TRUE);
 	slide_restart(w);
@@ -624,6 +629,7 @@ static void set_fullscreen(Win *w, gboolean on)
 	if (on == w->fullscreen)
 		return;
 	w->fullscreen = on;
+	win_menus(w);
 	gtk_widget_set_visible(w->toolbar, !on);
 	gtk_widget_set_visible(w->status, !on);
 	gtk_widget_set_visible(w->side, !on && settings.sidebar && w->paths->len > 1);
@@ -1704,7 +1710,6 @@ static Win *win_new(GPtrArray *paths, int index)
 
 	GtkWidget *win = gtk_application_window_new(pics_app);
 	w->win = GTK_WINDOW(win);
-	gtk_application_window_set_show_menubar(GTK_APPLICATION_WINDOW(win), FALSE);
 	add_class(win, "g4-pictures");
 	gtk_window_set_icon_name(w->win, "g4-pictures");
 	gtk_window_set_title(w->win, "Pictures");
@@ -1855,6 +1860,7 @@ static Win *win_new(GPtrArray *paths, int index)
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w->b_info), settings.info);
 	w->syncing = FALSE;
 	gtk_widget_grab_focus(view_widget(w->view));
+	win_actions_add(w);
 	set_list(w, paths, index);
 	return w;
 }
@@ -2135,8 +2141,110 @@ static const char CSS[] =
 	".g4-pictures .markup-bar button.suggested-action { padding: 0 12px; color: #ffffff; }"
 	".g4-pictures .markup-bar button.suggested-action label { color: #ffffff; }";
 
+/* ---- The menu bar's menus (g4menu.h): each item an action of the window's (win.*); a PDF's window has
+ * its own of the same names (pdfwin.c), and what one hasn't is dimmed there ---- */
+
+#define WIN_ACTION(name, ...) \
+	static void a_##name(GSimpleAction *a, GVariant *v, gpointer data) { (void)a; (void)v; Win *w = data; __VA_ARGS__; }
+WIN_ACTION(close, gtk_widget_destroy(GTK_WIDGET(w->win)))
+WIN_ACTION(save, save_rotated(w))
+WIN_ACTION(copy, copy_picture(w))
+WIN_ACTION(trash, move_to_trash(w))
+WIN_ACTION(actual, view_actual(w->view))
+WIN_ACTION(fit, view_fit(w->view))
+WIN_ACTION(zoom_in, view_zoom_in(w->view))
+WIN_ACTION(zoom_out, view_zoom_out(w->view))
+WIN_ACTION(previous, go(w, -1); slide_restart(w))
+WIN_ACTION(next, go(w, 1); slide_restart(w))
+WIN_ACTION(first, show_index(w, 0))
+WIN_ACTION(last, show_index(w, (int)w->paths->len - 1))
+WIN_ACTION(rotate_left, turn(w, 3))
+WIN_ACTION(rotate_right, turn(w, 1))
+WIN_ACTION(slideshow, set_slideshow(w, !w->slideshow))
+WIN_ACTION(fullscreen, set_fullscreen(w, !w->fullscreen))
+WIN_ACTION(markup, set_markup(w, w->im == NULL))
+WIN_ACTION(sidebar, settings.sidebar = !gtk_widget_get_visible(w->side); set_sidebar(w, settings.sidebar); settings_save())
+WIN_ACTION(inspector, settings.info = !gtk_widget_get_visible(w->info); set_info(w, settings.info); settings_save())
+
+static const GActionEntry win_actions[] = {
+	{"close", a_close, NULL, NULL, NULL, {0}},
+	{"save", a_save, NULL, NULL, NULL, {0}}, {"copy", a_copy, NULL, NULL, NULL, {0}},
+	{"trash", a_trash, NULL, NULL, NULL, {0}},
+	{"actual-size", a_actual, NULL, NULL, NULL, {0}}, {"zoom-to-fit", a_fit, NULL, NULL, NULL, {0}},
+	{"zoom-in", a_zoom_in, NULL, NULL, NULL, {0}}, {"zoom-out", a_zoom_out, NULL, NULL, NULL, {0}},
+	{"previous", a_previous, NULL, NULL, NULL, {0}}, {"next", a_next, NULL, NULL, NULL, {0}},
+	{"first", a_first, NULL, NULL, NULL, {0}}, {"last", a_last, NULL, NULL, NULL, {0}},
+	{"rotate-left", a_rotate_left, NULL, NULL, NULL, {0}}, {"rotate-right", a_rotate_right, NULL, NULL, NULL, {0}},
+	{"slideshow", NULL, NULL, "false", a_slideshow, {0}}, {"fullscreen", NULL, NULL, "false", a_fullscreen, {0}},
+	{"markup", NULL, NULL, "false", a_markup, {0}}, {"sidebar", NULL, NULL, "false", a_sidebar, {0}},
+	{"inspector", NULL, NULL, "false", a_inspector, {0}},
+};
+
+static const G4Menu menu[] = {
+	{"Pictures", NULL, NULL},
+	{"Hide Pictures", "app.hide", "<Primary>h"}, {"-", NULL, NULL}, {"Quit Pictures", "app.quit", "<Primary>q"},
+	{"File", NULL, NULL},
+	{"Open…", "app.open", "<Primary>o"}, {"-", NULL, NULL}, {"Close", "win.close", "<Primary>w"},
+	{"Save", "win.save", "<Primary>s"}, {"-", NULL, NULL}, {"Print…", "win.print", "<Primary>p"},
+	{"Edit", NULL, NULL},
+	{"Undo", "win.undo", "<Primary>z"}, {"-", NULL, NULL}, {"Copy", "win.copy", "<Primary>c"},
+	{"-", NULL, NULL}, {"Move to Trash", "win.trash", "<Primary>BackSpace"}, {"-", NULL, NULL},
+	{"{Find", NULL, NULL},
+	{"Find…", "win.find", "<Primary>f"}, {"Find Next", "win.find-next", "<Primary>g"},
+	{"Find Previous", "win.find-previous", "<Primary><Shift>g"},
+	{"}", NULL, NULL},
+	{"View", NULL, NULL},
+	{"Sidebar", "win.sidebar", "F9"}, {"-", NULL, NULL},
+	{"Actual Size", "win.actual-size", "<Primary>0"}, {"Zoom to Fit", "win.zoom-to-fit", "<Primary>9"},
+	{"Zoom to Width", "win.zoom-to-width", "<Primary>8"}, {"Zoom In", "win.zoom-in", "<Primary>plus"},
+	{"Zoom Out", "win.zoom-out", "<Primary>minus"}, {"-", NULL, NULL},
+	{"Slideshow", "win.slideshow", "F5"}, {"Full Screen", "win.fullscreen", "<Primary><Shift>f"},
+	{"Go", NULL, NULL},
+	{"Previous", "win.previous", "Left"}, {"Next", "win.next", "Right"}, {"-", NULL, NULL},
+	{"First", "win.first", "Home"}, {"Last", "win.last", "End"},
+	{"Tools", NULL, NULL},
+	{"Show Inspector", "win.inspector", "<Primary>i"}, {"-", NULL, NULL},
+	{"Rotate Left", "win.rotate-left", "<Primary>l"}, {"Rotate Right", "win.rotate-right", "<Primary>r"},
+	{"-", NULL, NULL}, {"Show Markup Toolbar", "win.markup", "<Primary><Shift>a"},
+};
+
+static void win_actions_add(Win *w)
+{
+	g_action_map_add_action_entries(G_ACTION_MAP(w->win), win_actions, G_N_ELEMENTS(win_actions), w);
+	/* (the ticks follow the toolbar's buttons, which the keys and clicks keep in step) */
+	g_signal_connect_swapped(w->b_side, "toggled", G_CALLBACK(win_menus), w);
+	g_signal_connect_swapped(w->b_info, "toggled", G_CALLBACK(win_menus), w);
+	g_signal_connect_swapped(w->b_markup, "toggled", G_CALLBACK(win_menus), w);
+	win_menus(w);
+}
+
+/* File > Open…: Pictures' own (a PDF's window as well), over the window in front */
+static void a_app_open(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a; (void)v; (void)u;
+	pics_open_dialog(gtk_application_get_active_window(pics_app));
+}
+
+/* The menus' ticks, as the window is */
+static void win_menus(Win *w)
+{
+	GActionMap *m = G_ACTION_MAP(w->win);
+	const struct { const char *name; gboolean on; } now[] = {
+		{"sidebar", w->side && gtk_widget_get_visible(w->side)}, {"inspector", w->info && gtk_widget_get_visible(w->info)},
+		{"markup", w->im != NULL}, {"slideshow", w->slideshow}, {"fullscreen", w->fullscreen},
+	};
+	for (guint i = 0; i < G_N_ELEMENTS(now); i++) {
+		GAction *a = g_action_map_lookup_action(m, now[i].name);
+		if (a)
+			g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(now[i].on));
+	}
+}
+
 void pics_startup(void)
 {
+	static const GActionEntry app_actions[] = {{"open", a_app_open, NULL, NULL, NULL, {0}}};
+	g_action_map_add_action_entries(G_ACTION_MAP(pics_app), app_actions, G_N_ELEMENTS(app_actions), NULL);
+	g4_menus_set(pics_app, menu, G_N_ELEMENTS(menu));
 	thumbs_init(on_thumb);
 	g4_colour_fallback();
 	css = gtk_css_provider_new();

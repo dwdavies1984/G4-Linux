@@ -5,6 +5,7 @@
  * grey keys and an orange column of operations, the one waiting lit white. The keys
  * never take the keyboard's focus, so Return is always =. */
 #include "calculator.h"
+#include "g4menu.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -149,9 +150,7 @@ typedef struct {
 
 typedef struct {
 	GtkWindow *win;
-	GtkWidget *box, *menubar, *display, *bits, *strip, *grid;
-	GtkWidget *m_mode[MODE_COUNT], *m_seps, *m_deg, *m_rad, *m_tape;
-	GtkWidget *m_places_menu, *m_places[17];   /* Auto, then 0-15 */
+	GtkWidget *box, *display, *bits, *strip, *grid;
 	GtkWidget *b_base[3], *b_bits[4], *b_signed;
 	GPtrArray *keys;
 	gboolean syncing;
@@ -170,6 +169,7 @@ static const int BASES[3] = {16, 10, 8};
 static const int WORDS[4] = {8, 16, 32, 64};
 
 static void refresh(void);
+static void menus_refresh(void);
 static void build_mode(void);
 
 /* ---- Settings: ~/.config/g4linux/calculator.conf ---- */
@@ -659,17 +659,7 @@ static void refresh(void)
 			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(W->b_bits[i]), WORDS[i] == calc.bits);
 		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(W->b_signed), calc.is_signed);
 	}
-	for (int i = 0; i < MODE_COUNT; i++)
-		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(W->m_mode[i]), calc.mode == i);
-	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(W->m_seps), calc.seps);
-	for (int i = 0; i < 17; i++)
-		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(W->m_places[i]), calc.places == i - 1);
-	gtk_widget_set_sensitive(W->m_places_menu, calc.mode != MODE_PROGRAMMER);
-	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(W->m_deg), calc.degrees);
-	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(W->m_rad), !calc.degrees);
-	gtk_widget_set_sensitive(W->m_deg, calc.mode == MODE_SCIENTIFIC);
-	gtk_widget_set_sensitive(W->m_rad, calc.mode == MODE_SCIENTIFIC);
-	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(W->m_tape), tape_visible());
+	menus_refresh();
 	W->syncing = FALSE;
 	gtk_widget_queue_draw(W->display);
 	if (W->bits)
@@ -730,8 +720,11 @@ static void build_mode(void)
 	g_timeout_add(150, keep_on_screen, NULL);
 }
 
-/* ---- Menus ---- */
+/* ---- Menus: the menu bar's (g4menu.h), each item an action ---- */
 
+static const char *const mode_ids[MODE_COUNT] = {"basic", "scientific", "programmer"};
+
+/* (the display's own menu, a right-click, and the keys) */
 typedef void (*Cmd)(void);
 
 static void on_item(GtkMenuItem *mi, gpointer data)
@@ -756,65 +749,67 @@ static void line(GtkWidget *menu)
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 }
 
-static GtkWidget *submenu(GtkWidget *bar, const char *label)
-{
-	GtkWidget *i = gtk_menu_item_new_with_mnemonic(label);
-	GtkWidget *sub = gtk_menu_new();
-	gtk_menu_item_set_submenu(GTK_MENU_ITEM(i), sub);
-	gtk_menu_shell_append(GTK_MENU_SHELL(bar), i);
-	return sub;
-}
-
 static void cmd_close(void) { gtk_widget_destroy(GTK_WIDGET(W->win)); }
-static void cmd_save(void) { tape_save_as(W->win); }
-static void cmd_print(void) { tape_print(W->win); }
 static void cmd_copy(void) { copy_number(); }
 static void cmd_paste(void) { paste_number(); }
-static void cmd_clear_tape(void) { tape_clear(); }
 
-static void on_mode_item(GtkCheckMenuItem *mi, gpointer data)
+#define C GDK_CONTROL_MASK
+
+static void act_save(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; if (W) tape_save_as(W->win); }
+static void act_print(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; if (W) tape_print(W->win); }
+static void act_close(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; if (W) gtk_widget_destroy(GTK_WIDGET(W->win)); }
+static void act_copy(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; copy_number(); }
+static void act_paste(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; paste_number(); }
+static void act_clear_tape(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; tape_clear(); }
+static void act_quit(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; g_application_quit(G_APPLICATION(calc_app)); }
+
+static void act_mode(GSimpleAction *a, GVariant *v, gpointer u)
 {
-	if (W->syncing || !gtk_check_menu_item_get_active(mi))
-		return;
-	set_mode(GPOINTER_TO_INT(data));
+	(void)a;
+	(void)u;
+	for (int i = 0; i < MODE_COUNT; i++)
+		if (!strcmp(g_variant_get_string(v, NULL), mode_ids[i]))
+			set_mode(i);
 }
 
-static void on_seps(GtkCheckMenuItem *mi, gpointer data)
+static void act_seps(GSimpleAction *a, GVariant *v, gpointer u)
 {
-	(void)data;
-	if (W->syncing)
-		return;
-	calc.seps = gtk_check_menu_item_get_active(mi);
+	(void)a;
+	(void)u;
+	calc.seps = g_variant_get_boolean(v);
 	settings_save();
 	refresh();
 }
 
-static void on_places(GtkCheckMenuItem *mi, gpointer data)
+/* As the Mac's: answers rounded to so many places (what's kept isn't rounded); "auto", or "0" to "15". */
+static void act_places(GSimpleAction *a, GVariant *v, gpointer u)
 {
-	if (W->syncing || !gtk_check_menu_item_get_active(mi))
-		return;
-	calc.places = GPOINTER_TO_INT(data);
+	(void)a;
+	(void)u;
+	const char *p = g_variant_get_string(v, NULL);
+	calc.places = !strcmp(p, "auto") ? -1 : atoi(p);
 	settings_save();
 	refresh();
 }
 
-static void on_angles(GtkCheckMenuItem *mi, gpointer data)
+static void act_angles(GSimpleAction *a, GVariant *v, gpointer u)
 {
-	if (W->syncing || !gtk_check_menu_item_get_active(mi))
-		return;
-	calc.degrees = GPOINTER_TO_INT(data);
+	(void)a;
+	(void)u;
+	calc.degrees = !strcmp(g_variant_get_string(v, NULL), "degrees");
 	settings_save();
 	refresh();
 }
 
-static void on_tape_toggled(GtkCheckMenuItem *mi, gpointer data)
+static void act_tape(GSimpleAction *a, GVariant *v, gpointer u)
 {
-	(void)data;
-	if (W->syncing)
-		return;
-	settings.tape = gtk_check_menu_item_get_active(mi);
-	tape_show(W->win, settings.tape);
+	(void)a;
+	(void)u;
+	settings.tape = g_variant_get_boolean(v);
+	if (W)
+		tape_show(W->win, settings.tape);
 	settings_save();
+	refresh();
 }
 
 static void tape_hidden(void)
@@ -833,72 +828,67 @@ static void toggle_tape(void)
 	refresh();
 }
 
-#define C GDK_CONTROL_MASK
-#define CS (GDK_CONTROL_MASK | GDK_SHIFT_MASK)
+static const GActionEntry actions[] = {
+	{"save-tape", act_save, NULL, NULL, NULL, {0}}, {"print-tape", act_print, NULL, NULL, NULL, {0}},
+	{"close", act_close, NULL, NULL, NULL, {0}}, {"copy", act_copy, NULL, NULL, NULL, {0}},
+	{"paste", act_paste, NULL, NULL, NULL, {0}}, {"clear-tape", act_clear_tape, NULL, NULL, NULL, {0}},
+	{"quit", act_quit, NULL, NULL, NULL, {0}},
+	{"mode", NULL, "s", "'basic'", act_mode, {0}}, {"separators", NULL, NULL, "false", act_seps, {0}},
+	{"places", NULL, "s", "'auto'", act_places, {0}}, {"angles", NULL, "s", "'degrees'", act_angles, {0}},
+	{"tape", NULL, NULL, "false", act_tape, {0}},
+};
 
-static GtkWidget *menus(void)
+static const G4Menu menu[] = {
+	{"Calculator", NULL, NULL},
+	{"Hide Calculator", "app.hide", "<Primary>h"}, {"-", NULL, NULL}, {"Quit Calculator", "app.quit", "<Primary>q"},
+	{"File", NULL, NULL},
+	{"Save Tape As…", "app.save-tape", "<Primary><Shift>s"}, {"Print Tape…", "app.print-tape", "<Primary>p"},
+	{"-", NULL, NULL}, {"Close", "app.close", "<Primary>w"},
+	{"Edit", NULL, NULL},
+	{"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"}, {"-", NULL, NULL},
+	{"Clear Tape", "app.clear-tape", NULL},
+	{"View", NULL, NULL},
+	{"Basic", "app.mode::basic", "<Primary>1"}, {"Scientific", "app.mode::scientific", "<Primary>2"},
+	{"Programmer", "app.mode::programmer", "<Primary>3"}, {"-", NULL, NULL},
+	{"Show Thousands Separators", "app.separators", NULL},
+	{"{Decimal Places", NULL, NULL}, {"As Many as Needed", "app.places::auto", NULL}, {"-", NULL, NULL},
+	{"0", "app.places::0", NULL}, {"1", "app.places::1", NULL}, {"2", "app.places::2", NULL},
+	{"3", "app.places::3", NULL}, {"4", "app.places::4", NULL}, {"5", "app.places::5", NULL},
+	{"6", "app.places::6", NULL}, {"7", "app.places::7", NULL}, {"8", "app.places::8", NULL},
+	{"9", "app.places::9", NULL}, {"10", "app.places::10", NULL}, {"11", "app.places::11", NULL},
+	{"12", "app.places::12", NULL}, {"13", "app.places::13", NULL}, {"14", "app.places::14", NULL},
+	{"15", "app.places::15", NULL}, {"}", NULL, NULL},
+	{"-", NULL, NULL}, {"Degrees", "app.angles::degrees", NULL}, {"Radians", "app.angles::radians", NULL},
+	{"Window", NULL, NULL},
+	{"Minimise", "app.minimise", "<Primary>m"}, {"Zoom", "app.zoom", NULL}, {"-", NULL, NULL},
+	{"Show Paper Tape", "app.tape", "<Primary>t"},
+};
+
+static void set_state(const char *name, GVariant *v, gboolean enabled)
 {
-	GtkWidget *bar = gtk_menu_bar_new();
-	GtkWidget *m = submenu(bar, "_File");
-	item(m, "Save Tape As…", GDK_KEY_s, CS, cmd_save);
-	item(m, "Print Tape…", GDK_KEY_p, C, cmd_print);
-	line(m);
-	item(m, "Close", GDK_KEY_w, C, cmd_close);
+	GAction *a = g_action_map_lookup_action(G_ACTION_MAP(calc_app), name);
+	if (!a)
+		return;
+	g_simple_action_set_state(G_SIMPLE_ACTION(a), v);
+	g_simple_action_set_enabled(G_SIMPLE_ACTION(a), enabled);
+}
 
-	m = submenu(bar, "_Edit");
-	item(m, "Copy", GDK_KEY_c, C, cmd_copy);
-	item(m, "Paste", GDK_KEY_v, C, cmd_paste);
-	line(m);
-	item(m, "Clear Tape", 0, 0, cmd_clear_tape);
+/* The menus' ticks and what can be chosen, as the calculator is (refresh) */
+static void menus_refresh(void)
+{
+	char places[8];
+	g_snprintf(places, sizeof places, "%d", calc.places);
+	set_state("mode", g_variant_new_string(mode_ids[calc.mode]), TRUE);
+	set_state("separators", g_variant_new_boolean(calc.seps), TRUE);
+	set_state("places", g_variant_new_string(calc.places < 0 ? "auto" : places), calc.mode != MODE_PROGRAMMER);
+	set_state("angles", g_variant_new_string(calc.degrees ? "degrees" : "radians"), calc.mode == MODE_SCIENTIFIC);
+	set_state("tape", g_variant_new_boolean(tape_visible()), TRUE);
+}
 
-	m = submenu(bar, "_View");
-	GSList *g = NULL;
-	static const char *const names[MODE_COUNT] = {"Basic", "Scientific", "Programmer"};
-	for (int i = 0; i < MODE_COUNT; i++) {
-		W->m_mode[i] = gtk_radio_menu_item_new_with_label(g, names[i]);
-		g = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(W->m_mode[i]));
-		gtk_accel_label_set_accel(GTK_ACCEL_LABEL(gtk_bin_get_child(GTK_BIN(W->m_mode[i]))), GDK_KEY_1 + i, C);
-		g_signal_connect(W->m_mode[i], "toggled", G_CALLBACK(on_mode_item), GINT_TO_POINTER(i));
-		gtk_menu_shell_append(GTK_MENU_SHELL(m), W->m_mode[i]);
-	}
-	line(m);
-	W->m_seps = gtk_check_menu_item_new_with_label("Show Thousands Separators");
-	g_signal_connect(W->m_seps, "toggled", G_CALLBACK(on_seps), NULL);
-	gtk_menu_shell_append(GTK_MENU_SHELL(m), W->m_seps);
-	/* As the Mac's: answers rounded to so many places (what's kept isn't rounded). */
-	W->m_places_menu = gtk_menu_item_new_with_label("Decimal Places");
-	GtkWidget *pm = gtk_menu_new();
-	gtk_menu_item_set_submenu(GTK_MENU_ITEM(W->m_places_menu), pm);
-	gtk_menu_shell_append(GTK_MENU_SHELL(m), W->m_places_menu);
-	g = NULL;
-	for (int i = 0; i < 17; i++) {
-		char label[16];
-		if (i)
-			g_snprintf(label, sizeof label, "%d", i - 1);
-		W->m_places[i] = gtk_radio_menu_item_new_with_label(g, i ? label : "As Many as Needed");
-		g = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(W->m_places[i]));
-		g_signal_connect(W->m_places[i], "toggled", G_CALLBACK(on_places), GINT_TO_POINTER(i - 1));
-		gtk_menu_shell_append(GTK_MENU_SHELL(pm), W->m_places[i]);
-		if (!i)
-			line(pm);
-	}
-	line(m);
-	g = NULL;
-	W->m_deg = gtk_radio_menu_item_new_with_label(g, "Degrees");
-	g = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(W->m_deg));
-	W->m_rad = gtk_radio_menu_item_new_with_label(g, "Radians");
-	g_signal_connect(W->m_deg, "toggled", G_CALLBACK(on_angles), GINT_TO_POINTER(1));
-	g_signal_connect(W->m_rad, "toggled", G_CALLBACK(on_angles), GINT_TO_POINTER(0));
-	gtk_menu_shell_append(GTK_MENU_SHELL(m), W->m_deg);
-	gtk_menu_shell_append(GTK_MENU_SHELL(m), W->m_rad);
-
-	m = submenu(bar, "_Window");
-	W->m_tape = gtk_check_menu_item_new_with_label("Show Paper Tape");
-	gtk_accel_label_set_accel(GTK_ACCEL_LABEL(gtk_bin_get_child(GTK_BIN(W->m_tape))), GDK_KEY_t, C);
-	g_signal_connect(W->m_tape, "toggled", G_CALLBACK(on_tape_toggled), NULL);
-	gtk_menu_shell_append(GTK_MENU_SHELL(m), W->m_tape);
-	gtk_widget_show_all(bar);
-	return bar;
+static void menus_install(void)
+{
+	g_action_map_add_action_entries(G_ACTION_MAP(calc_app), actions, G_N_ELEMENTS(actions), NULL);
+	g4_menus_set(calc_app, menu, G_N_ELEMENTS(menu));
 }
 
 static gboolean destroy_later(gpointer data)
@@ -1074,13 +1064,15 @@ static gboolean test_step(gpointer data)
 	} else if (g_str_has_prefix(c, "pdf:")) {
 		g_printerr("g4-calculator: test: pdf %s\n", tape_export_pdf(c + 4) ? "written" : "failed");
 	} else if (g_str_has_prefix(c, "menu:")) {
-		GList *tops = gtk_container_get_children(GTK_CONTAINER(W->menubar));
+		GtkWidget *bar = g4_menu_bar_in(W ? W->win : NULL);
+		GList *tops = bar ? gtk_container_get_children(GTK_CONTAINER(bar)) : NULL;
 		GtkWidget *top = g_list_nth_data(tops, atoi(c + 5));
 		if (top)
-			gtk_menu_shell_select_item(GTK_MENU_SHELL(W->menubar), top);
+			gtk_menu_shell_select_item(GTK_MENU_SHELL(bar), top);
 		g_list_free(tops);
 	} else if (!strcmp(c, "nomenu")) {
-		gtk_menu_shell_deactivate(GTK_MENU_SHELL(W->menubar));
+		if (g4_menu_bar_in(W ? W->win : NULL))
+			gtk_menu_shell_deactivate(GTK_MENU_SHELL(g4_menu_bar_in(W ? W->win : NULL)));
 	} else if (!strcmp(c, "display")) {
 		g_autofree char *d = calc_display(&calc);
 		g_printerr("g4-calculator: test: display %s\n", d);
@@ -1111,7 +1103,6 @@ static void window_new(void)
 	W = g_new0(Win, 1);
 	GtkWidget *win = gtk_application_window_new(calc_app);
 	W->win = GTK_WINDOW(win);
-	gtk_application_window_set_show_menubar(GTK_APPLICATION_WINDOW(win), FALSE);
 	add_class(win, "g4calc");
 	gtk_window_set_icon_name(W->win, "g4-calculator");
 	gtk_window_set_title(W->win, "Calculator");
@@ -1121,8 +1112,6 @@ static void window_new(void)
 
 	W->box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_add(GTK_CONTAINER(win), W->box);
-	W->menubar = menus();
-	gtk_box_pack_start(GTK_BOX(W->box), W->menubar, FALSE, FALSE, 0);
 	W->display = gtk_drawing_area_new();
 	gtk_widget_add_events(W->display, GDK_BUTTON_PRESS_MASK);
 	g_signal_connect(W->display, "draw", G_CALLBACK(draw_display), NULL);
@@ -1238,6 +1227,7 @@ void calc_startup(void)
 	calc.places = settings.places;
 	calc.tape = tape_add;
 	tape_set_on_hide(tape_hidden);
+	menus_install();
 	g4_colour_fallback();
 	css = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(css, CSS, -1, NULL);

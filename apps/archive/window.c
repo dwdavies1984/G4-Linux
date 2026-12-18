@@ -3,6 +3,7 @@
  * how long is left, and a round Stop button), alerts in the Mac's words, the password
  * question, and the Open dialog for when it is started on its own. */
 #include "arc.h"
+#include "g4menu.h"
 
 #include <string.h>
 
@@ -264,8 +265,7 @@ static void ensure_window(void)
 {
 	if (win)
 		return;
-	win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	gtk_window_set_application(GTK_WINDOW(win), arc_app);
+	win = gtk_application_window_new(arc_app);   /* (for the menu bar's menus) */
 	gtk_window_set_title(GTK_WINDOW(win), "Archive Utility");
 	gtk_window_set_icon_name(GTK_WINDOW(win), "g4-archives");
 	gtk_window_set_resizable(GTK_WINDOW(win), FALSE);
@@ -580,8 +580,40 @@ static void g4_colour_fallback(void)
 	}
 }
 
+/* ---- The menu bar's menus (g4menu.h) ---- */
+
+static void act_expand(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; arc_open_dialog(); }
+static void act_compress(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; arc_compress_dialog(); }
+
+/* Close: the window, which stops what's in it, as its close button does */
+static void act_close(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a; (void)v; (void)u;
+	if (win)
+		gtk_window_close(GTK_WINDOW(win));
+}
+
+/* Quit: every job stopped (each tidies up after itself), then the end */
+static void act_quit(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; arc_stop_all(); }
+
+static const GActionEntry actions[] = {
+	{"expand", act_expand, NULL, NULL, NULL, {0}}, {"compress", act_compress, NULL, NULL, NULL, {0}},
+	{"close", act_close, NULL, NULL, NULL, {0}}, {"quit", act_quit, NULL, NULL, NULL, {0}},
+};
+
+static const G4Menu menu[] = {
+	{"Archive Utility", NULL, NULL},
+	{"Hide Archive Utility", "app.hide", "<Primary>h"}, {"-", NULL, NULL},
+	{"Quit Archive Utility", "app.quit", "<Primary>q"},
+	{"File", NULL, NULL},
+	{"Expand Archive…", "app.expand", "<Primary>o"}, {"Compress Files…", "app.compress", NULL},
+	{"-", NULL, NULL}, {"Close", "app.close", "<Primary>w"},
+};
+
 void arc_startup(void)
 {
+	g_action_map_add_action_entries(G_ACTION_MAP(arc_app), actions, G_N_ELEMENTS(actions), NULL);
+	g4_menus_set(arc_app, menu, G_N_ELEMENTS(menu));
 	g4_colour_fallback();
 	GtkCssProvider *css = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(css, CSS, -1, NULL);

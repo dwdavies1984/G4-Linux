@@ -1192,6 +1192,7 @@ static void on_startup(GApplication *a, gpointer u)
 	prefs_load();
 	apps_init();
 	thumbs_init();
+	files_menus_install();
 }
 
 int main(int argc, char **argv)

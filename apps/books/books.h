@@ -95,6 +95,7 @@ void state_look_changed(void);
 extern GtkApplication *app;
 extern gint64 started;   /* (when the program started, for G4_BOOKS_TIMING) */
 void library_show(void);
+void books_menus_install(void);   /* the menu bar's menus (library.c), once */
 void library_refresh(void);
 void reader_open(const char *path);
 void reader_close_all(void);

@@ -290,6 +290,7 @@ void win_rename_dialog(Win *w, Entry *e);
 void win_go(Win *w, GFile *location, gboolean history, GFile *select);
 void win_reload(Win *w);
 void win_set_mode(Win *w, ViewMode mode);
+void files_menus_install(void);          /* the menu bar's menus (window.c) */
 void win_selection_changed(Win *w);
 GList *win_selected(Win *w);                  /* Entry*, not owned */
 GList *win_selected_files(Win *w);            /* GFile, owned */

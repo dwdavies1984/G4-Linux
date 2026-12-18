@@ -88,6 +88,7 @@ static void on_startup(GApplication *a, gpointer u)
 	vset_load();
 	store_load();
 	thumbs_init();
+	videos_menus_install();
 }
 
 static void on_activate(GApplication *a, gpointer u)

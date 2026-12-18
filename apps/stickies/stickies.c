@@ -13,6 +13,8 @@
  *   g4-stickies            every note (a first one, saying what Stickies is, if none)
  *   g4-stickies --login    the same, but only if Stickies was open at logout */
 #include "linger.h"
+#define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
+#include "g4menu.h"
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
 #include <stdlib.h>
@@ -56,6 +58,7 @@ static gboolean quitting, loaded;
 
 static Note *note_new(const char *id, int colour, int x, int y, int w, int h, const char *text);
 static void note_show(Note *n);
+static void note_menus(Note *n);
 
 /* ---- Keeping them ---- */
 
@@ -252,6 +255,7 @@ static void set_folded(Note *n, gboolean folded)
 		gtk_window_resize(GTK_WINDOW(n->win), n->w, n->h);
 	}
 	gtk_widget_queue_draw(n->win);
+	note_menus(n);
 	save_later();
 }
 
@@ -260,6 +264,7 @@ static void set_floating(Note *n, gboolean on)
 	n->floating = on;
 	gtk_window_set_keep_above(GTK_WINDOW(n->win), on);
 	gtk_widget_queue_draw(n->win);
+	note_menus(n);
 	save_later();
 }
 
@@ -267,6 +272,15 @@ static void set_colour(Note *n, int c)
 {
 	n->colour = CLAMP(c, 0, N_COLOURS - 1);
 	gtk_widget_queue_draw(n->win);
+	note_menus(n);
+	save_later();
+}
+
+static void set_see_through(Note *n, gboolean on)
+{
+	n->see_through = on;
+	gtk_widget_queue_draw(n->win);
+	note_menus(n);
 	save_later();
 }
 
@@ -350,12 +364,7 @@ static void on_colour_item(GtkCheckMenuItem *i, Note *n)
 
 static void on_float_item(GtkCheckMenuItem *i, Note *n) { set_floating(n, gtk_check_menu_item_get_active(i)); }
 
-static void on_see_item(GtkCheckMenuItem *i, Note *n)
-{
-	n->see_through = gtk_check_menu_item_get_active(i);
-	gtk_widget_queue_draw(n->win);
-	save_later();
-}
+static void on_see_item(GtkCheckMenuItem *i, Note *n) { set_see_through(n, gtk_check_menu_item_get_active(i)); }
 
 static GtkWidget *mi(GtkWidget *m, const char *label, const char *keys, GCallback cb, Note *n)
 {
@@ -433,6 +442,68 @@ static void on_populate(GtkTextView *tv, GtkWidget *popup, Note *n)
 	gtk_widget_show_all(popup);
 }
 
+/* ---- The menu bar's menus (g4menu.h): each item an action of the note's window (win.*) ---- */
+
+static void act_new(GSimpleAction *a, GVariant *v, gpointer n) { (void)a; (void)v; new_note_from(n); }
+static void act_delete(GSimpleAction *a, GVariant *v, gpointer n) { (void)a; (void)v; delete_note(n); }
+static void act_bigger(GSimpleAction *a, GVariant *v, gpointer n) { (void)a; (void)v; bigger(n, 1); }
+static void act_smaller(GSimpleAction *a, GVariant *v, gpointer n) { (void)a; (void)v; bigger(n, -1); }
+static void act_quit(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; quit_all(); }
+static void act_colour(GSimpleAction *a, GVariant *v, gpointer n) { (void)a; set_colour(n, g_variant_get_int32(v)); }
+static void act_float(GSimpleAction *a, GVariant *v, gpointer n) { (void)a; set_floating(n, g_variant_get_boolean(v)); }
+static void act_see(GSimpleAction *a, GVariant *v, gpointer n) { (void)a; set_see_through(n, g_variant_get_boolean(v)); }
+static void act_fold(GSimpleAction *a, GVariant *v, gpointer n) { (void)a; set_folded(n, g_variant_get_boolean(v)); }
+
+static const GActionEntry note_actions[] = {
+	{"new-note", act_new, NULL, NULL, NULL, {0}}, {"delete-note", act_delete, NULL, NULL, NULL, {0}},
+	{"bigger", act_bigger, NULL, NULL, NULL, {0}}, {"smaller", act_smaller, NULL, NULL, NULL, {0}},
+	{"colour", NULL, "i", "0", act_colour, {0}}, {"float", NULL, NULL, "false", act_float, {0}},
+	{"see-through", NULL, NULL, "true", act_see, {0}}, {"fold", NULL, NULL, "false", act_fold, {0}},
+};
+
+static const G4Menu menu[] = {
+	{"Stickies", NULL, NULL},
+	{"Hide Stickies", "app.hide", "<Primary>h"}, {"-", NULL, NULL}, {"Quit Stickies", "app.quit", "<Primary>q"},
+	{"File", NULL, NULL},
+	{"New Note", "win.new-note", "<Primary>n"}, {"-", NULL, NULL}, {"Delete Note…", "win.delete-note", "<Primary>w"},
+	{"Edit", NULL, NULL},
+	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
+	{"Select All", "app.select-all", "<Primary>a"},
+	{"Font", NULL, NULL},
+	{"Bigger Text", "win.bigger", "<Primary>plus"}, {"Smaller Text", "win.smaller", "<Primary>minus"},
+	{"Window", NULL, NULL},
+	{"Float on Top", "win.float", "<Primary><Alt>f"}, {"See-Through When Floating", "win.see-through", "<Primary><Alt>t"},
+	{"-", NULL, NULL}, {"Fold", "win.fold", "<Primary>m"},
+	{"Colour", NULL, NULL},
+	{"Yellow", "win.colour(0)", "<Primary>1"}, {"Blue", "win.colour(1)", "<Primary>2"},
+	{"Green", "win.colour(2)", "<Primary>3"}, {"Pink", "win.colour(3)", "<Primary>4"},
+	{"Purple", "win.colour(4)", "<Primary>5"}, {"Grey", "win.colour(5)", "<Primary>6"},
+};
+
+/* The menus' ticks, as the note is (See-Through only where the desktop is composited) */
+static void note_menus(Note *n)
+{
+	GActionMap *m = G_ACTION_MAP(n->win);
+	GAction *a;
+	if ((a = g_action_map_lookup_action(m, "colour")))
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_int32(n->colour));
+	if ((a = g_action_map_lookup_action(m, "float")))
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(n->floating));
+	if ((a = g_action_map_lookup_action(m, "see-through"))) {
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(n->see_through));
+		g_simple_action_set_enabled(G_SIMPLE_ACTION(a), composited(n->win));
+	}
+	if ((a = g_action_map_lookup_action(m, "fold")))
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(n->folded));
+}
+
+static void menus_install(void)
+{
+	static const GActionEntry app_actions[] = {{"quit", act_quit, NULL, NULL, NULL, {0}}};
+	g_action_map_add_action_entries(G_ACTION_MAP(app), app_actions, G_N_ELEMENTS(app_actions), NULL);
+	g4_menus_set(app, menu, G_N_ELEMENTS(menu));
+}
+
 /* ---- The bar, the corner, the keys ---- */
 
 static gboolean on_bar_press(GtkWidget *bar, GdkEventButton *e, Note *n)
@@ -500,11 +571,9 @@ static gboolean on_key(GtkWidget *wd, GdkEventKey *e, Note *n)
 	if (alt) {
 		if (k == GDK_KEY_f)
 			set_floating(n, !n->floating);
-		else if (k == GDK_KEY_t) {
-			n->see_through = !n->see_through;
-			gtk_widget_queue_draw(n->win);
-			save_later();
-		} else
+		else if (k == GDK_KEY_t)
+			set_see_through(n, !n->see_through);
+		else
 			return FALSE;
 		return TRUE;
 	}
@@ -584,10 +653,13 @@ static Note *note_new(const char *id, int colour, int x, int y, int w, int h, co
 	n->w = w;
 	n->h = h;
 	n->see_through = TRUE;
-	GtkWidget *win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	/* (a GtkApplicationWindow, for the menu bar's menus; never a menu bar in the note itself: its own menu,
+	 * a right-click, has them all, under any desktop) */
+	GtkWidget *win = gtk_application_window_new(app);
+	gtk_application_window_set_show_menubar(GTK_APPLICATION_WINDOW(win), FALSE);
+	g_action_map_add_action_entries(G_ACTION_MAP(win), note_actions, G_N_ELEMENTS(note_actions), n);
 	n->win = win;
 	g_object_set_data(G_OBJECT(win), "note", n);
-	gtk_window_set_application(GTK_WINDOW(win), app);
 	gtk_window_set_title(GTK_WINDOW(win), "Stickies");
 	gtk_window_set_decorated(GTK_WINDOW(win), FALSE);
 	gtk_window_set_skip_pager_hint(GTK_WINDOW(win), TRUE);
@@ -652,6 +724,7 @@ static Note *note_new(const char *id, int colour, int x, int y, int w, int h, co
 	g_signal_connect(win, "delete-event", G_CALLBACK(on_delete_event), n);
 	g_object_weak_ref(G_OBJECT(win), note_free, n);
 	g_ptr_array_add(notes, n);
+	note_menus(n);
 	return n;
 }
 
@@ -667,6 +740,7 @@ static void note_show(Note *n)
 		n->folded = FALSE;
 		set_folded(n, TRUE);
 	}
+	note_menus(n);   /* (as it was kept) */
 }
 
 /* ---- The program ---- */
@@ -797,6 +871,7 @@ static void on_startup(GApplication *a, gpointer u)
 	gdk_set_program_class("Stickies");
 	gtk_window_set_default_icon_name("g4-stickies");
 	notes = g_ptr_array_new();
+	menus_install();
 	g4_colour_fallback();
 	GtkCssProvider *p = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(p, css, -1, NULL);

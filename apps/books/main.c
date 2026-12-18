@@ -318,6 +318,7 @@ static void on_startup(GApplication *a, gpointer u)
 	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 	g_object_unref(css);
 	state_load();
+	books_menus_install();
 	g_unix_signal_add(SIGTERM, on_signal, NULL);
 	g_unix_signal_add(SIGHUP, on_signal, NULL);
 }

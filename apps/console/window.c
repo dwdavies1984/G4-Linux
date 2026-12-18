@@ -2,6 +2,8 @@
  * Search; All Messages or Errors and Faults under it; the logs down the left (this Mac's
  * own, then the log files); the messages, and the one chosen in full under them. */
 #include "console.h"
+#define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
+#include "g4menu.h"
 #include <string.h>
 
 typedef struct {
@@ -354,11 +356,72 @@ static void side_header(GtkListBoxRow *row, GtkListBoxRow *before, gpointer data
 	}
 }
 
+/* ---- The menu bar's menus (g4menu.h): each item an action of the window's (win.*), as its buttons ---- */
+
+static GtkToggleButton *button(Win *w, const char *name) { return g_object_get_data(G_OBJECT(w->win), name); }
+
+static void a_close(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; (void)v; gtk_widget_destroy(((Win *)w)->win); }
+static void a_reload(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; (void)v; on_reload(NULL, w); }
+static void a_clear(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; (void)v; on_clear(NULL, w); }
+static void a_now(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; (void)v; on_now(NULL, w); }
+static void a_find(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; (void)v; gtk_widget_grab_focus(((Win *)w)->search); }
+static void a_sidebar(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; gtk_toggle_button_set_active(button(w, "side-button"), g_variant_get_boolean(v)); }
+static void a_info(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; gtk_toggle_button_set_active(button(w, "info-button"), g_variant_get_boolean(v)); }
+
+static void a_scope(GSimpleAction *a, GVariant *v, gpointer data)
+{
+	(void)a;
+	Win *w = data;
+	int i = g_variant_get_int32(v);
+	if (i == 0 || i == 1)
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w->scope[i]), TRUE);
+}
+
+static const GActionEntry win_actions[] = {
+	{"close", a_close, NULL, NULL, NULL, {0}}, {"reload", a_reload, NULL, NULL, NULL, {0}},
+	{"clear", a_clear, NULL, NULL, NULL, {0}}, {"now", a_now, NULL, NULL, NULL, {0}},
+	{"find", a_find, NULL, NULL, NULL, {0}}, {"sidebar", NULL, NULL, "true", a_sidebar, {0}},
+	{"info", NULL, NULL, "true", a_info, {0}}, {"scope", NULL, "i", "0", a_scope, {0}},
+};
+
+static const G4Menu menu[] = {
+	{"Console", NULL, NULL},
+	{"Hide Console", "app.hide", "<Primary>h"}, {"-", NULL, NULL}, {"Quit Console", "app.quit", "<Primary>q"},
+	{"File", NULL, NULL},
+	{"Close", "win.close", "<Primary>w"}, {"-", NULL, NULL}, {"Reload", "win.reload", "<Primary>r"},
+	{"Edit", NULL, NULL},
+	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
+	{"Select All", "app.select-all", "<Primary>a"}, {"-", NULL, NULL},
+	{"Clear", "win.clear", "<Primary>k"}, {"-", NULL, NULL}, {"Find", "win.find", "<Primary>f"},
+	{"View", NULL, NULL},
+	{"Show Sidebar", "win.sidebar", NULL}, {"Show Info", "win.info", NULL}, {"-", NULL, NULL},
+	{"All Messages", "win.scope(0)", NULL}, {"Errors and Faults", "win.scope(1)", NULL}, {"-", NULL, NULL},
+	{"Show the Newest", "win.now", NULL},
+};
+
+/* The ticks, as the window's buttons are */
+static void win_menus(Win *w)
+{
+	GActionMap *m = G_ACTION_MAP(w->win);
+	GAction *a;
+	if ((a = g_action_map_lookup_action(m, "sidebar")))
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(gtk_toggle_button_get_active(button(w, "side-button"))));
+	if ((a = g_action_map_lookup_action(m, "info")))
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(gtk_toggle_button_get_active(button(w, "info-button"))));
+	if ((a = g_action_map_lookup_action(m, "scope")))
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_int32(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w->scope[1]))));
+}
+
 GtkWidget *console_window(void)
 {
 	Win *w = g_new0(Win, 1);
 	w->sources = sources_find();
+	static gboolean menus;
+	if (!menus)   /* (once: the program's) */
+		g4_menus_set(app, menu, G_N_ELEMENTS(menu));
+	menus = TRUE;
 	w->win = gtk_application_window_new(app);
+	g_action_map_add_action_entries(G_ACTION_MAP(w->win), win_actions, G_N_ELEMENTS(win_actions), w);
 	add_class(w->win, "g4-console");
 	gtk_window_set_default_size(GTK_WINDOW(w->win), 920, 600);
 	gtk_window_set_title(GTK_WINDOW(w->win), "Console");
@@ -384,6 +447,8 @@ GtkWidget *console_window(void)
 	b = tool(bar, G_INFO, "Info", TRUE);
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(b), TRUE);
 	g_signal_connect(b, "toggled", G_CALLBACK(on_info), w);
+	g_object_set_data(G_OBJECT(w->win), "info-button", b);
+	g_signal_connect_swapped(b, "toggled", G_CALLBACK(win_menus), w);
 	w->search = gtk_search_entry_new();
 	gtk_entry_set_placeholder_text(GTK_ENTRY(w->search), "Search");
 	gtk_widget_set_valign(w->search, GTK_ALIGN_START);
@@ -400,6 +465,8 @@ GtkWidget *console_window(void)
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(st), TRUE);
 	gtk_widget_set_tooltip_text(st, "Show or hide the logs");
 	g_signal_connect(st, "toggled", G_CALLBACK(on_sidebar), w);
+	g_object_set_data(G_OBJECT(w->win), "side-button", st);
+	g_signal_connect_swapped(st, "toggled", G_CALLBACK(win_menus), w);
 	gtk_box_pack_start(GTK_BOX(sb), st, FALSE, FALSE, 0);
 	w->scope[0] = gtk_radio_button_new_with_label(NULL, "All Messages");
 	w->scope[1] = gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(w->scope[0]), "Errors and Faults");
@@ -407,6 +474,7 @@ GtkWidget *console_window(void)
 		gtk_toggle_button_set_mode(GTK_TOGGLE_BUTTON(w->scope[i]), FALSE);
 		add_class(w->scope[i], "scope");
 		g_signal_connect(w->scope[i], "toggled", G_CALLBACK(on_scope), w);
+		g_signal_connect_swapped(w->scope[i], "toggled", G_CALLBACK(win_menus), w);
 		gtk_box_pack_start(GTK_BOX(sb), w->scope[i], FALSE, FALSE, 0);
 	}
 

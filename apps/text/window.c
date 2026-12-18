@@ -1,6 +1,8 @@
 /* Text's windows: one per document, each with its menus, the find bar and a small
  * status line (where the cursor is, and how the file is written). */
 #include "text.h"
+#define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
+#include "g4menu.h"
 
 #include <stdarg.h>
 #include <stdlib.h>
@@ -28,17 +30,13 @@ typedef struct {
 	GtkWidget *find, *find_entry, *find_count, *replace_row, *replace_entry, *replace_check, *case_check;
 	GtkWidget *info, *info_label;           /* "changed by another program" */
 	GtkWidget *status_left, *status_right;
-	GtkWidget *m_undo, *m_redo, *m_revert, *m_recent;
-	GtkWidget *m_mono, *m_wrap, *m_numbers, *m_colours;
-	GtkWidget *m_tab[3], *m_eol[EOL_COUNT], *m_enc[ENC_COUNT];
 	char *path;                             /* NULL: not saved yet */
 	char *name;                             /* "Untitled 2", or the file's name */
 	Format fmt;
 	gboolean exists;                        /* the file is on disk */
-	gboolean readonly, big, syncing, asking;
+	gboolean readonly, big, asking;
 	gboolean loading, dying;
 	gboolean replaced;                      /* the find bar says how many were replaced */
-	GtkWidget *menubar;
 	gint64 mtime;                           /* the file's, when read or last saved */
 	guint lang_id, feed_id;
 	char *feed;                             /* a big file's text, going into the window */
@@ -168,6 +166,8 @@ static void add_recent(const char *path)
 	gtk_recent_manager_add_full(gtk_recent_manager_get_default(), uri, &rd);
 }
 
+static void set_state(Doc *d, const char *name, GVariant *v, gboolean enabled);
+
 static gint newest_first(gconstpointer a, gconstpointer b)
 {
 	time_t ta = gtk_recent_info_get_modified((GtkRecentInfo *)a);
@@ -175,17 +175,16 @@ static gint newest_first(gconstpointer a, gconstpointer b)
 	return ta < tb_ ? 1 : ta > tb_ ? -1 : 0;
 }
 
-static void on_recent(GtkMenuItem *i, gpointer data)
+static void act_open_recent(GSimpleAction *a, GVariant *v, gpointer u)
 {
-	(void)data;
-	const char *path = g_object_get_data(G_OBJECT(i), "path");
-	g_autoptr(GFile) f = g_file_new_for_path(path);
+	(void)a;
+	(void)u;
+	g_autoptr(GFile) f = g_file_new_for_path(g_variant_get_string(v, NULL));
 	text_open(f);
 }
 
-static void on_clear_recent(GtkMenuItem *i, gpointer data)
+static void on_clear_recent(void)
 {
-	(void)i; (void)data;
 	GtkRecentManager *rm = gtk_recent_manager_get_default();
 	GList *items = gtk_recent_manager_get_items(rm);
 	for (GList *l = items; l; l = l->next)
@@ -194,11 +193,15 @@ static void on_clear_recent(GtkMenuItem *i, gpointer data)
 	g_list_free_full(items, (GDestroyNotify)gtk_recent_info_unref);
 }
 
-/* Made afresh each time the File menu opens (reading the list then, not at start). */
-static void fill_recent(GtkWidget *file_menu, Doc *d)
+/* File > Open Recent: Text's own files, newest first, filled after the first window shows (not at start)
+ * and again whenever the list changes. */
+static void fill_recent(void)
 {
-	(void)file_menu;
-	GtkWidget *menu = gtk_menu_new();
+	GMenu *menu = g4_menu_part(text_app, "recent");
+	if (!menu)
+		return;
+	g_menu_remove_all(menu);
+	GMenu *files = g_menu_new(), *clear = g_menu_new();
 	GList *items = g_list_sort(gtk_recent_manager_get_items(gtk_recent_manager_get_default()), newest_first);
 	int n = 0;
 	for (GList *l = items; l && n < 12; l = l->next) {
@@ -209,23 +212,27 @@ static void fill_recent(GtkWidget *file_menu, Doc *d)
 		if (!path || !g_file_test(path, G_FILE_TEST_IS_REGULAR))
 			continue;
 		g_autofree char *name = g_filename_display_basename(path);
-		GtkWidget *i = gtk_menu_item_new_with_label(name);
-		g_autofree char *tip = g_filename_display_name(path);
-		gtk_widget_set_tooltip_text(i, tip);
-		g_object_set_data_full(G_OBJECT(i), "path", g_strdup(path), g_free);
-		g_signal_connect(i, "activate", G_CALLBACK(on_recent), NULL);
-		gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
+		GMenuItem *i = g_menu_item_new(name, NULL);
+		g_menu_item_set_action_and_target_value(i, "app.open-recent", g_variant_new_string(path));
+		g_menu_append_item(files, i);
+		g_object_unref(i);
 		n++;
 	}
 	g_list_free_full(items, (GDestroyNotify)gtk_recent_info_unref);
-	if (n)
-		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-	GtkWidget *clear = gtk_menu_item_new_with_label("Clear Menu");
-	gtk_widget_set_sensitive(clear, n > 0);
-	g_signal_connect(clear, "activate", G_CALLBACK(on_clear_recent), NULL);
-	gtk_menu_shell_append(GTK_MENU_SHELL(menu), clear);
-	gtk_widget_show_all(menu);
-	gtk_menu_item_set_submenu(GTK_MENU_ITEM(d->m_recent), menu);
+	g_menu_append(clear, "Clear Menu", "app.clear-recent");
+	g_simple_action_set_enabled(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(text_app), "clear-recent")), n > 0);
+	g_menu_append_section(menu, NULL, G_MENU_MODEL(files));
+	g_menu_append_section(menu, NULL, G_MENU_MODEL(clear));
+	g_object_unref(files);
+	g_object_unref(clear);
+}
+
+static gboolean fill_recent_later(gpointer data)
+{
+	(void)data;
+	fill_recent();
+	g_signal_connect(gtk_recent_manager_get_default(), "changed", G_CALLBACK(fill_recent), NULL);
+	return G_SOURCE_REMOVE;
 }
 
 /* ---- Looks ---- */
@@ -318,26 +325,20 @@ static void language_later(Doc *d)
 
 static void doc_apply(Doc *d)
 {
-	d->syncing = TRUE;
 	/* A big file shows plainly, whatever the settings: its menu items say so. */
 	gboolean wrap = settings.wrap && !d->big, numbers = settings.line_numbers && !d->big;
 	gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(d->view), wrap ? GTK_WRAP_WORD_CHAR : GTK_WRAP_NONE);
 	gtk_source_view_set_show_line_numbers(d->view, numbers);
 	gtk_source_view_set_tab_width(d->view, (guint)settings.tab_width);
-	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(d->m_mono), settings.mono);
-	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(d->m_wrap), wrap);
-	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(d->m_numbers), numbers);
-	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(d->m_colours), settings.colours && !d->big);
-	gtk_widget_set_sensitive(d->m_wrap, !d->big);
-	gtk_widget_set_sensitive(d->m_numbers, !d->big);
-	gtk_widget_set_sensitive(d->m_colours, !d->big);
-	static const int tabs[3] = {2, 4, 8};
-	for (int i = 0; i < 3; i++)
-		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(d->m_tab[i]), settings.tab_width == tabs[i]);
-	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(d->m_eol[d->fmt.eol]), TRUE);
-	Enc e = d->fmt.enc == ENC_UTF16BE ? ENC_UTF16LE : d->fmt.enc;
-	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(d->m_enc[e]), TRUE);
-	d->syncing = FALSE;
+	set_state(d, "mono", g_variant_new_boolean(settings.mono), TRUE);
+	set_state(d, "wrap", g_variant_new_boolean(wrap), !d->big);
+	set_state(d, "numbers", g_variant_new_boolean(numbers), !d->big);
+	set_state(d, "colours", g_variant_new_boolean(settings.colours && !d->big), !d->big);
+	char tab[4];
+	g_snprintf(tab, sizeof tab, "%d", settings.tab_width);
+	set_state(d, "tab", g_variant_new_string(tab), TRUE);
+	set_state(d, "eol", g_variant_new_int32(d->fmt.eol), TRUE);
+	set_state(d, "enc", g_variant_new_int32(d->fmt.enc == ENC_UTF16BE ? ENC_UTF16LE : d->fmt.enc), TRUE);
 }
 
 /* The settings changed (in any window): every window follows. */
@@ -364,7 +365,7 @@ static void doc_title(Doc *d)
 	/* The dot: changes not yet saved, as the Mac's Window menu shows them. */
 	g_autofree char *t = g_strdup_printf("%s%s", e ? "• " : "", d->name);
 	gtk_window_set_title(d->win, t);
-	gtk_widget_set_sensitive(d->m_revert, d->exists && e);
+	set_state(d, "revert", NULL, d->exists && e);
 }
 
 static void doc_status(Doc *d)
@@ -419,8 +420,8 @@ static void on_modified(GtkTextBuffer *b, Doc *d) { (void)b; doc_title(d); }
 static void on_can_undo(GObject *o, GParamSpec *p, Doc *d)
 {
 	(void)o; (void)p;
-	gtk_widget_set_sensitive(d->m_undo, gtk_source_buffer_can_undo(d->buf));
-	gtk_widget_set_sensitive(d->m_redo, gtk_source_buffer_can_redo(d->buf));
+	set_state(d, "undo", NULL, gtk_source_buffer_can_undo(d->buf));
+	set_state(d, "redo", NULL, gtk_source_buffer_can_redo(d->buf));
 }
 
 /* ---- Reading and saving ---- */
@@ -1303,61 +1304,64 @@ static void cmd_bigger(Doc *d) { (void)d; zoom(1); }
 static void cmd_smaller(Doc *d) { (void)d; zoom(-1); }
 static void cmd_actual(Doc *d) { (void)d; zoom(0); }
 
-static void on_toggle(GtkCheckMenuItem *i, Doc *d)
+/* Format's and View's ticks: settings, for every window (settings_changed shows them in each). */
+static void act_toggle(GSimpleAction *a, GVariant *v, gpointer data)
 {
-	if (d->syncing)
-		return;
-	gboolean on = gtk_check_menu_item_get_active(i);
-	GtkWidget *w = GTK_WIDGET(i);
-	if (w == d->m_mono)
+	(void)data;
+	const char *name = g_action_get_name(G_ACTION(a));
+	gboolean on = g_variant_get_boolean(v);
+	if (!strcmp(name, "mono"))
 		settings.mono = on;
-	else if (w == d->m_wrap)
+	else if (!strcmp(name, "wrap"))
 		settings.wrap = on;
-	else if (w == d->m_numbers)
+	else if (!strcmp(name, "numbers"))
 		settings.line_numbers = on;
-	else if (w == d->m_colours)
+	else if (!strcmp(name, "colours"))
 		settings.colours = on;
 	settings_changed();
 }
 
-static void on_tab_width(GtkCheckMenuItem *i, Doc *d)
+static void act_tab_width(GSimpleAction *a, GVariant *v, gpointer data)
 {
-	if (d->syncing || !gtk_check_menu_item_get_active(i))
-		return;
-	settings.tab_width = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(i), "value"));
+	(void)a;
+	(void)data;
+	settings.tab_width = atoi(g_variant_get_string(v, NULL));
 	settings_changed();
 }
 
 /* Line endings and the encoding to save in: this document's, so it counts as a change. */
-static void on_eol(GtkCheckMenuItem *i, Doc *d)
+static void act_eol(GSimpleAction *a, GVariant *v, gpointer data)
 {
-	if (d->syncing || d->loading || !gtk_check_menu_item_get_active(i))
-		return;
-	Eol e = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(i), "value"));
-	if (e == d->fmt.eol)
+	Doc *d = data;
+	Eol e = g_variant_get_int32(v);
+	if (d->loading || e < 0 || e >= EOL_COUNT || e == d->fmt.eol)
 		return;
 	d->fmt.eol = e;
+	g_simple_action_set_state(a, v);
 	gtk_text_buffer_set_modified(tb(d), TRUE);
 	doc_status(d);
 }
 
-static void on_enc(GtkCheckMenuItem *i, Doc *d)
+static void act_enc(GSimpleAction *a, GVariant *v, gpointer data)
 {
-	if (d->syncing || d->loading || !gtk_check_menu_item_get_active(i))
-		return;
-	Enc e = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(i), "value"));
-	if (e == d->fmt.enc || (e == ENC_UTF16LE && d->fmt.enc == ENC_UTF16BE))
+	Doc *d = data;
+	Enc e = g_variant_get_int32(v);
+	if (d->loading || e < 0 || e > ENC_UTF16LE || e == d->fmt.enc || (e == ENC_UTF16LE && d->fmt.enc == ENC_UTF16BE))
 		return;
 	d->fmt.enc = e;
 	d->fmt.bom = e == ENC_UTF16LE;
+	g_simple_action_set_state(a, v);
 	gtk_text_buffer_set_modified(tb(d), TRUE);
 	doc_status(d);
 }
 
 /* Read the file again as another encoding: for an old file Text guessed wrong. */
-static void on_reopen(GtkMenuItem *i, Doc *d)
+static void act_reopen(GSimpleAction *a, GVariant *v, gpointer data)
 {
-	if (!d->path || !d->exists || d->loading)
+	(void)a;
+	Doc *d = data;
+	Enc e = g_variant_get_int32(v);
+	if (e < 0 || e > ENC_MAC_ROMAN || !d->path || !d->exists || d->loading)
 		return;
 	if (edited(d)) {
 		g_autofree char *what = g_strdup_printf("Reopen “%s” in another encoding?", d->name);
@@ -1365,132 +1369,134 @@ static void on_reopen(GtkMenuItem *i, Doc *d)
 			"_Reopen", GTK_RESPONSE_ACCEPT, NULL) != GTK_RESPONSE_ACCEPT)
 			return;
 	}
-	Enc e = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(i), "value"));
 	g_autofree char *path = g_strdup(d->path);
 	doc_open(d, path, e, 0, FALSE, d->win);
 }
 
-/* ---- Menus ---- */
+/* ---- Menus: the menu bar's (g4menu.h); each item an action of the document's window, win.* ---- */
 
-static GtkWidget *item(GtkWidget *menu, const char *label, guint key, GdkModifierType mods, void (*cmd)(Doc *),
-		       Doc *d)
+/* (an action's state, if it has one, and whether it can be chosen) */
+static void set_state(Doc *d, const char *name, GVariant *v, gboolean enabled)
 {
-	GtkWidget *i = gtk_menu_item_new_with_mnemonic(label);
-	if (key)
-		gtk_accel_label_set_accel(GTK_ACCEL_LABEL(gtk_bin_get_child(GTK_BIN(i))), key, mods);
-	if (cmd)
-		g_signal_connect_swapped(i, "activate", G_CALLBACK(cmd), d);
-	gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
-	return i;
-}
-
-static GtkWidget *check(GtkWidget *menu, const char *label, Doc *d)
-{
-	GtkWidget *i = gtk_check_menu_item_new_with_mnemonic(label);
-	g_signal_connect(i, "toggled", G_CALLBACK(on_toggle), d);
-	gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
-	return i;
-}
-
-static GSList *radio(GtkWidget *menu, GSList *group, const char *label, int value, GCallback cb, Doc *d,
-		     GtkWidget **out)
-{
-	GtkWidget *i = gtk_radio_menu_item_new_with_label(group, label);
-	g_object_set_data(G_OBJECT(i), "value", GINT_TO_POINTER(value));
-	g_signal_connect(i, "toggled", cb, d);
-	gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
-	if (out)
-		*out = i;
-	return gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(i));
-}
-
-static void line(GtkWidget *menu) { gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new()); }
-
-static GtkWidget *submenu(GtkWidget *menu, const char *label)
-{
-	GtkWidget *i = gtk_menu_item_new_with_mnemonic(label);
-	GtkWidget *sub = gtk_menu_new();
-	gtk_menu_item_set_submenu(GTK_MENU_ITEM(i), sub);
-	gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
-	return sub;
-}
-
-#define C GDK_CONTROL_MASK
-#define CS (GDK_CONTROL_MASK | GDK_SHIFT_MASK)
-
-static GtkWidget *menus(Doc *d)
-{
-	GtkWidget *bar = gtk_menu_bar_new();
-
-	GtkWidget *m = submenu(bar, "_File");
-	g_signal_connect(m, "show", G_CALLBACK(fill_recent), d);
-	item(m, "New", GDK_KEY_n, C, cmd_new, d);
-	item(m, "Open…", GDK_KEY_o, C, cmd_open, d);
-	d->m_recent = item(m, "Open Recent", 0, 0, NULL, d);
-	gtk_menu_item_set_submenu(GTK_MENU_ITEM(d->m_recent), gtk_menu_new());
-	line(m);
-	item(m, "Close", GDK_KEY_w, C, cmd_close, d);
-	item(m, "Save", GDK_KEY_s, C, cmd_save, d);
-	item(m, "Save As…", GDK_KEY_s, CS, cmd_save_as, d);
-	d->m_revert = item(m, "Revert to Saved", 0, 0, cmd_revert, d);
-	line(m);
-	item(m, "Quit Text", GDK_KEY_q, C, cmd_quit, d);
-
-	m = submenu(bar, "_Edit");
-	d->m_undo = item(m, "Undo", GDK_KEY_z, C, cmd_undo, d);
-	d->m_redo = item(m, "Redo", GDK_KEY_z, CS, cmd_redo, d);
-	line(m);
-	item(m, "Cut", GDK_KEY_x, C, cmd_cut, d);
-	item(m, "Copy", GDK_KEY_c, C, cmd_copy, d);
-	item(m, "Paste", GDK_KEY_v, C, cmd_paste, d);
-	item(m, "Select All", GDK_KEY_a, C, cmd_select_all, d);
-	line(m);
-	item(m, "Find…", GDK_KEY_f, C, cmd_find, d);
-	item(m, "Find and Replace…", GDK_KEY_h, C, cmd_replace, d);
-	item(m, "Find Next", GDK_KEY_g, C, cmd_find_next, d);
-	item(m, "Find Previous", GDK_KEY_g, CS, cmd_find_prev, d);
-	item(m, "Use Selection for Find", GDK_KEY_e, C, cmd_use_selection, d);
-	line(m);
-	item(m, "Go to Line…", GDK_KEY_l, C, cmd_goto, d);
-
-	m = submenu(bar, "F_ormat");
-	item(m, "Font…", GDK_KEY_t, C, cmd_font, d);
-	d->m_mono = check(m, "Fixed-Width Font", d);
-	d->m_wrap = check(m, "Wrap to Window", d);
-	GtkWidget *sub = submenu(m, "Tab Width");
-	static const int tabs[3] = {2, 4, 8};
-	GSList *g = NULL;
-	for (int i = 0; i < 3; i++) {
-		char label[32];
-		g_snprintf(label, sizeof label, "%d Spaces", tabs[i]);
-		g = radio(sub, g, label, tabs[i], G_CALLBACK(on_tab_width), d, &d->m_tab[i]);
+	GAction *a = g_action_map_lookup_action(G_ACTION_MAP(d->win), name);
+	if (!a) {
+		if (v)
+			g_variant_unref(g_variant_ref_sink(v));
+		return;
 	}
-	line(m);
-	sub = submenu(m, "Line Endings");
-	g = NULL;
-	for (int i = 0; i < EOL_COUNT; i++)
-		g = radio(sub, g, eol_name(i), i, G_CALLBACK(on_eol), d, &d->m_eol[i]);
-	sub = submenu(m, "Text Encoding");
-	g = NULL;
-	for (int i = 0; i <= ENC_UTF16LE; i++)
-		g = radio(sub, g, enc_name(i), i, G_CALLBACK(on_enc), d, &d->m_enc[i]);
-	sub = submenu(m, "Reopen with Encoding");
-	for (int i = 0; i <= ENC_MAC_ROMAN; i++) {
-		GtkWidget *r = item(sub, enc_name(i), 0, 0, NULL, d);
-		g_object_set_data(G_OBJECT(r), "value", GINT_TO_POINTER(i));
-		g_signal_connect(r, "activate", G_CALLBACK(on_reopen), d);
+	if (v)
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), v);
+	g_simple_action_set_enabled(G_SIMPLE_ACTION(a), enabled);
+}
+
+#define DOC_ACTION(name, cmd) \
+	static void act_##name(GSimpleAction *a, GVariant *v, gpointer d) { (void)a; (void)v; cmd(d); }
+DOC_ACTION(new, cmd_new)
+DOC_ACTION(open, cmd_open)
+DOC_ACTION(close, cmd_close)
+DOC_ACTION(save, cmd_save)
+DOC_ACTION(save_as, cmd_save_as)
+DOC_ACTION(revert, cmd_revert)
+DOC_ACTION(undo, cmd_undo)
+DOC_ACTION(redo, cmd_redo)
+DOC_ACTION(cut, cmd_cut)
+DOC_ACTION(copy, cmd_copy)
+DOC_ACTION(paste, cmd_paste)
+DOC_ACTION(select_all, cmd_select_all)
+DOC_ACTION(find, cmd_find)
+DOC_ACTION(replace, cmd_replace)
+DOC_ACTION(find_next, cmd_find_next)
+DOC_ACTION(find_prev, cmd_find_prev)
+DOC_ACTION(use_selection, cmd_use_selection)
+DOC_ACTION(go_to, cmd_goto)
+DOC_ACTION(font, cmd_font)
+DOC_ACTION(bigger, cmd_bigger)
+DOC_ACTION(smaller, cmd_smaller)
+DOC_ACTION(actual, cmd_actual)
+
+static const GActionEntry doc_actions[] = {
+	{"new", act_new, NULL, NULL, NULL, {0}}, {"open", act_open, NULL, NULL, NULL, {0}},
+	{"close", act_close, NULL, NULL, NULL, {0}}, {"save", act_save, NULL, NULL, NULL, {0}},
+	{"save-as", act_save_as, NULL, NULL, NULL, {0}}, {"revert", act_revert, NULL, NULL, NULL, {0}},
+	{"undo", act_undo, NULL, NULL, NULL, {0}}, {"redo", act_redo, NULL, NULL, NULL, {0}},
+	{"cut", act_cut, NULL, NULL, NULL, {0}}, {"copy", act_copy, NULL, NULL, NULL, {0}},
+	{"paste", act_paste, NULL, NULL, NULL, {0}}, {"select-all", act_select_all, NULL, NULL, NULL, {0}},
+	{"find", act_find, NULL, NULL, NULL, {0}}, {"replace", act_replace, NULL, NULL, NULL, {0}},
+	{"find-next", act_find_next, NULL, NULL, NULL, {0}}, {"find-previous", act_find_prev, NULL, NULL, NULL, {0}},
+	{"use-selection", act_use_selection, NULL, NULL, NULL, {0}}, {"go-to-line", act_go_to, NULL, NULL, NULL, {0}},
+	{"font", act_font, NULL, NULL, NULL, {0}},
+	{"mono", NULL, NULL, "false", act_toggle, {0}}, {"wrap", NULL, NULL, "false", act_toggle, {0}},
+	{"tab", NULL, "s", "'4'", act_tab_width, {0}},
+	{"eol", NULL, "i", "0", act_eol, {0}}, {"enc", NULL, "i", "0", act_enc, {0}},
+	{"reopen", act_reopen, "i", NULL, NULL, {0}},
+	{"bigger", act_bigger, NULL, NULL, NULL, {0}}, {"smaller", act_smaller, NULL, NULL, NULL, {0}},
+	{"actual-size", act_actual, NULL, NULL, NULL, {0}},
+	{"numbers", NULL, NULL, "false", act_toggle, {0}}, {"colours", NULL, NULL, "false", act_toggle, {0}},
+};
+
+static void act_quit(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; cmd_quit(NULL); }
+static void act_clear_recent(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; on_clear_recent(); }
+
+static const GActionEntry app_actions[] = {
+	{"quit", act_quit, NULL, NULL, NULL, {0}},
+	{"open-recent", act_open_recent, "s", NULL, NULL, {0}}, {"clear-recent", act_clear_recent, NULL, NULL, NULL, {0}},
+};
+
+/* (Command-H is Find and Replace in Text, as it has always been: Hide has no key here) */
+static const G4Menu menu[] = {
+	{"Text", NULL, NULL},
+	{"Hide Text", "app.hide", NULL}, {"-", NULL, NULL}, {"Quit Text", "app.quit", "<Primary>q"},
+	{"File", NULL, NULL},
+	{"New", "win.new", "<Primary>n"}, {"Open…", "win.open", "<Primary>o"}, {"+Open Recent", "recent", NULL},
+	{"-", NULL, NULL},
+	{"Close", "win.close", "<Primary>w"}, {"Save", "win.save", "<Primary>s"},
+	{"Save As…", "win.save-as", "<Primary><Shift>s"}, {"Revert to Saved", "win.revert", NULL},
+	{"Edit", NULL, NULL},
+	{"Undo", "win.undo", "<Primary>z"}, {"Redo", "win.redo", "<Primary><Shift>z"}, {"-", NULL, NULL},
+	{"Cut", "win.cut", "<Primary>x"}, {"Copy", "win.copy", "<Primary>c"}, {"Paste", "win.paste", "<Primary>v"},
+	{"Select All", "win.select-all", "<Primary>a"}, {"-", NULL, NULL},
+	{"{Find", NULL, NULL},
+	{"Find…", "win.find", "<Primary>f"}, {"Find and Replace…", "win.replace", "<Primary>h"},
+	{"Find Next", "win.find-next", "<Primary>g"}, {"Find Previous", "win.find-previous", "<Primary><Shift>g"},
+	{"Use Selection for Find", "win.use-selection", "<Primary>e"},
+	{"}", NULL, NULL},
+	{"Go to Line…", "win.go-to-line", "<Primary>l"},
+	{"Format", NULL, NULL},
+	{"Font…", "win.font", "<Primary>t"}, {"Fixed-Width Font", "win.mono", NULL},
+	{"Wrap to Window", "win.wrap", NULL},
+	{"{Tab Width", NULL, NULL},
+	{"2 Spaces", "win.tab::2", NULL}, {"4 Spaces", "win.tab::4", NULL}, {"8 Spaces", "win.tab::8", NULL},
+	{"}", NULL, NULL}, {"-", NULL, NULL},
+	{"+Line Endings", "eol", NULL}, {"+Text Encoding", "enc", NULL}, {"+Reopen with Encoding", "reopen", NULL},
+	{"View", NULL, NULL},
+	{"Bigger", "win.bigger", "<Primary>plus"}, {"Smaller", "win.smaller", "<Primary>minus"},
+	{"Actual Size", "win.actual-size", "<Primary>0"}, {"-", NULL, NULL},
+	{"Line Numbers", "win.numbers", NULL}, {"Syntax Colours", "win.colours", NULL},
+};
+
+/* (a choice of each: its names are Text's own, enc_name and eol_name) */
+static void fill_choices(const char *part, const char *action, int n, const char *(*name)(int))
+{
+	GMenu *m = g4_menu_part(text_app, part);
+	for (int i = 0; i < n; i++) {
+		GMenuItem *it = g_menu_item_new(name(i), NULL);
+		g_menu_item_set_action_and_target_value(it, action, g_variant_new_int32(i));
+		g_menu_append_item(m, it);
+		g_object_unref(it);
 	}
+}
 
-	m = submenu(bar, "_View");
-	item(m, "Bigger", GDK_KEY_plus, C, cmd_bigger, d);
-	item(m, "Smaller", GDK_KEY_minus, C, cmd_smaller, d);
-	item(m, "Actual Size", GDK_KEY_0, C, cmd_actual, d);
-	line(m);
-	d->m_numbers = check(m, "Line Numbers", d);
-	d->m_colours = check(m, "Syntax Colours", d);
+static const char *eol_label(int i) { return eol_name((Eol)i); }
+static const char *enc_label(int i) { return enc_name((Enc)i); }
 
-	gtk_widget_show_all(bar);
-	return bar;
+static void menus_install(void)
+{
+	g_action_map_add_action_entries(G_ACTION_MAP(text_app), app_actions, G_N_ELEMENTS(app_actions), NULL);
+	g4_menus_set(text_app, menu, G_N_ELEMENTS(menu));
+	fill_choices("eol", "win.eol", EOL_COUNT, eol_label);
+	fill_choices("enc", "win.enc", ENC_UTF16LE + 1, enc_label);
+	fill_choices("reopen", "win.reopen", ENC_MAC_ROMAN + 1, enc_label);
+	g_menu_append(g4_menu_part(text_app, "recent"), "Clear Menu", "app.clear-recent");
 }
 
 /* ---- Keys: Control, or Command (the Mac's key, Super here), as on the Mac ---- */
@@ -1609,7 +1615,7 @@ static Doc *doc_new(void)
 	d->win = GTK_WINDOW(win);
 	g_object_set_data(G_OBJECT(win), "text-doc", d);
 	g_object_weak_ref(G_OBJECT(win), doc_free, d);
-	gtk_application_window_set_show_menubar(GTK_APPLICATION_WINDOW(win), FALSE);
+	g_action_map_add_action_entries(G_ACTION_MAP(win), doc_actions, G_N_ELEMENTS(doc_actions), d);
 	gtk_style_context_add_class(gtk_widget_get_style_context(win), "g4text");
 	gtk_window_set_default_size(d->win, settings.width, settings.height);
 
@@ -1633,8 +1639,6 @@ static Doc *doc_new(void)
 	gtk_source_search_context_set_highlight(d->search, FALSE);
 
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-	d->menubar = menus(d);
-	gtk_box_pack_start(GTK_BOX(box), d->menubar, FALSE, FALSE, 0);
 	d->find = find_bar(d);
 	gtk_box_pack_start(GTK_BOX(box), d->find, FALSE, FALSE, 0);
 
@@ -1823,7 +1827,7 @@ static gboolean later_open(gpointer path)
 	return G_SOURCE_REMOVE;
 }
 
-static void toggle(GtkWidget *i) { gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(i), !gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(i))); }
+static void toggle(Doc *d, const char *name) { g_action_group_activate_action(G_ACTION_GROUP(d->win), name, NULL); }
 
 static void answer(const char *how)
 {
@@ -1887,13 +1891,13 @@ static gboolean test_step(gpointer data)
 	else if (!strcmp(s, "quit"))
 		g_idle_add(later_quit, d);
 	else if (!strcmp(s, "mono"))
-		toggle(d->m_mono);
+		toggle(d, "mono");
 	else if (!strcmp(s, "wrap"))
-		toggle(d->m_wrap);
+		toggle(d, "wrap");
 	else if (!strcmp(s, "numbers"))
-		toggle(d->m_numbers);
+		toggle(d, "numbers");
 	else if (!strcmp(s, "colours"))
-		toggle(d->m_colours);
+		toggle(d, "colours");
 	else if (!strcmp(s, "bigger"))
 		zoom(1);
 	else if (!strcmp(s, "smaller"))
@@ -1909,23 +1913,26 @@ static gboolean test_step(gpointer data)
 	else if (!strcmp(s, "redo"))
 		cmd_redo(d);
 	else if (!strcmp(s, "crlf"))
-		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(d->m_eol[EOL_CRLF]), TRUE);
+		g_action_group_activate_action(G_ACTION_GROUP(d->win), "eol", g_variant_new_int32(EOL_CRLF));
 	else if (g_str_has_prefix(s, "menu=")) {
-		GList *tops = gtk_container_get_children(GTK_CONTAINER(d->menubar));
+		GtkWidget *bar = g4_menu_bar_in(d->win);
+		GList *tops = bar ? gtk_container_get_children(GTK_CONTAINER(bar)) : NULL;
 		GtkWidget *top = g_list_nth_data(tops, (guint)atoi(s + 5));
 		if (top)
-			gtk_menu_shell_select_item(GTK_MENU_SHELL(d->menubar), top);
+			gtk_menu_shell_select_item(GTK_MENU_SHELL(bar), top);
 		g_list_free(tops);
-	} else if (!strcmp(s, "nomenu"))
-		gtk_menu_shell_deactivate(GTK_MENU_SHELL(d->menubar));
+	} else if (!strcmp(s, "nomenu")) {
+		if (g4_menu_bar_in(d->win))
+			gtk_menu_shell_deactivate(GTK_MENU_SHELL(g4_menu_bar_in(d->win)));
+	}
 	else if (!strcmp(s, "saveasdlg"))
 		g_idle_add(later_save_as, d);
 	else if (!strcmp(s, "opendlg"))
 		g_idle_add(later_open_dialog, d);
 	else if (!strcmp(s, "forget"))
-		on_clear_recent(NULL, NULL);
+		on_clear_recent();
 	else if (!strcmp(s, "latin1"))
-		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(d->m_enc[ENC_WIN_LATIN1]), TRUE);
+		g_action_group_activate_action(G_ACTION_GROUP(d->win), "enc", g_variant_new_int32(ENC_WIN_LATIN1));
 	return G_SOURCE_CONTINUE;
 }
 
@@ -2026,6 +2033,8 @@ void text_startup(void)
 	g_signal_connect(gtk_settings_get_default(), "notify::gtk-theme-name", G_CALLBACK(on_theme_changed), NULL);
 	g_signal_connect(gtk_settings_get_default(), "notify::gtk-color-scheme", G_CALLBACK(on_theme_changed), NULL);   /* (a switch, by libg4-appearance) */
 
+	menus_install();
+	g_timeout_add_full(G_PRIORITY_LOW, 1500, fill_recent_later, NULL, NULL);
 	g4_colour_fallback();
 	GtkCssProvider *css = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(css, base_css, -1, NULL);

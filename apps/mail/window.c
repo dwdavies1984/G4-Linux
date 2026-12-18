@@ -9,6 +9,7 @@
  * of 48 rows at a time, and only the last few thousand rows read are kept. The tree
  * view is in fixed-height mode, so it never measures rows it doesn't show. */
 #include "mail.h"
+#include "g4menu.h"
 
 GtkWindow *main_window;
 sqlite3 *ui_db;
@@ -65,6 +66,7 @@ enum { K_HEAD, K_ITEM, K_ACCOUNT, K_GROUP };
 
 static void list_rebuild(gboolean keep_selection);
 static void update_toolbar(void);
+static void menus_update(int selected);
 static void side_rebuild(void);
 static void update_title(void);
 static void set_view(const char *folders, const char *name, int role, const char *key);
@@ -1125,6 +1127,7 @@ static void update_toolbar(void)
 	gtk_widget_set_sensitive(b_reply_all, one);
 	gtk_widget_set_sensitive(b_forward, one);
 	gtk_widget_set_tooltip_text(b_junk, view.role == ROLE_JUNK ? "Not Junk" : "Move to Junk");
+	menus_update(n);
 }
 
 /* ---- The list's events ---- */
@@ -1589,6 +1592,7 @@ static void on_toggle_sidebar(void)
 	gboolean show = !gtk_widget_get_visible(side_box);
 	gtk_widget_set_visible(side_box, show);
 	set_setting_bool("show-mailboxes", show);
+	menus_update(-1);
 }
 
 /* ---- Counts: the sidebar's, the favourites', the title's, the Dock's ---- */
@@ -1870,11 +1874,17 @@ static GtkWidget *linked(GtkWidget *bar)
 	return l;
 }
 
+static void sort_set(int v);
+
 static void on_sort(GtkMenuItem *m, gpointer u)
 {
-	if (!gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(m)))
-		return;
-	int v = GPOINTER_TO_INT(u);
+	if (gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(m)))
+		sort_set(GPOINTER_TO_INT(u));
+}
+
+/* By: 0 Date, 1 From, 2 Subject, 3 Size; 10 descending, 11 ascending */
+static void sort_set(int v)
+{
 	if (v >= 10)
 		sort_up = v == 11;
 	else
@@ -1884,6 +1894,7 @@ static void on_sort(GtkMenuItem *m, gpointer u)
 	set_setting_int("sort-by", sort_by);
 	set_setting_bool("sort-up", sort_up);
 	list_rebuild(TRUE);
+	menus_update(-1);
 }
 
 static void on_sort_button(GtkButton *b, gpointer u)
@@ -1950,6 +1961,7 @@ static void act_conversations(void)
 	conversations = !conversations;
 	set_setting_bool("conversations", conversations);
 	list_rebuild(TRUE);
+	menus_update(-1);
 }
 
 static void on_gear(GtkButton *b, gpointer u)
@@ -1982,6 +1994,177 @@ static void on_status_clicked(GtkButton *b, gpointer u)
 			return;
 		}
 	}
+}
+
+/* ---- The menu bar's menus (g4menu.h): Mail's own (app.*), and the viewer window's (win.*) ---- */
+
+#define ACTION(name, fn) \
+	static void a_##name(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; fn(); }
+ACTION(compose, act_compose)
+ACTION(get_mail, act_get_mail)
+ACTION(prefs, act_prefs)
+ACTION(add_account, act_add_account)
+ACTION(reply, act_reply)
+ACTION(reply_all, act_reply_all)
+ACTION(forward, act_forward)
+ACTION(junk, act_junk)
+ACTION(archive, act_archive)
+ACTION(toggle_read, act_toggle_read)
+ACTION(flag, act_flag)
+ACTION(delete, act_delete)
+ACTION(mark_all_read, act_mark_all_read)
+
+static void a_quit(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; g_application_quit(G_APPLICATION(app)); }
+static void a_close(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; if (main_window) gtk_widget_destroy(GTK_WIDGET(main_window)); }
+static void a_search(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; gtk_widget_grab_focus(search); }
+static void a_go(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)u; select_key(g_variant_get_string(v, NULL)); }
+static void a_sort(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)u; sort_set(g_variant_get_int32(v)); }
+static void a_conversations(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; act_conversations(); }
+static void a_sidebar(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; on_toggle_sidebar(); }
+
+static const GActionEntry app_actions[] = {
+	{"new-message", a_compose, NULL, NULL, NULL, {0}}, {"get-mail", a_get_mail, NULL, NULL, NULL, {0}},
+	{"preferences", a_prefs, NULL, NULL, NULL, {0}}, {"add-account", a_add_account, NULL, NULL, NULL, {0}},
+	{"quit", a_quit, NULL, NULL, NULL, {0}},
+};
+
+/* (the viewer's: a new message's window has none of these, so they're dimmed there) */
+static const GActionEntry win_actions[] = {
+	{"close", a_close, NULL, NULL, NULL, {0}}, {"delete", a_delete, NULL, NULL, NULL, {0}},
+	{"search", a_search, NULL, NULL, NULL, {0}},
+	{"sort", NULL, "i", "0", a_sort, {0}}, {"order", NULL, "i", "10", a_sort, {0}}, {"conversations", NULL, NULL, "true", a_conversations, {0}},
+	{"mailboxes", NULL, NULL, "true", a_sidebar, {0}},
+	{"mark-all-read", a_mark_all_read, NULL, NULL, NULL, {0}}, {"go", a_go, "s", NULL, NULL, {0}},
+	{"reply", a_reply, NULL, NULL, NULL, {0}}, {"reply-all", a_reply_all, NULL, NULL, NULL, {0}},
+	{"forward", a_forward, NULL, NULL, NULL, {0}}, {"junk", a_junk, NULL, NULL, NULL, {0}},
+	{"archive", a_archive, NULL, NULL, NULL, {0}}, {"read", a_toggle_read, NULL, NULL, NULL, {0}},
+	{"flag", a_flag, NULL, NULL, NULL, {0}},
+};
+
+static const G4Menu menu[] = {
+	{"Mail", NULL, NULL},
+	{"Preferences…", "app.preferences", "<Primary>comma"}, {"-", NULL, NULL},
+	{"Hide Mail", "app.hide", "<Primary>h"}, {"-", NULL, NULL}, {"Quit Mail", "app.quit", "<Primary>q"},
+	{"File", NULL, NULL},
+	{"New Message", "app.new-message", "<Primary>n"}, {"-", NULL, NULL},
+	{"Close Window", "win.close", "<Primary>w"}, {"Save", "win.save-draft", "<Primary>s"}, {"-", NULL, NULL},
+	{"Attach Files…", "win.attach", "<Primary><Shift>a"}, {"-", NULL, NULL},
+	{"Add Account…", "app.add-account", NULL},
+	{"Edit", NULL, NULL},
+	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
+	{"Delete", "win.delete", NULL}, {"Select All", "app.select-all", "<Primary>a"}, {"-", NULL, NULL},
+	{"Mailbox Search", "win.search", "<Primary><Alt>f"},
+	{"View", NULL, NULL},
+	{"{Sort By", NULL, NULL},
+	{"Date", "win.sort(0)", NULL}, {"From", "win.sort(1)", NULL}, {"Subject", "win.sort(2)", NULL},
+	{"Size", "win.sort(3)", NULL}, {"-", NULL, NULL},
+	{"Descending", "win.order(10)", NULL}, {"Ascending", "win.order(11)", NULL},
+	{"}", NULL, NULL},
+	{"Organise by Conversation", "win.conversations", NULL}, {"-", NULL, NULL},
+	{"Show Mailbox List", "win.mailboxes", "<Primary><Shift>m"},
+	{"Mailbox", NULL, NULL},
+	{"Get All New Mail", "app.get-mail", "<Primary><Shift>n"}, {"-", NULL, NULL},
+	{"Mark All as Read", "win.mark-all-read", NULL}, {"-", NULL, NULL},
+	{"{Go To", NULL, NULL},
+	{"Inbox", "win.go::role:1", "<Primary>1"}, {"Sent", "win.go::role:3", "<Primary>2"},
+	{"Drafts", "win.go::role:2", "<Primary>3"},
+	{"}", NULL, NULL},
+	{"Message", NULL, NULL},
+	{"Send", "win.send", "<Primary><Shift>d"}, {"-", NULL, NULL},
+	{"Reply", "win.reply", "<Primary>r"}, {"Reply All", "win.reply-all", "<Primary><Shift>r"},
+	{"Forward", "win.forward", "<Primary><Shift>f"}, {"-", NULL, NULL},
+	{"=", "move", NULL}, {"-", NULL, NULL}, {"=", "mark", NULL},
+};
+
+/* A part's items, their labels as Mail is now (a label that changes is a new item): N of LABEL, ACTION, KEY */
+static void menu_part_items(const char *part, int n, const char *const items[][3])
+{
+	GMenu *m = g4_menu_part(app, part);
+	if (!m)
+		return;
+	GString *now = g_string_new(NULL);
+	for (int i = 0; i < n; i++)
+		g_string_append_printf(now, "%s\n", items[i][0]);
+	if (!g_strcmp0(g_object_get_data(G_OBJECT(m), "labels"), now->str)) {
+		g_string_free(now, TRUE);
+		return;
+	}
+	g_menu_remove_all(m);
+	for (int i = 0; i < n; i++) {
+		GMenuItem *it = g_menu_item_new(items[i][0], items[i][1]);
+		g_menu_item_set_attribute(it, "accel", "s", items[i][2]);
+		g_menu_append_item(m, it);
+		g_object_unref(it);
+	}
+	g_object_set_data_full(G_OBJECT(m), "labels", g_string_free(now, FALSE), g_free);
+}
+
+static void set_enabled(const char *name, gboolean on)
+{
+	GAction *a = main_window ? g_action_map_lookup_action(G_ACTION_MAP(main_window), name) : NULL;
+	if (a)
+		g_simple_action_set_enabled(G_SIMPLE_ACTION(a), on);
+}
+
+static void set_state(const char *name, GVariant *v)
+{
+	GAction *a = main_window ? g_action_map_lookup_action(G_ACTION_MAP(main_window), name) : NULL;
+	if (a)
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), v);
+	else
+		g_variant_unref(g_variant_ref_sink(v));
+}
+
+/* The menus as the viewer is: what's chosen (SELECTED messages; -1: as before), the ticks, the labels
+ * (Mark as Read or Unread, Flag or Remove Flag, as the right-click menu says it, for up to 50 messages) */
+static void menus_update(int selected)
+{
+	static int n;
+	if (!main_window)
+		return;
+	if (selected >= 0)
+		n = selected;
+	set_state("sort", g_variant_new_int32(sort_by));
+	set_state("order", g_variant_new_int32(sort_up ? 11 : 10));
+	set_state("conversations", g_variant_new_boolean(conversations));
+	set_state("mailboxes", g_variant_new_boolean(side_box && gtk_widget_get_visible(side_box)));
+	gboolean one = n == 1, any = n > 0;
+	set_enabled("delete", any);
+	set_enabled("junk", any);
+	set_enabled("flag", any);
+	set_enabled("read", any);
+	set_enabled("archive", any && view.role != ROLE_ARCHIVE);
+	set_enabled("reply", one);
+	set_enabled("reply-all", one);
+	set_enabled("forward", one);
+	set_enabled("mark-all-read", order && order->len);
+	const char *const move[][3] = {
+		{"Archive", "win.archive", "<Primary><Alt>a"},
+		{view.role == ROLE_JUNK ? "Not Junk" : "Move to Junk", "win.junk", "<Primary><Shift>j"},
+	};
+	menu_part_items("move", 2, move);
+	if (selected < 0 || n > 50)
+		return;
+	GArray *ids = any ? selected_messages(TRUE) : NULL;
+	gboolean read = ids && all_have(ids, F_SEEN), flagged = ids && all_have(ids, F_FLAGGED);
+	if (ids)
+		g_array_unref(ids);
+	const char *const mark[][3] = {
+		{read ? "Mark as Unread" : "Mark as Read", "win.read", "<Primary><Shift>u"},
+		{flagged ? "Remove Flag" : "Flag", "win.flag", "<Primary><Shift>l"},
+	};
+	menu_part_items("mark", 2, mark);
+}
+
+/* (once: the menu bar's model is Mail's, for all its windows) */
+void window_menus_install(void)
+{
+	g_action_map_add_action_entries(G_ACTION_MAP(app), app_actions, G_N_ELEMENTS(app_actions), NULL);
+	g4_menus_set(app, menu, G_N_ELEMENTS(menu));
+	static const char *keys[][2] = {{"win.archive", "<Primary><Alt>a"}, {"win.junk", "<Primary><Shift>j"},
+					{"win.read", "<Primary><Shift>u"}, {"win.flag", "<Primary><Shift>l"}};
+	for (guint i = 0; i < G_N_ELEMENTS(keys); i++)   /* (the parts' items' keys: theirs, as the table's are) */
+		g4_menu_key(app, keys[i][0], keys[i][1], "");
 }
 
 static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
@@ -2063,7 +2246,7 @@ GtkWindow *window_new(void)
 
 	GtkWidget *win = gtk_application_window_new(app);
 	main_window = GTK_WINDOW(win);
-	gtk_application_window_set_show_menubar(GTK_APPLICATION_WINDOW(win), FALSE);
+	g_action_map_add_action_entries(G_ACTION_MAP(win), win_actions, G_N_ELEMENTS(win_actions), NULL);
 	add_class(win, "g4mail");
 	gtk_window_set_title(main_window, APP_NAME);
 	gtk_window_set_default_size(main_window, setting_int("width", 990), setting_int("height", 610));

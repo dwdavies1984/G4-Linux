@@ -7,6 +7,7 @@
  * thumbnails come from the shared cache, or are made one at a time (thumbs.c).
  */
 #include "videos.h"
+#include "g4menu.h"
 
 #include <glib/gstdio.h>
 #include <math.h>
@@ -611,6 +612,74 @@ static void m_gl(GtkCheckMenuItem *m, gpointer u)
 	vset_save();
 }
 
+/* ---- The menu bar's menus (g4menu.h): Videos' own (app.*), the library window's (win.*); a video's window
+ * has its own (player.c), and what one hasn't is dimmed there ---- */
+
+static void a_open(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; open_file_dialog(gtk_application_get_active_window(app)); }
+static void a_location(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; open_location_dialog(gtk_application_get_active_window(app)); }
+static void a_folder(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; open_folder_dialog(gtk_application_get_active_window(app)); }
+static void a_record(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; new_screen_recording(); }
+static void a_library(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; library_show(); }
+
+/* View > Show Video With: from the next video opened */
+static void a_output(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)u;
+	int o = g_variant_get_int32(v);
+	if (o < 0 || o > 3)
+		return;
+	vset.output = o;
+	vset_save();
+	g_simple_action_set_state(a, v);
+}
+
+static void w_close(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; if (win) gtk_window_close(GTK_WINDOW(win)); }
+static void w_find(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; gtk_widget_grab_focus(search); }
+static void w_tab(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)u; int t = g_variant_get_int32(v); if (t == 0 || t == 1) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tabs[t]), TRUE); }
+
+static const GActionEntry lib_actions[] = {
+	{"close", w_close, NULL, NULL, NULL, {0}}, {"find", w_find, NULL, NULL, NULL, {0}},
+	{"tab", w_tab, "i", NULL, NULL, {0}},
+};
+
+static const G4Menu menu[] = {
+	{"Videos", NULL, NULL},
+	{"Hide Videos", "app.hide", "<Primary>h"}, {"-", NULL, NULL}, {"Quit Videos", "app.quit", "<Primary>q"},
+	{"File", NULL, NULL},
+	{"New Screen Recording", "app.screen-recording", NULL}, {"-", NULL, NULL},
+	{"Open File…", "app.open-file", "<Primary>o"}, {"Open Location…", "app.open-location", "<Primary>l"},
+	{"Open Folder…", "app.open-folder", NULL}, {"-", NULL, NULL}, {"Close", "win.close", "<Primary>w"},
+	{"Edit", NULL, NULL},
+	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
+	{"Select All", "app.select-all", "<Primary>a"}, {"-", NULL, NULL}, {"Find", "win.find", "<Primary>f"},
+	{"View", NULL, NULL},
+	{"Watch Now", "win.tab(0)", "<Primary>1"}, {"Library", "win.tab(1)", "<Primary>2"},
+	{"Show Library", "app.library", "<Primary><Shift>l"}, {"-", NULL, NULL},
+	{"Full Screen", "win.fullscreen", "f"}, {"-", NULL, NULL},
+	{"{Show Video With", NULL, NULL},
+	{"Automatic", "app.output(0)", NULL}, {"XVideo (the graphics chip)", "app.output(1)", NULL},
+	{"Software", "app.output(2)", NULL}, {"OpenGL", "app.output(3)", NULL},
+	{"}", NULL, NULL},
+	{"Controls", NULL, NULL},
+	{"Play or Pause", "win.play-pause", "space"}, {"Go to Beginning", "win.beginning", "Home"}, {"-", NULL, NULL},
+	{"Skip Back", "win.back", "Left"}, {"Skip Ahead", "win.ahead", "Right"}, {"-", NULL, NULL},
+	{"Previous", "win.previous", "Page_Up"}, {"Next", "win.next", "Page_Down"}, {"-", NULL, NULL},
+	{"Volume Up", "win.volume-up", "Up"}, {"Volume Down", "win.volume-down", "Down"}, {"Mute", "win.mute", "m"},
+};
+
+void videos_menus_install(void)
+{
+	const GActionEntry app_actions[] = {
+		{"open-file", a_open, NULL, NULL, NULL, {0}}, {"open-location", a_location, NULL, NULL, NULL, {0}},
+		{"open-folder", a_folder, NULL, NULL, NULL, {0}}, {"screen-recording", a_record, NULL, NULL, NULL, {0}},
+		{"library", a_library, NULL, NULL, NULL, {0}}, {"output", NULL, "i", "0", a_output, {0}},
+	};
+	g_action_map_add_action_entries(G_ACTION_MAP(app), app_actions, G_N_ELEMENTS(app_actions), NULL);
+	g4_menus_set(app, menu, G_N_ELEMENTS(menu));
+	g_simple_action_set_state(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(app), "output")),
+				  g_variant_new_int32(vset.output));
+}
+
 static gboolean on_focus(GtkWidget *w, GdkEventFocus *e, gpointer u)
 {
 	(void)w; (void)e; (void)u;
@@ -722,6 +791,7 @@ void library_show(void)
 		css_done = TRUE;
 	}
 	win = gtk_application_window_new(app);
+	g_action_map_add_action_entries(G_ACTION_MAP(win), lib_actions, G_N_ELEMENTS(lib_actions), NULL);
 	gtk_window_set_title(GTK_WINDOW(win), "Videos");
 	gtk_window_set_icon_name(GTK_WINDOW(win), "g4-videos");
 	gtk_window_set_default_size(GTK_WINDOW(win), vset.lib_w, vset.lib_h);

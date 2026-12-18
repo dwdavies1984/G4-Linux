@@ -425,6 +425,7 @@ GtkWidget *message_dialog(GtkWindow *parent, GtkMessageType type, const char *pr
 extern GtkWindow *main_window;
 extern sqlite3 *ui_db;
 GtkWindow *window_new(void);
+void window_menus_install(void);   /* the menu bar's menus (once, at start) */
 void window_folders_changed(const char *acct);
 void window_accounts_changed(void);
 void window_show_status(Account *a);

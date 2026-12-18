@@ -98,6 +98,7 @@ int players_open(void);
 /* ---- The library (library.c) ---- */
 
 void library_show(void);
+void videos_menus_install(void);   /* the menu bar's menus (library.c), once */
 void library_refresh(void);
 gboolean library_shown(void);
 void new_screen_recording(void);

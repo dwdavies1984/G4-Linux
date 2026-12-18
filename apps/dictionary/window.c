@@ -3,6 +3,8 @@
  * the words beginning with what's typed down the left, the entry for the one chosen on
  * the right. The window's title says how many were found. */
 #include "dictionary.h"
+#define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
+#include "g4menu.h"
 #include <string.h>
 
 typedef struct {
@@ -22,6 +24,11 @@ static void update_buttons(Win *w)
 {
 	gtk_widget_set_sensitive(w->back, w->at > 0);
 	gtk_widget_set_sensitive(w->fwd, w->at + 1 < (int)w->history->len);
+	GAction *a;   /* (Go's Back and Forward, as the buttons) */
+	if ((a = g_action_map_lookup_action(G_ACTION_MAP(w->win), "back")))
+		g_simple_action_set_enabled(G_SIMPLE_ACTION(a), w->at > 0);
+	if ((a = g_action_map_lookup_action(G_ACTION_MAP(w->win), "forward")))
+		g_simple_action_set_enabled(G_SIMPLE_ACTION(a), w->at + 1 < (int)w->history->len);
 }
 
 static void title(Win *w, int found)
@@ -360,12 +367,48 @@ static gboolean on_focus_in(GtkWidget *wid, GdkEvent *e, Win *w)
 	return FALSE;
 }
 
+/* ---- The menu bar's menus (g4menu.h): each item an action of the window's (win.*) ---- */
+
+static void a_new(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; (void)v; (void)w; gtk_window_present(GTK_WINDOW(dictionary_window(NULL))); }
+static void a_close(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; (void)v; gtk_widget_destroy(((Win *)w)->win); }
+static void a_find(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; (void)v; gtk_widget_grab_focus(((Win *)w)->search); }
+static void a_back(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; (void)v; go_history(w, -1); }
+static void a_forward(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; (void)v; go_history(w, 1); }
+static void a_bigger(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; (void)v; (void)w; resize(1); }
+static void a_smaller(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; (void)v; (void)w; resize(-1); }
+
+static const GActionEntry win_actions[] = {
+	{"new-window", a_new, NULL, NULL, NULL, {0}}, {"close", a_close, NULL, NULL, NULL, {0}},
+	{"find", a_find, NULL, NULL, NULL, {0}}, {"back", a_back, NULL, NULL, NULL, {0}},
+	{"forward", a_forward, NULL, NULL, NULL, {0}}, {"bigger", a_bigger, NULL, NULL, NULL, {0}},
+	{"smaller", a_smaller, NULL, NULL, NULL, {0}},
+};
+
+static const G4Menu menu[] = {
+	{"Dictionary", NULL, NULL},
+	{"Hide Dictionary", "app.hide", "<Primary>h"}, {"-", NULL, NULL}, {"Quit Dictionary", "app.quit", "<Primary>q"},
+	{"File", NULL, NULL},
+	{"New Window", "win.new-window", "<Primary>n"}, {"-", NULL, NULL}, {"Close", "win.close", "<Primary>w"},
+	{"Edit", NULL, NULL},
+	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
+	{"Select All", "app.select-all", "<Primary>a"}, {"-", NULL, NULL}, {"Find", "win.find", "<Primary>f"},
+	{"View", NULL, NULL},
+	{"Bigger Text", "win.bigger", "<Primary>plus"}, {"Smaller Text", "win.smaller", "<Primary>minus"},
+	{"Go", NULL, NULL},
+	{"Back", "win.back", "<Primary>bracketleft"}, {"Forward", "win.forward", "<Primary>bracketright"},
+};
+
 GtkWidget *dictionary_window(const char *word)
 {
 	Win *w = g_new0(Win, 1);
 	w->history = g_ptr_array_new_with_free_func(g_free);
 	w->at = -1;
+	static gboolean menus;
+	if (!menus)   /* (once: the program's) */
+		g4_menus_set(app, menu, G_N_ELEMENTS(menu));
+	menus = TRUE;
 	w->win = gtk_application_window_new(app);
+	g_action_map_add_action_entries(G_ACTION_MAP(w->win), win_actions, G_N_ELEMENTS(win_actions), w);
 	g_object_set_data(G_OBJECT(w->win), "dictionary", w);
 	add_class(w->win, "g4-dictionary");
 	gtk_window_set_default_size(GTK_WINDOW(w->win), 780, 560);

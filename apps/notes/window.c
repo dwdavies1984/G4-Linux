@@ -3,6 +3,8 @@
  * note is saved a moment after each change, and when another is chosen or Notes
  * closes. */
 #include "notes.h"
+#define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
+#include "g4menu.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -10,11 +12,10 @@
 
 typedef struct {
 	GtkWindow *win;
-	GtkWidget *menubar, *side, *outer, *inner;
+	GtkWidget *side, *outer, *inner;
 	GtkWidget *folders, *notes, *list_stack, *list_empty;
 	GtkWidget *search, *date, *editor, *editor_stack;
 	GtkWidget *b_sidebar, *b_delete, *b_new, *b_style, *b_check, *b_picture;
-	GtkWidget *m_undo, *m_redo, *m_pin, *m_sort[3], *m_sidebar, *m_export[2];
 	gint64 folder;          /* the folder shown, or FOLDER_DELETED */
 	gint64 note;            /* the note shown, or 0 */
 	gboolean dirty, filling, sidebar;
@@ -28,6 +29,8 @@ GtkApplication *notes_app;
 static void show_note(gint64 id);
 static void fill_notes(gint64 select);
 static void fill_folders(void);
+static void menus_note(void);
+static void menus_undo(void);
 
 /* ---- Small things ---- */
 
@@ -252,6 +255,7 @@ static gboolean save_later(gpointer u)
 static void on_changed(GtkTextBuffer *b, gpointer u)
 {
 	(void)b; (void)u;
+	menus_undo();
 	if (!w.note || w.filling)
 		return;
 	w.dirty = TRUE;
@@ -382,8 +386,7 @@ static void update_buttons(void)
 	gtk_widget_set_sensitive(w.b_check, have && !deleted);
 	gtk_widget_set_sensitive(w.b_picture, have && !deleted);
 	gtk_widget_set_sensitive(w.b_new, TRUE);
-	for (int i = 0; i < 2; i++)
-		gtk_widget_set_sensitive(w.m_export[i], have);
+	menus_note();
 }
 
 static void show_note(gint64 id)
@@ -808,6 +811,9 @@ static void set_sort(Sort s)
 	if (w.sort == s)
 		return;
 	w.sort = s;
+	GAction *a = g_action_map_lookup_action(G_ACTION_MAP(notes_app), "sort");
+	if (a)
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_int32(s));
 	fill_notes(w.note);
 }
 
@@ -832,10 +838,11 @@ void notes_quit(void)
 	g_application_quit(G_APPLICATION(notes_app));
 }
 
-/* ---- Menus ---- */
+/* ---- Menus: the menu bar's (g4menu.h), each item an action of Notes' ---- */
 
 typedef void (*Cmd)(void);
 
+/* (the right-click menus') */
 static GtkWidget *item(GtkWidget *menu, const char *label, guint key, GdkModifierType mods, Cmd cmd)
 {
 	GtkWidget *i = gtk_menu_item_new_with_mnemonic(label);
@@ -858,99 +865,149 @@ static GtkWidget *submenu(GtkWidget *menu, const char *label)
 	return sub;
 }
 
-static void on_sort_item(GtkCheckMenuItem *i, gpointer u)
+#define ACTION(name, cmd) \
+	static void act_##name(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; cmd(); }
+ACTION(new_note, cmd_new_note)
+ACTION(new_folder, cmd_new_folder)
+ACTION(pin, cmd_pin)
+ACTION(export_text, cmd_export_text)
+ACTION(export_html, cmd_export_html)
+ACTION(close, cmd_close)
+ACTION(quit, cmd_quit)
+ACTION(undo, cmd_undo)
+ACTION(redo, cmd_redo)
+ACTION(cut, cmd_cut)
+ACTION(copy, cmd_copy)
+ACTION(paste, cmd_paste)
+ACTION(select_all, cmd_select_all)
+ACTION(picture, cmd_picture)
+ACTION(delete_note, cmd_delete_note)
+ACTION(find, cmd_find)
+ACTION(title, cmd_title)
+ACTION(heading, cmd_heading)
+ACTION(subheading, cmd_subheading)
+ACTION(body, cmd_body)
+ACTION(mono, cmd_mono)
+ACTION(bullets, cmd_bullets)
+ACTION(dashes, cmd_dashes)
+ACTION(numbers, cmd_numbers)
+ACTION(checklist, cmd_checklist)
+ACTION(checked, cmd_checked)
+ACTION(bold, cmd_bold)
+ACTION(italic, cmd_italic)
+ACTION(underline, cmd_underline)
+ACTION(strike, cmd_strike)
+ACTION(indent, cmd_indent)
+ACTION(outdent, cmd_outdent)
+ACTION(sidebar, cmd_sidebar)
+
+static void act_sort(GSimpleAction *a, GVariant *v, gpointer u)
 {
-	if (gtk_check_menu_item_get_active(i))
-		set_sort(GPOINTER_TO_INT(u));
+	(void)a;
+	(void)u;
+	int s = g_variant_get_int32(v);
+	if (s >= 0 && s < 3)
+		set_sort((Sort)s);
 }
 
-static void on_edit_menu(GtkWidget *m, gpointer u)
+static const GActionEntry actions[] = {
+	{"new-note", act_new_note, NULL, NULL, NULL, {0}}, {"new-folder", act_new_folder, NULL, NULL, NULL, {0}},
+	{"pin", act_pin, NULL, NULL, NULL, {0}}, {"export-text", act_export_text, NULL, NULL, NULL, {0}},
+	{"export-html", act_export_html, NULL, NULL, NULL, {0}}, {"close", act_close, NULL, NULL, NULL, {0}},
+	{"quit", act_quit, NULL, NULL, NULL, {0}},
+	{"undo", act_undo, NULL, NULL, NULL, {0}}, {"redo", act_redo, NULL, NULL, NULL, {0}},
+	{"cut", act_cut, NULL, NULL, NULL, {0}}, {"copy", act_copy, NULL, NULL, NULL, {0}},
+	{"paste", act_paste, NULL, NULL, NULL, {0}}, {"select-all", act_select_all, NULL, NULL, NULL, {0}},
+	{"add-picture", act_picture, NULL, NULL, NULL, {0}}, {"delete-note", act_delete_note, NULL, NULL, NULL, {0}},
+	{"find", act_find, NULL, NULL, NULL, {0}},
+	{"title", act_title, NULL, NULL, NULL, {0}}, {"heading", act_heading, NULL, NULL, NULL, {0}},
+	{"subheading", act_subheading, NULL, NULL, NULL, {0}}, {"body", act_body, NULL, NULL, NULL, {0}},
+	{"monostyled", act_mono, NULL, NULL, NULL, {0}},
+	{"bulleted-list", act_bullets, NULL, NULL, NULL, {0}}, {"dashed-list", act_dashes, NULL, NULL, NULL, {0}},
+	{"numbered-list", act_numbers, NULL, NULL, NULL, {0}},
+	{"checklist", act_checklist, NULL, NULL, NULL, {0}}, {"mark-checked", act_checked, NULL, NULL, NULL, {0}},
+	{"bold", act_bold, NULL, NULL, NULL, {0}}, {"italic", act_italic, NULL, NULL, NULL, {0}},
+	{"underline", act_underline, NULL, NULL, NULL, {0}}, {"strikethrough", act_strike, NULL, NULL, NULL, {0}},
+	{"indent", act_indent, NULL, NULL, NULL, {0}}, {"outdent", act_outdent, NULL, NULL, NULL, {0}},
+	{"sort", NULL, "i", "0", act_sort, {0}}, {"folders", act_sidebar, NULL, NULL, NULL, {0}},
+};
+
+static const G4Menu menu[] = {
+	{"Notes", NULL, NULL},
+	{"Hide Notes", "app.hide", "<Primary>h"}, {"-", NULL, NULL}, {"Quit Notes", "app.quit", "<Primary>q"},
+	{"File", NULL, NULL},
+	{"New Note", "app.new-note", "<Primary>n"}, {"New Folder", "app.new-folder", "<Primary><Shift>n"},
+	{"-", NULL, NULL}, {"Close", "app.close", "<Primary>w"}, {"-", NULL, NULL},
+	{"Export as Text…", "app.export-text", NULL}, {"Export as Web Page…", "app.export-html", NULL},
+	{"-", NULL, NULL}, {"=", "pin", NULL},
+	{"Edit", NULL, NULL},
+	{"Undo", "app.undo", "<Primary>z"}, {"Redo", "app.redo", "<Primary><Shift>z"}, {"-", NULL, NULL},
+	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
+	{"Select All", "app.select-all", "<Primary>a"}, {"-", NULL, NULL},
+	{"Add Picture…", "app.add-picture", NULL}, {"Delete Note", "app.delete-note", "<Primary>BackSpace"},
+	{"-", NULL, NULL}, {"Find…", "app.find", "<Primary>f"},
+	{"Format", NULL, NULL},
+	{"Title", "app.title", "<Primary><Shift>t"}, {"Heading", "app.heading", "<Primary><Shift>h"},
+	{"Subheading", "app.subheading", "<Primary><Shift>j"}, {"Body", "app.body", "<Primary><Shift>b"},
+	{"Monostyled", "app.monostyled", "<Primary><Shift>m"}, {"-", NULL, NULL},
+	{"Bulleted List", "app.bulleted-list", "<Primary><Shift>7"}, {"Dashed List", "app.dashed-list", "<Primary><Shift>8"},
+	{"Numbered List", "app.numbered-list", "<Primary><Shift>9"}, {"-", NULL, NULL},
+	{"Checklist", "app.checklist", "<Primary><Shift>l"}, {"Mark as Checked", "app.mark-checked", "<Primary><Shift>u"},
+	{"-", NULL, NULL},
+	{"{Font", NULL, NULL},
+	{"Bold", "app.bold", "<Primary>b"}, {"Italic", "app.italic", "<Primary>i"},
+	{"Underline", "app.underline", "<Primary>u"}, {"Strikethrough", "app.strikethrough", NULL},
+	{"}", NULL, NULL},
+	{"{Indentation", NULL, NULL},
+	{"Increase", "app.indent", "<Primary>bracketright"}, {"Decrease", "app.outdent", "<Primary>bracketleft"},
+	{"}", NULL, NULL},
+	{"View", NULL, NULL},
+	{"{Sort Notes By", NULL, NULL},
+	{"Date Edited", "app.sort(0)", NULL}, {"Date Created", "app.sort(1)", NULL}, {"Title", "app.sort(2)", NULL},
+	{"}", NULL, NULL},
+	{"Show or Hide Folders", "app.folders", NULL},
+};
+
+static void set_enabled(const char *name, gboolean on)
 {
-	(void)m; (void)u;
-	gtk_widget_set_sensitive(w.m_undo, editing() && editor_can_undo(w.editor));
-	gtk_widget_set_sensitive(w.m_redo, editing() && editor_can_redo(w.editor));
+	GAction *a = g_action_map_lookup_action(G_ACTION_MAP(notes_app), name);
+	if (a)
+		g_simple_action_set_enabled(G_SIMPLE_ACTION(a), on);
 }
 
-static void on_file_menu(GtkWidget *m, gpointer u)
+static void menus_undo(void)
 {
-	(void)m; (void)u;
+	set_enabled("undo", w.editor && editing() && editor_can_undo(w.editor));
+	set_enabled("redo", w.editor && editing() && editor_can_redo(w.editor));
+}
+
+/* What the menus can do with the note shown: Pin or Unpin it, export it, undo in it. */
+static void menus_note(void)
+{
 	NoteInfo *n = w.note ? store_note_info(w.note) : NULL;
-	gtk_menu_item_set_label(GTK_MENU_ITEM(w.m_pin), n && n->pinned ? "Unpin Note" : "Pin Note");
-	gtk_widget_set_sensitive(w.m_pin, n && !n->deleted);
+	GMenu *pin = g4_menu_part(notes_app, "pin");
+	const char *want = n && n->pinned ? "Unpin Note" : "Pin Note";
+	g_autofree char *was = NULL;
+	if (pin && g_menu_model_get_n_items(G_MENU_MODEL(pin)))
+		g_menu_model_get_item_attribute(G_MENU_MODEL(pin), 0, G_MENU_ATTRIBUTE_LABEL, "s", &was);
+	if (pin && g_strcmp0(was, want)) {   /* (the label is the item's: a new item when it changes) */
+		g_menu_remove_all(pin);
+		g_menu_append(pin, want, "app.pin");
+	}
+	set_enabled("pin", n && !n->deleted);
+	set_enabled("export-text", w.note != 0);
+	set_enabled("export-html", w.note != 0);
 	note_info_free(n);
+	menus_undo();
 }
 
-#define C GDK_CONTROL_MASK
-#define CS (GDK_CONTROL_MASK | GDK_SHIFT_MASK)
-
-static GtkWidget *menus(void)
+static void menus_install(void)
 {
-	GtkWidget *bar = gtk_menu_bar_new();
-	GtkWidget *m = submenu(bar, "_File");
-	g_signal_connect(m, "show", G_CALLBACK(on_file_menu), NULL);
-	item(m, "New Note", GDK_KEY_n, C, cmd_new_note);
-	item(m, "New Folder", GDK_KEY_n, CS, cmd_new_folder);
-	line(m);
-	w.m_pin = item(m, "Pin Note", 0, 0, cmd_pin);
-	line(m);
-	w.m_export[0] = item(m, "Export as Text…", 0, 0, cmd_export_text);
-	w.m_export[1] = item(m, "Export as Web Page…", 0, 0, cmd_export_html);
-	line(m);
-	item(m, "Close", GDK_KEY_w, C, cmd_close);
-	item(m, "Quit Notes", GDK_KEY_q, C, cmd_quit);
-
-	m = submenu(bar, "_Edit");
-	g_signal_connect(m, "show", G_CALLBACK(on_edit_menu), NULL);
-	w.m_undo = item(m, "Undo", GDK_KEY_z, C, cmd_undo);
-	w.m_redo = item(m, "Redo", GDK_KEY_z, CS, cmd_redo);
-	line(m);
-	item(m, "Cut", GDK_KEY_x, C, cmd_cut);
-	item(m, "Copy", GDK_KEY_c, C, cmd_copy);
-	item(m, "Paste", GDK_KEY_v, C, cmd_paste);
-	item(m, "Select All", GDK_KEY_a, C, cmd_select_all);
-	line(m);
-	item(m, "Add Picture…", 0, 0, cmd_picture);
-	item(m, "Delete Note", GDK_KEY_BackSpace, C, cmd_delete_note);
-	line(m);
-	item(m, "Find…", GDK_KEY_f, C, cmd_find);
-
-	m = submenu(bar, "F_ormat");
-	item(m, "Title", GDK_KEY_t, CS, cmd_title);
-	item(m, "Heading", GDK_KEY_h, CS, cmd_heading);
-	item(m, "Subheading", GDK_KEY_j, CS, cmd_subheading);
-	item(m, "Body", GDK_KEY_b, CS, cmd_body);
-	item(m, "Monostyled", GDK_KEY_m, CS, cmd_mono);
-	line(m);
-	item(m, "Bulleted List", GDK_KEY_7, CS, cmd_bullets);
-	item(m, "Dashed List", GDK_KEY_8, CS, cmd_dashes);
-	item(m, "Numbered List", GDK_KEY_9, CS, cmd_numbers);
-	line(m);
-	item(m, "Checklist", GDK_KEY_l, CS, cmd_checklist);
-	item(m, "Mark as Checked", GDK_KEY_u, CS, cmd_checked);
-	line(m);
-	GtkWidget *sub = submenu(m, "Font");
-	item(sub, "Bold", GDK_KEY_b, C, cmd_bold);
-	item(sub, "Italic", GDK_KEY_i, C, cmd_italic);
-	item(sub, "Underline", GDK_KEY_u, C, cmd_underline);
-	item(sub, "Strikethrough", 0, 0, cmd_strike);
-	sub = submenu(m, "Indentation");
-	item(sub, "Increase", GDK_KEY_bracketright, C, cmd_indent);
-	item(sub, "Decrease", GDK_KEY_bracketleft, C, cmd_outdent);
-
-	m = submenu(bar, "_View");
-	sub = submenu(m, "Sort Notes By");
-	static const char *sorts[3] = {"Date Edited", "Date Created", "Title"};
-	GSList *g = NULL;
-	for (int i = 0; i < 3; i++) {
-		w.m_sort[i] = gtk_radio_menu_item_new_with_label(g, sorts[i]);
-		g = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(w.m_sort[i]));
-		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(w.m_sort[i]), w.sort == (Sort)i);
-		g_signal_connect(w.m_sort[i], "toggled", G_CALLBACK(on_sort_item), GINT_TO_POINTER(i));
-		gtk_menu_shell_append(GTK_MENU_SHELL(sub), w.m_sort[i]);
-	}
-	w.m_sidebar = item(m, "Show or Hide Folders", 0, 0, cmd_sidebar);
-	gtk_widget_show_all(bar);
-	return bar;
+	g_action_map_add_action_entries(G_ACTION_MAP(notes_app), actions, G_N_ELEMENTS(actions), NULL);
+	g4_menus_set(notes_app, menu, G_N_ELEMENTS(menu));
+	g_simple_action_set_state(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(notes_app), "sort")),
+				  g_variant_new_int32(w.sort));
+	menus_note();
 }
 
 /* The styles, from the toolbar's Aa button. */
@@ -1239,12 +1296,9 @@ static void build(void)
 	w.win = GTK_WINDOW(win);
 	gtk_window_set_title(w.win, "Notes");
 	gtk_window_set_default_size(w.win, set_w, set_h);
-	gtk_application_window_set_show_menubar(GTK_APPLICATION_WINDOW(win), FALSE);
 	add_class(win, "notes-window");
 
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-	w.menubar = menus();
-	gtk_box_pack_start(GTK_BOX(box), w.menubar, FALSE, FALSE, 0);
 
 	/* The toolbar: the folders, then delete and new, then the note's styles, then
 	 * the search. */
@@ -1447,13 +1501,16 @@ static gboolean test_step(gpointer u)
 		g_file_set_contents(s + 12, out, -1, NULL);
 		note_info_free(n);
 	} else if (g_str_has_prefix(s, "menu=")) {
-		GList *tops = gtk_container_get_children(GTK_CONTAINER(w.menubar));
+		GtkWidget *bar = g4_menu_bar_in(w.win);
+		GList *tops = bar ? gtk_container_get_children(GTK_CONTAINER(bar)) : NULL;
 		GtkWidget *top = g_list_nth_data(tops, (guint)atoi(s + 5));
 		if (top)
-			gtk_menu_shell_select_item(GTK_MENU_SHELL(w.menubar), top);
+			gtk_menu_shell_select_item(GTK_MENU_SHELL(bar), top);
 		g_list_free(tops);
-	} else if (!strcmp(s, "nomenu"))
-		gtk_menu_shell_deactivate(GTK_MENU_SHELL(w.menubar));
+	} else if (!strcmp(s, "nomenu")) {
+		if (g4_menu_bar_in(w.win))
+			gtk_menu_shell_deactivate(GTK_MENU_SHELL(g4_menu_bar_in(w.win)));
+	}
 	else if (g_str_has_prefix(s, "dump=")) {
 		g_autofree char *body = editor_save(w.editor, NULL, NULL, NULL, NULL);
 		g_file_set_contents(s + 5, body, -1, NULL);
@@ -1510,6 +1567,7 @@ void notes_startup(void)
 	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(p),
 						  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 	g_object_unref(p);
+	menus_install();
 	build();
 	w.folder = set_folder;
 	fill_folders();

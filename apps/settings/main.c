@@ -9,6 +9,8 @@
  * the first one's window forward (at the pane it names) and exits. */
 #define _GNU_SOURCE
 #include "settings.h"
+#define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
+#include "g4menu.h"
 
 #include <glib/gstdio.h>
 #include <stdio.h>
@@ -233,6 +235,12 @@ static void update_toolbar(void)
 	gtk_window_set_title(GTK_WINDOW(settings_window), title);
 	gtk_widget_set_sensitive(back_button, here > 0);
 	gtk_widget_set_sensitive(forward_button, here + 1 < history->len);
+	GApplication *app = g_application_get_default();   /* (View's Back and Forward, as the buttons) */
+	GAction *a;
+	if (app && (a = g_action_map_lookup_action(G_ACTION_MAP(app), "back")))
+		g_simple_action_set_enabled(G_SIMPLE_ACTION(a), here > 0);
+	if (app && (a = g_action_map_lookup_action(G_ACTION_MAP(app), "forward")))
+		g_simple_action_set_enabled(G_SIMPLE_ACTION(a), here + 1 < history->len);
 }
 
 /* Show p (NULL: every pane); record: a step of its own, for Back to return from. */
@@ -500,8 +508,62 @@ static GtkWidget *tool_button(const char *icon, const char *tip, GCallback cb)
 	return b;
 }
 
+/* ---- The menu bar's menus (g4menu.h): each item an action of System Settings' ---- */
+
+static void a_close(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; if (settings_window) gtk_widget_destroy(settings_window); }
+static void a_find(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; gtk_widget_grab_focus(search); }
+static void a_back(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; on_back(NULL, NULL); }
+static void a_forward(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; on_forward(NULL, NULL); }
+static void a_show_all(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; on_show_all(NULL, NULL); }
+
+/* View > a pane, as its tile */
+static void a_pane(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a;
+	(void)u;
+	gtk_entry_set_text(GTK_ENTRY(search), "");
+	settings_show_pane(g_variant_get_string(v, NULL));
+}
+
+static const GActionEntry actions[] = {
+	{"close", a_close, NULL, NULL, NULL, {0}}, {"quit", a_close, NULL, NULL, NULL, {0}},
+	{"find", a_find, NULL, NULL, NULL, {0}}, {"back", a_back, NULL, NULL, NULL, {0}},
+	{"forward", a_forward, NULL, NULL, NULL, {0}}, {"show-all", a_show_all, NULL, NULL, NULL, {0}},
+	{"pane", a_pane, "s", NULL, NULL, {0}},
+};
+
+static const G4Menu menu[] = {
+	{"System Settings", NULL, NULL},
+	{"Hide System Settings", "app.hide", "<Primary>h"}, {"-", NULL, NULL},
+	{"Quit System Settings", "app.quit", "<Primary>q"},
+	{"Edit", NULL, NULL},
+	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
+	{"Select All", "app.select-all", "<Primary>a"}, {"-", NULL, NULL}, {"Find", "app.find", "<Primary>f"},
+	{"View", NULL, NULL},
+	{"Back", "app.back", "<Primary>bracketleft"}, {"Forward", "app.forward", "<Primary>bracketright"},
+	{"Show All", "app.show-all", "<Primary>l"}, {"-", NULL, NULL}, {"=", "panes", NULL},
+};
+
+static void menus_install(GtkApplication *app)
+{
+	static gboolean done;
+	if (done)
+		return;
+	done = TRUE;
+	g_action_map_add_action_entries(G_ACTION_MAP(app), actions, G_N_ELEMENTS(actions), NULL);
+	g4_menus_set(app, menu, G_N_ELEMENTS(menu));
+	GMenu *list = g4_menu_part(app, "panes");   /* (every pane, as the grid has them) */
+	for (guint i = 0; i < N_PANES; i++) {
+		GMenuItem *it = g_menu_item_new(panes[i].title, NULL);
+		g_menu_item_set_action_and_target_value(it, "app.pane", g_variant_new_string(panes[i].id));
+		g_menu_append_item(list, it);
+		g_object_unref(it);
+	}
+}
+
 static void make_window(GtkApplication *app)
 {
+	menus_install(app);
 	history = g_ptr_array_new();
 	settings_window = gtk_application_window_new(app);
 	gtk_window_set_title(GTK_WINDOW(settings_window), "System Settings");

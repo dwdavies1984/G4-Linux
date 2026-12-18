@@ -396,6 +396,9 @@ static int mark_here(Reader *r)
 static void sync_mark(Reader *r)
 {
 	gboolean on = mark_here(r) >= 0;
+	GAction *a = g_action_map_lookup_action(G_ACTION_MAP(r->win), "bookmark");   /* (Go > Bookmark's tick) */
+	if (a)
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(on));
 	g_object_set_data(G_OBJECT(r->mark_glyph), "on", GINT_TO_POINTER(on));
 	gtk_widget_queue_draw(r->mark_glyph);
 	gtk_widget_set_tooltip_text(r->mark_btn, on ? "Remove Bookmark (Command-D)" : "Add Bookmark (Command-D)");
@@ -689,6 +692,36 @@ static void on_destroy(GtkWidget *w, Reader *r)
 	g_free(r);
 }
 
+/* The menu bar's menus' actions for this book's window (win.*: library.c has the menus) */
+static void r_close(GSimpleAction *a, GVariant *v, gpointer r) { (void)a; (void)v; gtk_widget_destroy(((Reader *)r)->win); }
+static void r_bigger(GSimpleAction *a, GVariant *v, gpointer r) { (void)a; (void)v; set_size(r, 2); }
+static void r_smaller(GSimpleAction *a, GVariant *v, gpointer r) { (void)a; (void)v; set_size(r, -2); }
+static void r_mark(GSimpleAction *a, GVariant *v, gpointer r) { (void)a; (void)v; toggle_mark(r); }
+static void r_beginning(GSimpleAction *a, GVariant *v, gpointer r) { (void)a; (void)v; go_place(r, (Place){0, 0, 0}); }
+
+/* A page on or back, as the arrow keys do (in Scrolling View, a screenful) */
+static void r_page(GSimpleAction *a, GVariant *v, gpointer data)
+{
+	(void)v;
+	Reader *r = data;
+	int dir = !strcmp(g_action_get_name(G_ACTION(a)), "next-page") ? 1 : -1;
+	if (state_scrolling())
+		scroll_by(r, dir * r->th * .9);
+	else
+		turn(r, dir);
+}
+
+static void reader_actions_add(Reader *r)
+{
+	static const GActionEntry actions[] = {
+		{"close", r_close, NULL, NULL, NULL, {0}}, {"bigger", r_bigger, NULL, NULL, NULL, {0}},
+		{"smaller", r_smaller, NULL, NULL, NULL, {0}}, {"next-page", r_page, NULL, NULL, NULL, {0}},
+		{"previous-page", r_page, NULL, NULL, NULL, {0}}, {"beginning", r_beginning, NULL, NULL, NULL, {0}},
+		{"bookmark", NULL, NULL, "false", r_mark, {0}},
+	};
+	g_action_map_add_action_entries(G_ACTION_MAP(r->win), actions, G_N_ELEMENTS(actions), r);
+}
+
 static void on_library(GtkButton *b, gpointer u)
 {
 	(void)b;
@@ -734,6 +767,7 @@ void reader_open(const char *path)
 	r->key = book_key(path, b);
 	r->marks = state_bookmarks(r->key);
 	r->win = gtk_application_window_new(app);
+	reader_actions_add(r);
 	add_class(r->win, "g4-books");
 	gtk_window_set_title(GTK_WINDOW(r->win), b->title);
 	gtk_window_set_default_size(GTK_WINDOW(r->win), 980, 660);

@@ -7,6 +7,8 @@
  * What can't be done to the chosen disk is greyed out, with the reason in its tooltip;
  * the disk G4 Linux is running from says so under its name, with a lock. */
 #include "diskutil.h"
+#define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
+#include "g4menu.h"
 #include <string.h>
 #include <sys/statvfs.h>
 
@@ -375,9 +377,17 @@ static gboolean bar_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 
 /* ---- The toolbar ---- */
 
+/* The menu bar's name for each tool's action (app.*), NULL for New Image (its two items instead) */
+static const char *const TOOL_ACTION[N_TOOLS] = {NULL, "open-image", "first-aid", "partition", "erase", "restore",
+						 "burn", "mount", "eject", "info"};
+
 static void tool_set(int t, gboolean on, const char *why)
 {
 	gtk_widget_set_sensitive(tool_btn[t], on);
+	GApplication *app = g_application_get_default();   /* (the menus' items: as the buttons) */
+	GAction *a = TOOL_ACTION[t] && app ? g_action_map_lookup_action(G_ACTION_MAP(app), TOOL_ACTION[t]) : NULL;
+	if (a)
+		g_simple_action_set_enabled(G_SIMPLE_ACTION(a), on);
 	if (tool_lbl[t])
 		gtk_widget_set_sensitive(tool_lbl[t], on || (t == T_IMAGE_NEW && gtk_widget_get_sensitive(tool_btn[T_IMAGE_OPEN])));
 	if (!on && why)
@@ -434,6 +444,11 @@ static void update_tools(void)
 	}
 	gboolean unmount = mounted && !unmounted ? TRUE : mounted && it->is_disk;
 	gtk_label_set_text(GTK_LABEL(tool_lbl[T_MOUNT]), unmount ? "Unmount" : "Mount");
+	GMenu *part = g4_menu_part(GTK_APPLICATION(g_application_get_default()), "mount");   /* (Edit's, as the button) */
+	if (part) {
+		g_menu_remove_all(part);
+		g_menu_append(part, unmount ? "Unmount" : "Mount", "app.mount");
+	}
 	glyph_set(mount_glyph, unmount ? GLYPH_UNMOUNT : GLYPH_MOUNT);
 	g_object_set_data(G_OBJECT(tool_btn[T_MOUNT]), "tip", unmount ? "Unmount" : "Mount");
 	tool_set(T_MOUNT, can, it->locked ? it->locked : it->is_disk ? "Nothing on this disk can be mounted." : "This volume can't be mounted.");
@@ -1107,8 +1122,76 @@ static void on_destroy(GtkWidget *w, gpointer u)
 	win = NULL;
 }
 
+/* ---- The menu bar's menus (g4menu.h): each item an action of Disk Utility's, as the toolbar's buttons ---- */
+
+static void a_tool(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)v;
+	(void)u;
+	for (int t = 0; t < N_TOOLS; t++)
+		if (TOOL_ACTION[t] && !strcmp(TOOL_ACTION[t], g_action_get_name(G_ACTION(a))) && gtk_widget_get_sensitive(tool_btn[t]))
+			on_tool(NULL, GINT_TO_POINTER(t));
+}
+
+static void a_image_from_disk(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a; (void)v; (void)u;
+	const Item *it = window_selected();
+	if (it && !window_is_busy())
+		new_image_start(it, FALSE);
+}
+
+static void a_image_from_folder(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a; (void)v; (void)u;
+	if (!window_is_busy())
+		new_image_start(NULL, TRUE);
+}
+
+static void a_close(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; if (win) gtk_widget_destroy(win); }
+
+static const GActionEntry actions[] = {
+	{"image-from-disk", a_image_from_disk, NULL, NULL, NULL, {0}},
+	{"image-from-folder", a_image_from_folder, NULL, NULL, NULL, {0}},
+	{"open-image", a_tool, NULL, NULL, NULL, {0}}, {"first-aid", a_tool, NULL, NULL, NULL, {0}},
+	{"partition", a_tool, NULL, NULL, NULL, {0}}, {"erase", a_tool, NULL, NULL, NULL, {0}},
+	{"restore", a_tool, NULL, NULL, NULL, {0}}, {"burn", a_tool, NULL, NULL, NULL, {0}},
+	{"mount", a_tool, NULL, NULL, NULL, {0}}, {"eject", a_tool, NULL, NULL, NULL, {0}},
+	{"info", a_tool, NULL, NULL, NULL, {0}}, {"close", a_close, NULL, NULL, NULL, {0}},
+	{"quit", a_close, NULL, NULL, NULL, {0}},
+};
+
+static const G4Menu menu[] = {
+	{"Disk Utility", NULL, NULL},
+	{"Hide Disk Utility", "app.hide", "<Primary>h"}, {"-", NULL, NULL}, {"Quit Disk Utility", "app.quit", "<Primary>q"},
+	{"File", NULL, NULL},
+	{"{New Image", NULL, NULL},
+	{"Image from the Disk Chosen…", "app.image-from-disk", NULL}, {"Image from a Folder…", "app.image-from-folder", NULL},
+	{"}", NULL, NULL},
+	{"Open Image…", "app.open-image", NULL}, {"-", NULL, NULL}, {"Close", "app.close", "<Primary>w"},
+	{"-", NULL, NULL}, {"Get Info", "app.info", "<Primary>i"},
+	{"Edit", NULL, NULL},
+	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
+	{"Select All", "app.select-all", "<Primary>a"}, {"-", NULL, NULL},
+	{"First Aid…", "app.first-aid", NULL}, {"Partition…", "app.partition", NULL}, {"Erase…", "app.erase", NULL},
+	{"Restore…", "app.restore", NULL}, {"Burn…", "app.burn", NULL}, {"-", NULL, NULL},
+	{"=", "mount", NULL}, {"Eject", "app.eject", "<Primary>e"},
+};
+
+static void menus_install(GtkApplication *app)
+{
+	static gboolean done;
+	if (done)
+		return;
+	done = TRUE;
+	g_action_map_add_action_entries(G_ACTION_MAP(app), actions, G_N_ELEMENTS(actions), NULL);
+	g4_menus_set(app, menu, G_N_ELEMENTS(menu));
+	g_menu_append(g4_menu_part(app, "mount"), "Unmount", "app.mount");
+}
+
 void window_new(int width, int height)
 {
+	menus_install(GTK_APPLICATION(g_application_get_default()));
 	win = gtk_application_window_new(GTK_APPLICATION(g_application_get_default()));
 	gtk_window_set_title(GTK_WINDOW(win), "Disk Utility");
 	gtk_window_set_icon_name(GTK_WINDOW(win), "g4-diskutil");

@@ -31,6 +31,7 @@
 #include <glob.h>
 #include <string.h>
 #include <time.h>
+#include "g4menu.h"
 
 #define DATA "/usr/share/g4linux"
 #define STORE_URL "https://g4linux.com/store.conf"
@@ -1856,6 +1857,32 @@ static void g4_colour_fallback(void)
 	}
 }
 
+/* ---- The menu bar's menus (g4menu.h): each item an action of the App Store's ---- */
+
+static void a_close(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; if (win) gtk_window_close(GTK_WINDOW(win)); }
+static void a_search(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; gtk_widget_grab_focus(search); }
+static void a_go(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)u; go(g_variant_get_string(v, NULL)); }
+
+static const GActionEntry actions[] = {
+	{"close", a_close, NULL, NULL, NULL, {0}}, {"search", a_search, NULL, NULL, NULL, {0}},
+	{"go", a_go, "s", NULL, NULL, {0}},
+};
+
+static const G4Menu menu[] = {
+	{"App Store", NULL, NULL},
+	{"Hide App Store", "app.hide", "<Primary>h"}, {"-", NULL, NULL}, {"Quit App Store", "app.quit", "<Primary>q"},
+	{"File", NULL, NULL},
+	{"Close", "app.close", "<Primary>w"},
+	{"Edit", NULL, NULL},
+	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
+	{"Select All", "app.select-all", "<Primary>a"}, {"-", NULL, NULL}, {"Search", "app.search", "<Primary>f"},
+	{"Store", NULL, NULL},
+	{"Discover", "app.go::discover", "<Primary>1"}, {"Create", "app.go::create", "<Primary>2"},
+	{"Work", "app.go::work", "<Primary>3"}, {"Play", "app.go::play", "<Primary>4"},
+	{"Develop", "app.go::develop", "<Primary>5"}, {"Categories", "app.go::categories", "<Primary>6"},
+	{"-", NULL, NULL}, {"Updates", "app.go::updates", "<Primary>7"},
+};
+
 static void activate(GtkApplication *app, gpointer u)
 {
 	char **start = u;
@@ -1869,6 +1896,8 @@ static void activate(GtkApplication *app, gpointer u)
 	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
 						  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 	load_store();
+	g_action_map_add_action_entries(G_ACTION_MAP(app), actions, G_N_ELEMENTS(actions), NULL);
+	g4_menus_set(app, menu, G_N_ELEMENTS(menu));
 	win = gtk_application_window_new(app);
 	gtk_window_set_title(GTK_WINDOW(win), "App Store");
 	gtk_window_set_role(GTK_WINDOW(win), "g4-store");

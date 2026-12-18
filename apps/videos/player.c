@@ -131,8 +131,11 @@ static gboolean hide_later(gpointer u)
 }
 
 /* Stirred: the controls, and in a few seconds (if it's playing) away again. */
+static void player_menus(Player *p);
+
 static void stir(Player *p)
 {
+	player_menus(p);
 	show_controls(p, TRUE);
 	if (p->hide_id)
 		g_source_remove(p->hide_id);
@@ -649,6 +652,7 @@ static gboolean on_window_state(GtkWidget *w, GdkEventWindowState *e, Player *p)
 {
 	(void)w;
 	p->fullscreen = (e->new_window_state & GDK_WINDOW_STATE_FULLSCREEN) != 0;
+	player_menus(p);
 	update_bypass(p);
 	gtk_widget_set_margin_bottom(p->bar, p->fullscreen ? 48 : 20);
 	if (p->shown)
@@ -925,6 +929,48 @@ static void g4_colour_fallback(void)
 	}
 }
 
+/* ---- The menu bar's menus' actions for this video's window (win.*: library.c has the menus), as its keys ---- */
+
+#define P_ACTION(name, ...) \
+	static void p_##name(GSimpleAction *a, GVariant *v, gpointer data) { (void)a; (void)v; Player *p = data; if (!p->e) return; __VA_ARGS__; stir(p); }
+P_ACTION(play_pause, engine_toggle(p->e))
+P_ACTION(beginning, engine_seek(p->e, 0, FALSE))
+P_ACTION(back, engine_seek(p->e, -5, TRUE))
+P_ACTION(ahead, engine_seek(p->e, 5, TRUE))
+P_ACTION(previous, step(p, -1))
+P_ACTION(next, step(p, 1))
+P_ACTION(mute, engine_set_mute(p->e, !engine_muted(p->e)))
+P_ACTION(fullscreen, full_screen(p, !p->fullscreen))
+P_ACTION(volume_up, engine_set_mute(p->e, FALSE); vset.volume = CLAMP(engine_volume(p->e) + 5, 0, 100); engine_set_volume(p->e, vset.volume))
+P_ACTION(volume_down, engine_set_mute(p->e, FALSE); vset.volume = CLAMP(engine_volume(p->e) - 5, 0, 100); engine_set_volume(p->e, vset.volume))
+
+static void p_close(GSimpleAction *a, GVariant *v, gpointer p) { (void)a; (void)v; gtk_window_close(GTK_WINDOW(((Player *)p)->win)); }
+
+static void player_actions_add(Player *p)
+{
+	static const GActionEntry actions[] = {
+		{"close", p_close, NULL, NULL, NULL, {0}}, {"play-pause", p_play_pause, NULL, NULL, NULL, {0}},
+		{"beginning", p_beginning, NULL, NULL, NULL, {0}}, {"back", p_back, NULL, NULL, NULL, {0}},
+		{"ahead", p_ahead, NULL, NULL, NULL, {0}}, {"previous", p_previous, NULL, NULL, NULL, {0}},
+		{"next", p_next, NULL, NULL, NULL, {0}}, {"volume-up", p_volume_up, NULL, NULL, NULL, {0}},
+		{"volume-down", p_volume_down, NULL, NULL, NULL, {0}}, {"mute", NULL, NULL, "false", p_mute, {0}},
+		{"fullscreen", NULL, NULL, "false", p_fullscreen, {0}},
+	};
+	g_action_map_add_action_entries(G_ACTION_MAP(p->win), actions, G_N_ELEMENTS(actions), p);
+}
+
+/* The ticks: Mute and Full Screen, as the video is */
+static void player_menus(Player *p)
+{
+	GAction *a;
+	if (!p->win)
+		return;
+	if ((a = g_action_map_lookup_action(G_ACTION_MAP(p->win), "fullscreen")))
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(p->fullscreen));
+	if (p->e && (a = g_action_map_lookup_action(G_ACTION_MAP(p->win), "mute")))
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(engine_muted(p->e)));
+}
+
 void player_open(const char *path)
 {
 	static gboolean css_done;
@@ -960,8 +1006,11 @@ void player_open(const char *path)
 	if (p->local)
 		store_seen(p->path, (gint64)st.st_mtime, (gint64)st.st_size);
 
-	p->win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	gtk_application_add_window(app, GTK_WINDOW(p->win));
+	/* (a GtkApplicationWindow, for the menu bar's menus; never a menu bar over the video itself: its keys and
+	 * controls have them all, under any desktop) */
+	p->win = gtk_application_window_new(app);
+	gtk_application_window_set_show_menubar(GTK_APPLICATION_WINDOW(p->win), FALSE);
+	player_actions_add(p);
 	gtk_window_set_title(GTK_WINDOW(p->win), p->name);
 	gtk_window_set_icon_name(GTK_WINDOW(p->win), "g4-videos");
 	gtk_window_set_decorated(GTK_WINDOW(p->win), FALSE);

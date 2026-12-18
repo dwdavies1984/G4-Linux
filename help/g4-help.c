@@ -25,6 +25,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include "g4menu.h"
 
 #define DATA "/usr/share/g4linux"
 #define STATE_DIR "/var/lib/g4-help"
@@ -521,6 +522,12 @@ static gboolean refresh(gpointer u)
 	gtk_widget_set_visible(stop_button, active);
 	gtk_widget_set_sensitive(start_button, !busy);
 	gtk_widget_set_sensitive(stop_button, !busy);
+	GApplication *app = g_application_get_default();   /* (Session's items: as the buttons) */
+	GAction *a;
+	if (app && (a = g_action_map_lookup_action(G_ACTION_MAP(app), "start-session")))
+		g_simple_action_set_enabled(G_SIMPLE_ACTION(a), !active && !busy);
+	if (app && (a = g_action_map_lookup_action(G_ACTION_MAP(app), "stop-session")))
+		g_simple_action_set_enabled(G_SIMPLE_ACTION(a), active && !busy);
 
 	gboolean arrived = FALSE;
 	show_notes(&arrived);
@@ -886,6 +893,43 @@ static void g4_colour_fallback(void)
 	}
 }
 
+/* ---- The menu bar's menus (g4menu.h): each item an action of Help's, as its buttons ---- */
+
+static void a_report(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; if (gtk_widget_get_sensitive(report_button)) on_report(NULL, NULL); }
+static void a_start(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; on_start(NULL, NULL); }
+static void a_stop(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; on_stop(NULL, NULL); }
+static void a_close(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; if (win) gtk_window_close(GTK_WINDOW(win)); }
+static void a_tab(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)u; gtk_stack_set_visible_child_name(GTK_STACK(views), g_variant_get_string(v, NULL)); }
+
+static void on_tab(GObject *o, GParamSpec *p, gpointer u)
+{
+	(void)p;
+	GAction *a = g_action_map_lookup_action(G_ACTION_MAP(u), "tab");   /* (View's tick) */
+	const char *now = gtk_stack_get_visible_child_name(GTK_STACK(o));
+	if (a && now)
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_string(now));
+}
+
+static const GActionEntry actions[] = {
+	{"send-report", a_report, NULL, NULL, NULL, {0}}, {"start-session", a_start, NULL, NULL, NULL, {0}},
+	{"stop-session", a_stop, NULL, NULL, NULL, {0}}, {"close", a_close, NULL, NULL, NULL, {0}},
+	{"tab", NULL, "s", "'found'", a_tab, {0}},
+};
+
+static const G4Menu menu[] = {
+	{"Help Improve G4 Linux", NULL, NULL},
+	{"Hide Help Improve G4 Linux", "app.hide", "<Primary>h"}, {"-", NULL, NULL},
+	{"Quit Help Improve G4 Linux", "app.quit", "<Primary>q"},
+	{"File", NULL, NULL},
+	{"Check and Send a Report…", "app.send-report", NULL}, {"-", NULL, NULL}, {"Close", "app.close", "<Primary>w"},
+	{"Edit", NULL, NULL},
+	{"Copy", "app.copy", "<Primary>c"}, {"Select All", "app.select-all", "<Primary>a"},
+	{"View", NULL, NULL},
+	{"Found and Fixed", "app.tab::found", NULL}, {"Everything Run", "app.tab::log", NULL},
+	{"Session", NULL, NULL},
+	{"Start a Help Session…", "app.start-session", NULL}, {"Stop Session", "app.stop-session", NULL},
+};
+
 static void activate(GtkApplication *app, gpointer u)
 {
 	(void)u;
@@ -895,6 +939,8 @@ static void activate(GtkApplication *app, gpointer u)
 	}
 	g4_colour_fallback();
 	find_machine();
+	g_action_map_add_action_entries(G_ACTION_MAP(app), actions, G_N_ELEMENTS(actions), NULL);
+	g4_menus_set(app, menu, G_N_ELEMENTS(menu));
 	win = gtk_application_window_new(app);
 	/* (A test copy, reading a made-up session, says so.) */
 	gtk_window_set_title(GTK_WINDOW(win), strcmp(state_dir, STATE_DIR) ? "Help Improve G4 Linux: a test copy, not your session"
@@ -985,6 +1031,7 @@ static void activate(GtkApplication *app, gpointer u)
 	gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(log_page), GTK_SHADOW_IN);
 	gtk_container_add(GTK_CONTAINER(log_page), log_view);
 	gtk_stack_add_titled(GTK_STACK(views), log_page, "log", "Everything Run");
+	g_signal_connect(views, "notify::visible-child-name", G_CALLBACK(on_tab), app);
 	g_signal_connect(views, "notify::visible-child", G_CALLBACK(on_view_shown), NULL);
 	g_signal_connect(log_page, "scroll-event", G_CALLBACK(on_log_scrolled), NULL);
 	g_signal_connect(gtk_scrolled_window_get_vscrollbar(GTK_SCROLLED_WINDOW(log_page)), "button-release-event",

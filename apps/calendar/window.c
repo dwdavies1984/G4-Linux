@@ -2,6 +2,8 @@
  * search), the calendars down the side with a little month under them, and the view
  * with its title ("December 2026") and the arrows and Today beside it. */
 #include "cal.h"
+#define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
+#include "g4menu.h"
 
 #include <string.h>
 
@@ -130,6 +132,8 @@ void window_refresh(void)
 	gtk_widget_queue_draw(mini);
 }
 
+static void menus_update(void);
+
 void window_go(gint64 day, ViewKind v)
 {
 	view_date = day;
@@ -144,6 +148,7 @@ void window_go(gint64 day, ViewKind v)
 	show_view();
 	if (v == VIEW_DAY || v == VIEW_WEEK)
 		grid_scroll_to_hour(grid, -1);
+	menus_update();
 }
 
 void window_select(const Occ *o)
@@ -153,6 +158,7 @@ void window_select(const Occ *o)
 	else
 		memset(&selected, 0, sizeof selected);
 	gtk_widget_queue_draw(stack);
+	menus_update();
 }
 
 static void step(int dir)
@@ -1020,6 +1026,122 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 	return FALSE;
 }
 
+/* ---- The menu bar's menus (g4menu.h): each item an action of Calendar's ---- */
+
+static void a_about(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; act_about(NULL, NULL); }
+static void a_prefs(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; prefs_open(GTK_WINDOW(main_window), 0); }
+static void a_accounts(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; prefs_open(GTK_WINDOW(main_window), 1); }
+static void a_quit(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; if (main_window) gtk_widget_destroy(main_window); }
+static void a_new_event(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; window_new_event(); }
+static void a_new_cal(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; new_calendar(); }
+static void a_import(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; import_dialog(GTK_WINDOW(main_window), NULL); }
+static void a_export(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; act_export(NULL, NULL); }
+static void a_find(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; gtk_widget_grab_focus(search); }
+static void a_today(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; on_today(NULL, NULL); }
+static void a_goto(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; go_to_date(); }
+static void a_previous(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; step(-1); }
+static void a_next(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; step(1); }
+static void a_refresh(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; window_sync(TRUE); }
+
+static void a_view(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a;
+	(void)u;
+	int k = g_variant_get_int32(v);
+	if (k >= 0 && k < VIEW_COUNT)
+		window_go(view_date, (ViewKind)k);
+}
+
+/* Undo, Delete and Edit Event: as Command-Z, Delete and Command-E do */
+static void a_undo(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a; (void)v; (void)u;
+	if (undo_last()) {
+		window_select(NULL);
+		window_refresh();
+		window_sync(FALSE);
+	}
+}
+
+static void a_delete(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a; (void)v; (void)u;
+	Occ o = selected;
+	if (selected.ev && delete_occ(GTK_WINDOW(main_window), &o)) {
+		window_select(NULL);
+		window_refresh();
+		window_sync(FALSE);
+	}
+}
+
+static void a_edit(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a; (void)v; (void)u;
+	if (selected.ev) {
+		want_editor = TRUE;
+		gtk_widget_queue_draw(stack);
+	}
+}
+
+static const GActionEntry actions[] = {
+	{"about", a_about, NULL, NULL, NULL, {0}}, {"preferences", a_prefs, NULL, NULL, NULL, {0}},
+	{"accounts", a_accounts, NULL, NULL, NULL, {0}}, {"quit", a_quit, NULL, NULL, NULL, {0}},
+	{"new-event", a_new_event, NULL, NULL, NULL, {0}}, {"new-calendar", a_new_cal, NULL, NULL, NULL, {0}},
+	{"import", a_import, NULL, NULL, NULL, {0}}, {"export", a_export, NULL, NULL, NULL, {0}},
+	{"close", a_quit, NULL, NULL, NULL, {0}},
+	{"undo", a_undo, NULL, NULL, NULL, {0}}, {"delete", a_delete, NULL, NULL, NULL, {0}},
+	{"edit-event", a_edit, NULL, NULL, NULL, {0}}, {"find", a_find, NULL, NULL, NULL, {0}},
+	{"view", NULL, "i", "2", a_view, {0}},
+	{"today", a_today, NULL, NULL, NULL, {0}}, {"go-to-date", a_goto, NULL, NULL, NULL, {0}},
+	{"previous", a_previous, NULL, NULL, NULL, {0}}, {"next", a_next, NULL, NULL, NULL, {0}},
+	{"refresh", a_refresh, NULL, NULL, NULL, {0}},
+};
+
+static const G4Menu menu[] = {
+	{"Calendar", NULL, NULL},
+	{"About Calendar", "app.about", NULL}, {"-", NULL, NULL},
+	{"Preferences…", "app.preferences", "<Primary>comma"}, {"Accounts…", "app.accounts", NULL}, {"-", NULL, NULL},
+	{"Hide Calendar", "app.hide", "<Primary>h"}, {"-", NULL, NULL}, {"Quit Calendar", "app.quit", "<Primary>q"},
+	{"File", NULL, NULL},
+	{"New Event", "app.new-event", "<Primary>n"}, {"New Calendar…", "app.new-calendar", "<Primary><Shift>n"},
+	{"-", NULL, NULL}, {"Import…", "app.import", "<Primary>o"}, {"Export Calendar…", "app.export", NULL},
+	{"-", NULL, NULL}, {"Close", "app.close", "<Primary>w"},
+	{"Edit", NULL, NULL},
+	{"Undo", "app.undo", "<Primary>z"}, {"-", NULL, NULL},
+	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
+	{"Delete", "app.delete", NULL}, {"Select All", "app.select-all", "<Primary>a"}, {"-", NULL, NULL},
+	{"Edit Event", "app.edit-event", "<Primary>e"}, {"-", NULL, NULL}, {"Find", "app.find", "<Primary>f"},
+	{"View", NULL, NULL},
+	{"by Day", "app.view(0)", "<Primary>1"}, {"by Week", "app.view(1)", "<Primary>2"},
+	{"by Month", "app.view(2)", "<Primary>3"}, {"by Year", "app.view(3)", "<Primary>4"}, {"-", NULL, NULL},
+	{"Go to Today", "app.today", "<Primary>t"}, {"Go to Date…", "app.go-to-date", "<Primary><Shift>t"},
+	{"-", NULL, NULL}, {"Previous", "app.previous", "<Primary>Left"}, {"Next", "app.next", "<Primary>Right"},
+	{"-", NULL, NULL}, {"Refresh Calendars", "app.refresh", "<Primary>r"},
+};
+
+/* The menus as the window is: its view, and what an event chosen allows */
+static void menus_update(void)
+{
+	GActionMap *m = G_ACTION_MAP(cal_app);
+	GAction *a;
+	if ((a = g_action_map_lookup_action(m, "view")))
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_int32(settings.view));
+	if ((a = g_action_map_lookup_action(m, "delete")))
+		g_simple_action_set_enabled(G_SIMPLE_ACTION(a), selected.ev != NULL);
+	if ((a = g_action_map_lookup_action(m, "edit-event")))
+		g_simple_action_set_enabled(G_SIMPLE_ACTION(a), selected.ev != NULL);
+}
+
+static void menus_install(void)
+{
+	static gboolean done;
+	if (done)
+		return;
+	done = TRUE;
+	g_action_map_add_action_entries(G_ACTION_MAP(cal_app), actions, G_N_ELEMENTS(actions), NULL);
+	g4_menus_set(cal_app, menu, G_N_ELEMENTS(menu));
+}
+
 /* ---- The window ---- */
 
 static const char CSS[] =
@@ -1186,6 +1308,7 @@ void window_new(void)
 						  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 	g_object_unref(css);
 
+	menus_install();
 	main_window = gtk_application_window_new(cal_app);
 	gtk_window_set_title(GTK_WINDOW(main_window), "Calendar");
 	gtk_window_set_icon_name(GTK_WINDOW(main_window), "g4-calendar");

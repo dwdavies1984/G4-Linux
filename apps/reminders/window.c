@@ -7,6 +7,8 @@
  * Every change is written at once. Changes made elsewhere (the alerts' "Completed",
  * a sync) are read when they happen, unless a title is being typed: then after. */
 #include "reminders.h"
+#define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
+#include "g4menu.h"
 
 #include <gtk/gtk.h>
 #include <stdlib.h>
@@ -26,8 +28,8 @@ typedef struct {
 typedef struct {
 	GtkApplication *app;
 	GtkWindow *win;
-	GtkWidget *menubar, *search, *tile[4], *tile_count[4], *lists;
-	GtkWidget *title, *count, *items, *stack, *empty, *m_completed;
+	GtkWidget *search, *tile[4], *tile_count[4], *lists;
+	GtkWidget *title, *count, *items, *stack, *empty;
 	View view;
 	List *list;
 	gboolean show_completed, filling, reload_wanted, popover_open;
@@ -1415,31 +1417,14 @@ static gboolean on_blank_press(GtkWidget *wd, GdkEventButton *e, gpointer u)
 static void cmd_find(void) { gtk_widget_grab_focus(w.search); }
 static void cmd_close(void) { gtk_window_close(w.win); }
 
-static void on_completed_toggled(GtkCheckMenuItem *i, gpointer u)
+/* View > Show Completed: the reminders done, as well, in every list */
+static void set_completed(gboolean on)
 {
-	(void)u;
-	w.show_completed = gtk_check_menu_item_get_active(i);
+	w.show_completed = on;
+	GAction *a = g_action_map_lookup_action(G_ACTION_MAP(w.app), "show-completed");
+	if (a)
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(on));
 	refresh(NULL);
-}
-
-static GtkWidget *item(GtkWidget *menu, const char *label, guint key, GdkModifierType mods, void (*cmd)(void))
-{
-	GtkWidget *i = gtk_menu_item_new_with_mnemonic(label);
-	if (key)
-		gtk_accel_label_set_accel(GTK_ACCEL_LABEL(gtk_bin_get_child(GTK_BIN(i))), key, mods);
-	if (cmd)
-		g_signal_connect_swapped(i, "activate", G_CALLBACK(cmd), NULL);
-	gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
-	return i;
-}
-
-static GtkWidget *submenu(GtkWidget *bar, const char *label)
-{
-	GtkWidget *i = gtk_menu_item_new_with_mnemonic(label);
-	GtkWidget *m = gtk_menu_new();
-	gtk_menu_item_set_submenu(GTK_MENU_ITEM(i), m);
-	gtk_menu_shell_append(GTK_MENU_SHELL(bar), i);
-	return m;
 }
 
 static void view_today(void) { show_view(V_TODAY, NULL); }
@@ -1447,40 +1432,71 @@ static void view_scheduled(void) { show_view(V_SCHEDULED, NULL); }
 static void view_all(void) { show_view(V_ALL, NULL); }
 static void view_flagged(void) { show_view(V_FLAGGED, NULL); }
 
-#define C GDK_CONTROL_MASK
-#define CS (GDK_CONTROL_MASK | GDK_SHIFT_MASK)
+/* ---- The menu bar's menus (g4menu.h): each item an action of Reminders' ---- */
 
-static GtkWidget *menus(void)
+#define ACTION(name, cmd) \
+	static void act_##name(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; cmd(); }
+ACTION(new_reminder, cmd_new_reminder)
+ACTION(new_list, cmd_new_list)
+ACTION(close, cmd_close)
+ACTION(info, cmd_info)
+ACTION(flag, cmd_flag)
+ACTION(complete, cmd_complete)
+ACTION(indent, cmd_indent)
+ACTION(outdent, cmd_outdent)
+ACTION(delete, cmd_delete)
+ACTION(find, cmd_find)
+ACTION(today, view_today)
+ACTION(scheduled, view_scheduled)
+ACTION(all, view_all)
+ACTION(flagged, view_flagged)
+
+static void act_completed(GSimpleAction *a, GVariant *v, gpointer u)
 {
-	GtkWidget *bar = gtk_menu_bar_new();
-	GtkWidget *m = submenu(bar, "_File");
-	item(m, "New Reminder", GDK_KEY_n, C, cmd_new_reminder);
-	item(m, "New List…", GDK_KEY_n, CS, cmd_new_list);
-	gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
-	item(m, "Close", GDK_KEY_w, C, cmd_close);
-	item(m, "Quit Reminders", GDK_KEY_q, C, cmd_close);
-	m = submenu(bar, "_Edit");
-	item(m, "Show Info", GDK_KEY_i, C, cmd_info);
-	item(m, "Flag", GDK_KEY_f, CS, cmd_flag);
-	item(m, "Mark as Completed", GDK_KEY_c, CS, cmd_complete);
-	gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
-	item(m, "Indent Reminder", GDK_KEY_bracketright, C, cmd_indent);
-	item(m, "Outdent Reminder", GDK_KEY_bracketleft, C, cmd_outdent);
-	gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
-	item(m, "Delete", GDK_KEY_BackSpace, C, cmd_delete);
-	item(m, "Find", GDK_KEY_f, C, cmd_find);
-	m = submenu(bar, "_View");
-	item(m, "Today", GDK_KEY_1, C, view_today);
-	item(m, "Scheduled", GDK_KEY_2, C, view_scheduled);
-	item(m, "All", GDK_KEY_3, C, view_all);
-	item(m, "Flagged", GDK_KEY_4, C, view_flagged);
-	gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
-	w.m_completed = gtk_check_menu_item_new_with_label("Show Completed");
-	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(w.m_completed), w.show_completed);
-	g_signal_connect(w.m_completed, "toggled", G_CALLBACK(on_completed_toggled), NULL);
-	gtk_menu_shell_append(GTK_MENU_SHELL(m), w.m_completed);
-	gtk_widget_show_all(bar);
-	return bar;
+	(void)a;
+	(void)u;
+	set_completed(g_variant_get_boolean(v));
+}
+
+static const GActionEntry actions[] = {
+	{"new-reminder", act_new_reminder, NULL, NULL, NULL, {0}}, {"new-list", act_new_list, NULL, NULL, NULL, {0}},
+	{"close", act_close, NULL, NULL, NULL, {0}}, {"quit", act_close, NULL, NULL, NULL, {0}},
+	{"show-info", act_info, NULL, NULL, NULL, {0}}, {"flag", act_flag, NULL, NULL, NULL, {0}},
+	{"mark-completed", act_complete, NULL, NULL, NULL, {0}},
+	{"indent", act_indent, NULL, NULL, NULL, {0}}, {"outdent", act_outdent, NULL, NULL, NULL, {0}},
+	{"delete", act_delete, NULL, NULL, NULL, {0}}, {"find", act_find, NULL, NULL, NULL, {0}},
+	{"today", act_today, NULL, NULL, NULL, {0}}, {"scheduled", act_scheduled, NULL, NULL, NULL, {0}},
+	{"all", act_all, NULL, NULL, NULL, {0}}, {"flagged", act_flagged, NULL, NULL, NULL, {0}},
+	{"show-completed", NULL, NULL, "false", act_completed, {0}},
+};
+
+static const G4Menu menu[] = {
+	{"Reminders", NULL, NULL},
+	{"Hide Reminders", "app.hide", "<Primary>h"}, {"-", NULL, NULL},
+	{"Quit Reminders", "app.quit", "<Primary>q"},
+	{"File", NULL, NULL},
+	{"New Reminder", "app.new-reminder", "<Primary>n"}, {"New List…", "app.new-list", "<Primary><Shift>n"},
+	{"-", NULL, NULL}, {"Close", "app.close", "<Primary>w"},
+	{"Edit", NULL, NULL},
+	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
+	{"Select All", "app.select-all", "<Primary>a"}, {"-", NULL, NULL},
+	{"Show Info", "app.show-info", "<Primary>i"}, {"Flag", "app.flag", "<Primary><Shift>f"},
+	{"Mark as Completed", "app.mark-completed", "<Primary><Shift>c"}, {"-", NULL, NULL},
+	{"Indent Reminder", "app.indent", "<Primary>bracketright"},
+	{"Outdent Reminder", "app.outdent", "<Primary>bracketleft"}, {"-", NULL, NULL},
+	{"Delete", "app.delete", "<Primary>BackSpace"}, {"-", NULL, NULL}, {"Find", "app.find", "<Primary>f"},
+	{"View", NULL, NULL},
+	{"Today", "app.today", "<Primary>1"}, {"Scheduled", "app.scheduled", "<Primary>2"},
+	{"All", "app.all", "<Primary>3"}, {"Flagged", "app.flagged", "<Primary>4"}, {"-", NULL, NULL},
+	{"Show Completed", "app.show-completed", NULL},
+};
+
+static void menus_install(void)
+{
+	g_action_map_add_action_entries(G_ACTION_MAP(w.app), actions, G_N_ELEMENTS(actions), NULL);
+	g4_menus_set(w.app, menu, G_N_ELEMENTS(menu));
+	g_simple_action_set_state(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(w.app), "show-completed")),
+				  g_variant_new_boolean(w.show_completed));
 }
 
 static guint plain_key(GdkEventKey *e)
@@ -1663,11 +1679,8 @@ static void build(void)
 	w.win = GTK_WINDOW(win);
 	gtk_window_set_title(w.win, "Reminders");
 	gtk_window_set_default_size(w.win, set_w, set_h);
-	gtk_application_window_set_show_menubar(GTK_APPLICATION_WINDOW(win), FALSE);
 	add_class(win, "rem-window");
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-	w.menubar = menus();
-	gtk_box_pack_start(GTK_BOX(box), w.menubar, FALSE, FALSE, 0);
 
 	/* The sidebar: search, the smart lists, My Lists, Add List. */
 	GtkWidget *side = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -1773,7 +1786,7 @@ static void show_uid(const char *uid)
 	if (!r)
 		return;
 	if (r->done && !w.show_completed)
-		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(w.m_completed), TRUE);
+		set_completed(TRUE);
 	w.view = V_LIST;
 	w.list = r->list;
 	refresh(uid);
@@ -1851,8 +1864,7 @@ static gboolean test_step(gpointer u)
 	else if (!strcmp(s, "indent")) cmd_indent();
 	else if (!strcmp(s, "info")) cmd_info();
 	else if (!strcmp(s, "delete")) cmd_delete();
-	else if (!strcmp(s, "completed")) gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(w.m_completed),
-									  !w.show_completed);
+	else if (!strcmp(s, "completed")) set_completed(!w.show_completed);
 	else if (!strcmp(s, "unfocus")) gtk_widget_grab_focus(w.lists);
 	else if (g_str_has_prefix(s, "search=")) gtk_entry_set_text(GTK_ENTRY(w.search), s + 7);
 	else if (!strcmp(s, "quit")) cmd_close();
@@ -1898,6 +1910,7 @@ static void on_startup(GApplication *app, gpointer u)
 	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(p),
 						  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 	g_object_unref(p);
+	menus_install();
 	build();
 	w.view = set_view;
 	w.list = set_view == V_LIST ? rem_list_by_id(set_list) : NULL;
