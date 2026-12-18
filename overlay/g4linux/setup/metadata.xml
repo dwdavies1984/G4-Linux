@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="project">
+		<name>G4 Linux</name>
+	</maintainer>
+	<longdescription>Install G4 Linux, the live CD's graphical installer over g4-install, and the Setup Assistant, which makes the first account (and its login keychain) before the first login and asks how G4 Linux should look after the welcome film</longdescription>
+</pkgmetadata>

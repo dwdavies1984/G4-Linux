@@ -1,0 +1,71 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# A stand-in for g4-install --probe and --answers, for g4-installer's tests (no disk is
+# touched): G4_INSTALL_BACKEND=.../fake-install. FAKE_SCENARIO picks the Mac's disks:
+#   macos-free    a 80 GB disk with Mac OS X 10.5.8 and 20 GB free (the default)
+#   macos-full    the same, with no free space
+#   blank         an empty 60 GB disk and a 4 GB USB stick
+#   g4linux       a 60 GB disk with G4 Linux 2026.12.5 on it
+#   fail          --answers stops with an error half way
+# --answers checks what g4-install checks (CONFIRM must name the layout and the disk) and
+# writes what it was told to FAKE_LOG (default /tmp/fake-install.log), without the password.
+# FAKE_SPEED: seconds per progress step (default 0.4).
+set -u
+scenario=${FAKE_SCENARIO:-macos-free}
+log=${FAKE_LOG:-/tmp/fake-install.log}
+speed=${FAKE_SPEED:-0.4}
+T=$'\t'
+
+probe() {
+	echo "machine${T}PowerBook6,2${T}PowerBook G4, 12-inch, Late 2003"
+	echo "kind${T}PowerBook"
+	echo "power${T}${FAKE_POWER:-yes}"
+	echo "need${T}8192"
+	echo "system${T}G4 Linux 27 Tasman"
+	case "$scenario" in
+		macos-free|fail)
+			echo "disk${T}/dev/sda${T}80026361856${T}Hitachi HTS541080G9AT00${T}mac${T}20480${T}ata"
+			echo "macos${T}/dev/sda${T}/dev/sda3${T}macosx${T}Mac OS X 10.5.8 (Leopard)${T}Macintosh HD" ;;
+		macos-full)
+			echo "disk${T}/dev/sda${T}80026361856${T}Hitachi HTS541080G9AT00${T}mac${T}0${T}ata"
+			echo "macos${T}/dev/sda${T}/dev/sda3${T}macosx${T}Mac OS X 10.4.11 (Tiger)${T}Macintosh HD" ;;
+		blank)
+			echo "disk${T}/dev/sda${T}60011642880${T}FUJITSU MHV2060AH${T}none${T}0${T}ata"
+			echo "disk${T}/dev/sdb${T}4009754624${T}SanDisk Cruzer${T}msdos${T}0${T}usb" ;;
+		g4linux)
+			echo "disk${T}/dev/sda${T}60011642880${T}FUJITSU MHV2060AH${T}mac${T}0${T}ata"
+			echo "g4linux${T}/dev/sda${T}/dev/sda4${T}2026.12.5" ;;
+	esac
+	echo end
+}
+
+answers() {
+	declare -A A=()
+	while IFS= read -r line; do A[${line%%=*}]=${line#*=}; done
+	{ echo "---- $(date +%T)"; for k in DISK LAYOUT CONFIRM USERNAME; do echo "$k=${A[$k]:-}"; done; } >> "$log"
+	if [ "${A[CONFIRM]:-}" != "${A[LAYOUT]:-} ${A[DISK]:-}" ]; then
+		echo "ERROR Nothing was changed: the installer wasn't told to go ahead (${A[LAYOUT]:-} on ${A[DISK]:-})."
+		exit 1
+	fi
+	step() { echo "PROGRESS $1 $2"; sleep "$speed"; }
+	step 2 "Partitioning ${A[DISK]}"
+	step 6 "Formatting"
+	step 10 "Copying the system from the CD"
+	for p in 5 12 20 31 44 58 71 85 99; do
+		[ "$scenario" = fail ] && [ "$p" = 44 ] && { echo "ERROR Copying the system failed: the CD couldn't be read (usr/lib/libwebkit2gtk-4.1.so.0)."; exit 1; }
+		echo "ETA $(( (100 - p) * 9 ))"
+		step $((10 + p * 70 / 100)) "Copying the system from the disc ($p%)"
+	done
+	step 82 "Applying the settings"
+	step 92 "Installing the boot loader (GRUB)"
+	step 98 "Finishing"
+	step 100 "Done"
+	[ "${A[LAYOUT]}" = free ] && echo "MACOS Mac OS X 10.5.8 (Leopard)"
+	echo DONE
+}
+
+case "${1:-}" in
+	--probe) probe ;;
+	--answers) answers ;;
+	*) echo "fake-install: --probe or --answers" >&2; exit 2 ;;
+esac

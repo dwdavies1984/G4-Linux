@@ -10,7 +10,7 @@
 #   bin/forge run scripts/tests/full-run.sh          the full edition (out/g4linux.iso)
 #   bin/forge run scripts/tests/full-run.sh --cd     the CD edition (out/g4linux-cd.iso)
 #   bin/forge run scripts/tests/full-run.sh --public the public edition a release carries (out/g4linux-public.iso)
-#   ... --from iso|live|install|disk|upgrade         start at that step
+#   ... --from iso|live|install|disk                 start at that step
 #
 # Screenshots go to out/screens/EDITION-STEP/, logs to out/logs/full-run-*.
 # Read whole before it runs, so that editing it during a long build is safe.
@@ -43,7 +43,7 @@ fi
 export G4_ISO="$ROOT/$iso"
 disk="$WORK/test-disk-$edition.img"
 logs="$ROOT/out/logs"; mkdir -p "$logs"
-case "$from" in image|iso|live|install|disk|upgrade) ;; *) echo "--from: one of image iso live install disk upgrade" >&2; exit 2 ;; esac
+case "$from" in image|iso|live|install|disk) ;; *) echo "--from: one of image iso live install disk" >&2; exit 2 ;; esac
 started=0
 
 step() {   # step NAME: true when NAME is to run (from --from on)
@@ -107,27 +107,7 @@ if step disk; then
   [ "$up" = yes ] || fail disk "out/screens/$edition-disk: the login window did not come up"
   grep -qE "^== (FAILED|EXITED)" "$logs/full-run-$edition-disk.log" && fail disk "out/logs/full-run-$edition-disk.log"
 fi
-if step upgrade; then
-  # The CD again, upgrading the disk it installed: the account must survive.
-  "$ROOT/scripts/qemu-cd.sh" --check --iso "$iso" --direct --append "g4linux.install=upgrade" \
-    --disk "$disk" --minutes 120 > "$logs/full-run-$edition-upgrade.log" 2>&1
-  grep -E "^== |g4-install" "$logs/full-run-$edition-upgrade.log" | tail -n 6 | sed 's/^/   /'
-  keep_screens upgrade
-  grep -q "g4-install: upgraded to" "$logs/full-run-$edition-upgrade.log" ||
-    fail upgrade "out/logs/full-run-$edition-upgrade.log"
-  # (The forge's own kernel reads no Apple partition maps: find it ourselves.)
-  read -r off size < <(python3 "$ROOT/scripts/tests/apm-partition.py" "$disk" g4linux)
-  lo=$(sudo losetup -f --show -o "$off" --sizelimit "$size" "$disk")
-  mnt=$(mktemp -d); sudo mount -o ro "$lo" "$mnt"
-  if sudo grep -q '^test:' "$mnt/etc/passwd" && sudo test -d "$mnt/home/test"; then
-    echo "   the account \"test\" and its home survived the upgrade"; ok=1
-  else ok=0; fi
-  sudo umount "$mnt"; rmdir "$mnt"; sudo losetup -d "$lo"
-  [ "$ok" = 1 ] || fail upgrade "the upgraded disk has no account \"test\""
-  "$ROOT/scripts/qemu-cd.sh" --check --from-disk --disk "$disk" --minutes 15 --login g4linux > "$logs/full-run-$edition-upgraded.log" 2>&1
-  grep -E "^== |login:" "$logs/full-run-$edition-upgraded.log" | tail -n 3 | sed 's/^/   /'
-  grep -qE "^== (FAILED|EXITED)" "$logs/full-run-$edition-upgraded.log" && fail "the upgraded disk" "out/logs/full-run-$edition-upgraded.log"
-fi
+# (No upgrade step: G4 Linux 27 installs fresh only.)
 echo "== done ($(date +%H:%M)): look at the last screenshots of each step"
 exit
 }

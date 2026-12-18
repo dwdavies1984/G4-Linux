@@ -3,7 +3,6 @@
 if [ "$(tty)" = /dev/tty1 ]; then
 	case " $(cat /proc/cmdline) " in
 		*" g4linux.install=auto "*) g4-install --auto ;;
-		*" g4linux.install=upgrade "*) g4-install --auto --upgrade ;;
 		*) g4-install; echo "Type 'g4-install' to run the installer again, or 'reboot'." ;;
 	esac
 fi

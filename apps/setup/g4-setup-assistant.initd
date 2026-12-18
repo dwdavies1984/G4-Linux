@@ -1,0 +1,27 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The Setup Assistant, before the login window, the first time a Mac that "Install G4
+# Linux" installed starts. While /etc/g4linux/setup-pending is there (the installer
+# leaves it when it made no account), the Setup Assistant runs in an X server of its own
+# on vt7 and asks for the region, the keyboard, Wi-Fi and the account; the login window
+# (display-manager) starts when it has finished. It takes itself out of the start-up
+# once the account is made.
+
+description="G4 Linux's Setup Assistant, before the first login"
+
+depend() {
+	need localmount dbus
+	use iwd dhcpcd elogind g4-graphics g4-sound
+	after bootmisc g4-live g4-graphics g4-splash
+	before display-manager
+}
+
+start() {
+	if [ ! -e /etc/g4linux/setup-pending ]; then
+		rm -f /etc/runlevels/default/g4-setup-assistant
+		return 0
+	fi
+	ebegin "Starting the Setup Assistant"
+	/usr/libexec/g4linux/g4-setup-session
+	eend 0
+}

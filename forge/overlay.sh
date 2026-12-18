@@ -103,6 +103,7 @@ pack g4linux/mail "g4-mail-@PV@.tar.gz" "$ROOT/apps" mail keychain
 pack g4linux/settings "g4-settings-@PV@.tar.gz" "$ROOT/apps" settings keychain
 # The login keychain and Passwords (Mail, Calendar, Contacts and Settings carry its client too).
 pack g4linux/keychain "g4-keychain-@PV@.tar.gz" "$ROOT/apps" keychain passwords
+pack g4linux/setup "g4-setup-@PV@.tar.gz" "$ROOT/apps" setup
 pack g4linux/activity "g4-activity-@PV@.tar.gz" "$ROOT/apps" activity
 pack g4linux/archive "g4-archive-@PV@.tar.gz" "$ROOT/apps" archive
 # The AirPort Extreme's firmware: cut from Broadcom's driver, as Gentoo does.

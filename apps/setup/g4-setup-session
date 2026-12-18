@@ -1,0 +1,33 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# g4-setup-session: an X server on vt7 with the Setup Assistant (--system) and nothing
+# else, as root, before the login window, until the account is made (the assistant
+# removes /etc/g4linux/setup-pending). Run by the g4-setup-assistant service. If the
+# assistant stops early, it starts again (three times at most); then the login window
+# comes as usual, and the console says how to carry on.
+PENDING=/etc/g4linux/setup-pending
+LOG=/var/log/g4-setup-assistant.log
+[ -e "$PENDING" ] || exit 0
+[ -r /etc/profile.env ] && . /etc/profile.env
+export HOME=/root XCURSOR_THEME=macOS NO_AT_BRIDGE=1 GTK_OVERLAY_SCROLLING=0
+# No daemons for it, as for the login window: no session bus, dconf or GVfs (iwd is on the system bus).
+export DBUS_SESSION_BUS_ADDRESS=disabled: GSETTINGS_BACKEND=memory GIO_USE_VFS=local
+dir=$(mktemp -d /run/g4-setup.XXXXXX) || exit 1
+auth=""
+if command -v xauth >/dev/null 2>&1; then
+	export XAUTHORITY="$dir/Xauthority"
+	xauth -q -f "$XAUTHORITY" add :0 . "$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')" && auth="-auth $XAUTHORITY"
+fi
+tries=0
+while [ -e "$PENDING" ] && [ "$tries" -lt 3 ]; do
+	tries=$((tries + 1))
+	echo "---- $(date): the Setup Assistant (try $tries)" >> "$LOG"
+	# shellcheck disable=SC2086
+	xinit /usr/libexec/g4linux/g4-setup-assistant --system -- /usr/bin/X :0 vt7 $auth \
+		-nolisten tcp -background none -noreset -fp /usr/share/fonts/misc/ >> "$LOG" 2>&1
+done
+rm -rf "$dir"
+if [ -e "$PENDING" ]; then
+	echo "The Setup Assistant didn't finish (see $LOG). Log in as root on the console, make an account (useradd), then remove $PENDING." > /dev/console
+fi
+exit 0

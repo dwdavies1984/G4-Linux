@@ -2,31 +2,53 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # g4-install: put G4 Linux on this Mac's disk (a PowerBook G4 or iBook G4).
 #
-# Run it from the live CD: the Install icon in the dock, or the CD's "Install
-# G4 Linux" menu entry. It asks a few questions, then
+# Run it from the live CD: "Install G4 Linux" in the Dock (the graphical installer,
+# apps/setup's g4-installer, which drives this script with --probe and --answers), or
+# the CD's "Install G4 Linux" start-up entry (this script's own questions, in text, for
+# Macs started with safe graphics). It asks a few questions, then
 #   - partitions the disk (Apple Partition Map: a small HFS partition from
 #     which Open Firmware starts GRUB, and one Linux partition for the system),
 #   - copies the system from the CD,
 #   - creates your account, which administers the machine through sudo,
 #   - and installs GRUB, so the Mac starts at G4 Linux's login screen.
 #
-# Run from a newer CD on a machine that has G4 Linux, it can upgrade that
-# instead: the new system replaces the old one, keeping the people's files,
-# accounts and passwords, Wi-Fi networks, computer name, keyboard, time zone
-# and the extra programs they installed.
+# Every install is a fresh one, from G4 Linux 27 on: from then on each new G4 Linux,
+# the big ones too, comes through Software Update. A G4 Linux already on the Mac is
+# said so, and the disk it's on can be erased like any other.
 #
-#   g4-install                   ask, then install (or upgrade)
+#   g4-install                   ask, then install
 #   g4-install --auto            for tests in the emulator: no questions, user
 #                                      "test" (password "g4linux"); only onto a blank disk
-#   g4-install --auto --upgrade  the same, upgrading the first G4 Linux found
+#   g4-install --probe           for the graphical installer: this Mac, its power, and
+#                                      each disk one could install to, with any Mac OS
+#                                      on it, as tab-separated lines (see probe below)
+#   g4-install --answers         for the graphical installer: install with the answers
+#                                      on standard input (KEY=VALUE lines, see answers
+#                                      below), saying how it goes on standard output:
+#                                      PROGRESS PERCENT TEXT, ETA SECONDS, MACOS NAME,
+#                                      NVRAM TEXT, then DONE, or ERROR TEXT. Nothing is
+#                                      touched unless CONFIRM= names the layout and the
+#                                      disk the person agreed to, and with no USERNAME=
+#                                      no account is made: the Setup Assistant asks for
+#                                      it when the Mac first starts.
 set -uo pipefail
 
 LIVE=/mnt/live/lower        # the system on the CD, as it was built
 T=/mnt/target               # where the new system is assembled
 LOG=/var/log/g4-install.log
 TITLE="G4 Linux installer"
-auto=0; upgrade_only=0
-for a in "$@"; do case "$a" in --auto) auto=1 ;; --upgrade) upgrade_only=1 ;; esac; done
+auto=0
+# How it talks: dialog (the text installer's questions), auto (the emulator's tests: no
+# questions, words on the console) or answers (the graphical installer: no questions,
+# lines it reads on standard output). probe: only look, and say what's there.
+ui=dialog; probe_only=0
+for a in "$@"; do
+	case "$a" in
+		--auto) auto=1; ui=auto ;;
+		--answers) ui=answers ;;
+		--probe) probe_only=1; ui=answers ;;
+	esac
+done
 
 die() { echo "g4-install: $*" >&2; exit 1; }
 
@@ -37,26 +59,60 @@ MACHINE=$(awk -F'|' -v m="$MODEL" '$1 == m { print $3 ", " $4 }' /usr/share/g4li
 case "$MACHINE" in iBook*) MAC=iBook ;; PowerBook*) MAC=PowerBook ;; *) MAC=Mac ;; esac
 [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
 [ -d "$LIVE/etc" ] || die "this is not the live CD (no $LIVE)"
-command -v dialog >/dev/null || die "dialog is missing"
+[ "$ui" != dialog ] || command -v dialog >/dev/null || die "dialog is missing"
 exec 3>>"$LOG"
 note() { printf '%s %s\n' "$(date +%T)" "$*" >&3; }
 # Unattended runs are tests in the emulator, which reads the serial console:
 # a copy of everything goes there too.
 [ "$auto" = 1 ] && [ -w /dev/console ] && exec > >(tee -a /dev/console) 2>&1
 
-# ---- Talking to the person (dialog), or not (--auto) ----
+# ---- Talking to the person (dialog), or not (--auto, --answers) ----
 D() { dialog --backtitle "$TITLE" --colors "$@" 2>&1 >/dev/tty; }
-msg() { [ "$auto" = 1 ] && { echo "$2"; return; }; D --title "$1" --msgbox "$2" 0 0 >/dev/null; }
+# One line for the graphical installer: dialog's \n made spaces.
+say_line() { printf '%s %s\n' "$1" "$(printf '%b' "$2" | tr '\n' ' ' | sed 's/  */ /g; s/ $//')"; }
+msg() {
+	case "$ui" in
+		auto) echo "$2" ;;
+		answers) say_line NOTE "$2" ;;
+		*) D --title "$1" --msgbox "$2" 0 0 >/dev/null ;;
+	esac
+}
 fail() {
 	note "FAILED: $*"
+	if [ "$ui" = answers ]; then say_line ERROR "$*"; exit 1; fi
 	msg "Something went wrong" "$*\n\nThe details are in $LOG. Nothing more has been changed."
 	exit 1
 }
 # ask TITLE TEXT: yes (0) or no (1).
-ask() { [ "$auto" = 1 ] && return 0; dialog --backtitle "$TITLE" --title "$1" --yesno "$2" 0 0 >/dev/tty; }
+ask() { [ "$ui" != dialog ] && return 0; dialog --backtitle "$TITLE" --title "$1" --yesno "$2" 0 0 >/dev/tty; }
 quit_check() {
 	D --title "Stop?" --yesno "Stop the installer? Nothing has been changed yet." 7 50 >/dev/null && exit 0
 }
+
+# ---- The graphical installer's answers (--answers): KEY=VALUE lines on standard input ----
+#   DISK=/dev/sda                   the disk, one that --probe listed
+#   LAYOUT=erase|free               all of it, or the free space beside Mac OS X
+#   CONFIRM=LAYOUT DISK             what the person agreed to ("erase /dev/sda"): without
+#                                   it, word for word, nothing is touched
+#   FULLNAME= USERNAME= PASSWORD=   an account now; with no USERNAME, none: the Setup
+#                                   Assistant makes it when the Mac first starts
+#   HOST= KEYBOARD= TIMEZONE=       (default: the Mac's kind, nz-mac, Pacific/Auckland)
+#   WIFI=yes|no DVDCSS=yes|no       (default yes: the AirPort's firmware, libdvdcss)
+# Read, never run: a value is only ever a value.
+declare -A A=()
+read_answers() {
+	local line key
+	while IFS= read -r line || [ -n "$line" ]; do
+		key=${line%%=*}
+		[ "$key" != "$line" ] || continue
+		case "$key" in
+			DISK|LAYOUT|CONFIRM|FULLNAME|USERNAME|PASSWORD|HOST|KEYBOARD|TIMEZONE|WIFI|DVDCSS) A[$key]=${line#*=} ;;
+		esac
+	done
+}
+ans() { printf '%s' "${A[$1]:-}"; }
+# "powerbook", "ibook", "mac": the computer's name until its owner gives it one.
+default_host() { tr 'A-Z' 'a-z' <<<"${MAC:-Mac}" | tr -cd 'a-z0-9-'; }
 
 # ---- The disks ----
 disks() {   # NAME SIZE MODEL lines for disks one could install to
@@ -82,6 +138,12 @@ choose_disk() {
 	done < <(disks)
 	[ ${#list[@]} -gt 0 ] || fail "No disk was found to install to."
 	if [ "$auto" = 1 ]; then DISK="${list[0]}"; return; fi
+	if [ "$ui" = answers ]; then
+		DISK=$(ans DISK)
+		local i
+		for ((i = 0; i < ${#list[@]}; i += 2)); do [ "${list[i]}" = "$DISK" ] && return; done
+		fail "There is no disk ${DISK:-(none chosen)} to install to."
+	fi
 	DISK=$(D --title "Where to install" --menu \
 		"Choose the disk for G4 Linux. The $MAC's own drive is usually /dev/sda." \
 		0 0 0 "${list[@]}") || { quit_check; choose_disk; }
@@ -101,6 +163,18 @@ choose_layout() {
 	if [ "$auto" = 1 ]; then
 		[ -z "$label" ] || [ "$label" = unknown ] || fail "--auto only installs onto a blank disk, and $DISK is not blank."
 		LAYOUT=erase; return
+	fi
+	if [ "$ui" = answers ]; then
+		LAYOUT=$(ans LAYOUT)
+		case "$LAYOUT" in
+			erase) ;;
+			free)
+				[ "$label" = mac ] || fail "$DISK has no Mac partition map: there is no free space beside Mac OS X to use."
+				free=$(free_space "$DISK")
+				[ -n "$free" ] && [ $(( ${free#* } - ${free% *} )) -ge 8192 ] || fail "$DISK has less than 8 GB of free space." ;;
+			*) fail "No way of using $DISK was chosen." ;;
+		esac
+		return
 	fi
 	opts+=(erase "Erase the whole disk and install G4 Linux")
 	if [ "$label" = mac ]; then
@@ -136,6 +210,22 @@ ask_account() {
 	if [ "$auto" = 1 ]; then
 		FULLNAME="Test User"; USERNAME=test; PASSWORD=g4linux; HOST=powerbook; return
 	fi
+	if [ "$ui" = answers ]; then
+		FULLNAME=$(ans FULLNAME); USERNAME=$(ans USERNAME); PASSWORD=$(ans PASSWORD); HOST=$(ans HOST)
+		[ -n "$HOST" ] || HOST=$(default_host)
+		[[ "$HOST" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] || fail "\"$HOST\" can't be a computer's name."
+		if [ -z "$USERNAME" ]; then
+			# The account comes later, from the Setup Assistant: it must be on the disc.
+			[ -x "$LIVE/usr/libexec/g4linux/g4-setup-assistant" ] && [ -e "$LIVE/etc/init.d/g4-setup-assistant" ] ||
+				fail "This disc has no Setup Assistant, so the account must be made now."
+			return
+		fi
+		if ! [[ "$USERNAME" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || [ "$USERNAME" = root ] || [ "$USERNAME" = live ]; then
+			fail "\"$USERNAME\" can't be a login name."
+		fi
+		[ ${#PASSWORD} -ge 4 ] || fail "The password needs at least 4 characters."
+		return
+	fi
 	local out p2
 	while :; do
 		out=$(D --title "Your account" --form \
@@ -161,6 +251,11 @@ ask_account() {
 
 ask_keyboard() {
 	KEYBOARD=nz-mac; [ "$auto" = 1 ] && return
+	if [ "$ui" = answers ]; then
+		KEYBOARD=$(ans KEYBOARD)
+		case "${KEYBOARD:=nz-mac}" in nz-mac|us-mac|gb-mac|de-mac|fr-mac|es-mac|it-mac|gb|us) ;; *) fail "There is no keyboard called $KEYBOARD." ;; esac
+		return
+	fi
 	KEYBOARD=$(D --title "Keyboard" --default-item nz-mac --menu "Which keyboard does this $MAC have?" 0 0 0 \
 		nz-mac "New Zealand (Apple)" us-mac "American (Apple)" gb-mac "British (Apple)" \
 		de-mac "German (Apple)" fr-mac "French (Apple)" es-mac "Spanish (Apple)" it-mac "Italian (Apple)" \
@@ -169,6 +264,11 @@ ask_keyboard() {
 
 ask_timezone() {
 	TZONE=Pacific/Auckland; [ "$auto" = 1 ] && return
+	if [ "$ui" = answers ]; then
+		TZONE=$(ans TIMEZONE)
+		[ -n "$TZONE" ] && [ -f "/usr/share/zoneinfo/$TZONE" ] && [ "${TZONE#*..}" = "$TZONE" ] || TZONE=Pacific/Auckland
+		return
+	fi
 	local z
 	z=$(D --title "Time zone" --default-item Pacific/Auckland --menu "Where is this $MAC?" 0 0 0 \
 		Pacific/Auckland "New Zealand" Pacific/Chatham "Chatham Islands" Australia/Sydney "Sydney, Melbourne" \
@@ -187,7 +287,8 @@ ask_dvd() {
 	DVDCSS=yes
 	[ -n "$(ls -d "$LIVE"/var/db/pkg/media-libs/libdvdcss-* 2>/dev/null)" ] || { DVDCSS=none; return; }
 	[ "$auto" = 1 ] && return
-	ask "Playing DVDs" "Most film DVDs are scrambled (CSS). libdvdcss lets VLC play them.\n\nIt is legal in most places but not everywhere. Keep it?" || DVDCSS=no
+	if [ "$ui" = answers ]; then [ "$(ans DVDCSS)" = no ] && DVDCSS=no; return; fi
+	ask "Playing DVDs" "Most film DVDs are scrambled (CSS). libdvdcss lets Videos play them.\n\nIt is legal in most places but not everywhere. Keep it?" || DVDCSS=no
 }
 
 # The AirPort Extreme needs Broadcom's firmware, which G4 Linux carries switched off.
@@ -200,6 +301,7 @@ ask_wifi() {
 	grep -qs '^MODALIAS=ssb:v4243id0812' /sys/bus/ssb/devices/*/uevent || [ -n "${G4_INSTALL_AIRPORT:-}" ] || return
 	WIFI=yes
 	[ "$auto" = 1 ] && return
+	if [ "$ui" = answers ]; then [ "$(ans WIFI)" = no ] && WIFI=no; return; fi
 	ask "Wi-Fi" "This ${MAC:-Mac}'s AirPort Extreme card needs Broadcom's firmware to work. It isn't open source: Broadcom made it, and G4 Linux carries it, as other distributions do.\n\nInstall it, so Wi-Fi works from the first start?" || WIFI=no
 }
 
@@ -218,138 +320,53 @@ confirm() {
 		[ -n "$macos" ] && stays="\n  - become this ${MAC:-Mac}'s startup disk. $macos stays one choice away: press X as G4 Linux starts, or hold Option as the ${MAC:-Mac} chimes and pick it"
 	fi
 	[ "$auto" = 1 ] && return
+	if [ "$ui" = answers ]; then
+		# Never a disk the person didn't agree to: the graphical installer sends this
+		# only after its "Erase and Install" (or "Install") was clicked.
+		[ "$(ans CONFIRM)" = "$LAYOUT $DISK" ] || fail "Nothing was changed: the installer wasn't told to go ahead ($LAYOUT on $DISK)."
+		return
+	fi
 	dialog --backtitle "$TITLE" --title "Ready to install" --defaultno --yes-label "Install" --no-label "Stop" \
 		--yesno "G4 Linux will:\n\n  - $what$stays\n  - create the account \"$USERNAME\" ($FULLNAME), whose password is also root's\n  - name this computer \"$HOST\"\n  - use the $KEYBOARD keyboard and the $TZONE time zone\n\nInstall now?" 0 0 >/dev/tty || exit 0
 }
 
-# ---- Upgrading a G4 Linux already on this machine ----
-# Installed systems: "PARTITION<TAB>VERSION" for each G4 Linux partition found.
+# ---- A G4 Linux already on this machine ----
+# Installed systems: "PARTITION<TAB>VERSION" for each G4 Linux partition found. Only
+# looked at, read-only: G4 Linux installs afresh, and says what the disk had.
 installs() {
 	local part fstype label mnt=/mnt/peek
 	mkdir -p "$mnt"
 	lsblk -rno PATH,FSTYPE,LABEL 2>/dev/null | while read -r part fstype label; do
 		[ "$fstype" = ext4 ] || continue
-		case "$label" in g4linux|g4linux) ;; *) continue ;; esac
+		case "$label" in g4linux|velocity) ;; *) continue ;; esac
 		mount -o ro "$part" "$mnt" 2>/dev/null || continue
 		if grep -qs '^ID=g4linux' "$mnt/etc/os-release"; then
-			printf '%s\t%s\n' "$part" "$(. "$mnt/etc/os-release"; echo "$VERSION_ID")"
+			printf '%s\t%s\n' "$part" "$(. "$mnt/etc/os-release"; echo "${VERSION:-$VERSION_ID}")"
 		fi
 		umount "$mnt"
 	done
 }
 
-choose_upgrade() {   # sets UPGRADE to a partition, or leaves it empty
-	UPGRADE=""
-	local found=() part ver new
-	new=$(. "$LIVE/etc/os-release"; echo "$VERSION_ID")
+# The text installer: G4 Linux found here is said so, and the one way on is afresh.
+found_installs() {
+	local part ver list=""
 	while IFS=$'\t' read -r part ver; do
-		found+=("$part" "Upgrade G4 Linux $ver to $new (keeps files, accounts and settings)")
+		list="$list\n  - G4 Linux $ver, on $part"
 	done < <(installs)
-	if [ ${#found[@]} -eq 0 ]; then
-		[ "$upgrade_only" = 1 ] && fail "No installed G4 Linux was found to upgrade."
-		return
-	fi
-	if [ "$auto" = 1 ]; then
-		[ "$upgrade_only" = 1 ] && UPGRADE="${found[0]}"
-		return
-	fi
-	UPGRADE=$(D --title "G4 Linux is already here" --menu \
-		"This machine has G4 Linux. Upgrade it, keeping everyone's files and settings, or install afresh?" \
-		0 0 0 "${found[@]}" fresh "Install afresh (erases a disk you choose)") || { quit_check; choose_upgrade; return; }
-	[ "$UPGRADE" = fresh ] && UPGRADE=""
-}
-
-# What an upgrade keeps besides the people's homes: the machine's own settings.
-KEEP_FILES="etc/hostname etc/hosts etc/timezone etc/localtime etc/fstab etc/machine-id etc/conf.d/hostname
-etc/conf.d/keymaps etc/X11/xorg.conf.d/00-keyboard.conf"
-
-upgrade_all() {
-	local part="$UPGRADE" keep="$T/.g4-upgrade" f
-	ROOTPART="$part"
-	DISK="/dev/$(lsblk -no PKNAME "$part" | head -n 1)"
-	BOOTPART=$(part_of "$DISK" "$(parted -sm "$DISK" print | awk -F: '$6 == "bootstrap" { print $1 }' | tail -n 1)")
-	[ -b "$BOOTPART" ] || fail "The boot partition beside $part was not found."
-	note "upgrade $part (boot $BOOTPART)"
-
-	progress 3 "Keeping your settings"
-	mkdir -p "$T"; mount -o noatime "$part" "$T" || fail "Could not mount $part."
-	rm -rf "$keep"; mkdir -p "$keep"
-	for f in $KEEP_FILES etc/passwd etc/shadow etc/group etc/gshadow var/lib/portage/world; do
-		if [ -e "$T/$f" ]; then mkdir -p "$keep/$(dirname "$f")" && cp -a "$T/$f" "$keep/$f"; fi
-	done
-
-	# The new system over the old, except what is the people's: their homes,
-	# Wi-Fi networks, the machine's SSH keys, its swap file and logs.
-	progress 8 "Copying the new system from the CD"
-	local pct last=0
-	rsync -aHAXx --numeric-ids --delete --no-inc-recursive --info=progress2 \
-		--exclude=/home/ --exclude=/root/ --exclude=/swapfile --exclude=/lost+found/ --exclude=/.g4-upgrade/ \
-		--exclude=/boot/NWBB/ --exclude=/var/lib/iwd/ --exclude='/etc/ssh/ssh_host_*' --exclude=/var/log/ \
-		"$LIVE/" "$T/" 2>&3 |
-		tr '\r' '\n' | while read -r _ pct _; do
-			pct=${pct%\%}; [[ "$pct" =~ ^[0-9]+$ ]] || continue
-			[ "$pct" -gt "$last" ] || continue; last=$pct
-			[ "$pct" -gt 99 ] && pct=99
-			progress $((8 + pct * 74 / 100)) "Copying the new system from the disc ($pct%)"
-		done
-	[ "${PIPESTATUS[0]}" = 0 ] || fail "Copying the new system failed."
-
-	progress 84 "Putting your settings back"
-	for f in $KEEP_FILES; do
-		if [ -e "$keep/$f" ]; then mkdir -p "$T/$(dirname "$f")" && cp -a "$keep/$f" "$T/$f"; fi
-	done
-	# Accounts: the new system's (its packages may have added some), and the
-	# people's from before, with their groups and passwords.
-	python3 - "$keep/etc" "$T/etc" <<'PY' >&3 2>&1 || fail "Could not carry the accounts over."
-import os, sys
-old, new = sys.argv[1:]
-def rows(path):
-    return [l.rstrip("\n").split(":") for l in open(path) if l.strip()] if os.path.exists(path) else []
-def write(path, rs, mode):
-    with open(path + ".new", "w") as f:
-        f.write("".join(":".join(r) + "\n" for r in rs))
-    os.chmod(path + ".new", mode)
-    os.replace(path + ".new", path)
-people = [r for r in rows(f"{old}/passwd") if len(r) > 2 and r[2].isdigit() and 1000 <= int(r[2]) < 60000]
-names = {r[0] for r in people}
-for name, mode in (("passwd", 0o644), ("shadow", 0o600)):
-    cur = rows(f"{new}/{name}")
-    have = {r[0] for r in cur}
-    cur += [r for r in rows(f"{old}/{name}") if r[0] in names and r[0] not in have]
-    write(f"{new}/{name}", cur, mode)
-for name, mode in (("group", 0o644), ("gshadow", 0o600)):
-    cur = rows(f"{new}/{name}")
-    oldg = {r[0]: r for r in rows(f"{old}/{name}")}
-    have = {r[0] for r in cur}
-    for r in cur:                       # their memberships of the system's groups
-        if r[0] in oldg and len(r) > 3 and len(oldg[r[0]]) > 3:
-            keep = [m for m in oldg[r[0]][3].split(",") if m in names]
-            r[3] = ",".join(sorted(set(filter(None, r[3].split(","))) | set(keep)))
-    for g, r in oldg.items():           # their own groups
-        own = g in names or (name == "group" and len(r) > 2 and r[2].isdigit() and int(r[2]) >= 1000)
-        if g not in have and own:
-            cur.append(r)
-    write(f"{new}/{name}", cur, mode)
-print("accounts kept:", ", ".join(sorted(names)))
-PY
-	# The programs they added stay wanted: Software Update brings them back.
-	if [ -f "$keep/var/lib/portage/world" ]; then
-		sort -u "$keep/var/lib/portage/world" "$T/var/lib/portage/world" > "$T/var/lib/portage/world.new" &&
-			mv "$T/var/lib/portage/world.new" "$T/var/lib/portage/world"
-	fi
-	rm -f "$T/etc/runlevels/boot/g4-live"
-	rm -rf "$keep"
-	for f in dev proc sys run; do mount --rbind "/$f" "$T/$f"; mount --make-rslave "$T/$f"; done
-
-	progress 92 "Installing the boot loader (GRUB)"; bootloader
-	progress 98 "Finishing"; finish
-	progress 100 "Done"
+	[ -n "$list" ] || return 0
+	D --title "G4 Linux is already here" --menu \
+		"This Mac has:$list\n\nG4 Linux 27 installs afresh: the disk you choose next is erased, files and accounts with it. Copy anything you want to keep to another disk first." \
+		0 0 0 fresh "Install afresh (erases the disk you choose)" >/dev/null || { quit_check; found_installs; }
 }
 
 # ---- Doing it ----
 progress() {   # progress PERCENT TEXT
 	note "$1% $2"
-	if [ "$auto" = 1 ]; then echo "g4-install: $1% $2"; else printf 'XXX\n%s\n%s\nXXX\n' "$1" "$2" >&4; fi
+	case "$ui" in
+		auto) echo "g4-install: $1% $2" ;;
+		answers) printf 'PROGRESS %s %s\n' "$1" "$2" ;;
+		*) printf 'XXX\n%s\n%s\nXXX\n' "$1" "$2" >&4 ;;
+	esac
 }
 
 partition() {
@@ -386,12 +403,17 @@ copy_system() {
 	mount -o noatime "$ROOTPART" "$T" || fail "Could not mount $ROOTPART."
 	local pct last=0
 	rsync -aHAXx --numeric-ids --no-inc-recursive --info=progress2 "$LIVE/" "$T/" 2>&3 |
-		tr '\r' '\n' | while read -r _ pct _; do
+		tr '\r' '\n' | while read -r _ pct _ eta _; do
 			pct=${pct%\%}; [[ "$pct" =~ ^[0-9]+$ ]] || continue
 			# (rsync's figure can pass 100% while it finishes: files the live system
 			# wrote as it ran, links and attributes. Held at 99 until it's done.)
 			[ "$pct" -gt 99 ] && pct=99
 			[ "$pct" -gt "$last" ] || continue; last=$pct
+			# rsync's own estimate of the copy's time left (H:MM:SS), for the graphical
+			# installer's "About 8 minutes remaining".
+			if [ "$ui" = answers ] && [[ "$eta" =~ ^([0-9]+):([0-9][0-9]):([0-9][0-9])$ ]]; then
+				printf 'ETA %d\n' $(( 10#${BASH_REMATCH[1]} * 3600 + 10#${BASH_REMATCH[2]} * 60 + 10#${BASH_REMATCH[3]} ))
+			fi
 			progress $((10 + pct * 70 / 100)) "Copying the system from the disc ($pct%)"
 		done
 	[ "${PIPESTATUS[0]}" = 0 ] || fail "Copying the system failed."
@@ -416,17 +438,28 @@ configure() {
 	chroot "$T" /usr/libexec/g4linux/g4-setup --hostname "$HOST" --keyboard "$KEYBOARD" --timezone "$TZONE" >&3 2>&1 ||
 		fail "Could not apply the settings."
 
-	groups=""
-	for g in wheel users audio video cdrom usb input plugdev; do
-		chroot "$T" getent group "$g" >/dev/null && groups="${groups:+$groups,}$g"
-	done
-	chroot "$T" useradd -m -c "$FULLNAME" -G "$groups" -s /bin/bash "$USERNAME" >&3 2>&1 ||
-		fail "Could not create the account $USERNAME."
-	printf '%s:%s\n' "$USERNAME" "$PASSWORD" | chroot "$T" chpasswd >&3 2>&1 || fail "Could not set the password."
-	# The administrator (root) gets the same password: anything that asks for root's
-	# password finds one, and it is one the Mac's owner knows.
-	printf 'root:%s\n' "$PASSWORD" | chroot "$T" chpasswd >&3 2>&1 || fail "Could not set the administrator's password."
-	note "account: $USERNAME ($groups)"
+	if [ -n "$USERNAME" ]; then
+		groups=""
+		for g in wheel users audio video cdrom usb input plugdev; do
+			chroot "$T" getent group "$g" >/dev/null && groups="${groups:+$groups,}$g"
+		done
+		chroot "$T" useradd -m -c "$FULLNAME" -G "$groups" -s /bin/bash "$USERNAME" >&3 2>&1 ||
+			fail "Could not create the account $USERNAME."
+		printf '%s:%s\n' "$USERNAME" "$PASSWORD" | chroot "$T" chpasswd >&3 2>&1 || fail "Could not set the password."
+		# The administrator (root) gets the same password: anything that asks for root's
+		# password finds one, and it is one the Mac's owner knows.
+		printf 'root:%s\n' "$PASSWORD" | chroot "$T" chpasswd >&3 2>&1 || fail "Could not set the administrator's password."
+		note "account: $USERNAME ($groups)"
+		setup_after_film "$USERNAME"
+	else
+		# No account yet: the Setup Assistant makes it (and the keychain, from its
+		# password) before the login window, the first time the Mac starts.
+		mkdir -p "$T/etc/g4linux" "$T/etc/runlevels/default"
+		echo "# g4-install, $(date): the Setup Assistant runs before the login window until it has made an account." \
+			> "$T/etc/g4linux/setup-pending"
+		ln -sfn /etc/init.d/g4-setup-assistant "$T/etc/runlevels/default/g4-setup-assistant"
+		note "account: none yet (the Setup Assistant asks when the Mac first starts)"
+	fi
 
 	# The live CD's own pieces don't belong on the installed machine.
 	rm -f "$T/etc/runlevels/boot/g4-live"
@@ -445,6 +478,19 @@ configure() {
 	if [ "$DVDCSS" = no ]; then
 		chroot "$T" emerge --unmerge --quiet media-libs/libdvdcss >&3 2>&1 || note "(could not remove libdvdcss)"
 	fi
+}
+
+# The Setup Assistant's second half (Wi-Fi if there's none, Light or Dark, the wallpaper,
+# Help Improve G4 Linux) for an account made here: after the welcome film, at its first
+# login. (The film execs it; the marker says there's something to do.)
+setup_after_film() {
+	[ -x "$T/usr/libexec/g4linux/g4-setup-assistant" ] || return 0
+	local home
+	home=$(chroot "$T" getent passwd "$1" | cut -d: -f6)
+	[ -n "$home" ] && [ -d "$T$home" ] || return 0
+	mkdir -p "$T$home/.config/g4linux" &&
+		echo "# The Setup Assistant runs after the welcome film until this goes." > "$T$home/.config/g4linux/setup-user" &&
+		chroot "$T" chown -R "$1:" "$home/.config" >&3 2>&1 || note "(could not leave the Setup Assistant's marker)"
 }
 
 bootloader() {
@@ -564,31 +610,70 @@ install_all() {
 	progress 100 "Done"
 }
 
+# ---- What the graphical installer shows (--probe) ----
+# Tab-separated lines:
+#   machine MODEL NAME              ("PowerBook6,2", "PowerBook G4, 12-inch, ...")
+#   kind PowerBook|iBook|Mac
+#   power yes|no|unknown            on the power adapter?
+#   need MIB                        the least room G4 Linux takes
+#   system PRETTY_NAME              what's on the CD
+#   disk DEVICE BYTES MODEL LABEL FREE_MIB TRANSPORT
+#                                   LABEL: parted's (mac, msdos, none...); FREE_MIB: the
+#                                   largest free run (Apple partition maps only)
+#   macos DISK PARTITION KIND NAME<TAB>VOLUME   each Mac OS found (g4-macos-boot --detect)
+#   g4linux DISK PARTITION VERSION  a G4 Linux already there (erased with its disk)
+#   end
+probe() {
+	local f ac=unknown name size model label free bytes tran kind dev n rest vol
+	printf 'machine\t%s\t%s\n' "${MODEL:-}" "${MACHINE:-Mac}"
+	printf 'kind\t%s\n' "$MAC"
+	for f in /sys/class/power_supply/*; do
+		[ "$(cat "$f/type" 2>/dev/null)" = Mains ] || continue
+		if [ "$(cat "$f/online" 2>/dev/null)" = 1 ]; then ac=yes; else ac=no; fi
+	done
+	printf 'power\t%s\n' "$ac"
+	printf 'need\t%s\n' 8192
+	printf 'system\t%s\n' "$(. "$LIVE/etc/os-release" 2>/dev/null; echo "${PRETTY_NAME:-G4 Linux}")"
+	while IFS=$'\t' read -r name size model; do
+		label=$(parted -sm "$name" print 2>/dev/null | awk -F: 'NR == 2 { print $6 }')
+		free=0
+		if [ "$label" = mac ]; then
+			f=$(free_space "$name")
+			[ -n "$f" ] && free=$(( ${f#* } - ${f% *} ))
+		fi
+		bytes=$(blockdev --getsize64 "$name" 2>/dev/null || echo 0)
+		tran=$(lsblk -dno TRAN "$name" 2>/dev/null | tr -d ' ')
+		printf 'disk\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$bytes" "$model" "${label:-none}" "$free" "${tran:-}"
+		/usr/libexec/g4linux/g4-macos-boot --detect "$name" 2>/dev/null | while read -r kind dev n rest; do
+			vol=$(blkid -o value -s LABEL "$dev" 2>/dev/null)
+			printf 'macos\t%s\t%s\t%s\t%s\t%s\n' "$name" "$dev" "$kind" "$rest" "$vol"
+		done
+	done < <(disks)
+	installs | while IFS=$'\t' read -r dev rest; do
+		printf 'g4linux\t/dev/%s\t%s\t%s\n' "$(lsblk -no PKNAME "$dev" 2>/dev/null | head -n 1)" "$dev" "$rest"
+	done
+	echo end
+}
+
 # ---- The questions, then the work ----
-note "---- g4-install $(date)"
+if [ "$probe_only" = 1 ]; then probe; exit 0; fi
+note "---- g4-install $(date)${ui:+ ($ui)}"
 NVRAM_NOTE=""
-if [ "$auto" = 0 ]; then
+[ "$ui" = answers ] && read_answers
+if [ "$ui" = dialog ]; then
 	D --title "Welcome" --msgbox "This puts G4 Linux on this ${MACHINE:-Mac}.\n\nYou'll choose a disk, make your account and pick a keyboard. Nothing is changed until you confirm at the end." 0 0 >/dev/null || exit 0
 fi
-choose_upgrade
-if [ -n "$UPGRADE" ]; then
-	new=$(. "$LIVE/etc/os-release"; echo "$VERSION_ID")
-	if [ "$auto" = 0 ]; then
-		dialog --backtitle "$TITLE" --title "Ready to upgrade" --defaultno --yes-label "Upgrade" --no-label "Stop" \
-			--yesno "G4 Linux on $UPGRADE becomes $new.\n\nEveryone's files, accounts, passwords and settings stay. Programs that came with G4 Linux are replaced by the new ones." 0 0 >/dev/tty || exit 0
-		exec 4> >(dialog --backtitle "$TITLE" --title "Upgrading" --gauge "Starting" 8 70 0 >/dev/tty)
-	fi
-	upgrade_all
-	[ "$auto" = 0 ] && { exec 4>&-; sleep 1; }
-	if [ "$auto" = 1 ]; then echo "g4-install: upgraded to $new"; poweroff; exit 0; fi
-	if D --title "G4 Linux is upgraded" --yes-label "Restart" --no-label "Not yet" --yesno \
-		"G4 Linux $new is on $UPGRADE.$NVRAM_NOTE\n\nRestart now? Hold the trackpad button as the $MAC chimes and the CD comes out." 0 0 >/dev/null; then
-		reboot
-	fi
+[ "$ui" = dialog ] && found_installs
+choose_disk; choose_layout; ask_account; ask_keyboard; ask_timezone; ask_wifi; ask_dvd; confirm
+note "disk $DISK layout $LAYOUT user ${USERNAME:-(Setup Assistant)} host $HOST keyboard $KEYBOARD tz $TZONE wifi $WIFI dvdcss $DVDCSS"
+
+if [ "$ui" = answers ]; then
+	install_all
+	[ -n "${MACOS:-}" ] && printf 'MACOS %s\n' "$MACOS"
+	[ -n "$NVRAM_NOTE" ] && say_line NVRAM "${NVRAM_NOTE#\\n\\n}"
+	echo DONE
 	exit 0
 fi
-choose_disk; choose_layout; ask_account; ask_keyboard; ask_timezone; ask_wifi; ask_dvd; confirm
-note "disk $DISK layout $LAYOUT user $USERNAME host $HOST keyboard $KEYBOARD tz $TZONE wifi $WIFI dvdcss $DVDCSS"
 
 if [ "$auto" = 1 ]; then
 	install_all
