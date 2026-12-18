@@ -12,7 +12,11 @@
 typedef struct {
 	GtkWidget *box, *graph;
 	GtkWidget *keys[VALUES], *vals[VALUES], *rows[VALUES];
+	GtkWidget *graph2, *graph2_box, *divider2;   /* the CPU view's second graph: AltiVec */
 } Panel;
+
+#define ALTIVEC_ROW 3           /* the CPU view's "AltiVec:" line */
+#define GRAPH_ALTIVEC 100       /* (draw_graph's DATA for the AltiVec graph) */
 
 static Panel P[N_TABS];
 static GtkWidget *holder;                /* the panels, one shown at a time */
@@ -50,6 +54,21 @@ static void stat_row(Panel *p, int i, GtkWidget *col, const char *key, const cha
 
 static gboolean draw_graph(GtkWidget *w, cairo_t *cr, gpointer data);
 
+static GtkWidget *graph_box(const char *title, int width, GtkWidget **area, int which)
+{
+	GtkWidget *g = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+	act_add_class(g, "graph-box");
+	gtk_widget_set_size_request(g, width, -1);
+	GtkWidget *t = gtk_label_new(title);
+	act_add_class(t, "graph-title");
+	gtk_box_pack_start(GTK_BOX(g), t, FALSE, FALSE, 0);
+	*area = gtk_drawing_area_new();
+	gtk_widget_set_size_request(*area, -1, 58);
+	g_signal_connect(*area, "draw", G_CALLBACK(draw_graph), GINT_TO_POINTER(which));
+	gtk_box_pack_start(GTK_BOX(g), *area, TRUE, TRUE, 0);
+	return g;
+}
+
 static GtkWidget *divider(void)
 {
 	GtkWidget *d = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -75,23 +94,27 @@ static void panel(int tab, const char *title, const char *const *keys, const cha
 	for (int k = 0; k < n_right; k++, i++)
 		stat_row(p, i, right, keys[n_left + 1 + k], NULL, k == n_right - 1);
 
-	GtkWidget *g = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-	act_add_class(g, "graph-box");
-	gtk_widget_set_size_request(g, 196, -1);
-	GtkWidget *t = gtk_label_new(title);
-	act_add_class(t, "graph-title");
-	gtk_box_pack_start(GTK_BOX(g), t, FALSE, FALSE, 0);
-	p->graph = gtk_drawing_area_new();
-	gtk_widget_set_size_request(p->graph, -1, 58);
-	g_signal_connect(p->graph, "draw", G_CALLBACK(draw_graph), GINT_TO_POINTER(tab));
-	gtk_box_pack_start(GTK_BOX(g), p->graph, TRUE, TRUE, 0);
+	/* The CPU view: its load, and beside it AltiVec's share of it (both narrower then). */
+	GtkWidget *g = graph_box(title, 196, &p->graph, tab);
 
 	gtk_box_pack_start(GTK_BOX(p->box), left, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(p->box), divider(), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(p->box), g, FALSE, FALSE, 0);
+	if (tab == TAB_CPU) {
+		p->divider2 = divider();
+		p->graph2_box = graph_box("ALTIVEC", 168, &p->graph2, GRAPH_ALTIVEC);
+		gtk_box_pack_start(GTK_BOX(p->box), p->divider2, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(p->box), p->graph2_box, FALSE, FALSE, 0);
+	}
 	gtk_box_pack_start(GTK_BOX(p->box), divider(), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(p->box), right, FALSE, FALSE, 0);
 	gtk_widget_show_all(p->box);
+	if (tab == TAB_CPU) {           /* (until its helper answers) */
+		gtk_widget_hide(p->divider2);
+		gtk_widget_hide(p->graph2_box);
+		gtk_widget_hide(p->rows[ALTIVEC_ROW]);
+		act_add_class(p->rows[ALTIVEC_ROW - 1], "last");
+	}
 	gtk_widget_set_no_show_all(p->box, TRUE);
 	gtk_box_pack_start(GTK_BOX(holder), p->box, TRUE, FALSE, 0);
 }
@@ -104,8 +127,8 @@ GtkWidget *panels_new(void)
 	holder = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_box_pack_start(GTK_BOX(bottom), holder, FALSE, FALSE, 0);
 
-	static const char *cpu[] = {"System:", "User:", "Idle:", NULL, "Threads:", "Processes:", "Load Average:", NULL};
-	static const char *cpu_cls[] = {"red", "blue", NULL};
+	static const char *cpu[] = {"System:", "User:", "Idle:", "AltiVec:", NULL, "Threads:", "Processes:", "Load Average:", NULL};
+	static const char *cpu_cls[] = {"red", "blue", NULL, "green"};
 	panel(TAB_CPU, "CPU LOAD", cpu, cpu_cls);
 	static const char *mem[] = {"Physical Memory:", "Memory Used:", "Cached Files:", "Swap Used:", NULL,
 				    "App Memory:", "Kernel Memory:", "Compressed:", "Pressure:", NULL};
@@ -185,6 +208,33 @@ static const char *energy_saver_name(const char *mode)
 	return mode;
 }
 
+/* AltiVec's line and graph: shown once its helper has answered, with how much of the
+ * processor's work was AltiVec, and (in the tooltip) how much of its instructions. */
+static void altivec_shown(Panel *p)
+{
+	gboolean on = sys.have_altivec;
+	if (gtk_widget_get_visible(p->graph2_box) != on) {
+		gtk_widget_set_size_request(gtk_widget_get_parent(p->graph), on ? 168 : 196, -1);
+		gtk_widget_set_visible(p->divider2, on);
+		gtk_widget_set_visible(p->graph2_box, on);
+		gtk_widget_set_visible(p->rows[ALTIVEC_ROW], on);
+		GtkStyleContext *idle = gtk_widget_get_style_context(p->rows[ALTIVEC_ROW - 1]);
+		if (on)
+			gtk_style_context_remove_class(idle, "last");
+		else
+			gtk_style_context_add_class(idle, "last");
+	}
+	if (!on)
+		return;
+	set(p, ALTIVEC_ROW, "%.2f%%", sys.altivec);
+	g_autofree char *tip = g_strdup_printf("The share of the processor's work that was AltiVec: %.1f%% of its "
+					       "instructions, %.1f million a second.%s", sys.altivec_share,
+					       sys.altivec_rate / 1e6, sys.altivec_own ? " Your own processes only: "
+					       "Activity Monitor's AltiVec helper hasn't its permission to count every process." : "");
+	gtk_widget_set_tooltip_text(p->rows[ALTIVEC_ROW], tip);
+	gtk_widget_set_tooltip_text(p->graph2_box, tip);
+}
+
 static void fill(int tab)
 {
 	Panel *p = &P[tab];
@@ -193,9 +243,10 @@ static void fill(int tab)
 		set(p, 0, "%.2f%%", sys.system);
 		set(p, 1, "%.2f%%", sys.user);
 		set(p, 2, "%.2f%%", sys.idle);
-		set_count(p, 3, sys.all_threads ? (guint64)sys.all_threads : (guint64)proc_totals.threads);
-		set_count(p, 4, (guint64)proc_totals.processes);
-		set(p, 5, "%.2f, %.2f, %.2f", sys.load[0], sys.load[1], sys.load[2]);
+		altivec_shown(p);
+		set_count(p, 4, sys.all_threads ? (guint64)sys.all_threads : (guint64)proc_totals.threads);
+		set_count(p, 5, (guint64)proc_totals.processes);
+		set(p, 6, "%.2f, %.2f, %.2f", sys.load[0], sys.load[1], sys.load[2]);
 		break;
 	case TAB_MEMORY:
 		set_bytes(p, 0, sys.mem_total, "");
@@ -300,6 +351,8 @@ void panels_show(int tab)
 		gtk_widget_set_visible(P[t].box, t == tab);
 	fill(tab);
 	gtk_widget_queue_draw(P[tab].graph);
+	if (P[tab].graph2)
+		gtk_widget_queue_draw(P[tab].graph2);
 }
 
 void panels_update(void)
@@ -308,6 +361,8 @@ void panels_update(void)
 		return;
 	fill(shown);
 	gtk_widget_queue_draw(P[shown].graph);
+	if (P[shown].graph2 && gtk_widget_get_visible(P[shown].graph2_box))
+		gtk_widget_queue_draw(P[shown].graph2);
 }
 
 /* ---- Graphs ---- */
@@ -362,6 +417,10 @@ static gboolean draw_graph(GtkWidget *w, cairo_t *cr, gpointer data)
 	int tab = GPOINTER_TO_INT(data);
 	double W = gtk_widget_get_allocated_width(w), H = gtk_widget_get_allocated_height(w);
 	switch (tab) {
+	case GRAPH_ALTIVEC:
+		/* Of the whole processor, as the CPU load beside it: the part of it that was AltiVec. */
+		area(cr, W, H, H_ALTIVEC, N_H, 100, 0, .30, .76, .33);
+		break;
 	case TAB_CPU:
 		/* System (red) at the bottom, the user's (blue) on top of it, as on the Mac. */
 		area(cr, W, H, H_SYSTEM, N_H, 100, 0, .878, .267, .227);

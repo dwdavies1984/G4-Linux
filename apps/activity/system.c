@@ -422,6 +422,7 @@ static void push(HistKind h, double v)
 void sys_sample(double dt)
 {
 	look_processor();
+	altivec_sample();
 	look_memory();
 	look_disks(dt);
 	look_network(dt);
@@ -435,6 +436,7 @@ void sys_sample(double dt)
 	push(H_WR, sys.wr_s);
 	push(H_RX, sys.rx_s);
 	push(H_TX, sys.tx_s);
+	push(H_ALTIVEC, sys.have_altivec ? sys.altivec : 0);
 	hist_head = (hist_head + 1) % HIST;
 	if (hist_count < HIST)
 		hist_count++;

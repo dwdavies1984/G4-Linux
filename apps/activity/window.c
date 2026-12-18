@@ -23,10 +23,10 @@
 /* The list store's columns. */
 enum {
 	C_PID, C_START, C_ICON, C_NAME, C_KEY, C_USER, C_CPU, C_TIME, C_THREADS,
-	C_MEM, C_PRIV, C_SHARED, C_ENERGY, C_AVG, C_READ, C_WRITTEN, N_C
+	C_MEM, C_PRIV, C_SHARED, C_ENERGY, C_AVG, C_READ, C_WRITTEN, C_ALTIVEC, N_C
 };
 /* The table's columns. */
-enum { V_NAME, V_CPU, V_TIME, V_THREADS, V_MEM, V_PRIV, V_SHARED, V_ENERGY, V_AVG, V_WRITTEN, V_READ, V_PID, V_USER, N_V };
+enum { V_NAME, V_CPU, V_TIME, V_THREADS, V_MEM, V_PRIV, V_SHARED, V_ENERGY, V_AVG, V_WRITTEN, V_READ, V_PID, V_USER, V_ALTIVEC, N_V };
 enum { SHOW_MINE, SHOW_ALL, SHOW_OTHERS };
 
 static const struct {
@@ -36,14 +36,14 @@ static const struct {
 	{"Process Name", C_KEY, 230}, {"% CPU", C_CPU, 70}, {"CPU Time", C_TIME, 86}, {"Threads", C_THREADS, 70},
 	{"Memory", C_MEM, 92}, {"Private Memory", C_PRIV, 116}, {"Shared Memory", C_SHARED, 112},
 	{"Energy Impact", C_ENERGY, 108}, {"Avg Energy Impact", C_AVG, 136}, {"Bytes Written", C_WRITTEN, 112},
-	{"Bytes Read", C_READ, 100}, {"PID", C_PID, 64}, {"User", C_USER, 96},
+	{"Bytes Read", C_READ, 100}, {"PID", C_PID, 64}, {"User", C_USER, 96}, {"% AltiVec", C_ALTIVEC, 84},
 };
 
 /* Each view's columns, in order, and what it sorts by at first. The Network view has
  * no per-process numbers: Linux can't say cheaply which process sent what, so it keeps
  * the processor's, and the panel under it has each interface's. */
 static const int TAB_COLS[N_TABS][8] = {
-	{V_NAME, V_CPU, V_TIME, V_THREADS, V_PID, V_USER, -1},
+	{V_NAME, V_CPU, V_TIME, V_THREADS, V_ALTIVEC, V_PID, V_USER, -1},     /* (% AltiVec where the Mac has % GPU) */
 	{V_NAME, V_MEM, V_PRIV, V_SHARED, V_THREADS, V_PID, V_USER, -1},
 	{V_NAME, V_ENERGY, V_AVG, V_CPU, V_PID, V_USER, -1},
 	{V_NAME, V_WRITTEN, V_READ, V_PID, V_USER, -1},
@@ -52,6 +52,7 @@ static const int TAB_COLS[N_TABS][8] = {
 static const int TAB_SORT[N_TABS] = {C_CPU, C_MEM, C_ENERGY, C_WRITTEN, C_CPU};
 static const char *TAB_NAMES[N_TABS] = {"CPU", "Memory", "Energy", "Disk", "Network"};
 static const char *SHOW_TITLES[3] = {"My Processes", "All Processes", "Other Users' Processes"};
+static const char *const SHOW_KEYS[3] = {"mine", "all", "others"};     /* (activity.conf's "processes") */
 
 /* What a row shows, to set only what has changed. The rows are places in the table,
  * not processes: each sample the processes are sorted here and each place is given
@@ -61,7 +62,7 @@ typedef struct {
 	GtkTreeIter iter;
 	int pid;
 	unsigned long long start;
-	double cpu, time, energy, avg;
+	double cpu, time, energy, avg, altivec;
 	int threads;
 	guint64 mem, priv, shared;
 	gint64 rd, wr;
@@ -76,6 +77,8 @@ static struct {
 	GtkTreeViewColumn *cols[N_V];
 	GtkCssProvider *css;
 	int tab, show, interval, width, height;
+	gboolean altivec_shown;     /* the % AltiVec column: once its helper has answered */
+	gboolean show_chosen;       /* which processes: kept only once the person has chosen */
 	int sort_col[N_TABS];
 	GtkSortType sort_order[N_TABS];
 	guint timer, first_timer;
@@ -88,6 +91,7 @@ static struct {
 /* act_app: main.c */
 static void sync_rows(void);
 static void set_tab(int tab);
+static void show_columns(int tab);
 static void set_needs(void);
 static void menus_sync(void);
 
@@ -159,7 +163,7 @@ static char *settings_file(void)
 static void settings_load(void)
 {
 	W.tab = TAB_CPU;
-	W.show = SHOW_MINE;
+	W.show = SHOW_ALL;          /* as the Mac's: whatever is using the processor, whoever runs it */
 	W.interval = 5;             /* as the Mac's "Normally": a G4 has no processor to spare */
 	for (int t = 0; t < N_TABS; t++) {
 		W.sort_col[t] = TAB_SORT[t];
@@ -171,8 +175,19 @@ static void settings_load(void)
 		return;
 	int v = g_key_file_get_integer(kf, "Activity", "view", NULL);
 	W.tab = CLAMP(v, 0, N_TABS - 1);
+	/* "processes" is written only when the person chooses. (The old "show" was written with
+	 * every setting, so its 0, My Processes, may be no one's choice; 1 or 2 was.) */
+	g_autofree char *chosen = g_key_file_get_string(kf, "Activity", "processes", NULL);
+	for (int i = 0; chosen && i < 3; i++)
+		if (!strcmp(chosen, SHOW_KEYS[i])) {
+			W.show = i;
+			W.show_chosen = TRUE;
+		}
 	v = g_key_file_get_integer(kf, "Activity", "show", NULL);
-	W.show = CLAMP(v, 0, 2);
+	if (!chosen && (v == SHOW_ALL || v == SHOW_OTHERS)) {
+		W.show = v;
+		W.show_chosen = TRUE;
+	}
 	v = g_key_file_get_integer(kf, "Activity", "interval", NULL);
 	if (v == 1 || v == 2 || v == 5)
 		W.interval = v;
@@ -198,7 +213,9 @@ static void settings_save(void)
 	g_autoptr(GKeyFile) kf = g_key_file_new();
 	g_key_file_load_from_file(kf, file, G_KEY_FILE_KEEP_COMMENTS, NULL);
 	g_key_file_set_integer(kf, "Activity", "view", W.tab);
-	g_key_file_set_integer(kf, "Activity", "show", W.show);
+	g_key_file_remove_key(kf, "Activity", "show", NULL);
+	if (W.show_chosen)
+		g_key_file_set_string(kf, "Activity", "processes", SHOW_KEYS[W.show]);
 	g_key_file_set_integer(kf, "Activity", "interval", W.interval);
 	if (W.width > 0) {
 		g_key_file_set_integer(kf, "Activity", "width", W.width);
@@ -272,6 +289,7 @@ static void set_row(Proc *p, Row *r, gboolean all, guint32 mask)
 	} while (0)
 	double cpu = round(p->cpu * 10) / 10, time = round(p->ticks * 100.0 / proc_hz) / 100;
 	double energy = round(p->energy * 10) / 10, avg = round(p->avg_energy * 10) / 10;
+	double altivec = round(p->altivec * 10) / 10;
 	guint64 priv = p->rss - p->shared;
 	if (all) {
 		r->pid = p->pid;
@@ -299,6 +317,7 @@ static void set_row(Proc *p, Row *r, gboolean all, guint32 mask)
 	SET(C_SHARED, G_TYPE_UINT64, g_value_set_uint64, shared, p->shared);
 	SET(C_ENERGY, G_TYPE_DOUBLE, g_value_set_double, energy, energy);
 	SET(C_AVG, G_TYPE_DOUBLE, g_value_set_double, avg, avg);
+	SET(C_ALTIVEC, G_TYPE_DOUBLE, g_value_set_double, altivec, altivec);
 	SET(C_READ, G_TYPE_INT64, g_value_set_int64, rd, p->rd);
 	SET(C_WRITTEN, G_TYPE_INT64, g_value_set_int64, wr, p->wr);
 #undef SET
@@ -342,6 +361,7 @@ static int compare(const void *pa, const void *pb)
 	case C_SHARED: r = cmp_num(a->shared, b->shared); break;
 	case C_ENERGY: r = cmp_num(round(a->energy * 10), round(b->energy * 10)); break;
 	case C_AVG: r = cmp_num(round(a->avg_energy * 10), round(b->avg_energy * 10)); break;
+	case C_ALTIVEC: r = cmp_num(round(a->altivec * 10), round(b->altivec * 10)); break;
 	case C_READ: r = cmp_num(a->rd, b->rd); break;
 	case C_WRITTEN: r = cmp_num(a->wr, b->wr); break;
 	}
@@ -438,6 +458,8 @@ static void sample(void)
 	set_needs();
 	procs_sample();
 	sys_sample(proc_totals.interval);
+	if (sys.have_altivec != W.altivec_shown && W.tree)
+		show_columns(W.tab);        /* (the helper has answered, or given up) */
 	sync_rows();
 	panels_update();
 	inspect_update();
@@ -540,6 +562,7 @@ static void cell_text(GtkTreeViewColumn *c, GtkCellRenderer *cell, GtkTreeModel 
 	case V_CPU:
 	case V_ENERGY:
 	case V_AVG:
+	case V_ALTIVEC:
 		gtk_tree_model_get(m, it, VCOLS[v].store_col, &d, -1);
 		snprintf(s, sizeof s, "%.1f", d);
 		break;
@@ -608,19 +631,28 @@ static void sync_title(void)
 	gtk_window_set_title(W.win, t);
 }
 
-static void set_tab(int tab)
+/* The view's columns, in its order (% AltiVec only where there are counters to read). */
+static void show_columns(int tab)
 {
-	W.tab = tab;
-	menus_sync();
+	W.altivec_shown = sys.have_altivec;
 	for (int v = 0; v < N_V; v++)
 		gtk_tree_view_column_set_visible(W.cols[v], FALSE);
 	GtkTreeViewColumn *prev = NULL;
 	for (int i = 0; TAB_COLS[tab][i] >= 0; i++) {
+		if (TAB_COLS[tab][i] == V_ALTIVEC && !W.altivec_shown)
+			continue;
 		GtkTreeViewColumn *c = W.cols[TAB_COLS[tab][i]];
 		gtk_tree_view_column_set_visible(c, TRUE);
 		gtk_tree_view_move_column_after(GTK_TREE_VIEW(W.tree), c, prev);
 		prev = c;
 	}
+}
+
+static void set_tab(int tab)
+{
+	W.tab = tab;
+	menus_sync();
+	show_columns(tab);
 	/* A view sorts by what it last sorted by, if that is one of its columns. */
 	int col = W.sort_col[tab];
 	gboolean shown = col == C_KEY;
@@ -648,6 +680,7 @@ static void set_tab(int tab)
 static void set_show(int show)
 {
 	W.show = show;
+	W.show_chosen = TRUE;
 	menus_sync();
 	sync_title();
 	sync_rows();
@@ -876,6 +909,10 @@ static gboolean on_state(GtkWidget *wd, GdkEventWindowState *e, gpointer u)
 	(void)u;
 	gboolean was = W.hidden;
 	W.hidden = (e->new_window_state & GDK_WINDOW_STATE_ICONIFIED) != 0;
+	if (W.hidden)
+		altivec_stop();
+	else
+		altivec_start();
 	if (was && !W.hidden)
 		sync_rows();
 	return FALSE;
@@ -887,6 +924,7 @@ static gboolean on_map(GtkWidget *wd, GdkEvent *e, gpointer u)
 	(void)e;
 	(void)u;
 	W.hidden = FALSE;
+	altivec_start();
 	sync_rows();
 	return FALSE;
 }
@@ -897,6 +935,7 @@ static gboolean on_unmap(GtkWidget *wd, GdkEvent *e, gpointer u)
 	(void)e;
 	(void)u;
 	W.hidden = TRUE;
+	altivec_stop();
 	return FALSE;
 }
 
@@ -912,6 +951,7 @@ static void on_destroy(GtkWidget *wd, gpointer u)
 	(void)wd;
 	(void)u;
 	settings_save();
+	altivec_stop();
 	if (W.timer)
 		g_source_remove(W.timer);
 	if (W.first_timer)
@@ -1187,7 +1227,7 @@ static void build(void)
 
 	W.store = gtk_list_store_new(N_C, G_TYPE_INT, G_TYPE_UINT64, GDK_TYPE_PIXBUF, G_TYPE_STRING, G_TYPE_STRING,
 				     G_TYPE_STRING, G_TYPE_DOUBLE, G_TYPE_DOUBLE, G_TYPE_INT, G_TYPE_UINT64, G_TYPE_UINT64,
-				     G_TYPE_UINT64, G_TYPE_DOUBLE, G_TYPE_DOUBLE, G_TYPE_INT64, G_TYPE_INT64);
+				     G_TYPE_UINT64, G_TYPE_DOUBLE, G_TYPE_DOUBLE, G_TYPE_INT64, G_TYPE_INT64, G_TYPE_DOUBLE);
 	if (!W.slots)
 		W.slots = g_ptr_array_new();
 	W.tree = gtk_tree_view_new_with_model(GTK_TREE_MODEL(W.store));
@@ -1229,20 +1269,25 @@ static gboolean on_dump(gpointer u)
 	printf("view=%s show=%s sort=%d %s rows=%d filter=%s title=%s\n", TAB_NAMES[W.tab], SHOW_TITLES[W.show], col,
 	       order == GTK_SORT_ASCENDING ? "ascending" : "descending", rows, W.filter ? W.filter : "",
 	       gtk_window_get_title(W.win));
+	printf("altivec: %s %.1f%% of the processor, %.1f%% of instructions, %.0f a second%s%s\n",
+	       sys.have_altivec ? sys.altivec_own ? "counting (own processes)" : "counting" : "none", sys.altivec,
+	       sys.altivec_share, sys.altivec_rate,
+	       sys.altivec_why[0] ? "; " : "", sys.altivec_why);
 	GtkTreeIter it;
 	gboolean ok = gtk_tree_model_get_iter_first(GTK_TREE_MODEL(W.store), &it);
 	for (int i = 0; ok && i < 8; i++, ok = gtk_tree_model_iter_next(GTK_TREE_MODEL(W.store), &it)) {
 		g_autofree char *name = NULL, *user = NULL;
 		int pid, threads;
-		double cpu, time, energy, avg;
+		double cpu, time, energy, avg, altivec;
 		guint64 mem, priv, shared;
 		gint64 rd, wr;
 		gtk_tree_model_get(GTK_TREE_MODEL(W.store), &it, C_NAME, &name, C_USER, &user, C_PID, &pid, C_THREADS, &threads,
 				   C_CPU, &cpu, C_TIME, &time, C_ENERGY, &energy, C_AVG, &avg, C_MEM, &mem, C_PRIV, &priv,
-				   C_SHARED, &shared, C_READ, &rd, C_WRITTEN, &wr, -1);
+				   C_SHARED, &shared, C_READ, &rd, C_WRITTEN, &wr, C_ALTIVEC, &altivec, -1);
 		printf("  %-22s pid=%-8d user=%-12s cpu=%5.1f time=%8.2f thr=%3d mem=%" G_GUINT64_FORMAT " priv=%" G_GUINT64_FORMAT
-		       " shared=%" G_GUINT64_FORMAT " energy=%.1f avg=%.1f read=%" G_GINT64_FORMAT " written=%" G_GINT64_FORMAT "\n",
-		       name, pid, user, cpu, time, threads, mem, priv, shared, energy, avg, rd, wr);
+		       " shared=%" G_GUINT64_FORMAT " energy=%.1f avg=%.1f read=%" G_GINT64_FORMAT " written=%" G_GINT64_FORMAT
+		       " altivec=%.1f\n",
+		       name, pid, user, cpu, time, threads, mem, priv, shared, energy, avg, rd, wr, altivec);
 	}
 	fflush(stdout);
 	return G_SOURCE_CONTINUE;
@@ -1324,6 +1369,7 @@ static const char CSS[] =
 	".g4-activity .panel .graph-title { font-size: 10.5px; font-weight: 600; color: @g4_text_secondary; border-bottom: 1px solid @g4_separator; padding-bottom: 3px; }"
 	".g4-activity .panel .red { color: #e0443a; }"
 	".g4-activity .panel .blue { color: #3b9de8; }"
+	".g4-activity .panel .green { color: #3fae4a; }"
 	".g4-activity .panel .dim { color: @g4_text_secondary; }"
 	".g4-activity-dialog { background: @g4_window; }"
 	".g4-activity-dialog label { font-family: Inter; font-size: 13px; color: @g4_text; }"

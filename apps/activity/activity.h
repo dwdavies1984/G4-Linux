@@ -15,6 +15,8 @@
  *   panels.c   the panels and graphs under the table
  *   inspect.c  the Inspect window
  *   quit.c     quitting and signalling processes
+ *   altivec.c  how hard AltiVec is working, from the processor's counters (through
+ *              g4-activity-altivec, only while the window is on screen)
  *
  * A G4 has little processor to spare, so it looks every 5 seconds (as the Mac's
  * "Normally"; 1 or 2 if chosen),
@@ -41,6 +43,7 @@ struct Proc {
 	int pid, ppid;
 	unsigned long long start;   /* when it started, in clock ticks after boot: with the PID, which process it is */
 	uid_t uid;
+	uid_t owner;                /* its /proc files' owner (root for one that can't be dumped) */
 	char *name;                 /* as shown: the program's own name where it has one ("Terminal") */
 	char *comm;                 /* the kernel's name for it ("g4-terminal") */
 	char *key;                  /* the name folded to lower case, to sort by */
@@ -56,6 +59,7 @@ struct Proc {
 	gint64 rd, wr;              /* bytes read from and written to disk; -1: not permitted */
 	double io_rate;             /* bytes a second, read and written */
 	double energy, avg_energy;  /* the estimate, now and over about a minute */
+	double altivec;             /* AltiVec's share of the processor in this process, % of one processor */
 	gboolean io_denied, kthread;
 	gboolean io_fresh;          /* io was read last sample too, so a rate can be had */
 	int statfd;                 /* /proc/PID/stat, kept open: read again with pread() */
@@ -131,17 +135,32 @@ typedef struct {
 	long minutes_left;          /* -1: not known */
 	char mode[16], adapter_mode[16], battery_mode[16], governor[24];
 	double cpu_mhz, cpu_min_mhz, cpu_max_mhz, gpu_core, gpu_mem;
+	/* AltiVec (altivec.c): known only while the window is on screen */
+	gboolean have_altivec;
+	double altivec;             /* the share of all the processor's work that was AltiVec, 0-100 */
+	double altivec_share;       /* % of the instructions that were AltiVec */
+	double altivec_rate;        /* AltiVec instructions a second */
+	gboolean altivec_own;       /* the person's own processes only (the helper hasn't its capability) */
+	char altivec_why[96];       /* why there are no numbers, if there aren't */
 } Sys;
 
 extern Sys sys;
 
 /* History for the graphs, oldest first: k = 0 .. hist_count - 1. */
-typedef enum { H_USER, H_SYSTEM, H_PRESSURE, H_ENERGY, H_RD, H_WR, H_RX, H_TX, N_H } HistKind;
+typedef enum { H_USER, H_SYSTEM, H_PRESSURE, H_ENERGY, H_RD, H_WR, H_RX, H_TX, H_ALTIVEC, N_H } HistKind;
 extern int hist_count;
 double hist_at(HistKind h, int k);
 
 void sys_init(void);
 void sys_sample(double interval);
+
+/* ---- AltiVec: altivec.c ---- */
+
+/* The helper started (the window is on screen) or stopped (it isn't). */
+void altivec_start(void);
+void altivec_stop(void);
+/* Its counts since the last sample (after the processor's load is known). */
+void altivec_sample(void);
 
 /* ---- The window: window.c ---- */
 

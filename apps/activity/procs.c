@@ -222,6 +222,21 @@ static gboolean parse_stat(char *comm, size_t comm_len, Stat *st)
 	return TRUE;
 }
 
+/* Whose a process is: its /proc files' owner, OWNER; but a process that can't be dumped
+ * (a program given a privilege, such as Activity Monitor's own AltiVec counter, which
+ * gives it up again) has them owned by root whoever runs it: its real user, from status. */
+static uid_t real_uid(int pid, uid_t owner)
+{
+	if (owner != 0)
+		return owner;
+	char path[48];
+	snprintf(path, sizeof path, "%d/status", pid);
+	if (read_proc(path, NULL) <= 0)
+		return owner;
+	const char *u = strstr(buf, "\nUid:");
+	return u ? (uid_t)strtoul(u + 6, NULL, 10) : owner;
+}
+
 /* A new process: its name, user and icon. */
 static Proc *proc_new(int pid, const char *comm, const Stat *st, uid_t uid)
 {
@@ -378,14 +393,14 @@ void procs_sample(void)
 		}
 		/* Its stat: through the handle kept from last time (one system call, not three),
 		 * else opened afresh. A handle on a process that has gone reads nothing. */
-		uid_t uid = p ? p->uid : 0;
+		uid_t uid = p ? p->uid : 0, owner = p ? p->owner : 0;
 		ssize_t n = -1;
 		int fd = -1;
 		if (p && p->statfd >= 0) {
 			n = pread(p->statfd, buf, sizeof buf - 1, 0);
 			struct stat sb;
 			if (n > 0 && sample_no % 16 == 0 && fstat(p->statfd, &sb) == 0)
-				uid = sb.st_uid;            /* now and then: a process can change user */
+				owner = sb.st_uid;          /* now and then: a process can change user */
 			if (n <= 0) {
 				close(p->statfd);
 				p->statfd = -1;
@@ -399,7 +414,7 @@ void procs_sample(void)
 			if (fd < 0)
 				continue;           /* gone already */
 			if (fstat(fd, &sb) == 0)
-				uid = sb.st_uid;
+				owner = sb.st_uid;
 			n = pread(fd, buf, sizeof buf - 1, 0);
 			if (n <= 0) {
 				close(fd);
@@ -418,6 +433,8 @@ void procs_sample(void)
 			g_hash_table_remove(procs, GINT_TO_POINTER(pid));
 			p = NULL;
 		}
+		if (!p || owner != p->owner)
+			uid = real_uid(pid, owner);
 		if (!p) {
 			p = proc_new(pid, comm, &st, uid);
 			g_hash_table_insert(procs, GINT_TO_POINTER(pid), p);
@@ -434,6 +451,7 @@ void procs_sample(void)
 			t.kthreads++;
 			continue;
 		}
+		p->owner = owner;
 		if (p->uid != uid) {
 			p->uid = uid;
 			p->user = (char *)user_name(uid);
