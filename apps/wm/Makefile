@@ -9,7 +9,7 @@ PKG_CONFIG ?= pkg-config
 CFLAGS ?= -O2 -pipe
 LDFLAGS ?=
 
-PKGS = x11 xext xinerama xcursor xfixes cairo cairo-xlib pangocairo glib-2.0
+PKGS = x11 xext xinerama xrandr xcursor xfixes cairo cairo-xlib pangocairo glib-2.0
 override CFLAGS += -std=gnu11 -Wall -Wextra $(shell $(PKG_CONFIG) --cflags $(PKGS))
 LDLIBS += $(shell $(PKG_CONFIG) --libs $(PKGS)) -lm
 

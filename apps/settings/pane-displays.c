@@ -406,6 +406,29 @@ static double view_k, view_x0, view_y0;     /* screen pixels -> the drawing's */
 static int drag = -1;                       /* index into cur.s, while dragging */
 static double drag_dx, drag_dy, drag_px, drag_py;
 static gboolean dragged;
+static int bar_drag = -1;                   /* the main display's, while its menu bar is dragged */
+
+/* The main display, with the menu bar and the Dock: RandR's primary output, or (none
+ * said, as g4-shell takes it then) the one at the screen's top left. */
+static int main_of(const ScreenLayout *l)
+{
+	int best = -1;
+	for (int i = 0; i < l->n; i++) {
+		if (!l->s[i].on)
+			continue;
+		if (l->s[i].primary)
+			return i;
+		if (best < 0 || l->s[i].y < l->s[best].y || (l->s[i].y == l->s[best].y && l->s[i].x < l->s[best].x))
+			best = i;
+	}
+	return best < 0 ? 0 : best;
+}
+
+/* The white bar on the main display's picture: (x, y) its top left, w x h. */
+static double bar_h(double sh)
+{
+	return MAX(3, sh * .045);
+}
 
 static void view_fit(int aw, int ah)
 {
@@ -448,6 +471,8 @@ static int screen_index(const char *name)
 	return -1;
 }
 
+static int hit(double px, double py);
+
 static gboolean on_arrange_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)u;
@@ -487,9 +512,13 @@ static gboolean on_arrange_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 				cairo_set_source_rgb(cr, .24, .52, .9);
 				cairo_paint(cr);
 			}
-			/* The menu bar is on the main screen. */
-			if (s->primary || cur.n == 1) {
-				cairo_rectangle(cr, x, y, sw, MAX(3, sh * .045));
+			/* The menu bar is on the main screen (or, being dragged, on the one under the
+			 * pointer: dropped there, that becomes the main one). */
+			int bar_on = bar_drag >= 0 ? hit(drag_px, drag_py) : main_of(&cur);
+			if (bar_drag >= 0 && bar_on < 0)
+				bar_on = bar_drag;
+			if (i == bar_on) {
+				cairo_rectangle(cr, x, y, sw, bar_h(sh));
 				cairo_set_source_rgba(cr, 1, 1, 1, .9);
 				cairo_fill(cr);
 			}
@@ -537,6 +566,16 @@ static gboolean on_arrange_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 	int i = hit(e->x, e->y);
 	if (i < 0)
 		return FALSE;
+	/* The white bar, taken hold of: to move the menu bar and the Dock to another display,
+	 * as on the Mac. (A few pixels more than it shows, so it's easy to catch.) */
+	if (i == main_of(&cur) && cur.n > 1 && !mirrored() &&
+	    e->y - (view_y0 + cur.s[i].y * view_k) < bar_h(cur.s[i].h * view_k) + 4) {
+		bar_drag = i;
+		drag_px = e->x;
+		drag_py = e->y;
+		gtk_widget_queue_draw(w);
+		return TRUE;
+	}
 	int idx = screen_index(cur.s[i].name);
 	if (idx >= 0 && idx != selected) {
 		selected = idx;
@@ -557,6 +596,12 @@ static gboolean on_arrange_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 static gboolean on_arrange_motion(GtkWidget *w, GdkEventMotion *e, gpointer u)
 {
 	(void)u;
+	if (bar_drag >= 0) {
+		drag_px = e->x;
+		drag_py = e->y;
+		gtk_widget_queue_draw(w);
+		return TRUE;
+	}
 	if (drag < 0)
 		return FALSE;
 	dragged |= fabs(e->x - drag_px) > 2 || fabs(e->y - drag_py) > 2;
@@ -610,6 +655,20 @@ static void snap(const ScreenLayout *l, int me, int *px, int *py)
 static gboolean on_arrange_release(GtkWidget *w, GdkEventButton *e, gpointer u)
 {
 	(void)u; (void)e;
+	if (bar_drag >= 0) {
+		int from = bar_drag, to = hit(e->x, e->y);
+		bar_drag = -1;
+		if (to >= 0 && to != from) {
+			/* The display it was dropped on is the main one now: g4-shell moves the
+			 * menu bar and the Dock there. Kept with the arrangement. */
+			ScreenLayout want = cur;
+			for (int k = 0; k < want.n; k++)
+				want.s[k].primary = k == to;
+			change(&want, FALSE);
+		}
+		gtk_widget_queue_draw(w);
+		return TRUE;
+	}
 	if (drag < 0)
 		return FALSE;
 	int i = drag;
@@ -952,8 +1011,8 @@ GtkWidget *displays_build(void)
 	which_combo = gtk_combo_box_text_new();
 	g_signal_connect(which_combo, "changed", G_CALLBACK(on_which), NULL);
 	group_row(g, "Change the size of", which_combo);
-	row_note(arrange_group, "Drag a display to put it where it sits beside the other. Click one to change its size below; "
-				"the white bar marks the one with the menu bar.");
+	row_note(arrange_group, "Drag a display to put it where it sits beside the other. Click one to change its size below. "
+				"The white bar marks the main display, with the menu bar and the Dock: drag it to another display to move them there.");
 
 	/* The screen's size and refresh */
 	g = group_new(page, "Resolution");

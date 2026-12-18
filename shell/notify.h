@@ -342,7 +342,7 @@ static gboolean note_step(gpointer u)
 			int sx = dx * 2 / 5, sy = dy * 2 / 5;
 			n->x += sx ? sx : dx;
 			n->y += sy ? sy : dy;
-			gtk_window_move(GTK_WINDOW(n->banner), n->x, n->y);
+			gtk_window_move(GTK_WINDOW(n->banner), MX + n->x, MY + n->y);   /* (on the main display) */
 			moving = TRUE;
 		}
 	}
@@ -604,7 +604,7 @@ static void note_banner(Note *n)
 	n->x = SW + 10;
 	n->y = n->ty = BAR + NOTE_GAP;
 	n->tx = SW - NOTE_W - 10;
-	gtk_window_move(GTK_WINDOW(w), n->x, n->y);
+	gtk_window_move(GTK_WINDOW(w), MX + n->x, MY + n->y);
 	note_shown = g_list_prepend(note_shown, n);
 	gtk_widget_show(w);
 	note_place();

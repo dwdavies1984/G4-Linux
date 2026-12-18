@@ -30,6 +30,7 @@
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
 #include <X11/XF86keysym.h>
+#include <X11/extensions/Xrandr.h>
 #include <cairo-xlib.h>
 #include <alsa/asoundlib.h>
 #include "volume.h"
@@ -61,7 +62,10 @@ static int dock_shade = 20;   /* the glass, 0 (light, frosted white) to 100 (dar
 static gboolean dock_shade_chosen;   /* (Shade= set: else Dark starts the glass smoky) */
 #define RADIUS (dock_classic ? 6 : 7)   /* Catalina: the top corners only */
 
-static int SW, SH;
+/* The main display: the one with the menu bar and the Dock (RandR's primary output, or
+ * the one at the screen's top left), MX, MY its place and SW, SH its size; RW, RH the
+ * whole screen, every display of it. With one display they're the same. */
+static int SW, SH, MX, MY, RW, RH;
 static int screen_home_w, screen_home_h;   /* the screen's size at login (screen_settled) */            /* the screen */
 /* The Dock's size and magnification (Dock Preferences: ~/.config/g4linux/dock-size).
  * At first a small Dock that magnifies the icon under the pointer to 75. */
@@ -277,7 +281,11 @@ static gboolean still_open(Window w)
 
 static void reserve(GtkWidget *w, long top, long bottom)
 {
-	long s[12] = {0, 0, top, bottom, 0, 0, 0, 0, 0, top ? SW - 1 : 0, 0, bottom ? SW - 1 : 0};
+	/* (A strut counts from the whole screen's edge, along a range of it: on two displays
+	 * the main one's top or foot can be inside the screen, so the room reaches in that
+	 * much further, and along the main display only.) */
+	long t = top ? MY + top : 0, b = bottom ? RH - (MY + SH) + bottom : 0;
+	long s[12] = {0, 0, t, b, 0, 0, 0, 0, top ? MX : 0, top ? MX + SW - 1 : 0, bottom ? MX : 0, bottom ? MX + SW - 1 : 0};
 	Window x = GDK_WINDOW_XID(gtk_widget_get_window(w));
 	XChangeProperty(dpy, x, atom("_NET_WM_STRUT"), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)s, 4);
 	XChangeProperty(dpy, x, atom("_NET_WM_STRUT_PARTIAL"), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)s, 12);
@@ -325,6 +333,25 @@ static char *wall_file;
  * whoever changes the wallpaper next frees it by killing its owner, as
  * Window Maker's wmsetbg did. Made on the shell's own connection, the owner
  * killed would be the shell. (g4-wm sets no wallpaper of its own.) */
+/* The picture at a size of its own: another display's wallpaper (the main one's is wall). */
+static cairo_surface_t *picture_at(const char *file, int w, int h)
+{
+	g_autofree char *dir = g_path_get_dirname(file), *base = g_path_get_basename(file);
+	g_autofree char *large = g_build_filename(dir, "large", base, NULL);
+	g_autoptr(GdkPixbuf) p = gdk_pixbuf_new_from_file((w > 1024 || h > 768) && g_file_test(large, G_FILE_TEST_EXISTS) ? large : file, NULL);
+	if (!p || w <= 0 || h <= 0)
+		return NULL;
+	cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
+	cairo_t *cr = cairo_create(s);
+	double pw = gdk_pixbuf_get_width(p), ph = gdk_pixbuf_get_height(p), k = MAX(w / pw, h / ph);
+	cairo_translate(cr, (w - pw * k) / 2, (h - ph * k) / 2);
+	cairo_scale(cr, k, k);
+	gdk_cairo_set_source_pixbuf(cr, p, 0, 0);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	return s;
+}
+
 static void put_on_root(void)
 {
 	Display *own = XOpenDisplay(DisplayString(dpy));
@@ -334,10 +361,29 @@ static void put_on_root(void)
 	Window r = DefaultRootWindow(own);
 	Atom xroot = XInternAtom(own, "_XROOTPMAP_ID", False), eroot = XInternAtom(own, "ESETROOT_PMAP_ID", False);
 	XSetCloseDownMode(own, RetainPermanent);
-	Pixmap pm = XCreatePixmap(own, r, SW, SH, DefaultDepth(own, scr));
-	cairo_surface_t *xs = cairo_xlib_surface_create(own, pm, DefaultVisual(own, scr), SW, SH);
+	Pixmap pm = XCreatePixmap(own, r, RW, RH, DefaultDepth(own, scr));
+	cairo_surface_t *xs = cairo_xlib_surface_create(own, pm, DefaultVisual(own, scr), RW, RH);
 	cairo_t *cr = cairo_create(xs);
-	cairo_set_source_surface(cr, wall, 0, 0);
+	/* Each display its own picture of the wallpaper, as the Mac has it; black between
+	 * displays of different sizes, where nothing shows. */
+	if (RW != SW || RH != SH) {
+		cairo_set_source_rgb(cr, 0, 0, 0);
+		cairo_paint(cr);
+		GdkDisplay *d = gdk_display_get_default();
+		for (int i = 0, n = gdk_display_get_n_monitors(d); i < n && wall_file; i++) {
+			GdkRectangle g;
+			gdk_monitor_get_geometry(gdk_display_get_monitor(d, i), &g);
+			if (g.x == MX && g.y == MY && g.width == SW && g.height == SH)
+				continue;           /* (the main one, and its mirrors: below) */
+			cairo_surface_t *s = picture_at(wall_file, g.width, g.height);
+			if (s) {
+				cairo_set_source_surface(cr, s, g.x, g.y);
+				cairo_paint(cr);
+				cairo_surface_destroy(s);
+			}
+		}
+	}
+	cairo_set_source_surface(cr, wall, MX, MY);
 	cairo_paint(cr);
 	cairo_destroy(cr);
 	cairo_surface_flush(xs);
@@ -747,8 +793,8 @@ static Item *item_for(Window w)
  * the middle of it: a program's icon coming or going changes what's drawn in it, never its
  * size. (Resized, X gives a window a new picture, and the compositor must take it up as
  * an effect plays: a window closing on the 12-inch PowerBook lost a frame to it, 81 ms.) */
-static int dock_win_x(void) { return dock_w > SW ? (SW - dock_w) / 2 : 0; }
-static int dock_win_y(void) { return SH - DOCK_H - DOCK_UP - dock_head; }
+static int dock_win_x(void) { return MX + (dock_w > SW ? (SW - dock_w) / 2 : 0); }
+static int dock_win_y(void) { return MY + SH - DOCK_H - DOCK_UP - dock_head; }
 static int dock_win_w(void) { return dock_w > SW ? dock_w : SW; }
 static int dock_win_h(void) { return DOCK_H + dock_head; }
 
@@ -1603,8 +1649,8 @@ static void menu_over_dock(GtkMenu *menu, gint *x, gint *y, gboolean *push, gpoi
 	Item *it = data;
 	GtkRequisition r;
 	gtk_widget_get_preferred_size(GTK_WIDGET(menu), NULL, &r);
-	*x = CLAMP((SW - dock_w) / 2 + it->x + ICON / 2 - r.width / 2, 4, SW - r.width - 4);
-	*y = SH - DOCK_H - DOCK_UP - (mag_px > ICON ? (int)((mag_px - ICON) * mag_amount) : 0) - r.height - 6;
+	*x = MX + CLAMP((SW - dock_w) / 2 + it->x + ICON / 2 - r.width / 2, 4, SW - r.width - 4);
+	*y = MY + SH - DOCK_H - DOCK_UP - (mag_px > ICON ? (int)((mag_px - ICON) * mag_amount) : 0) - r.height - 6;
 	*push = FALSE;
 }
 
@@ -3259,8 +3305,8 @@ static void menu_at_pointer_over_dock(GtkMenu *menu, gint *x, gint *y, gboolean 
 	(void)data;
 	GtkRequisition r;
 	gtk_widget_get_preferred_size(GTK_WIDGET(menu), NULL, &r);
-	*x = CLAMP(dock_menu_x - r.width / 2, 4, SW - r.width - 4);
-	*y = SH - DOCK_H - DOCK_UP - r.height - 6;
+	*x = CLAMP(dock_menu_x - r.width / 2, MX + 4, MX + SW - r.width - 4);   /* (dock_menu_x: the screen's) */
+	*y = MY + SH - DOCK_H - DOCK_UP - r.height - 6;
 	*push = FALSE;
 }
 static void dock_menu(GdkEventButton *e)
@@ -4107,7 +4153,7 @@ static gboolean on_bezel_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 
 static void show_bezel(void)
 {
-	int x = (SW - BEZEL) / 2, y = SH * 7 / 10 - BEZEL / 2;
+	int x = MX + (SW - BEZEL) / 2, y = MY + SH * 7 / 10 - BEZEL / 2;
 	if (!bezel) {
 		bezel = gtk_window_new(GTK_WINDOW_POPUP);
 		gtk_window_set_default_size(GTK_WINDOW(bezel), BEZEL, BEZEL);
@@ -4552,7 +4598,7 @@ static void pop_show(GtkWidget *w, int middle)
 {
 	GtkRequisition r;
 	gtk_widget_get_preferred_size(w, NULL, &r);
-	gtk_window_move(GTK_WINDOW(w), CLAMP(middle - r.width / 2, 6, SW - r.width - 6), BAR + 4);
+	gtk_window_move(GTK_WINDOW(w), CLAMP(middle - r.width / 2, MX + 6, MX + SW - r.width - 6), MY + BAR + 4);
 	gtk_widget_show(w);
 	cut(gtk_widget_get_window(w), r.width, r.height, 9);
 	gdk_seat_grab(gdk_display_get_default_seat(gdk_display_get_default()), gtk_widget_get_window(w),
@@ -4821,7 +4867,7 @@ static void make_bar(void)
  * the window into it (the compositor's Genie). Written only when its slot moves. */
 static void place_icons(void)
 {
-	long dx = (SW - dock_w) / 2, dy = SH - DOCK_H - DOCK_UP;
+	long dx = MX + (SW - dock_w) / 2, dy = MY + SH - DOCK_H - DOCK_UP;
 	for (guint i = 0; i < items->len; i++) {
 		Item *it = items->pdata[i];
 		long g[4] = {dx + it->x + 5, dy + PAD + 4, ICON - 10, ICON - 10};
@@ -4974,16 +5020,63 @@ static void look_changed(void)
 static int screen_w_new, screen_h_new;
 static guint screen_timer;
 
+/* Where RandR's primary output is, if one is said and lit. (Asked of X each time: GDK's
+ * own idea of the primary monitor didn't follow a change of it, only of the layout.) */
+static gboolean primary_place(GdkRectangle *g)
+{
+	int ev, er;
+	if (!XRRQueryExtension(dpy, &ev, &er))
+		return FALSE;
+	RROutput p = XRRGetOutputPrimary(dpy, root);
+	XRRScreenResources *res = p ? XRRGetScreenResourcesCurrent(dpy, root) : NULL;
+	gboolean ok = FALSE;
+	if (res) {
+		XRROutputInfo *o = XRRGetOutputInfo(dpy, res, p);
+		XRRCrtcInfo *c = o && o->crtc ? XRRGetCrtcInfo(dpy, res, o->crtc) : NULL;
+		if (c && c->width && c->height) {
+			*g = (GdkRectangle){c->x, c->y, (int)c->width, (int)c->height};
+			ok = TRUE;
+		}
+		if (c)
+			XRRFreeCrtcInfo(c);
+		if (o)
+			XRRFreeOutputInfo(o);
+		XRRFreeScreenResources(res);
+	}
+	return ok;
+}
+
+/* Which display is the main one, and the whole screen's size (RW x RH: as the root
+ * window last said, Xlib's DisplayWidth keeping the old one). */
+static void main_display(int rw, int rh)
+{
+	RW = rw;
+	RH = rh;
+	GdkRectangle g = {0, 0, rw, rh};
+	if (!primary_place(&g)) {
+		GdkMonitor *m = gdk_display_get_monitor_at_point(gdk_display_get_default(), 0, 0);
+		if (m)
+			gdk_monitor_get_geometry(m, &g);
+	}
+	/* (A display outside the screen, as monitors are being rearranged: the screen.) */
+	if (g.width <= 0 || g.height <= 0 || g.x < 0 || g.y < 0 || g.x + g.width > rw || g.y + g.height > rh)
+		g = (GdkRectangle){0, 0, rw, rh};
+	MX = g.x;
+	MY = g.y;
+	SW = g.width;
+	SH = g.height;
+}
+
 static gboolean screen_settled(gpointer u)
 {
 	(void)u;
 	screen_timer = 0;
-	if (screen_w_new == SW && screen_h_new == SH)
+	int ox = MX, oy = MY, ow = SW, oh = SH, orw = RW, orh = RH;
+	main_display(screen_w_new, screen_h_new);
+	if (ox == MX && oy == MY && ow == SW && oh == SH && orw == RW && orh == RH)
 		return G_SOURCE_REMOVE;
 	if (hardware_test)
-		g_printerr("screen: %dx%d -> %dx%d\n", SW, SH, screen_w_new, screen_h_new);
-	SW = screen_w_new;
-	SH = screen_h_new;
+		g_printerr("screen: main display %dx%d+%d+%d -> %dx%d+%d+%d, the screen %dx%d\n", ow, oh, ox, oy, SW, SH, MX, MY, RW, RH);
 	/* Put away what was open over the old size. */
 	gboolean home = SW == screen_home_w && SH == screen_home_h;
 	launchpad_screen_changed(home);
@@ -4999,9 +5092,9 @@ static gboolean screen_settled(gpointer u)
 	/* The menu bar, the screen's width again; the Dock centred at its foot; their struts. */
 	gtk_widget_set_size_request(bar, SW, BAR);
 	gtk_window_resize(GTK_WINDOW(bar), SW, BAR);
-	gtk_window_move(GTK_WINDOW(bar), 0, 0);
+	gtk_window_move(GTK_WINDOW(bar), MX, MY);
 	if (gtk_widget_get_realized(bar))
-		gdk_window_move_resize(gtk_widget_get_window(bar), 0, 0, SW, BAR);
+		gdk_window_move_resize(gtk_widget_get_window(bar), MX, MY, SW, BAR);
 	reserve(bar, BAR, 0);
 	layout_dock();
 	gtk_widget_set_size_request(dock, dock_win_w(), dock_win_h());
@@ -5031,6 +5124,13 @@ static void screen_resized(int w, int h)
 	screen_timer = g_timeout_add(300, screen_settled, NULL);
 }
 
+/* The displays rearranged, or another made the main one, with the screen the same size. */
+static void on_monitors_changed(GdkScreen *s, gpointer u)
+{
+	(void)s; (void)u;
+	screen_resized(screen_w_new, screen_h_new);
+}
+
 static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 {
 	(void)e; (void)u;
@@ -5047,6 +5147,15 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 	if (ev->type == KeyRelease)
 		desktop_key_up(&ev->xkey);       /* (so a held key's repeats aren't taken as presses) */
 
+	/* (Another display made the main one: RandR says so, the screen the same size.) */
+	static int rr_base = -1;
+	if (rr_base == -1) {
+		int er;
+		if (!XRRQueryExtension(dpy, &rr_base, &er))
+			rr_base = -2;
+	}
+	if (rr_base >= 0 && ev->type == rr_base + RRScreenChangeNotify)
+		screen_resized(((XRRScreenChangeNotifyEvent *)ev)->width, ((XRRScreenChangeNotifyEvent *)ev)->height);
 	if (ev->type == ConfigureNotify && ev->xconfigure.window == root && ev->xconfigure.send_event == False)
 		screen_resized(ev->xconfigure.width, ev->xconfigure.height);
 	if (ev->type == PropertyNotify && ev->xproperty.state == PropertyNewValue) {
@@ -5352,8 +5461,9 @@ int main(int argc, char **argv)
 	dpy = GDK_DISPLAY_XDISPLAY(gdk_display_get_default());
 	root = DefaultRootWindow(dpy);
 	read_look();                          /* (Light or Dark, before anything is drawn) */
-	SW = gdk_window_get_width(gdk_screen_get_root_window(screen));
-	SH = gdk_window_get_height(gdk_screen_get_root_window(screen));
+	screen_w_new = gdk_window_get_width(gdk_screen_get_root_window(screen));
+	screen_h_new = gdk_window_get_height(gdk_screen_get_root_window(screen));
+	main_display(screen_w_new, screen_h_new);
 	screen_home_w = SW, screen_home_h = SH;
 
 	g4_colour_fallback();
@@ -5374,7 +5484,7 @@ int main(int argc, char **argv)
 
 	gtk_widget_realize(bar);
 	reserve(bar, BAR, 0);
-	gtk_window_move(GTK_WINDOW(bar), 0, 0);
+	gtk_window_move(GTK_WINDOW(bar), MX, MY);
 	gtk_widget_show(bar);
 
 	gtk_widget_realize(dock);
@@ -5388,6 +5498,7 @@ int main(int argc, char **argv)
 	GdkWindow *rw = gdk_screen_get_root_window(screen);
 	gdk_window_set_events(rw, gdk_window_get_events(rw) | GDK_PROPERTY_CHANGE_MASK | GDK_STRUCTURE_MASK);
 	gdk_window_add_filter(rw, on_root_event, NULL);
+	g_signal_connect(screen, "monitors-changed", G_CALLBACK(on_monitors_changed), NULL);
 	gdk_window_add_filter(NULL, on_any_event, NULL);
 	grab_volume_keys();
 	grab_desktop_keys();

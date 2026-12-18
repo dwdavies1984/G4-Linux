@@ -20,3 +20,5 @@ g4-power: g4-power.c
 clean:
 	rm -f g4-shell g4-login g4-welcome g4-store g4-compositor g4-power g4-sysinfo
 .PHONY: all clean
+# (g4-shell asks RandR which display is the main one, with the menu bar and the Dock.)
+g4-shell: override LDLIBS += $(shell $(PKG_CONFIG) --libs xrandr)

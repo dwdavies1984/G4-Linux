@@ -37,7 +37,8 @@ static gboolean hc_spent[4];                /* acted: waiting for the pointer to
 /* The corner's window: one pixel, or HC_NEAR square once it has acted. */
 static void hc_place(int i, int size)
 {
-	XMoveResizeWindow(dpy, hc_win[i], i & 1 ? SW - size : 0, i & 2 ? SH - size : 0, size, size);
+	/* (The main display's corners.) */
+	XMoveResizeWindow(dpy, hc_win[i], MX + (i & 1 ? SW - size : 0), MY + (i & 2 ? SH - size : 0), size, size);
 }
 
 static void hc_act(const char *what)
@@ -72,7 +73,8 @@ static GdkFilterReturn hc_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 				hc_act(hc_action[i]);
 			} else if (ev->type == LeaveNotify && hc_spent[i]) {
 				/* Gone from the corner (not just covered): ready again. */
-				int dx = i & 1 ? SW - 1 - c->x_root : c->x_root, dy = i & 2 ? SH - 1 - c->y_root : c->y_root;
+				int px = c->x_root - MX, py = c->y_root - MY;
+				int dx = i & 1 ? SW - 1 - px : px, dy = i & 2 ? SH - 1 - py : py;
 				if (dx >= HC_NEAR || dy >= HC_NEAR) {
 					hc_spent[i] = FALSE;
 					hc_place(i, 1);
@@ -106,14 +108,18 @@ static void hotcorners_load(void)
 		} else if (wanted && !hc_win[i]) {
 			XSetWindowAttributes a = {.override_redirect = True, .event_mask = EnterWindowMask | LeaveWindowMask};
 			hc_spent[i] = FALSE;
-			hc_win[i] = XCreateWindow(dpy, root, i & 1 ? SW - 1 : 0, i & 2 ? SH - 1 : 0, 1, 1, 0, 0, InputOnly,
+			hc_win[i] = XCreateWindow(dpy, root, MX + (i & 1 ? SW - 1 : 0), MY + (i & 2 ? SH - 1 : 0), 1, 1, 0, 0, InputOnly,
 						  CopyFromParent, CWOverrideRedirect | CWEventMask, &a);
 			XStoreName(dpy, hc_win[i], "g4-hot-corner");
 			Window r, child;
 			int px, py, wx, wy;
 			unsigned int m;
-			if (XQueryPointer(dpy, root, &r, &child, &px, &py, &wx, &wy, &m) &&
-			    (i & 1 ? SW - 1 - px : px) < HC_NEAR && (i & 2 ? SH - 1 - py : py) < HC_NEAR) {
+			if (!XQueryPointer(dpy, root, &r, &child, &px, &py, &wx, &wy, &m))
+				px = py = -HC_NEAR;
+			px -= MX;
+			py -= MY;
+			if ((i & 1 ? SW - 1 - px : px) < HC_NEAR && (i & 2 ? SH - 1 - py : py) < HC_NEAR &&
+			    px >= 0 && py >= 0 && px < SW && py < SH) {
 				hc_spent[i] = TRUE;         /* (already there: not until it has gone) */
 				hc_place(i, HC_NEAR);
 			}

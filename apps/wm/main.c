@@ -31,6 +31,7 @@
 #include <X11/extensions/shape.h>
 #include <X11/extensions/sync.h>
 #include <X11/extensions/Xinerama.h>
+#include <X11/extensions/Xrandr.h>
 
 Display *dpy;
 int scr;
@@ -277,10 +278,38 @@ static void adopt_windows(void)
  * the rest are fitted to it, every Space's, and given back their places when the screen
  * returns to the size they were arranged at, unless someone has moved them since. The
  * work area follows the menu bar and Dock (update_workarea), which move by themselves. */
+static int randr_event = -1;    /* RandR's first event, if X has it */
+
+/* The displays rearranged, or another made the main one, the screen the same size (Displays;
+ * a display plugged in beside a mirrored one): no ConfigureNotify comes, so RandR says so.
+ * The screens again; full-screen, zoomed and snapped windows to their display's new place. */
+static void displays_moved(void)
+{
+	Rect *m;
+	int n = monitor_list(&m);
+	Rect old[8];
+	int n_old = MIN(n, 8);
+	memcpy(old, m, n_old * sizeof *old);
+	monitors_init();
+	n = monitor_list(&m);
+	if (n == n_old && !memcmp(old, m, n * sizeof *m))
+		return;
+	say("the displays are arranged anew: %d of them", n);
+	for (Client *c = clients; c; c = c->next)
+		if (c->has_strut)
+			read_strut(c);
+	for (Client *c = clients; c; c = c->next)
+		if (c->fullscreen || c->max_v || c->max_h || c->snap)
+			refit(c);
+	dirty_workarea = dirty_stack = true;
+}
+
 static void root_resized(int w, int h)
 {
-	if (w == sw && h == sh)
+	if (w == sw && h == sh) {
+		displays_moved();
 		return;
+	}
 	int osw = sw, osh = sh;
 	say("the screen is now %dx%d (was %dx%d)", w, h, osw, osh);
 	sw = w;
@@ -473,6 +502,10 @@ static void handle_event(XEvent *e)
 			/* (a compositor come or gone) */
 		} else if (has_sync && e->type == sync_event + XSyncAlarmNotify) {
 			drag_sync_alarm(e);
+		} else if (randr_event >= 0 && e->type == randr_event + RRScreenChangeNotify) {
+			XRRUpdateConfiguration(e);
+			XRRScreenChangeNotifyEvent *re = (XRRScreenChangeNotifyEvent *)e;
+			root_resized(re->width, re->height);     /* (the same size: displays_moved) */
 		} else if (has_shape && e->type == shape_event + ShapeNotify) {
 			XShapeEvent *se = (XShapeEvent *)e;
 			if (se->kind == ShapeBounding && (c = client_of(se->window)))
@@ -687,6 +720,10 @@ int main(int argc, char **argv)
 	has_shape = XShapeQueryExtension(dpy, &shape_event, &er);
 	int xe, xr;
 	has_xinerama = XineramaQueryExtension(dpy, &xe, &xr);
+	if (XRRQueryExtension(dpy, &randr_event, &er))
+		XRRSelectInput(dpy, root, RRScreenChangeNotifyMask);
+	else
+		randr_event = -1;
 	int smaj, smin;
 	has_sync = XSyncQueryExtension(dpy, &sync_event, &er) && XSyncInitialize(dpy, &smaj, &smin);
 	int sev, serr;
