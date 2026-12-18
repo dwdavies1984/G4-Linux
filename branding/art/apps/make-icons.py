@@ -93,11 +93,6 @@ for i, long in enumerate([35, 31, 36, 30, 34, 32, 36, 30, 35, 31, 34, 32]):
 ICONS["claude"] = tile("#e68d6c", "#bf5232",
     f'<g fill="#fff3e8" stroke="#fff3e8" stroke-width="1.6" stroke-linejoin="round">{"".join(rays)}<circle cx="64" cy="62" r="6"/></g>', middle="#d8714e")
 
-# ---- Chat ----
-bubble = '<path d="M64 31c21.5 0 38 12.6 38 28.5S85.5 88 64 88c-3.9 0-7.7-.4-11.2-1.2C48.6 90.4 42 94 34.5 94.3c3.2-3.8 5.2-7.5 5.5-11.6C31.4 77.5 26 69 26 59.5 26 43.6 42.5 31 64 31z"/>'
-ICONS["chat"] = tile("#86f394", "#0eb03a", shadowed(bubble, 2.5, .28) + f'<g fill="#fff">{bubble}</g>'
-    + '<g fill="#15b441"><circle cx="48" cy="59.5" r="4.6"/><circle cx="64" cy="59.5" r="4.6"/><circle cx="80" cy="59.5" r="4.6"/></g>', middle="#3fd45c")
-
 # ---- Music ----
 note = ('<path d="M50 39.5L90 31v10.5L50 50z"/><path d="M50 39.5h6v42h-6zM84 33h6v41.5h-6z"/>'
         '<ellipse cx="45.5" cy="82.5" rx="11" ry="8.6" transform="rotate(-18 45.5 82.5)"/>'

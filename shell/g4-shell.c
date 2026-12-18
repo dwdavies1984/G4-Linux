@@ -8,7 +8,7 @@
  *
  *   g4-shell                  run the desktop
  *   g4-shell --wallpaper FILE change the wallpaper of the one that is running
- *   g4-shell --about          show "About This PowerBook"
+ *   g4-shell --about          show "About This PowerBook" (or iMac, Power Mac...)
  *   g4-shell --open WINDOW    open update, about, wallpaper, activity, search, screenshot,
  *                             record, launchpad or wifi in the one that is running; or have it read
  *                             again what System Settings changed: dock (the Dock's size),
@@ -1786,16 +1786,20 @@ static gboolean confirm(const char *question, const char *detail, const char *ye
 	gtk_widget_destroy(d);
 	return r == GTK_RESPONSE_OK;
 }
+static const char *machine_kind(void);
+static char *about_label(void);
 static void on_restart(GtkMenuItem *m, gpointer u)
 {
 	(void)m; (void)u;
-	if (confirm("Restart the PowerBook now?", "Save your work first: programs that are open will close.", "Restart"))
+	g_autofree char *q = g_strdup_printf("Restart the %s now?", machine_kind());
+	if (confirm(q, "Save your work first: programs that are open will close.", "Restart"))
 		run("loginctl reboot");
 }
 static void on_shutdown(GtkMenuItem *m, gpointer u)
 {
 	(void)m; (void)u;
-	if (confirm("Shut down the PowerBook now?", "Save your work first: programs that are open will close.", "Shut Down"))
+	g_autofree char *q = g_strdup_printf("Shut down the %s now?", machine_kind());
+	if (confirm(q, "Save your work first: programs that are open will close.", "Shut Down"))
 		run("loginctl poweroff");
 }
 static void on_logout(GtkMenuItem *m, gpointer u)
@@ -1842,7 +1846,9 @@ static void on_more_info(GtkButton *b, gpointer u)
 	(void)b; (void)u;
 	/* System Information; fastfetch in a Terminal where it isn't installed (held open,
 	 * quietly: g4-terminal has no "the child process exited" bar). */
-	run("g4-sysinfo || g4-terminal --title='About This PowerBook' --geometry=98x26 --hold -x fastfetch");
+	g_autofree char *title = about_label(), *quoted = g_shell_quote(title);
+	g_autofree char *cmd = g_strdup_printf("g4-sysinfo || g4-terminal --title=%s --geometry=98x26 --hold -x fastfetch", quoted);
+	run(cmd);
 }
 
 /* Which G4 this is, from Open Firmware and models.txt. */
@@ -1889,11 +1895,26 @@ static void find_machine(void)
 	}
 }
 
-/* "About This PowerBook", "About This iBook" */
+/* "PowerBook", "iBook", "iMac", "eMac", "Power Mac", "Cube", "Mac mini", "Xserve": what to
+ * call this Mac in a sentence, from models.txt's name less its G4 (the Cube before the
+ * Power Mac it's named after); "Mac" for one models.txt doesn't know. The installer and the
+ * Setup Assistant say it the same way (apps/setup's sui_machine). */
+static const char *machine_kind(void)
+{
+	static const char *const kinds[][2] = {
+		{"PowerBook", "PowerBook"}, {"iBook", "iBook"}, {"iMac", "iMac"}, {"eMac", "eMac"},
+		{"Power Mac G4 Cube", "Cube"}, {"Power Mac", "Power Mac"}, {"Mac mini", "Mac mini"}, {"Xserve", "Xserve"},
+	};
+	for (guint i = 0; machine.name && i < G_N_ELEMENTS(kinds); i++)
+		if (g_str_has_prefix(machine.name, kinds[i][0]))
+			return kinds[i][1];
+	return "Mac";
+}
+
+/* "About This PowerBook", "About This iMac", "About This Mac" */
 static char *about_label(void)
 {
-	g_autofree char *kind = g_str_has_suffix(machine.name, " G4") ? g_strndup(machine.name, strlen(machine.name) - 3) : g_strdup("Computer");
-	return g_strdup_printf("About This %s", kind);
+	return g_strdup_printf("About This %s", machine_kind());
 }
 
 static GtkWidget *machine_picture(void)
@@ -3279,12 +3300,6 @@ static void dock_menu(GdkEventButton *e)
 static Item *item_named(const char *name);
 static void click_item(Item *it);
 
-/* "PowerBook", "iBook", "Power Mac": what to call this Mac in a sentence. */
-static char *machine_kind(void)
-{
-	return g_str_has_suffix(machine.name, " G4") ? g_strndup(machine.name, strlen(machine.name) - 3) : g_strdup("Mac");
-}
-
 /* The installer: the Dock's, which also brings its window forward if it is open. */
 static void install_now(void)
 {
@@ -3311,7 +3326,7 @@ static void live_welcome(void)
 		gtk_window_present(GTK_WINDOW(live_win));
 		return;
 	}
-	g_autofree char *kind = machine_kind();
+	const char *kind = machine_kind();
 	live_win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 	gtk_window_set_title(GTK_WINDOW(live_win), "Welcome to G4 Linux");
 	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(live_win), TRUE);
