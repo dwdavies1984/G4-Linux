@@ -262,14 +262,6 @@ static gboolean ordinary(Window w)
 		&& !has_atom(w, "_NET_WM_STATE", "_NET_WM_STATE_SKIP_TASKBAR");
 }
 
-/* A window the menu bar names its program for: any but the Dock, panels and helper
- * windows included, as on the Mac. The desktop too: Files draws it, and with it in
- * front the menu bar says Files, as the Mac's says Finder. */
-static gboolean nameable(Window w)
-{
-	return !has_atom(w, "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DOCK");
-}
-
 /* Is the window still open? */
 static gboolean still_open(Window w)
 {
@@ -674,12 +666,74 @@ static char *window_role(Window w)
 	return role;
 }
 
+/* What the Dock and the menu bar need to know of a window, read once when it's first met
+ * and dropped when it leaves the client list: its type, whether it's in the Dock, its role
+ * and class, its GTK program's bus name, and the icon geometry last written to it. None of
+ * it changes in a window's life, so a desktop switch or a click reads nothing again (the X
+ * trace had every window's properties read, and _NET_WM_ICON_GEOMETRY written, each time). */
+typedef struct {
+	gboolean ordinary;        /* one a person opened, in the Dock (ordinary()'s test) */
+	gboolean dock;            /* a panel: the menu bar names a program for any window but these,
+				   * helper windows included, as the Mac's; the desktop too (Files
+				   * draws it, so with it in front the bar says Files, as Finder) */
+	char *role, *name, *class, *bus, *path;
+	long geom[4];             /* (all 0: not written yet) */
+} WinFacts;
+
+static GHashTable *win_facts;   /* Window -> WinFacts* */
+
+static void win_facts_free(gpointer p)
+{
+	WinFacts *f = p;
+	g_free(f->role);
+	g_free(f->name);
+	g_free(f->class);
+	g_free(f->bus);
+	g_free(f->path);
+	g_free(f);
+}
+
+static WinFacts *facts_for(Window w)
+{
+	if (!win_facts)
+		win_facts = g_hash_table_new_full(NULL, NULL, NULL, win_facts_free);
+	WinFacts *f = g_hash_table_lookup(win_facts, GSIZE_TO_POINTER(w));
+	if (f)
+		return f;
+	f = g_new0(WinFacts, 1);
+	f->dock = has_atom(w, "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DOCK");
+	f->ordinary = !f->dock && !has_atom(w, "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DESKTOP")
+		      && !has_atom(w, "_NET_WM_STATE", "_NET_WM_STATE_SKIP_TASKBAR");
+	f->role = window_role(w);
+	window_class(w, &f->name, &f->class);
+	f->bus = utf8_prop(w, "_GTK_UNIQUE_BUS_NAME");
+	f->path = utf8_prop(w, "_GTK_APPLICATION_OBJECT_PATH");
+	g_hash_table_insert(win_facts, GSIZE_TO_POINTER(w), f);
+	return f;
+}
+
+/* Those no longer in the client list forgotten (an X window's id may come round again). */
+static void facts_keep_only(const unsigned long *v, unsigned long n)
+{
+	if (!win_facts)
+		return;
+	GHashTable *now = g_hash_table_new(NULL, NULL);
+	for (unsigned long i = 0; v && i < n; i++)
+		g_hash_table_add(now, GSIZE_TO_POINTER(v[i]));
+	GHashTableIter it;
+	gpointer k;
+	g_hash_table_iter_init(&it, win_facts);
+	while (g_hash_table_iter_next(&it, &k, NULL))
+		if (!g_hash_table_contains(now, k))
+			g_hash_table_iter_remove(&it);
+	g_hash_table_unref(now);
+}
+
 /* The Dock's item for a window: by its role, then its name, then its class. */
 static Item *item_for(Window w)
 {
-	g_autofree char *name = NULL, *class = NULL, *role = window_role(w);
-	window_class(w, &name, &class);
-	const char *by[] = {role, name, class};
+	WinFacts *f = facts_for(w);
+	const char *by[] = {f->role, f->name, f->class};
 	for (guint k = 0; k < G_N_ELEMENTS(by); k++)
 		for (guint i = 0; by[k] && i < items->len; i++)
 			if (item_matches(items->pdata[i], by[k]))
@@ -1499,12 +1553,12 @@ static void item_bus_vanished(GDBusConnection *c, const char *name, gpointer u)
 
 static void item_note_bus(Item *it, Window w)
 {
-	g_autofree char *bus = utf8_prop(w, "_GTK_UNIQUE_BUS_NAME"), *path = utf8_prop(w, "_GTK_APPLICATION_OBJECT_PATH");
-	if (!bus || !path || !g_strcmp0(bus, it->bus) || !session_bus())
+	WinFacts *f = facts_for(w);
+	if (!f->bus || !f->path || !g_strcmp0(f->bus, it->bus) || !session_bus())
 		return;
 	item_forget_bus(it);
-	it->bus = g_steal_pointer(&bus);
-	it->path = g_steal_pointer(&path);
+	it->bus = g_strdup(f->bus);
+	it->path = g_strdup(f->path);
 	it->watch = g_bus_watch_name_on_connection(session_bus(), it->bus, G_BUS_NAME_WATCHER_FLAGS_NONE, NULL,
 						   item_bus_vanished, it, NULL);
 }
@@ -4745,7 +4799,7 @@ static void make_bar(void)
 /* ---- Keeping up with the windows ---- */
 
 /* Say where each window's Dock icon is (_NET_WM_ICON_GEOMETRY): minimising pours
- * the window into it (the compositor's Genie). */
+ * the window into it (the compositor's Genie). Written only when its slot moves. */
 static void place_icons(void)
 {
 	long dx = (SW - dock_w) / 2, dy = SH - DOCK_H - DOCK_UP;
@@ -4753,9 +4807,13 @@ static void place_icons(void)
 		Item *it = items->pdata[i];
 		long g[4] = {dx + it->x + 5, dy + PAD + 4, ICON - 10, ICON - 10};
 		for (guint j = 0; j < it->wins->len; j++) {
+			Window w = g_array_index(it->wins, Window, j);
+			WinFacts *f = facts_for(w);
+			if (!memcmp(f->geom, g, sizeof g))
+				continue;   /* (its slot hasn't moved: nothing to tell X) */
+			memcpy(f->geom, g, sizeof g);
 			gdk_x11_display_error_trap_push(gdk_display_get_default());
-			XChangeProperty(dpy, g_array_index(it->wins, Window, j), atom("_NET_WM_ICON_GEOMETRY"), XA_CARDINAL, 32,
-					PropModeReplace, (unsigned char *)g, 4);
+			XChangeProperty(dpy, w, atom("_NET_WM_ICON_GEOMETRY"), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)g, 4);
 			gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
 		}
 	}
@@ -4765,15 +4823,16 @@ static void update_windows(void)
 {
 	unsigned long n, *v = prop(root, "_NET_CLIENT_LIST", &n);
 	gm_windows_now((Window *)v, v ? n : 0);   /* (each window's own menus, made ahead: globalmenu.h) */
+	facts_keep_only(v, v ? n : 0);
 	for (guint i = 0; i < items->len; i++)
 		g_array_set_size(((Item *)items->pdata[i])->wins, 0);
 	for (unsigned long i = 0; v && i < n; i++) {
-		if (!ordinary(v[i]))
+		WinFacts *f = facts_for(v[i]);
+		if (!f->ordinary)
 			continue;
 		Item *it = item_for(v[i]);
 		if (!it) {
-			g_autofree char *name = NULL, *class = NULL;
-			window_class(v[i], &name, &class);
+			g_autofree char *name = g_strdup(f->name), *class = g_strdup(f->class);
 			if (!class)
 				continue;
 			char **match = g_new0(char *, 2);
@@ -4812,15 +4871,15 @@ static void update_active(void)
 	Window a = active_window();
 	if (a && !still_open(a))
 		a = None;
-	if ((!a || !nameable(a)) && last_active && still_open(last_active) && gtk_grab_get_current())
+	if ((!a || facts_for(a)->dock) && last_active && still_open(last_active) && gtk_grab_get_current())
 		return;              /* only a menu: the same program is still in front */
-	if (a && nameable(a)) {
+	if (a && !facts_for(a)->dock) {
 		last_active = a;
 		Item *it = item_for(a);
 		g_autofree char *rname = NULL, *class = NULL;
 		const char *name = it ? it->name : NULL;
 		if (!name) {
-			window_class(a, &rname, &class);
+			class = g_strdup(facts_for(a)->class);
 			if (class && class[0])
 				class[0] = g_ascii_toupper(class[0]);
 			name = class ? class : "Program";
@@ -4836,11 +4895,18 @@ static void update_active(void)
 	}
 }
 
+static gboolean list_changed;     /* (_NET_CLIENT_LIST changed since the last look) */
+
 static gboolean later(gpointer u)
 {
 	gboolean *waiting = u;
 	*waiting = FALSE;
-	update_windows();
+	/* only when windows came or went: a desktop switch or a click changes only which is
+	 * in front, and the Dock's windows are as they were */
+	if (list_changed) {
+		list_changed = FALSE;
+		update_windows();
+	}
 	update_active();
 	return FALSE;
 }
@@ -5019,6 +5085,8 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 			}
 		}
 	}
+	if (ev->type == PropertyNotify && ev->xproperty.atom == atom("_NET_CLIENT_LIST"))
+		list_changed = TRUE;
 	if (ev->type == PropertyNotify && !waiting
 	    && (ev->xproperty.atom == atom("_NET_CLIENT_LIST") || ev->xproperty.atom == atom("_NET_ACTIVE_WINDOW"))) {
 		waiting = TRUE;
