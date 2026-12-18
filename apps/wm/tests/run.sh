@@ -15,6 +15,13 @@
 #   bin/forge run apps/wm/tests/run.sh x CMD...     run a command on the display
 #   bin/forge run apps/wm/tests/run.sh stop | log
 set -u
+# (A session bus of the tests' own: GTK programs ask the desktop portal as they start, and
+# the VM's own session's portal, with no display to start on, kept each waiting 25 s.)
+if [ -z "${G4WM_OWN_BUS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
+	case "${1:-}" in
+	test|all|ppc|comp|shell|perf|memcheck) G4WM_OWN_BUS=1 exec dbus-run-session -- sh "$0" "$@" ;;
+	esac
+fi
 REPO=$(cd "$(dirname "$0")/../../.." && pwd)
 T=/tmp/g4wm
 BR=/home/dylandavies.linux/work/buildroot-ppc

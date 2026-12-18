@@ -109,6 +109,8 @@ typedef struct Win {
 	Damage hold_damage;        /* while held: the program's own window's drawing, apart from its frame's */
 	int snap;                  /* tex is a private copy, made as it went into the Dock (not its X pixmap) */
 	double first_until;        /* new: not shown until its program has drawn (or until then at most) */
+	double first_since;        /* ...since it was mapped */
+	XSyncCounter first_frames; /* ...a GTK program's frames, counted (frame_counter): its first drawn when even */
 	int hold_cw, hold_ch;      /* ...and that window's size */
 	long hold_drawn;           /* ...and how much of it it has drawn so far (pixels, summed) */
 	int icon[4];               /* where the Genie goes: the Dock icon */
@@ -134,6 +136,7 @@ static GLuint root_tex, shadow_tex[MAX_CORNER + 1], corner_tex[MAX_CORNER + 1];
 static int multitex;              /* a second texture unit: rounded corners are drawn smooth */
 static int root_full;
 static Atom atom_g4_frame;
+static Atom atom_sync_counter;
 static Atom atom_opacity, atom_zoom, atom_desk_icons, atom_bypass, atom_move_to;
 static void learn_icons(struct Win *w);
 static Atom atom_rootpmap, atom_esetroot, atom_wm_state, atom_icon_geom, atom_desktop, atom_cur_desktop, atom_type, atom_type_dock, atom_type_desktop, atom_num_desktops;
@@ -3391,6 +3394,39 @@ static void start_anim(Win *w, int kind, double dur)
 	damage_anim(w);
 }
 
+/* A new window is shown once its program has drawn into it (with g4-wm's frame round it,
+ * an undrawn window would show what X put there: what was behind it, the wallpaper). A
+ * GTK program says exactly when: its frames are counted (_NET_WM_SYNC_REQUEST_COUNTER's
+ * second counter, the extended one), odd from before its window is mapped while it draws
+ * its first, even once that's done, whatever the window manager supports. Others: once
+ * they've drawn most of it. At most this long, so a slow program still appears (with
+ * g4-wm's window colour in it, not the wallpaper): */
+#define FIRST_WAIT_FRAMES 1.0     /* a GTK program, drawing its first frame */
+#define FIRST_WAIT 0.25           /* any other */
+static int have_sync;
+
+static XSyncCounter frame_counter(Window c)
+{
+	if (!have_sync || !c) return 0;
+	Atom type = None; int fmt = 0; unsigned long n = 0, after; unsigned char *data = NULL;
+	XSyncCounter k = 0;
+	if (XGetWindowProperty(dpy, c, atom_sync_counter, 0, 2, False, XA_CARDINAL, &type, &fmt, &n, &after, &data) == Success &&
+	    type == XA_CARDINAL && fmt == 32 && n == 2)
+		k = (XSyncCounter)((unsigned long *)data)[1];
+	if (data) XFree(data);
+	return k;
+}
+
+/* Its first frame drawn: the count even, and past the 0 it starts at. (Gone: nothing to
+ * wait for.) */
+static int first_frame_drawn(XSyncCounter k)
+{
+	XSyncValue v;
+	if (!XSyncQueryCounter(dpy, k, &v)) return 1;
+	unsigned int lo = (unsigned int)XSyncValueLow32(v);
+	return lo != 0 && lo % 2 == 0;
+}
+
 static void on_map(Win *w)
 {
 	trace("mapped %lx %dx%d%s%s", w->id, w->w, w->h, w->managed ? " managed" : "", w->override ? " override" : "");
@@ -3454,7 +3490,9 @@ static void on_map(Win *w)
 		}
 		w->hold_drawn = 0;
 		w->drawn_at = 0;
-		w->first_until = now() + 1.0;
+		w->first_frames = frame_counter(w->client);
+		w->first_since = now();
+		w->first_until = w->first_since + (w->first_frames ? FIRST_WAIT_FRAMES : FIRST_WAIT);
 	} else if (w->managed && !w->shown_once && fx.fade && !cube.on && !was_hidden && here(w)) {
 		start_anim(w, A_OPEN, 0.22);
 	}
@@ -3486,9 +3524,11 @@ static void settle_first(double t)
 {
 	for (Win *w = wins; w; w = w->next) {
 		if (w->first_until <= 0) continue;
-		if (t < w->first_until && !(w->drawn_at > 0 && t - w->drawn_at > 0.05)) continue;
+		int ready = w->first_frames ? first_frame_drawn(w->first_frames) : (w->drawn_at > 0 && t - w->drawn_at > 0.05);
+		if (t < w->first_until && !ready) continue;
 		w->first_until = 0;
-		trace("shown %lx (%s)", w->id, w->drawn_at > 0 ? "its program has drawn" : "waited long enough");
+		trace("shown %lx after %.0f ms (%s)", w->id, (t - w->first_since) * 1000,
+		      !ready ? "waited long enough" : w->first_frames ? "its first frame is drawn" : "its program has drawn");
 		if (w->hold_damage) { XDamageDestroy(dpy, w->hold_damage); w->hold_damage = 0; }
 		if (w->mapped && fx.fade && !cube.on && here(w)) start_anim(w, A_OPEN, 0.22);
 		damage_win(w);
@@ -3874,7 +3914,8 @@ int main(int argc, char **argv)
 		 * needs, and the round trips under them, needn't wait behind a program that has
 		 * just started and is sending X a great deal. */
 		int ev, er, maj, min;
-		if (XSyncQueryExtension(dpy, &ev, &er) && XSyncInitialize(dpy, &maj, &min) && XSyncSetPriority(dpy, None, 10))
+		have_sync = XSyncQueryExtension(dpy, &ev, &er) && XSyncInitialize(dpy, &maj, &min);
+		if (have_sync && XSyncSetPriority(dpy, None, 10))
 			say("served first by X (SYNC priority 10)");
 	}
 	sw = DisplayWidth(dpy, screen); sh = DisplayHeight(dpy, screen);
@@ -4056,6 +4097,7 @@ int main(int argc, char **argv)
 	atom_desktop_icons = XInternAtom(dpy, "_G4_DESKTOP_ICONS", False);
 	atom_desk_icons = atom_desktop_icons;
 	atom_opacity = XInternAtom(dpy, "_NET_WM_WINDOW_OPACITY", False);
+	atom_sync_counter = XInternAtom(dpy, "_NET_WM_SYNC_REQUEST_COUNTER", False);
 	atom_zoom = XInternAtom(dpy, "_G4_WINDOW_ZOOM", False);
 	atom_move_to = XInternAtom(dpy, "_G4_MOVE_TO", False);
 	atom_glass = XInternAtom(dpy, "_G4_GLASS", False);
@@ -4431,6 +4473,11 @@ int main(int argc, char **argv)
 		if (asleep && dirty && !xsaver_up) due = fmin(due, now() + 1);
 		for (Win *w = wins; w; w = w->next) {
 			if (w->hide_at > 0) due = fmin(due, w->hide_at + 0.001);
+			/* A window held till its program has drawn: shown at its time at the latest
+			 * (nothing else may come to wake this); a GTK program's count looked at
+			 * meanwhile, as it says nothing when it changes. */
+			if (w->first_until > 0) due = fmin(due, w->first_frames ? fmin(w->first_until, now() + 0.015) : w->first_until + 0.001);
+			if (w->hold_until > 0) due = fmin(due, w->hold_until + 0.001);
 			/* A window that just stopped moving: its picture is due once it settles. */
 			if (w->dmg && w->moved_at > 0) {
 				if (now() - w->moved_at >= MOVE_SETTLE) { w->moved_at = 0; damage_win(w); }

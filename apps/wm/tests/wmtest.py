@@ -702,6 +702,55 @@ def t_desktops(s):
           'the Dock activating a window on desktop 2 goes there')
 
 
+def t_workarea_quiet(s):
+    """_NET_WORKAREA and _NET_DESKTOP_GEOMETRY written only when they change: not on a
+    desktop switch (rewritten with the same values, they had Files re-arrange and redraw
+    its whole desktop each time the cube turned); a strut that changes, a desktop added
+    or taken away, and the menu bar's strut arriving after the windows did still are."""
+    d2 = display.Display(DPY)
+    r2 = d2.screen().root
+    r2.change_attributes(event_mask=X.PropertyChangeMask)
+    d2.sync()
+    wa, dg = s.atom('_NET_WORKAREA'), s.atom('_NET_DESKTOP_GEOMETRY')
+
+    def writes():
+        n = {wa: 0, dg: 0}
+        while d2.pending_events():
+            e = d2.next_event()
+            if e.type == X.PropertyNotify and e.atom in n:
+                n[e.atom] += 1
+        return n[wa], n[dg]
+    # The menu bar after a window (as at login): the window moved out from under it.
+    c0 = s.make('Early', 300, 200, x=10, y=0, hints=dict(flags=Xutil.USPosition, x=10, y=0))
+    bar = dock(s, 'Menu Bar', 0, 24, top=24)
+    check(wait_for(lambda: s.prop(s.root, '_NET_WORKAREA')[:4] == [0, 24, SW, SH - 24]), 'the menu bar: the work area')
+    check(wait_for(lambda: s.geom(s.frame(c0))[1] >= 24), 'a window there before it: moved out from under it')
+    time.sleep(0.3)
+    writes()
+    for d in (1, 2, 0, 3, 0):
+        s.message(0, '_NET_CURRENT_DESKTOP', d, 0)
+        check(wait_for(lambda: s.prop(s.root, '_NET_CURRENT_DESKTOP') == [d]), 'desktop %d' % (d + 1))
+    time.sleep(0.3)
+    check(writes() == (0, 0), 'five desktop switches: no rewrites')
+    # The Dock comes: written once.
+    dk = dock(s, 'Dock', SH - 70, 70, bottom=70)
+    check(wait_for(lambda: s.prop(s.root, '_NET_WORKAREA')[:4] == [0, 24, SW, SH - 94]), 'the Dock: the work area')
+    time.sleep(0.3)
+    n = writes()
+    check(n[0] >= 1, 'a strut changed: written (%d)' % n[0])
+    # The same strut set again: nothing.
+    s.win(dk).change_property(s.atom('_NET_WM_STRUT'), Xatom.CARDINAL, 32, [0, 0, 0, 70])
+    s.d.flush()
+    time.sleep(0.4)
+    check(writes()[0] == 0, 'the same strut again: no rewrite')
+    # A desktop more: written, for the new count.
+    s.message(0, '_NET_NUMBER_OF_DESKTOPS', 5, 0)
+    check(wait_for(lambda: len(s.prop(s.root, '_NET_WORKAREA') or []) == 20), 'five desktops: five work areas')
+    s.message(0, '_NET_NUMBER_OF_DESKTOPS', 4, 0)
+    check(wait_for(lambda: len(s.prop(s.root, '_NET_WORKAREA') or []) == 16), 'four again')
+    d2.close()
+
+
 def t_struts(s):
     """The menu bar and Dock's struts: the work area; new and zoomed windows within it; the
     panels unframed, unfocused, above windows."""
@@ -2892,6 +2941,53 @@ def bar_pixel(s, c):
     return look_px(s, fx + fw - 24, fy + 13)
 
 
+def t_undrawn_background(s):
+    """A GTK window before its program draws (its background None, as GTK leaves it; GTK's two
+    sync counters): the window's colour inside the frame, Light or Dark, not the wallpaper
+    or the screen as it was. Other programs' windows (one counter, or none) keep their own;
+    a see-through (32-bit) one stays see-through."""
+    s.root.delete_property(s.atom('_G4_APPEARANCE'))
+    s.d.sync()
+    bars(s)
+    root_px = look_px(s, 900, 700)
+
+    def undrawn(name, counters, x, y):
+        sc = s.d.screen()
+        w = s.root.create_window(x, y, 220, 160, 0, sc.root_depth, X.InputOutput, X.CopyFromParent,
+                                 background_pixmap=X.NONE, event_mask=X.StructureNotifyMask)
+        w.set_wm_name(name)
+        w.change_property(s.atom('_NET_WM_NAME'), s.atom('UTF8_STRING'), 8, name.encode())
+        w.set_wm_class(name.lower(), 'Undrawn')
+        w.set_wm_normal_hints(flags=Xutil.USPosition, x=x, y=y)
+        if counters:
+            w.change_property(s.atom('_NET_WM_SYNC_REQUEST_COUNTER'), Xatom.CARDINAL, 32, [0x100 + i for i in range(counters)])
+        w.map()
+        s.d.flush()
+        check(wait_for(lambda: w.id in s.clients()), '%s managed' % name)
+        return w.id
+
+    gtk = undrawn('GTK Undrawn', 2, 60, 120)
+    other = undrawn('Other Undrawn', 1, 420, 120)
+    time.sleep(0.6)
+    gx, gy, gw, gh = s.geom(gtk)
+    ox, oy, ow, oh = s.geom(other)
+    check(wait_for(lambda: look_px(s, gx + gw // 2, gy + gh // 2) == (0xec, 0xec, 0xec), 3),
+          "GTK's, undrawn: the window's colour (Light), not the wallpaper: %r (wallpaper %r)" %
+          (look_px(s, gx + gw // 2, gy + gh // 2), root_px))
+    check(look_px(s, ox + ow // 2, oy + oh // 2) != (0xec, 0xec, 0xec),
+          "another program's (one counter): its own background, left alone: %r" % (look_px(s, ox + ow // 2, oy + oh // 2),))
+    # Dark: the next time it's shown undrawn, the Dark window colour.
+    appearance(s, 'dark accent=#007aff mode=dark')
+    time.sleep(0.4)
+    s.message(gtk, 'WM_CHANGE_STATE', 3)
+    check(wait_for(lambda: s.wm_state(gtk) == 3), 'minimised')
+    s.message(gtk, '_NET_ACTIVE_WINDOW', 2, 0)
+    check(wait_for(lambda: s.viewable(gtk)), 'and back')
+    check(wait_for(lambda: look_px(s, gx + gw // 2, gy + gh // 2) == (0x32, 0x32, 0x34), 3),
+          'in Dark: the Dark window colour: %r' % (look_px(s, gx + gw // 2, gy + gh // 2),))
+    appearance(s, 'light accent=#007aff mode=light')
+
+
 def t_look(s):
     """Light and Dark, and the accent (_G4_APPEARANCE on the root, as g4-settingsd sets it
     when the look changes): every frame drawn again at once, in front and behind;
@@ -3227,12 +3323,12 @@ def t_desktops_dynamic(s):
 
 
 TESTS = [t_startup, t_xterm, t_gtk, t_chooser, t_csd, t_tk, t_transient, t_modal, t_override, t_selfresize,
-         t_hints, t_fullscreen, t_minimise, t_desktops, t_struts, t_crash, t_stress, t_close, t_focus_stealing,
+         t_hints, t_fullscreen, t_minimise, t_desktops, t_struts, t_workarea_quiet, t_crash, t_stress, t_close, t_focus_stealing,
          t_restart, t_replace, t_exit, t_move, t_keys, t_shaped, t_frame_extents, t_argb, t_zenity, t_adopt,
          t_moveresize, t_sync, t_click_focus, t_close_focus, t_layers, t_take_focus, t_screen_resize, t_screen_restore, t_screen_restore_parked, t_fullscreen_game, t_monitors, t_mpv, t_wmaker, t_titles, t_rest, t_log, t_snap_drag, t_drag_said, t_snap_unsnap, t_snap_keys, t_snap_split,
          t_snap_hints, t_snap_restart, t_fullscreen_reveal, t_reused_ids, t_tile_real, t_tile_minimums,
          t_tile_seam, t_terminal_padding, t_snap_assist,
-         t_switcher, t_switcher_windows, t_force_quit, t_force_quit_menu, t_close_offer, t_look, t_desktops_dynamic, t_desktops_parked, t_looks]
+         t_switcher, t_switcher_windows, t_force_quit, t_force_quit_menu, t_close_offer, t_undrawn_background, t_look, t_desktops_dynamic, t_desktops_parked, t_looks]
 
 
 def sanitizer_reports():

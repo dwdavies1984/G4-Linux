@@ -12,7 +12,9 @@
 # ended by the watchdog (compositor-rest.sh); a wobbly window leaves nothing behind
 # (compositor-wobbly.sh); a dragged window is drawn where g4-wm says it's going
 # (_G4_MOVE_TO, compositor-moveto.sh); a screen larger than the chip can composite (two
-# displays side by side) isn't drawn as garbage (compositor-screen-limits.sh). Frames keep
+# displays side by side) isn't drawn as garbage (compositor-screen-limits.sh); a window
+# opening never shows the wallpaper inside its frame, a slow GTK program's included
+# (compositor-firstframe.sh). Frames keep
 # coming with a refresh that never does
 # (G4_FAKE_DEAD_VBLANK=1). Exits 0 only if all pass.
 #   scripts/tests/compositor-gate.sh [COMPOSITOR.c]
@@ -40,5 +42,6 @@ run scripts/tests/compositor-rest.sh "$SRC"
 run scripts/tests/compositor-wobbly.sh "$SRC"
 run scripts/tests/compositor-moveto.sh "$SRC"
 run scripts/tests/compositor-glass.sh "$SRC"
+run scripts/tests/compositor-firstframe.sh "$SRC" APPS=calculator
 [ $fail = 0 ] && echo "GATE: passed" || echo "GATE: FAILED"
 exit $fail

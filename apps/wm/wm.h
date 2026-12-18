@@ -142,6 +142,7 @@ struct Client {
 	bool visible_name;          /* _NET_WM_VISIBLE_NAME set on it (its title shown otherwise) */
 	bool user_time_stale;       /* _NET_WM_USER_TIME changed: read when wanted (user_time_fresh) */
 	bool move_said;             /* dragged: _G4_MOVE_TO on its frame, ahead of the real move */
+	bool gtk_counters;          /* two sync counters (GTK's): its window's background is None */
 	int grip_cur;               /* the edges the grip's pointer shows now */
 	int ax, ay, aw, ah;         /* the geometry last given to the X server */
 	Extents aext;
@@ -422,6 +423,7 @@ unsigned shade(unsigned c, double k);
 void rgb(cairo_t *cr, unsigned c);
 void rgba(cairo_t *cr, unsigned c, double a);
 void frame_restyle(Client *c);
+void frame_client_background(Client *c);
 void switcher_restyle(void);
 void fq_restyle(void);
 void assist_restyle(void);

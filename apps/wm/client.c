@@ -203,6 +203,13 @@ void read_protocols(Client *c)
 	long counter;
 	c->sync_counter = c->can_sync && get_long_prop(c->win, A(NET_WM_SYNC_REQUEST_COUNTER), XA_CARDINAL, &counter)
 			  ? (XID)CARD32(counter) : None;
+	/* Two counters (the extended one too): GTK's, which leaves its window's background
+	 * None (frame_client_background). */
+	unsigned long nc = 0;
+	long *cv = get_cardinals(c->win, A(NET_WM_SYNC_REQUEST_COUNTER), XA_CARDINAL, &nc, 2);
+	c->gtk_counters = cv && nc == 2;
+	if (cv)
+		XFree(cv);
 }
 
 void read_transient(Client *c)
@@ -855,6 +862,7 @@ void update_decoration(Client *c)
 		c->ext = e;
 	}
 	frame_decorate(c);
+	frame_client_background(c);
 	if (c->decorated && !c->icon && !c->managing)
 		read_icon(c);
 	move_resize(c, c->x, c->y, c->w, c->h);
@@ -1376,6 +1384,7 @@ void property_changed(Client *c, Atom a, int state)
 		dirty_stack = true;
 	} else if (a == A(WM_PROTOCOLS) || a == A(NET_WM_SYNC_REQUEST_COUNTER)) {
 		read_protocols(c);
+		frame_client_background(c);
 	} else if (a == A(NET_WM_WINDOW_TYPE)) {
 		read_type(c);
 		update_decoration(c);

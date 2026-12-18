@@ -511,9 +511,23 @@ void frame_update_corners(Client *c)
 	set_g4_frame(c);
 }
 
+/* The program's own window before it has drawn (just shown, or grown): the window's
+ * colour, Light or Dark, not what was underneath. GTK leaves its windows' background None,
+ * so a new window showed the wallpaper inside its frame for a moment (with a compositor,
+ * X fills a new picture from what's below) or the screen as it was (without one) until the
+ * program drew. Only GTK's (two sync counters): xterm, Tk and the like clear with a
+ * background of their own. Never a see-through (32-bit) window, which a colour would make
+ * opaque; only in our frame. */
+void frame_client_background(Client *c)
+{
+	if (c->decorated && !c->fullscreen && c->depth != 32 && c->gtk_counters)
+		XSetWindowBackground(dpy, c->win, pixel(c, look.window));
+}
+
 /* Light or Dark changed: its edge and title bar drawn again. */
 void frame_restyle(Client *c)
 {
+	frame_client_background(c);
 	if (!c->frame || !c->title)
 		return;
 	XSetWindowBackground(dpy, c->frame, pixel(c, c->focused ? C_EDGE_ON : C_EDGE_OFF));
