@@ -11,8 +11,8 @@ graphics-driver patches, the installer, the desktop, the App Store, updates)
 is AI-built.
 
 What you get: the latest kernel, accelerated graphics, Wi-Fi, modern TLS and
-networking, and a Mac-style desktop (menu bar, Dock, Mac-style windows and
-login screen, built on Window Maker), compiled for the G4 and its AltiVec unit.
+networking, and Minerale, G4 Linux's own Mac-style desktop (menu bar, Dock, windows,
+login screen and apps), compiled for the G4 and its AltiVec unit.
 G4 Linux is an independent project, not affiliated with Apple or Anthropic.
 It is built from Gentoo. (Its early codename was Velocity, Apple's name for
 AltiVec; the build VM is still called velocity-forge.)
@@ -228,6 +228,18 @@ tethering; common USB Wi-Fi sticks work at once.
 | `40-media.config` | The live CD (squashfs, overlayfs, loop, ISO 9660) and the file systems of USB drives and DVDs: HFS+, FAT, exFAT, UDF, FUSE for NTFS |
 | (module) | APFS: linux-apfs-rw, built with the kernel and patched for big-endian CPUs (`kernel/patches/apfs/`) |
 | `90-qemu.config` | Drivers only the emulator needs (as modules) |
+
+## Thanks
+
+G4 Linux stands on other people's work, and some of it is G4 work in its own right:
+
+- **PowerPC Ports** (MacPorts for PowerPC), by Sergey Fedorov (barracuda156) and
+  contributors: https://codeberg.org/macos-powerpc/powerpc-ports. G4 Linux's video speed is
+  their AltiVec work: the FFmpeg patches (H.264, HEVC, VP9, AAC, Opus, audio resampling and
+  scaling) and the dav1d AV1 kernels are theirs, taken as published with each author kept.
+  Their FFmpeg set also carries ports of PowerVLC's patches (github.com/Olsro/powervlc).
+- **Gentoo**, whose PowerPC packages and tools build every G4 Linux image.
+- **Linux, Mesa, WebKitGTK, GTK** and the thousands of upstream projects G4 Linux installs.
 
 ## Licence
 
