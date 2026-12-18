@@ -1,20 +1,23 @@
 {
- "_about": "The welcome's music (welcome.wav): made for G4 Linux with ElevenLabs Music, model music_v2_5, from this composition plan (POST /v1/music, mp3_44100_192, then 16-bit 44.1 kHz WAV). 26.2 seconds: quiet under the first greetings (8 s), building through the rest (14.5 s), arriving as the G4 appears (3.7 s) and fading with the melt into the desktop. Chosen 2026-12-14 from three versions (orchestral, airy, epic): the airy one.",
+ "_about": "The welcome's music (welcome.wav): made for G4 Linux with ElevenLabs Music, model music_v2_5, from this composition plan (POST /v1/music, mp3_44100_192, then 16-bit 44.1 kHz WAV). 33 seconds for the G4 Linux 27 welcome film: a quiet glassy intro under the first greetings (8 s), the pulse building through the rest (11 s), a crystalline shimmer as the G4 appears (5 s), the arrival for the 'G4 Linux 27 / Tasman / Minerale' title (6 s), and the fade (3 s). Chosen by Dylan 2026-12-18 from eight versions ('3d, glass modern'), for now.",
  "model_id": "music_v2_5",
  "composition_plan": {
   "chunks": [
    {
-    "text": "[Intro] {warm ambient pads and gentle piano, airy and calm}",
+    "text": "[Intro] {crisp glassy arpeggios with a soft modern pulse}",
     "duration_ms": 8000,
     "positive_styles": [
-     "cinematic ambient",
+     "modern minimal ambient",
+     "glassy synth arpeggios",
+     "felt piano",
+     "sparkling textures like bubbles in mineral water",
+     "clean and bright",
+     "A major",
+     "92 BPM",
+     "modern",
+     "confident",
+     "soft electronic pulse",
      "instrumental",
-     "warm analog pads",
-     "gentle grand piano",
-     "airy",
-     "E major",
-     "72 BPM",
-     "spacious reverb",
      "pristine studio recording"
     ],
     "negative_styles": [
@@ -22,55 +25,136 @@
      "singing",
      "lyrics",
      "spoken word",
+     "choir words",
      "drum kit",
      "electronic beat",
      "lo-fi",
-     "abrupt ending"
+     "abrupt ending",
+     "startup chime"
     ],
     "context_adherence": "high"
    },
    {
-    "text": "[Rise] {strings join the piano, the sound opens up and lifts}",
-    "duration_ms": 14500,
+    "text": "[Rise] {the pulse grows, felt piano and warm bass build with confidence}",
+    "duration_ms": 11000,
     "positive_styles": [
+     "modern minimal ambient",
+     "glassy synth arpeggios",
+     "felt piano",
+     "sparkling textures like bubbles in mineral water",
+     "clean and bright",
+     "A major",
+     "92 BPM",
+     "modern",
+     "confident",
+     "soft electronic pulse",
      "instrumental",
-     "legato strings",
-     "piano motif",
-     "opening up",
-     "uplifting",
-     "emotional build"
+     "pristine studio recording"
     ],
     "negative_styles": [
      "vocals",
      "singing",
      "lyrics",
      "spoken word",
+     "choir words",
      "drum kit",
      "electronic beat",
      "lo-fi",
-     "abrupt ending"
+     "abrupt ending",
+     "startup chime"
     ],
     "context_adherence": "high"
    },
    {
-    "text": "[Arrival] {a wide, bright chord blooms with soft brass, then fades to silence}",
-    "duration_ms": 3700,
+    "text": "[The G4] {a bright crystalline riser and shimmer}",
+    "duration_ms": 5000,
     "positive_styles": [
+     "modern minimal ambient",
+     "glassy synth arpeggios",
+     "felt piano",
+     "sparkling textures like bubbles in mineral water",
+     "clean and bright",
+     "A major",
+     "92 BPM",
+     "modern",
+     "confident",
+     "soft electronic pulse",
      "instrumental",
-     "wide bright major chord",
-     "soft brass",
-     "bloom",
-     "gentle fade out"
+     "pristine studio recording"
     ],
     "negative_styles": [
      "vocals",
      "singing",
      "lyrics",
      "spoken word",
+     "choir words",
      "drum kit",
      "electronic beat",
      "lo-fi",
-     "abrupt ending"
+     "abrupt ending",
+     "startup chime"
+    ],
+    "context_adherence": "high"
+   },
+   {
+    "text": "[Title] {a big, bright, uplifting arrival with wide synth pads and sparkle}",
+    "duration_ms": 6000,
+    "positive_styles": [
+     "modern minimal ambient",
+     "glassy synth arpeggios",
+     "felt piano",
+     "sparkling textures like bubbles in mineral water",
+     "clean and bright",
+     "A major",
+     "92 BPM",
+     "modern",
+     "confident",
+     "soft electronic pulse",
+     "instrumental",
+     "pristine studio recording"
+    ],
+    "negative_styles": [
+     "vocals",
+     "singing",
+     "lyrics",
+     "spoken word",
+     "choir words",
+     "drum kit",
+     "electronic beat",
+     "lo-fi",
+     "abrupt ending",
+     "startup chime"
+    ],
+    "context_adherence": "high"
+   },
+   {
+    "text": "[Fade] {a clean ending, the sparkle fades to silence}",
+    "duration_ms": 3000,
+    "positive_styles": [
+     "modern minimal ambient",
+     "glassy synth arpeggios",
+     "felt piano",
+     "sparkling textures like bubbles in mineral water",
+     "clean and bright",
+     "A major",
+     "92 BPM",
+     "modern",
+     "confident",
+     "soft electronic pulse",
+     "instrumental",
+     "pristine studio recording"
+    ],
+    "negative_styles": [
+     "vocals",
+     "singing",
+     "lyrics",
+     "spoken word",
+     "choir words",
+     "drum kit",
+     "electronic beat",
+     "lo-fi",
+     "abrupt ending",
+     "startup chime"
     ],
     "context_adherence": "high"
    }
