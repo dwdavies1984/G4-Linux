@@ -13,12 +13,17 @@
  * drawn, and each tile's two lines of words are drawn once into a small picture of their own
  * (kept for the last 120 tiles drawn), so scrolling copies pictures and lays out no text:
  * measured on a 1 GHz G4, laying out and drawing words was most of a frame. The grid scrolls
- * in a GtkViewport, whose pixel cache means a scroll draws only the strip that comes into view.
+ * by moving the pixels already there (one copy in the X server, which even the GeForce FX and Radeon 9000s
+ * do in hardware) and drawing only the strip that comes into view; its scroll bar has a window of its own, so
+ * redrawing its slider doesn't make each step's drawing as tall as the view. (In a GtkViewport every step
+ * drew the whole view again: on a 1 GHz G4, about 80 ms a step, most of it in the X server.)
+ * G4_MUSIC_BLIT=0 draws the whole view at each step instead, for comparing.
  *
  * G4_MUSIC_MEASURE=1 scrolls the grid from top to bottom once it is shown and prints the
  * frame times; G4_MUSIC_DEBUG=1 prints what the artwork thread does.
  */
 #include "music.h"
+#include <gdk/gdkx.h>
 #include <math.h>
 #include <stdlib.h>
 #include <sys/resource.h>
@@ -385,7 +390,11 @@ typedef struct {
 } Words;
 
 typedef struct {
-	GtkWidget *sw, *area;
+	GtkWidget *sw, *area, *bar;  /* sw: the box holding the area and its scroll bar */
+	GtkAdjustment *vadj;
+	double top;                  /* how far down the view is scrolled (the adjustment's value, whole pixels) */
+	gboolean blit;
+	GC gc;
 	GPtrArray *albums;           /* Album*, not owned */
 	GHashTable *index;           /* id at the grid's size -> tile index + 1 */
 	Words *words;                /* per album, drawn when first shown */
@@ -451,26 +460,98 @@ static int wanted_height(Grid *g)
 	return TOP + g->rows * ROW + 8;
 }
 
+/* The scroll bar's range: the grid's height against the view's */
 static gboolean apply_height(gpointer u)
 {
 	Grid *g = u;
 	g->resize_id = 0;
-	int h = wanted_height(g);
-	if (h != g->height) {
-		g->height = h;
-		gtk_widget_set_size_request(g->area, ART + 2 * MARGIN, h);
-	}
+	int h = wanted_height(g), page = gtk_widget_get_allocated_height(g->area);
+	g->height = h;
+	double top = CLAMP(g->top, 0, MAX(0, h - page));
+	gtk_adjustment_configure(g->vadj, top, 0, MAX(h, page), 48, MAX(1, page * 0.9), page);
+	gtk_widget_set_visible(g->bar, h > page);
 	return G_SOURCE_REMOVE;
 }
 
 static void on_area_allocate(GtkWidget *w, GdkRectangle *a, Grid *g)
 {
 	(void)w;
-	if (a->width != g->width || wanted_height(g) != g->height) {
+	if (a->width != g->width)
 		layout_for(g, a->width);
-		if (!g->resize_id)
-			g->resize_id = g_idle_add(apply_height, g);
+	if (!g->resize_id)
+		g->resize_id = g_idle_add(apply_height, g);
+}
+
+/* Scrolled: the pixels already drawn moved up or down (in the X server), only the strip that comes in drawn */
+static void prefetch(Grid *g, double top, gboolean down);
+static void on_value(GtkAdjustment *v, Grid *g)
+{
+	double nv = round(gtk_adjustment_get_value(v));
+	int dy = (int)(nv - g->top);
+	gboolean down = dy > 0;
+	g->top = nv;
+	GdkWindow *w = gtk_widget_get_window(g->area);
+	if (!dy || !w)
+		return;
+	int W = gtk_widget_get_allocated_width(g->area), H = gtk_widget_get_allocated_height(g->area);
+	GdkWindow *top = gdk_window_get_toplevel(w);
+	int x0, y0;
+	gboolean can = g->blit && abs(dy) < H && GDK_IS_X11_WINDOW(top) &&
+		       gtk_widget_translate_coordinates(g->area, gtk_widget_get_toplevel(g->area), 0, 0, &x0, &y0);
+	/* (not over anything else of the window's: a popover over the grid would be copied with it) */
+	for (GList *c = can ? gdk_window_peek_children(top) : NULL; c && can; c = c->next) {
+		GdkWindow *o = c->data;
+		if (o == w || !gdk_window_is_visible(o) || gdk_window_get_window_type(o) == GDK_WINDOW_CHILD)
+			continue;
+		int ox, oy;
+		gdk_window_get_position(o, &ox, &oy);
+		GdkRectangle a = {x0, y0, W, H}, b = {ox, oy, gdk_window_get_width(o), gdk_window_get_height(o)};
+		can = !gdk_rectangle_intersect(&a, &b, NULL);
 	}
+	if (!can) {
+		gtk_widget_queue_draw(g->area);
+	} else {
+		/* The grid's pixels moved where they are, in the window (in the X server: a copy even the G4's chips do
+		 * in hardware), then only the strip that comes in drawn. (GTK 3 only marks the area to draw again, and a
+		 * GtkViewport draws the whole view each step.) What is waiting to be drawn is taken out first and put
+		 * back moved, so nothing stale is copied. */
+		cairo_region_t *pending = gdk_window_get_update_area(w);
+		Display *dpy = GDK_WINDOW_XDISPLAY(top);
+		Window xid = GDK_WINDOW_XID(top);
+		if (!g->gc) {
+			XGCValues gv = {.graphics_exposures = True};   /* (parts off screen come back as exposes) */
+			g->gc = XCreateGC(dpy, xid, GCGraphicsExposures, &gv);
+		}
+		int n = abs(dy);
+		XCopyArea(dpy, xid, xid, g->gc, x0, y0 + (down ? n : 0), W, H - n, x0, y0 + (down ? 0 : n));
+		GdkRectangle strip = {0, down ? H - n : 0, W, n};
+		gdk_window_invalidate_rect(w, &strip, FALSE);
+		if (pending) {
+			cairo_region_translate(pending, 0, -dy);
+			gdk_window_invalidate_region(w, pending, FALSE);
+			cairo_region_destroy(pending);
+		}
+	}
+	prefetch(g, nv, down);
+}
+
+/* The wheel, a touchpad's two fingers */
+static gboolean on_area_scroll(GtkWidget *w, GdkEventScroll *e, Grid *g)
+{
+	(void)w;
+	double page = gtk_adjustment_get_page_size(g->vadj), unit = pow(MAX(page, 1), 2.0 / 3.0), dy;
+	if (e->direction == GDK_SCROLL_SMOOTH) {
+		double dx;
+		gdk_event_get_scroll_deltas((GdkEvent *)e, &dx, &dy);
+		dy *= unit;
+	} else if (e->direction == GDK_SCROLL_UP || e->direction == GDK_SCROLL_DOWN) {
+		dy = e->direction == GDK_SCROLL_UP ? -unit : unit;
+	} else {
+		return FALSE;
+	}
+	double max = gtk_adjustment_get_upper(g->vadj) - page;
+	gtk_adjustment_set_value(g->vadj, CLAMP(g->top + dy, 0, MAX(0, max)));
+	return TRUE;
 }
 
 static PangoLayout *words_layout(GtkWidget *w, const char *s, int weight)
@@ -530,6 +611,9 @@ static gboolean on_area_draw(GtkWidget *w, cairo_t *cr, Grid *g)
 	GdkRectangle clip;
 	if (!gdk_cairo_get_clip_rectangle(cr, &clip))
 		return FALSE;
+	/* (from here in the grid's own coordinates: the view's, plus how far it is scrolled) */
+	cairo_translate(cr, 0, -g->top);
+	clip.y += (int)g->top;
 	GdkRGBA bg, ink, ink2, accent;
 	ui_colour(w, "g4_content", &bg, 0xffffff);
 	ui_colour(w, "g4_text", &ink, 0x1d1d1f);
@@ -613,7 +697,7 @@ static void grid_art_came(const char *id)
 			continue;
 		GdkRectangle r;
 		tile_rect(g, i, &r);
-		gtk_widget_queue_draw_area(g->area, r.x - 2, r.y - 2, ART + 4, ART + 4);
+		gtk_widget_queue_draw_area(g->area, r.x - 2, r.y - 2 - (int)g->top, ART + 4, ART + 4);
 	}
 }
 
@@ -625,14 +709,14 @@ static void select_tile(Grid *g, int i)
 	GdkRectangle r;
 	if (g->sel >= 0 && g->cols) {
 		tile_rect(g, g->sel, &r);
-		gtk_widget_queue_draw_area(g->area, r.x - 3, r.y - 3, ART + 6, ART + 6);
+		gtk_widget_queue_draw_area(g->area, r.x - 3, r.y - 3 - (int)g->top, ART + 6, ART + 6);
 	}
 	g->sel = i;
 	if (!g->cols)
 		return;
 	tile_rect(g, i, &r);
-	gtk_widget_queue_draw_area(g->area, r.x - 3, r.y - 3, ART + 6, ART + 6);
-	GtkAdjustment *v = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(g->sw));
+	gtk_widget_queue_draw_area(g->area, r.x - 3, r.y - 3 - (int)g->top, ART + 6, ART + 6);
+	GtkAdjustment *v = g->vadj;
 	double top = gtk_adjustment_get_value(v), page = gtk_adjustment_get_page_size(v);
 	if (r.y - TOP < top)
 		gtk_adjustment_set_value(v, MAX(0, r.y - TOP));
@@ -645,7 +729,7 @@ static gboolean on_area_press(GtkWidget *w, GdkEventButton *e, Grid *g)
 	if (e->type != GDK_BUTTON_PRESS)
 		return FALSE;
 	gtk_widget_grab_focus(w);
-	int i = tile_at(g, e->x, e->y);
+	int i = tile_at(g, e->x, e->y + g->top);
 	g->press = i;
 	if (i < 0)
 		return TRUE;
@@ -662,7 +746,7 @@ static gboolean on_area_release(GtkWidget *w, GdkEventButton *e, Grid *g)
 	(void)w;
 	if (e->button != 1)
 		return FALSE;
-	int i = tile_at(g, e->x, e->y);
+	int i = tile_at(g, e->x, e->y + g->top);
 	if (i >= 0 && i == g->press)
 		ui_open_album(g->albums->pdata[i]);
 	g->press = -1;
@@ -696,7 +780,7 @@ static gboolean on_focus_change(GtkWidget *w, GdkEvent *e, Grid *g)
 	if (g->sel >= 0 && g->cols) {
 		GdkRectangle r;
 		tile_rect(g, g->sel, &r);
-		gtk_widget_queue_draw_area(w, r.x - 3, r.y - 3, ART + 6, ART + 6);
+		gtk_widget_queue_draw_area(w, r.x - 3, r.y - 3 - (int)g->top, ART + 6, ART + 6);
 	}
 	return FALSE;
 }
@@ -710,14 +794,12 @@ static void on_style(GtkWidget *w, Grid *g)
 }
 
 /* Ahead of the scroll: the row below (or above) what shows, asked for before it shows. */
-static void on_scrolled(GtkAdjustment *v, Grid *g)
+static void prefetch(Grid *g, double top, gboolean down)
 {
-	static double last;
-	double top = gtk_adjustment_get_value(v), page = gtk_adjustment_get_page_size(v);
+	double page = gtk_adjustment_get_page_size(g->vadj);
 	if (!g->albums || !g->cols)
 		return;
-	int row = top >= last ? (int)((top + page - TOP) / ROW) + 1 : (int)((top - TOP) / ROW) - 1;
-	last = top;
+	int row = down ? (int)((top + page - TOP) / ROW) + 1 : (int)((top - TOP) / ROW) - 1;
 	if (row < 0 || row >= g->rows)
 		return;
 	for (int c = 0; c < g->cols; c++) {
@@ -733,6 +815,8 @@ static void on_scrolled(GtkAdjustment *v, Grid *g)
 static void on_grid_destroy(GtkWidget *w, Grid *g)
 {
 	(void)w;
+	if (g->gc && gtk_widget_get_realized(g->area))
+		XFreeGC(GDK_WINDOW_XDISPLAY(gdk_window_get_toplevel(gtk_widget_get_window(g->area))), g->gc);
 	g_ptr_array_remove(grids, g);
 	if (g->resize_id)
 		g_source_remove(g->resize_id);
@@ -748,29 +832,49 @@ static void on_grid_destroy(GtkWidget *w, Grid *g)
 	g_free(g);
 }
 
+static void on_bar_realize(GtkWidget *w, gpointer u)
+{
+	(void)u;
+	gdk_window_ensure_native(gtk_widget_get_window(w));
+}
+
 GtkWidget *grid_new(void)
 {
 	art_init();
 	Grid *g = g_new0(Grid, 1);
 	g->sel = g->press = -1;
-	g->sw = gtk_scrolled_window_new(NULL, NULL);
-	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(g->sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+	g->blit = g_strcmp0(g_getenv("G4_MUSIC_BLIT"), "0") != 0;
+	g->sw = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(g->sw), "g4-content");
+	g->vadj = gtk_adjustment_new(0, 0, 1, 48, 100, 1);
 	g->area = gtk_drawing_area_new();
+	gtk_widget_set_size_request(g->area, ART + 2 * MARGIN, 120);
+	gtk_widget_set_hexpand(g->area, TRUE);
+	gtk_widget_set_vexpand(g->area, TRUE);
 	gtk_widget_set_can_focus(g->area, TRUE);
-	gtk_widget_add_events(g->area, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_KEY_PRESS_MASK | GDK_FOCUS_CHANGE_MASK);
+	gtk_widget_add_events(g->area, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_KEY_PRESS_MASK | GDK_FOCUS_CHANGE_MASK |
+					       GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK);
 	g_signal_connect(g->area, "draw", G_CALLBACK(on_area_draw), g);
 	g_signal_connect(g->area, "size-allocate", G_CALLBACK(on_area_allocate), g);
 	g_signal_connect(g->area, "button-press-event", G_CALLBACK(on_area_press), g);
 	g_signal_connect(g->area, "button-release-event", G_CALLBACK(on_area_release), g);
+	g_signal_connect(g->area, "scroll-event", G_CALLBACK(on_area_scroll), g);
 	g_signal_connect(g->area, "key-press-event", G_CALLBACK(on_area_key), g);
 	g_signal_connect(g->area, "focus-in-event", G_CALLBACK(on_focus_change), g);
 	g_signal_connect(g->area, "focus-out-event", G_CALLBACK(on_focus_change), g);
 	g_signal_connect(g->area, "style-updated", G_CALLBACK(on_style), g);
-	gtk_container_add(GTK_CONTAINER(g->sw), g->area);
-	GtkWidget *vp = gtk_bin_get_child(GTK_BIN(g->sw));
-	gtk_viewport_set_shadow_type(GTK_VIEWPORT(vp), GTK_SHADOW_NONE);
-	g_signal_connect(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(g->sw)), "value-changed", G_CALLBACK(on_scrolled), g);
+	g_signal_connect(g->vadj, "value-changed", G_CALLBACK(on_value), g);
+	/* The scroll bar in a window of its own: its slider is drawn again at every step, and drawn in the grid's
+	 * window it would make each step's drawing as tall as the view (GTK draws the box round all that changed) */
+	GtkWidget *sb = gtk_scrollbar_new(GTK_ORIENTATION_VERTICAL, g->vadj);
+	gtk_widget_show(sb);
+	g->bar = gtk_event_box_new();
+	gtk_event_box_set_visible_window(GTK_EVENT_BOX(g->bar), TRUE);
+	gtk_container_add(GTK_CONTAINER(g->bar), sb);
+	g_signal_connect(g->bar, "realize", G_CALLBACK(on_bar_realize), NULL);
+	gtk_widget_set_no_show_all(g->bar, TRUE);
+	gtk_box_pack_start(GTK_BOX(g->sw), g->area, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(g->sw), g->bar, FALSE, FALSE, 0);
 	g_object_set_data(G_OBJECT(g->sw), "grid", g);
 	g_signal_connect(g->sw, "destroy", G_CALLBACK(on_grid_destroy), g);
 	g_ptr_array_add(grids, g);
@@ -808,8 +912,9 @@ void grid_set(GtkWidget *sw, GPtrArray *albums)
 			g->sel = i;
 	}
 	layout_for(g, g->width ? g->width : gtk_widget_get_allocated_width(g->area));
+	g->top = 0;
 	apply_height(g);
-	gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sw)), 0);
+	gtk_adjustment_set_value(g->vadj, 0);
 	gtk_widget_queue_draw(g->area);
 }
 
@@ -858,7 +963,7 @@ static double cpu_seconds(void)
 static gboolean measure_step(gpointer u)
 {
 	Grid *g = u;
-	GtkAdjustment *v = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(g->sw));
+	GtkAdjustment *v = g->vadj;
 	double top = gtk_adjustment_get_value(v), max = gtk_adjustment_get_upper(v) - gtk_adjustment_get_page_size(v);
 	gint64 now = g_get_monotonic_time();
 	if (!g->frame_t && (max <= 0 || g->cols < 1 || g->height != wanted_height(g)))
@@ -876,11 +981,11 @@ static gboolean measure_step(gpointer u)
 	if (top >= max - 0.5) {
 		/* Done: what each frame cost */
 		int nd = 0, ns = 0, slow = 0, worst_at = -1, dworst_at = -1;
-		double sum = 0, worst = 0, ssum = 0, sworst = 0, tiles = 0;
+		double sum = 0, worst = 0, ssum = 0, sworst = 0, tiles = 0, cliph = 0;
 		for (guint i = 0; i < g->frames->len / 3; i++) {
 			double *f = &g_array_index(g->frames, double, i * 3);
 			if (f[0] >= 0) {
-				nd++, sum += f[0], tiles += f[1];
+				nd++, sum += f[0], tiles += f[1], cliph += f[2];
 				if (f[0] > worst)
 					worst = f[0], dworst_at = ns;
 			} else {
@@ -898,8 +1003,8 @@ static gboolean measure_step(gpointer u)
 			wall > 0 ? 100 * (cpu_seconds() - g->began_cpu) / wall : 0);
 		g_print("music: grid of %u albums (%d columns, %d rows), scrolled %.0f px in %d steps\n", g->albums->len, g->cols,
 			g->rows, max, ns);
-		g_print("music: drawing: %d draws, %.2f ms on average, %.2f ms at worst, %.1f tiles a draw\n", nd, nd ? sum / nd : 0,
-			worst, nd ? tiles / nd : 0);
+		g_print("music: drawing: %d draws, %.2f ms on average, %.2f ms at worst, %.1f tiles a draw, %.0f px tall on average\n",
+			nd, nd ? sum / nd : 0, worst, nd ? tiles / nd : 0, nd ? cliph / nd : 0);
 		g_print("music: step to step (drawing, copying and the artwork thread together): %.2f ms on average, %.2f ms at worst\n",
 			ns ? ssum / ns : 0, sworst);
 		g_array_set_size(g->frames, 0);
@@ -918,7 +1023,7 @@ void grid_measure(GtkWidget *sw)
 		return;
 	g->frames = g_array_new(FALSE, FALSE, sizeof(double));
 	g->frame_t = 0;
-	gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sw)), 0);
+	gtk_adjustment_set_value(g->vadj, 0);
 	/* (every 16 ms: 60 a second, as fast as a screen shows them) */
 	g->measure_id = g_timeout_add(16, measure_step, g);
 }
