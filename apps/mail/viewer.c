@@ -3,19 +3,21 @@
  * (Details for the full addresses), the attachments, and the text.
  *
  * Plain text is shown in a text view: quoted lines indented and coloured by depth,
- * links you can click, the signature in grey. HTML is shown in WebKit with JavaScript
- * off (page scripts never run), in a private, forgetful web context, with a content
- * filter that blocks everything from the network until you choose Load Remote Content
- * for that message: so a sender can't learn when you read their mail, or from where.
- * Pictures sent inside the message (cid:) are shown. Links open in the browser, never
- * in the message. Without WebKit (make WEBKIT=0), HTML is shown as text.
+ * links you can click, the signature in grey. HTML is shown in WebKit (web.c, a module
+ * loaded the first time it's needed) with JavaScript off (page scripts never run), in a
+ * private, forgetful web context, with a content filter that blocks everything from the
+ * network until you choose Load Remote Content for that message: so a sender can't
+ * learn when you read their mail, or from where. Pictures sent inside the message (cid:)
+ * are shown. Links open in the browser, never in the message. Without WebKit (make
+ * WEBKIT=0, or the module missing), HTML is shown as text.
  *
  * Opening an attachment writes it to a folder only you can read and hands it to the
  * program G4 Linux uses for its type; programs and scripts are only ever saved. */
 #include "mail.h"
 #include <glib/gstdio.h>
 #ifdef HAVE_WEBKIT
-#include <webkit2/webkit2.h>
+#include "web.h"
+#include <gmodule.h>
 #endif
 
 struct Viewer {
@@ -34,10 +36,7 @@ struct Viewer {
 	gboolean remote_ok, is_draft;
 	char *html;                 /* the HTML shown, for loading it again with pictures */
 #ifdef HAVE_WEBKIT
-	WebKitWebView *web;
-	WebKitUserContentManager *ucm;
-	WebKitUserContentFilter *filter;
-	gboolean filter_failed;
+	MailWeb *web;               /* (made the first time an HTML message is shown) */
 #endif
 };
 
@@ -236,153 +235,49 @@ static gboolean on_text_motion(GtkWidget *w, GdkEventMotion *e, Viewer *v)
 /* ---- HTML ---- */
 
 #ifdef HAVE_WEBKIT
-/* (WebKit's content rules take no "a|b": a rule for each way out) */
-static const char *BLOCK_REMOTE =
-	"[{\"trigger\":{\"url-filter\":\"^https?:\"},\"action\":{\"type\":\"block\"}},"
-	"{\"trigger\":{\"url-filter\":\"^wss?:\"},\"action\":{\"type\":\"block\"}},"
-	"{\"trigger\":{\"url-filter\":\"^ftp:\"},\"action\":{\"type\":\"block\"}},"
-	"{\"trigger\":{\"url-filter\":\"^file:\"},\"action\":{\"type\":\"block\"}}]";
+/* WebKit's view, loaded with its libraries the first time it's needed (web.h). */
+static const MailWebApi *web_api(void)
+{
+	static const MailWebApi *api;
+	static gboolean tried;
+	if (tried)
+		return api;
+	tried = TRUE;
+	const char *path = g_getenv("G4_MAIL_WEB_MODULE");
+	GModule *m = g_module_open(path ? path : MAIL_WEB_MODULE, G_MODULE_BIND_LAZY | G_MODULE_BIND_LOCAL);
+	gpointer sym = NULL;
+	if (m && g_module_symbol(m, MAIL_WEB_SYMBOL, &sym)) {
+		g_module_make_resident(m);
+		api = sym;
+	} else {
+		g_printerr("g4-mail: no HTML view (%s): HTML is shown as text\n", g_module_error());
+		if (m)
+			g_module_close(m);
+	}
+	return api;
+}
 
-static void load_html(Viewer *v);
-
-static void on_filter_saved(GObject *src, GAsyncResult *res, gpointer u)
+static GBytes *web_picture(gpointer u, const char *cid, char **mime)
 {
 	Viewer *v = u;
-	GError *e = NULL;
-	v->filter = webkit_user_content_filter_store_save_finish(WEBKIT_USER_CONTENT_FILTER_STORE(src), res, &e);
-	if (!v->filter) {
-		/* without the filter, no HTML: the text instead */
-		g_printerr("g4-mail: the remote-content filter wouldn't compile: %s\n", e ? e->message : "?");
-		g_clear_error(&e);
-		v->filter_failed = TRUE;
-	}
-	if (v->html)
-		load_html(v);
+	const Part *p = v->parsed ? mime_find_cid(v->parsed, cid) : NULL;
+	if (!p || strcmp(p->type, "image"))
+		return NULL;
+	*mime = g_strdup_printf("%s/%s", p->type, p->subtype);
+	return mime_decode_body(p);
 }
 
-static void on_cid(WebKitURISchemeRequest *rq, gpointer u)
+static void web_open(GtkWidget *from, const char *uri)
+{
+	open_uri(GTK_WINDOW(gtk_widget_get_toplevel(from)), uri);
+}
+
+static void web_fallback(gpointer u)
 {
 	Viewer *v = u;
-	const char *path = webkit_uri_scheme_request_get_path(rq);
-	char *cid = path ? g_uri_unescape_string(path, NULL) : NULL;
-	const Part *p = v->parsed && cid ? mime_find_cid(v->parsed, cid) : NULL;
-	g_free(cid);
-	if (!p || strcmp(p->type, "image")) {
-		GError *e = g_error_new_literal(G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "no such picture");
-		webkit_uri_scheme_request_finish_error(rq, e);
-		g_error_free(e);
-		return;
-	}
-	GBytes *b = mime_decode_body(p);
-	GInputStream *s = g_memory_input_stream_new_from_bytes(b);
-	char *mime = g_strdup_printf("%s/%s", p->type, p->subtype);
-	webkit_uri_scheme_request_finish(rq, s, (gint64)g_bytes_get_size(b), mime);
-	g_free(mime);
-	g_object_unref(s);
-	g_bytes_unref(b);
-}
-
-static gboolean on_decide(WebKitWebView *w, WebKitPolicyDecision *d, WebKitPolicyDecisionType type, gpointer u)
-{
-	(void)u;
-	if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION || type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
-		WebKitNavigationAction *na = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(d));
-		const char *uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(na));
-		WebKitNavigationType nt = webkit_navigation_action_get_navigation_type(na);
-		if (nt == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED || type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
-			/* links open outside, in the browser (or a new message for mailto:) */
-			if (uri && (g_str_has_prefix(uri, "http://") || g_str_has_prefix(uri, "https://") || g_str_has_prefix(uri, "mailto:")))
-				open_uri(GTK_WINDOW(gtk_widget_get_toplevel(GTK_WIDGET(w))), uri);
-			webkit_policy_decision_ignore(d);
-			return TRUE;
-		}
-		/* the message itself loads; nothing else (meta refresh, forms) goes anywhere */
-		if (uri && (!strcmp(uri, "about:blank") || g_str_has_prefix(uri, "about:")))
-			webkit_policy_decision_use(d);
-		else
-			webkit_policy_decision_ignore(d);
-		return TRUE;
-	}
-	return FALSE;
-}
-
-static gboolean on_context_menu(WebKitWebView *w, WebKitContextMenu *m, GdkEvent *e, WebKitHitTestResult *h, gpointer u)
-{
-	(void)w;
-	(void)e;
-	(void)h;
-	(void)u;
-	/* only copying: no "open in this view", no reloading, no inspector */
-	GList *items = g_list_copy(webkit_context_menu_get_items(m));
-	for (GList *l = items; l; l = l->next) {
-		WebKitContextMenuAction a = webkit_context_menu_item_get_stock_action(l->data);
-		if (a != WEBKIT_CONTEXT_MENU_ACTION_COPY && a != WEBKIT_CONTEXT_MENU_ACTION_COPY_LINK_TO_CLIPBOARD &&
-		    a != WEBKIT_CONTEXT_MENU_ACTION_COPY_IMAGE_TO_CLIPBOARD && a != WEBKIT_CONTEXT_MENU_ACTION_SELECT_ALL)
-			webkit_context_menu_remove(m, l->data);
-	}
-	g_list_free(items);
-	return webkit_context_menu_get_n_items(m) == 0;
-}
-
-static void make_web(Viewer *v)
-{
-	WebKitWebsiteDataManager *dm = webkit_website_data_manager_new_ephemeral();
-	WebKitWebContext *ctx = webkit_web_context_new_with_website_data_manager(dm);
-	g_object_unref(dm);
-	/* the web process in a sandbox (bubblewrap), as the browser's is */
-	char *bw = g_find_program_in_path("bwrap");
-	if (bw && !g_getenv("G4_MAIL_NO_SANDBOX"))
-		webkit_web_context_set_sandbox_enabled(ctx, TRUE);
-	g_free(bw);
-	webkit_web_context_set_cache_model(ctx, WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER);
-	webkit_web_context_register_uri_scheme(ctx, "cid", on_cid, v, NULL);
-	v->ucm = webkit_user_content_manager_new();
-	v->web = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "web-context", ctx, "user-content-manager", v->ucm, NULL));
-	g_object_unref(ctx);
-	WebKitSettings *s = webkit_web_view_get_settings(v->web);
-	webkit_settings_set_enable_javascript(s, FALSE);
-	webkit_settings_set_enable_javascript_markup(s, FALSE);
-	webkit_settings_set_javascript_can_open_windows_automatically(s, FALSE);
-	webkit_settings_set_enable_webgl(s, FALSE);
-	webkit_settings_set_enable_media(s, FALSE);
-	webkit_settings_set_enable_html5_database(s, FALSE);
-	webkit_settings_set_enable_html5_local_storage(s, FALSE);
-	webkit_settings_set_enable_page_cache(s, FALSE);
-	webkit_settings_set_enable_developer_extras(s, FALSE);
-	webkit_settings_set_allow_file_access_from_file_urls(s, FALSE);
-	webkit_settings_set_allow_universal_access_from_file_urls(s, FALSE);
-	webkit_settings_set_hardware_acceleration_policy(s, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
-	webkit_settings_set_default_font_family(s, "Inter");
-	webkit_settings_set_default_font_size(s, 14);
-	g_signal_connect(v->web, "decide-policy", G_CALLBACK(on_decide), v);
-	g_signal_connect(v->web, "context-menu", G_CALLBACK(on_context_menu), v);
-	gtk_stack_add_named(GTK_STACK(v->body_stack), GTK_WIDGET(v->web), "html");
-	gtk_widget_show(GTK_WIDGET(v->web));
-	char *dir = g_build_filename(g_get_user_cache_dir(), "g4linux", "mail", "filters", NULL);
-	g_mkdir_with_parents(dir, 0700);
-	WebKitUserContentFilterStore *st = webkit_user_content_filter_store_new(dir);
-	GBytes *json = g_bytes_new_static(BLOCK_REMOTE, strlen(BLOCK_REMOTE));
-	webkit_user_content_filter_store_save(st, "g4mail-block-remote-2", json, NULL, on_filter_saved, v);
-	g_bytes_unref(json);
-	g_object_unref(st);
-	g_free(dir);
-}
-
-static void load_html(Viewer *v)
-{
-	if (!v->filter && !v->filter_failed)
-		return;    /* when the filter's ready */
-	if (v->filter_failed) {
-		char *t = html_to_text(v->html, strlen(v->html));
-		show_text(v, t);
-		g_free(t);
-		return;
-	}
-	webkit_user_content_manager_remove_all_filters(v->ucm);
-	if (!v->remote_ok)
-		webkit_user_content_manager_add_filter(v->ucm, v->filter);
-	webkit_web_view_load_html(v->web, v->html, "about:blank");
-	gtk_stack_set_visible_child_name(GTK_STACK(v->body_stack), "html");
+	char *t = html_to_text(v->html, strlen(v->html));
+	show_text(v, t);
+	g_free(t);
 }
 #endif
 
@@ -393,14 +288,18 @@ static void show_html(Viewer *v, const char *html)
 	g_free(v->html);
 	v->html = copy;
 #ifdef HAVE_WEBKIT
-	if (!v->web)
-		make_web(v);
-	load_html(v);
-#else
-	char *t = html_to_text(html, strlen(html));
+	const MailWebApi *api = web_api();
+	if (api) {
+		static const MailWebHooks hooks = {web_picture, web_open, web_fallback};
+		if (!v->web)
+			v->web = api->create(GTK_STACK(v->body_stack), &hooks, v);
+		api->load(v->web, v->html, v->remote_ok);
+		return;
+	}
+#endif
+	char *t = html_to_text(v->html, strlen(v->html));
 	show_text(v, t);
 	g_free(t);
-#endif
 }
 
 static void on_load_remote(GtkButton *b, Viewer *v)

@@ -10,6 +10,7 @@
 #define _GNU_SOURCE
 #include "settings.h"
 
+#include <glib/gstdio.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -59,8 +60,33 @@ static guint here;                  /* where in it */
 
 /* ---- Pictures: the pane's symbol, white, on a rounded square of its colour ---- */
 
+/* Each kept, once made, in ~/.cache/g4linux/settings-tiles, by what it is made of (the
+ * symbol's file and its time, the size and colour): the symbols are SVGs, and drawing
+ * the window's eleven took a G4 some 150 ms at each start. */
+static char *tile_cache(Pane *p, int size, int glyph, GtkIconInfo *info)
+{
+	const char *file = info ? gtk_icon_info_get_filename(info) : NULL;
+	GStatBuf st;
+	if (!file || g_stat(file, &st) != 0)
+		return NULL;
+	g_autofree char *key = g_strdup_printf("%s|%ld|%d|%d|%.3f,%.3f,%.3f", file, (long)st.st_mtime, size, glyph, p->r, p->g, p->b);
+	g_autofree char *sum = g_compute_checksum_for_string(G_CHECKSUM_SHA1, key, -1);
+	g_autofree char *name = g_strconcat(sum, ".png", NULL);
+	return g_build_filename(g_get_user_cache_dir(), "g4linux", "settings-tiles", name, NULL);
+}
+
 static cairo_surface_t *tile(Pane *p, int size, int glyph)
 {
+	GtkIconInfo *info = gtk_icon_theme_lookup_icon(gtk_icon_theme_get_default(), p->icon, glyph, GTK_ICON_LOOKUP_FORCE_SIZE);
+	g_autofree char *kept = tile_cache(p, size, glyph, info);
+	if (kept) {
+		cairo_surface_t *c = cairo_image_surface_create_from_png(kept);
+		if (cairo_surface_status(c) == CAIRO_STATUS_SUCCESS && cairo_image_surface_get_width(c) == size) {
+			g_clear_object(&info);
+			return c;
+		}
+		cairo_surface_destroy(c);
+	}
 	cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, size + 2);
 	cairo_t *cr = cairo_create(s);
 	double r = size * .23;
@@ -85,7 +111,6 @@ static cairo_surface_t *tile(Pane *p, int size, int glyph)
 		cairo_fill(cr);
 		cairo_pattern_destroy(g);
 	}
-	GtkIconInfo *info = gtk_icon_theme_lookup_icon(gtk_icon_theme_get_default(), p->icon, glyph, GTK_ICON_LOOKUP_FORCE_SIZE);
 	if (info) {
 		GdkRGBA white = {1, 1, 1, 1};
 		GdkPixbuf *pb = gtk_icon_info_load_symbolic(info, &white, NULL, NULL, NULL, NULL, NULL);
@@ -97,6 +122,13 @@ static cairo_surface_t *tile(Pane *p, int size, int glyph)
 		g_object_unref(info);
 	}
 	cairo_destroy(cr);
+	if (kept) {
+		g_autofree char *dir = g_path_get_dirname(kept);
+		g_mkdir_with_parents(dir, 0700);
+		g_autofree char *tmp = g_strconcat(kept, ".new", NULL);
+		if (cairo_surface_write_to_png(s, tmp) == CAIRO_STATUS_SUCCESS)
+			g_rename(tmp, kept);
+	}
 	return s;
 }
 
@@ -150,10 +182,15 @@ static GtkWidget *make_page(Pane *p)
 static void fit_window(void)
 {
 	GtkWidget *child = gtk_stack_get_visible_child(GTK_STACK(stack));
-	if (!child || !gtk_widget_get_realized(settings_window))
+	if (!child)
 		return;
+	/* (Before it is shown, on the screen it will open on: so that it opens at its size
+	 * at once, rather than opening at another, then laid out and drawn again.) */
 	GdkWindow *gw = gtk_widget_get_window(settings_window);
-	GdkMonitor *mon = gdk_display_get_monitor_at_window(gdk_window_get_display(gw), gw);
+	GdkDisplay *dpy = gdk_display_get_default();
+	GdkMonitor *mon = gw ? gdk_display_get_monitor_at_window(gdk_window_get_display(gw), gw) : gdk_display_get_primary_monitor(dpy);
+	if (!mon)
+		mon = gdk_display_get_monitor(dpy, 0);
 	GdkRectangle area = {0, 0, 1024, 768};
 	if (mon)
 		gdk_monitor_get_workarea(mon, &area);
@@ -164,6 +201,8 @@ static void fit_window(void)
 	int room = area.height - 34 - tnat;        /* (34: the window's title bar, and a little air) */
 	int h = tnat + MIN(MAX(nat, 200) + 6, room);     /* (+6: no scroll bar for a pane that fits) */
 	gtk_window_resize(GTK_WINDOW(settings_window), WINDOW_W, h);
+	if (!gtk_widget_get_mapped(settings_window))
+		return;                 /* (where it goes: GTK_WIN_POS_CENTER, as it is shown) */
 	int x, y;
 	gtk_window_get_position(GTK_WINDOW(settings_window), &x, &y);
 	if (y + h + 30 > area.y + area.height)
@@ -506,7 +545,9 @@ static void make_window(GtkApplication *app)
 	home = make_home();
 	gtk_stack_add_named(GTK_STACK(stack), home, "all");
 	gtk_box_pack_start(GTK_BOX(box), stack, TRUE, TRUE, 0);
-	gtk_widget_show_all(settings_window);
+	/* Its parts shown, not yet the window: it is shown once at its size (fit_window),
+	 * by gtk_window_present. */
+	gtk_widget_show_all(box);
 }
 
 static int on_command_line(GApplication *app, GApplicationCommandLine *cl, gpointer u)
