@@ -752,11 +752,19 @@ and pixman's are **identical** on the 7400, 7410, 7450 and 7447A, with no faults
 The whole CD, started in QEMU's mac99 as a 7400 and as a 7410 (Open Firmware, GRUB, the
 kernel, OpenRC), ran exactly as it does as a 7450: the same console, line for line, with
 no illegal-instruction, unhandled-signal or program-check message from the kernel
-(`show_unhandled_signals=1`), the processor set up by the kernel's 7400 path. In the time
-the forge VM could give it (its load was 30 to 46 from other builds), none of the three,
-the 7450 included, got past udev's "Populating /dev" to the desktop, so the desktop
-itself as a 7400 is still to see: out/models/tests/cd-cpu2.sh repeats the three side by
-side on a quiet VM, and a Titanium tester's CD start settles it.
+(`show_unhandled_signals=1`), the processor set up by the kernel's 7400 path.
+
+**To the desktop, as a 7400 and a 7410 (19 December).** The Tasman CD built on
+18 December, its kernel and start-up program started directly, as a 7400, a 7410 and a
+7450 side by side for 30 minutes each on a quiet VM (out/models/tests/cd-cpu2.sh): all
+three reached the live desktop with the Welcome window, the same picture pixel for pixel
+at 15 minutes (cd2-7400-15min.png; the 7400 a little later than the others under
+emulation: at 10 minutes its X server was up without the desktop yet), and later all
+three turned the screen off when left idle, as the live session does. Their consoles are
+the same line for line but for the order of a few lines, and none has an
+illegal-instruction, unhandled-signal, program-check or oops message. Still for a real
+7400/7410 Mac: the speed (QEMU's timing says nothing about it), TAU's temperature, and
+AltiVec in the apps that take it on the real chip.
 
 ### Titanium Wi-Fi
 
