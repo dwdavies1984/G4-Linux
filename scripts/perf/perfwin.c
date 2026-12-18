@@ -17,6 +17,11 @@
  *       "also WINDOW". Exits 2 if no window comes within TIMEOUT seconds (30).
  *   perfwin close WINDOW...
  *       Asks each window to close, as its close button does (WM_DELETE_WINDOW).
+ *   perfwin close-pid PID
+ *       Asks every window of process PID to close (those the window manager lists, by
+ *       their _NET_WM_PID): its dialogs and sheets first (WM_TRANSIENT_FOR), as a window
+ *       with a sheet up won't close (Mail's "Add Account" with no account yet), then
+ *       the rest. Prints how many.
  *
  * It waits on the X connection and does nothing else: it costs nothing while it waits. */
 #define _GNU_SOURCE
@@ -218,11 +223,10 @@ static int start(int argc, char **argv)
 	return 0;
 }
 
-static int close_windows(int argc, char **argv)
+static void close_one(Window w, const char *name)
 {
 	Atom protocols = XInternAtom(dpy, "WM_PROTOCOLS", False), del = XInternAtom(dpy, "WM_DELETE_WINDOW", False);
-	for (int i = 0; i < argc; i++) {
-		Window w = strtoul(argv[i], NULL, 0);
+	{
 		XEvent e = {0};
 		e.xclient.type = ClientMessage;
 		e.xclient.window = w;
@@ -234,8 +238,47 @@ static int close_windows(int argc, char **argv)
 		XSendEvent(dpy, w, False, NoEventMask, &e);
 		XSync(dpy, False);
 		if (xerror)
-			fprintf(stderr, "perfwin: window %s has gone\n", argv[i]);
+			fprintf(stderr, "perfwin: window %s has gone\n", name);
 	}
+}
+
+static int close_windows(int argc, char **argv)
+{
+	for (int i = 0; i < argc; i++)
+		close_one(strtoul(argv[i], NULL, 0), argv[i]);
+	return 0;
+}
+
+static int close_pid(long pid)
+{
+	Atom type;
+	int format;
+	unsigned long n = 0, after;
+	unsigned char *data = NULL;
+	Window *list = NULL;
+	if (XGetWindowProperty(dpy, DefaultRootWindow(dpy), XInternAtom(dpy, "_NET_CLIENT_LIST", False), 0, 4096, False,
+			       XA_WINDOW, &type, &format, &n, &after, &data) == Success && data)
+		list = (Window *)data;
+	int closed = 0;
+	for (int pass = 0; pass < 2; pass++) {          /* dialogs and sheets, then the rest */
+		for (unsigned long i = 0; list && i < n; i++) {
+			if (window_pid(list[i]) != pid)
+				continue;
+			Window parent = None;
+			int transient = XGetTransientForHint(dpy, list[i], &parent) && parent != None;
+			if (transient != (pass == 0))
+				continue;
+			char name[32];
+			snprintf(name, sizeof name, "0x%lx", list[i]);
+			close_one(list[i], name);
+			closed++;
+		}
+		if (pass == 0 && closed)
+			usleep(300000);         /* (its dialog gone before its window is asked) */
+	}
+	if (data)
+		XFree(data);
+	printf("%d\n", closed);
 	return 0;
 }
 
@@ -243,7 +286,8 @@ int main(int argc, char **argv)
 {
 	if (argc < 2) {
 		fprintf(stderr, "usage: perfwin start [--settle MS] [--timeout S] -- PROGRAM [ARG...]\n"
-				"       perfwin close WINDOW...\n");
+				"       perfwin close WINDOW...\n"
+				"       perfwin close-pid PID\n");
 		return 1;
 	}
 	dpy = XOpenDisplay(NULL);
@@ -256,6 +300,8 @@ int main(int argc, char **argv)
 		return start(argc - 2, argv + 2);
 	if (!strcmp(argv[1], "close"))
 		return close_windows(argc - 2, argv + 2);
+	if (!strcmp(argv[1], "close-pid") && argc == 3)
+		return close_pid(atol(argv[2]));
 	fprintf(stderr, "perfwin: no such command %s\n", argv[1]);
 	return 1;
 }

@@ -221,7 +221,11 @@ close_launch() {
 	if [ "$mode" = term ]; then
 		[ "$owner" = "$pid" ] && kill -TERM "$pid" 2>/dev/null
 	elif [ -n "$wins" ]; then
-		asuser "$PERFWIN" close $wins
+		# Every window of the program, its dialogs and sheets first (a window with a
+		# sheet up won't close: Mail's "Add Account" with no account), then any listed
+		# that it didn't find.
+		[ "$owner" = "$pid" ] && asuser "$PERFWIN" close-pid "$pid" > /dev/null
+		asuser "$PERFWIN" close $wins 2> /dev/null
 	fi
 	[ "$owner" = "$pid" ] || [ "$win" = 0 ] || return 0
 	for i in $(seq 1 30); do
