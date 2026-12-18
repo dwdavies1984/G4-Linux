@@ -48,14 +48,25 @@ endif
 override CFLAGS += -std=gnu11 -Wall -Wextra $(shell $(PKG_CONFIG) --cflags $(PKGS))
 LDLIBS += $(shell $(PKG_CONFIG) --libs $(PKGS)) -lm
 
+# The login keychain's client (g4linux/keychain): from the source tree, or as installed.
+# With it, passwords are kept in the login keychain whenever its service runs.
+KC_DIR ?= $(firstword $(wildcard ../keychain /usr/share/g4linux/keychain))
+ifneq ($(KC_DIR),)
+override CFLAGS += -DHAVE_KEYCHAIN -I$(KC_DIR)
+KC_OBJ = kc-client.o
+endif
+
 SRC = main.c settings.c time.c store.c recur.c birthdays.c grid.c month.c year.c window.c editor.c prefs.c io.c daemon.c selftest.c
 DAV = accounts.c http.c sync.c accounts-ui.c
 OBJ = $(SRC:.c=.o) $(DAV:%.c=dav-%.o)
 
 all: g4-calendar
 
-g4-calendar: $(OBJ) $(REM_OBJ)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) $(REM_OBJ) $(LDLIBS)
+g4-calendar: $(OBJ) $(REM_OBJ) $(KC_OBJ)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) $(REM_OBJ) $(KC_OBJ) $(LDLIBS)
+
+kc-client.o: $(KC_DIR)/kc-client.c $(KC_DIR)/kc-client.h
+	$(CC) $(CFLAGS) -c -o $@ $<
 
 $(SRC:.c=.o): cal.h ../dav/dav.h Makefile
 
@@ -83,6 +94,6 @@ install: g4-calendar
 	install -m 644 g4-calendar.svg $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/g4-calendar.svg
 
 clean:
-	rm -rf g4-calendar $(OBJ) reminder-alerts.o rem.tmp
+	rm -rf g4-calendar $(OBJ) reminder-alerts.o rem.tmp kc-client.o
 
 .PHONY: all install clean

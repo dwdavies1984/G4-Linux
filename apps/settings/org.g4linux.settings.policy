@@ -167,4 +167,16 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">brightness</annotate>
   </action>
+  <action id="org.g4linux.settings.wifi-password">
+    <description>Show a Wi-Fi network's password</description>
+    <message>Passwords needs an administrator's password to show a Wi-Fi network's password.</message>
+    <icon_name>network-wireless</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">wifi-password</annotate>
+  </action>
 </policyconfig>

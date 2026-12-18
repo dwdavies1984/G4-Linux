@@ -66,6 +66,7 @@ typedef struct {
 } Account;
 
 static char password[256];
+static char keychain_pw[256];     /* the same, for the login keychain, until it's handed over */
 static int asked;
 static bool automatic;
 static bool locked_note;          /* PAM said the account is locked (faillock) */
@@ -322,6 +323,68 @@ static void session_child(const Account *a, char **env, const char *xauth, const
 	_exit(127);
 }
 
+/* The login keychain's service (g4linux/keychain, when installed), as the person, with
+ * the password typed at login on a pipe at its standard input: never in its arguments or
+ * environment. It's written, the pipe closed and this copy zeroed at once. Started before
+ * the session so the keys are ready as its programs start; a descendant of this worker,
+ * it's ended with the session. Its words go to ~/.local/share/g4linux/keychain.log. At an
+ * automatic login there's no password: it starts locked. (On the ways out before this,
+ * the copy is zeroed where the login is refused; otherwise it ends with this process,
+ * whose memory never reaches swap.) */
+static void keychain_start(const Account *a, char **env)
+{
+	int p[2] = {-1, -1};
+	if (access(KEYCHAIND, X_OK) != 0 || pipe2(p, O_CLOEXEC) != 0) {
+		explicit_bzero(keychain_pw, sizeof keychain_pw);
+		return;
+	}
+	bool login = keychain_pw[0] != 0;
+	pid_t pid = fork();
+	if (pid == 0) {
+		explicit_bzero(keychain_pw, sizeof keychain_pw);   /* (only the pipe carries it) */
+		child_defaults();
+		setsid();
+		if (setgid(a->gid) != 0 || getgid() != a->gid || getegid() != a->gid ||
+		    setuid(a->uid) != 0 || getuid() != a->uid || geteuid() != a->uid ||
+		    setuid(0) == 0 || seteuid(0) == 0)
+			_exit(126);
+		umask(077);
+		if (chdir(a->home) != 0 && chdir("/") != 0)
+			_exit(126);
+		char log[400];
+		snprintf(log, sizeof log, "%s/.local/share/g4linux/keychain.log", a->home);
+		int fd = open(log, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0600);
+		struct stat st;
+		if (fd >= 0 && fstat(fd, &st) == 0 && st.st_size > (64 << 10) && ftruncate(fd, 0) != 0) {
+			/* (kept as it is) */
+		}
+		if (fd < 0)
+			fd = open("/dev/null", O_WRONLY | O_CLOEXEC);
+		if (dup2(p[0], 0) < 0 || fd < 0 || dup2(fd, 1) < 0 || dup2(fd, 2) < 0)
+			_exit(126);
+		closefrom(3);
+		char *argv[] = {"g4-keychaind", login ? "--login" : NULL, NULL};
+		execve(KEYCHAIND, argv, env);
+		_exit(127);
+	}
+	close(p[0]);
+	if (pid < 0) {
+		say("%s: can't start the keychain service: %s", a->name, strerror(errno));
+	} else {
+		size_t len = strlen(keychain_pw);
+		for (size_t off = 0; off < len;) {
+			ssize_t w = write(p[1], keychain_pw + off, len - off);
+			if (w < 0 && errno == EINTR)
+				continue;
+			if (w <= 0)
+				break;
+			off += (size_t)w;
+		}
+	}
+	close(p[1]);
+	explicit_bzero(keychain_pw, sizeof keychain_pw);
+}
+
 static void send_msg(int sock, const WorkerMsg *m)
 {
 	if (send(sock, m, sizeof *m, MSG_NOSIGNAL) != (ssize_t)sizeof *m)
@@ -355,9 +418,13 @@ static void __attribute__((noreturn)) worker_main(int sock, Request *req, bool a
 	 * nothing outside a module may clear it: so all of this process's memory stays
 	 * out of swap (each page as it's first used, so only what it uses: a few
 	 * hundred kilobytes). */
-	if (mlockall(MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT) != 0)
+	if (mlockall(MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT) != 0) {
 		mlock(password, sizeof password);
+		mlock(keychain_pw, sizeof keychain_pw);
+	}
 	snprintf(password, sizeof password, "%s", req->password);
+	if (!automatic)
+		snprintf(keychain_pw, sizeof keychain_pw, "%s", req->password);
 	char name[256];
 	snprintf(name, sizeof name, "%s", req->name);
 	bool basic = req->basic;
@@ -376,6 +443,7 @@ static void __attribute__((noreturn)) worker_main(int sock, Request *req, bool a
 	if (rc != PAM_SUCCESS) {
 		say("PAM didn't start: %s", pam_strerror(h, rc));
 		explicit_bzero(password, sizeof password);
+		explicit_bzero(keychain_pw, sizeof keychain_pw);
 		WorkerMsg m = {.kind = MSG_NO};
 		send_msg(sock, &m);
 		_exit(1);
@@ -446,6 +514,7 @@ static void __attribute__((noreturn)) worker_main(int sock, Request *req, bool a
 	}
 	if (rc != PAM_SUCCESS) {
 		say("%s: not logged in: %s%s", shown, pam_strerror(h, rc), locked_note ? " (locked for now)" : "");
+		explicit_bzero(keychain_pw, sizeof keychain_pw);
 		WorkerMsg m = {.kind = MSG_NO, .why = why};
 		send_msg(sock, &m);
 		pam_end(h, rc);
@@ -534,6 +603,7 @@ static void __attribute__((noreturn)) worker_main(int sock, Request *req, bool a
 	env_set(&env, &n, "XAUTHORITY", xauth);
 
 	prctl(PR_SET_CHILD_SUBREAPER, 1);
+	keychain_start(&a, env);
 	leader = fork();
 	if (leader == 0)
 		session_child(&a, env, xauth, go + 1);

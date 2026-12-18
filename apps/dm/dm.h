@@ -21,6 +21,9 @@
 #define DM_SERVICE "g4-dm"
 #define DM_SERVICE_AUTO "g4-dm-autologin"
 
+/* The login keychain's service (g4linux/keychain), started at login when it's installed. */
+#define KEYCHAIND "/usr/libexec/g4-keychaind"
+
 #define COOKIE_LEN 16
 #define NAME_MAX_LEN 64           /* the longest account name taken */
 

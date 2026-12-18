@@ -78,8 +78,8 @@ pack g4linux/music "g4-music-@PV@.tar.gz" "$ROOT/apps" music
 pack g4linux/text "g4-text-@PV@.tar.gz" "$ROOT/apps" text
 pack g4linux/notes "g4-notes-@PV@.tar.gz" "$ROOT/apps" notes
 pack g4linux/reminders "g4-reminders-@PV@.tar.gz" "$ROOT/apps" reminders
-pack g4linux/calendar "g4-calendar-@PV@.tar.gz" "$ROOT/apps" calendar dav
-pack g4linux/contacts "g4-contacts-@PV@.tar.gz" "$ROOT/apps" contacts dav
+pack g4linux/calendar "g4-calendar-@PV@.tar.gz" "$ROOT/apps" calendar dav keychain
+pack g4linux/contacts "g4-contacts-@PV@.tar.gz" "$ROOT/apps" contacts dav keychain
 pack g4linux/today "g4-today-@PV@.tar.gz" "$ROOT/apps" today
 pack g4linux/photos "g4-photos-@PV@.tar.gz" "$ROOT/apps" photos
 pack g4linux/videos "g4-videos-@PV@.tar.gz" "$ROOT/apps" videos
@@ -96,8 +96,10 @@ pack g4linux/savers "g4-savers-@PV@.tar.gz" "$ROOT/apps" savers
 pack g4linux/polkit-agent "g4-polkit-agent-@PV@.tar.gz" "$ROOT/apps" polkit
 pack g4linux/wm "g4-wm-@PV@.tar.gz" "$ROOT/apps" wm
 pack g4linux/dm "g4-dm-@PV@.tar.gz" "$ROOT/apps" dm
-pack g4linux/mail "g4-mail-@PV@.tar.gz" "$ROOT/apps" mail
-pack g4linux/settings "g4-settings-@PV@.tar.gz" "$ROOT/apps" settings
+pack g4linux/mail "g4-mail-@PV@.tar.gz" "$ROOT/apps" mail keychain
+pack g4linux/settings "g4-settings-@PV@.tar.gz" "$ROOT/apps" settings keychain
+# The login keychain and Passwords (Mail, Calendar, Contacts and Settings carry its client too).
+pack g4linux/keychain "g4-keychain-@PV@.tar.gz" "$ROOT/apps" keychain passwords
 pack g4linux/activity "g4-activity-@PV@.tar.gz" "$ROOT/apps" activity
 pack g4linux/archive "g4-archive-@PV@.tar.gz" "$ROOT/apps" archive
 # The AirPort Extreme's firmware: cut from Broadcom's driver, as Gentoo does.

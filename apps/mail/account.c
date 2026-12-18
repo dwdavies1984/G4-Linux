@@ -10,7 +10,8 @@
  * certificate. Only HTTPS is used: settings fetched in the clear could send your
  * password to someone else's server.
  *
- * Passwords: in the Secret Service (a keyring) when Mail is built with libsecret
+ * Passwords: in the login keychain (g4linux/keychain) when its service runs in this
+ * session; else in the Secret Service (a keyring) when Mail is built with libsecret
  * and one is running; otherwise in ~/.local/share/g4linux/mail/passwords, a file
  * only you can read (mode 600, in a folder only you can open). That file isn't
  * encrypted: anything running as you could read it, as it could read your mail. */
@@ -19,6 +20,9 @@
 #include <glib/gstdio.h>
 #ifdef HAVE_LIBSECRET
 #include <libsecret/secret.h>
+#endif
+#ifdef HAVE_KEYCHAIN
+#include "kc-client.h"
 #endif
 
 GPtrArray *accounts;
@@ -717,8 +721,25 @@ static gboolean pw_write(GHashTable *t, GError **err)
 
 static GMutex pw_lock;
 
+#ifdef HAVE_KEYCHAIN
+/* The login keychain, when its service runs: there and nowhere else (it moved the old
+ * file's passwords in at its first unlock). Locked, a password reads as missing. */
+static gboolean keychain_ok(void)
+{
+	return kc_state() >= 0;
+}
+#endif
+
 gboolean secret_store(const char *id, const char *password, GError **err)
 {
+#ifdef HAVE_KEYCHAIN
+	if (keychain_ok()) {
+		int r = kc_set("mail", id, "", "Mail account", password);
+		if (r != KC_OK)
+			g_set_error(err, G_IO_ERROR, G_IO_ERROR_FAILED, "The password couldn’t be kept: %s.", kc_strerror(r));
+		return r == KC_OK;
+	}
+#endif
 #ifdef HAVE_LIBSECRET
 	if (keyring_ok()) {
 		char *label = g_strdup_printf("Mail account %s", id);
@@ -739,6 +760,14 @@ gboolean secret_store(const char *id, const char *password, GError **err)
 
 char *secret_lookup(const char *id)
 {
+#ifdef HAVE_KEYCHAIN
+	if (keychain_ok()) {
+		char *s = kc_get("mail", id, "", NULL);
+		char *r = g_strdup(s);
+		kc_free_secret(s);
+		return r;
+	}
+#endif
 #ifdef HAVE_LIBSECRET
 	if (keyring_ok()) {
 		char *p = secret_password_lookup_sync(schema(), NULL, NULL, "account", id, NULL);
@@ -758,6 +787,12 @@ char *secret_lookup(const char *id)
 
 void secret_forget(const char *id)
 {
+#ifdef HAVE_KEYCHAIN
+	if (keychain_ok()) {
+		kc_delete("mail", id, "");
+		return;
+	}
+#endif
 #ifdef HAVE_LIBSECRET
 	if (keyring_ok()) {
 		secret_password_clear_sync(schema(), NULL, NULL, "account", id, NULL);
@@ -774,6 +809,10 @@ void secret_forget(const char *id)
 
 const char *secret_where(void)
 {
+#ifdef HAVE_KEYCHAIN
+	if (keychain_ok())
+		return "Your password is kept in your login keychain (Passwords).";
+#endif
 #ifdef HAVE_LIBSECRET
 	if (keyring_ok())
 		return "Your password is kept in your keyring.";

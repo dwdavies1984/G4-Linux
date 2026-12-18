@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="project">
+		<name>G4 Linux</name>
+	</maintainer>
+	<longdescription>The login keychain (g4-keychaind, unlocked at login with the login password) and Passwords, G4 Linux's Keychain Access</longdescription>
+</pkgmetadata>

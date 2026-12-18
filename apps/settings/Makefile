@@ -24,6 +24,14 @@ APP_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(APP_PKGS))
 APP_LIBS := $(shell $(PKG_CONFIG) --libs $(APP_PKGS)) -lutil -lm
 DAEMON_LIBS := $(shell $(PKG_CONFIG) --libs $(DAEMON_PKGS)) -lm
 
+# The login keychain's client (g4linux/keychain): from the source tree, or as installed.
+# Without it, a password change leaves the keychain to offer an update at the next login.
+KC_DIR ?= $(firstword $(wildcard ../keychain /usr/share/g4linux/keychain))
+ifneq ($(KC_DIR),)
+KC_OBJ = kc-client.o
+DEFS += -DHAVE_KEYCHAIN -I$(KC_DIR)
+endif
+
 SHARED = apply.c kv.c appearance.c
 APP_SRC = main.c ui.c util.c passwd.c pane-general.c pane-desktop.c pane-displays.c pane-sound.c pane-input.c \
 	pane-energy.c pane-lock.c pane-users.c pane-wifi.c pane-datetime.c pane-update.c
@@ -35,8 +43,11 @@ all: g4-settings g4-settingsd g4-settings-helper libg4-appearance.so
 $(APP_OBJ) $(SHARED_OBJ) settingsd.o: %.o: %.c settings.h apply.h kv.h volume.h appearance.h Makefile
 	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) $(DEFS) $(APP_CFLAGS) -c -o $@ $<
 
-g4-settings: $(APP_OBJ) $(SHARED_OBJ)
-	$(CC) $(WARN) $(CFLAGS) $(LDFLAGS) -o $@ $(APP_OBJ) $(SHARED_OBJ) $(APP_LIBS)
+g4-settings: $(APP_OBJ) $(SHARED_OBJ) $(KC_OBJ)
+	$(CC) $(WARN) $(CFLAGS) $(LDFLAGS) -o $@ $(APP_OBJ) $(SHARED_OBJ) $(KC_OBJ) $(APP_LIBS)
+
+kc-client.o: $(KC_DIR)/kc-client.c $(KC_DIR)/kc-client.h
+	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) -c -o $@ $<
 
 g4-settingsd: settingsd.o $(SHARED_OBJ)
 	$(CC) $(WARN) $(CFLAGS) $(LDFLAGS) -o $@ settingsd.o $(SHARED_OBJ) $(DAEMON_LIBS)

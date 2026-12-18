@@ -9,6 +9,16 @@
 #ifdef HAVE_LIBSECRET
 #include <libsecret/secret.h>
 #endif
+#ifdef HAVE_KEYCHAIN
+#include "kc-client.h"
+
+/* The login keychain (g4linux/keychain), when its service runs: there and nowhere else
+ * (it moved account-passwords in at its first unlock). Locked, a password reads as missing. */
+static gboolean keychain_ok(void)
+{
+	return kc_state() >= 0;
+}
+#endif
 
 static const struct {
 	const char *name, *key, *caldav, *carddav, *help;
@@ -244,6 +254,10 @@ static gboolean password_file_save(GKeyFile *k, GError **err)
 
 const char *password_where(void)
 {
+#ifdef HAVE_KEYCHAIN
+	if (keychain_ok())
+		return "Passwords are kept in your login keychain (Passwords).";
+#endif
 #ifdef HAVE_LIBSECRET
 	if (keyring_works != 0 && keyring_running())
 		return "Passwords are kept in your keyring.";
@@ -254,6 +268,14 @@ const char *password_where(void)
 
 char *password_get(const char *id)
 {
+#ifdef HAVE_KEYCHAIN
+	if (keychain_ok()) {
+		char *s = kc_get("account", id, "", NULL);
+		char *r = g_strdup(s);
+		kc_free_secret(s);
+		return r;
+	}
+#endif
 #ifdef HAVE_LIBSECRET
 	if (keyring_works != 0 && keyring_running()) {
 		GError *e = NULL;
@@ -277,6 +299,14 @@ char *password_get(const char *id)
 
 gboolean password_set(const char *id, const char *password, GError **err)
 {
+#ifdef HAVE_KEYCHAIN
+	if (keychain_ok()) {
+		int r = kc_set("account", id, "", "Calendar and Contacts account", password);
+		if (r != KC_OK)
+			g_set_error(err, G_IO_ERROR, G_IO_ERROR_FAILED, "The password couldn't be kept: %s.", kc_strerror(r));
+		return r == KC_OK;
+	}
+#endif
 #ifdef HAVE_LIBSECRET
 	if (keyring_works != 0 && keyring_running()) {
 		GError *e = NULL;
@@ -304,6 +334,12 @@ gboolean password_set(const char *id, const char *password, GError **err)
 
 void password_forget(const char *id)
 {
+#ifdef HAVE_KEYCHAIN
+	if (keychain_ok()) {
+		kc_delete("account", id, "");
+		return;
+	}
+#endif
 #ifdef HAVE_LIBSECRET
 	if (keyring_works != 0 && keyring_running())
 		secret_password_clear_sync(&schema, NULL, NULL, "account", id, NULL);

@@ -96,6 +96,11 @@ fi
 ) &
 shell=$!
 
+# The login keychain (g4linux/keychain): if its password isn't this login's (changed with
+# root's passwd, say), Passwords offers to update it or make a new one, as the Mac does.
+# It says nothing otherwise.
+command -v g4-passwords >/dev/null && ( sleep 4; exec g4-passwords --check-keychain ) > /dev/null 2>&1 &
+
 # Tests in the emulator: "g4linux.open=PROGRAM" on the kernel's command line
 # opens PROGRAM once the desktop is up (commas stand for spaces).
 open=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^g4linux\.open=//p' | head -n 1 | tr ',' ' ')

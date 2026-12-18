@@ -61,6 +61,7 @@ RDEPEND="
 	x11-misc/xdg-utils
 	x11-misc/xdg-user-dirs
 	g4linux/lock
+	g4linux/keychain
 	g4linux/savers
 	x11-misc/xclip
 	media-gfx/scrot

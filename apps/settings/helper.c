@@ -18,6 +18,8 @@
  *   keyboard LAYOUT            the login screen's and console's keyboard (g4-setup --keyboard)
  *   auto-update on|off         /etc/g4linux/update.conf's AUTO_UPDATE= (Software Update keeps the
  *                              Mac up to date by itself: /etc/cron.daily/g4-auto-update reads it)
+ *   wifi-password NAME         a Wi-Fi network's password as iwd keeps it, to standard output,
+ *                              for Passwords' Show (an administrator's password asked each time)
  *
  * Plain C and libc: nothing a caller's environment can reach (it's cleared; pkexec
  * clears it too). Every argument is checked strictly before anything is done; other
@@ -55,6 +57,7 @@
 #define PICTURES ROOT "/var/lib/g4linux/pictures"
 #define LOGIN_WALLPAPERS ROOT "/var/lib/g4linux/login-wallpapers"
 #define BACKLIGHT ROOT "/sys/class/backlight"
+#define IWD_DIR ROOT "/var/lib/iwd"
 /* Ordinary accounts' uids, as /etc/login.defs has them (the forge VM's tests start lower). */
 #ifndef FIRST_UID
 #define FIRST_UID 1000
@@ -90,7 +93,8 @@ static __attribute__((noreturn)) void usage(void)
 	fputs("usage: pkexec g4-settings-helper timezone ZONE | network-time on|off | set-time SECONDS |\n"
 	      "         autologin on|off | real-name NAME | picture < PNG | picture-remove |\n"
 	      "         login-wallpaper < PNG | login-wallpaper-remove |\n"
-	      "         brightness DEVICE LEVEL | keyboard LAYOUT | auto-update on|off\n", stderr);
+	      "         brightness DEVICE LEVEL | keyboard LAYOUT | auto-update on|off |\n"
+	      "         wifi-password NAME\n", stderr);
 	exit(2);
 }
 
@@ -655,6 +659,51 @@ static void keyboard(const char *layout)
 		fail("g4-setup didn't change the keyboard");
 }
 
+/* A Wi-Fi network's password, as iwd keeps it: /var/lib/iwd/NAME.psk, root's alone.
+ * The file is named for the network where its name is only letters, digits, spaces, _ and
+ * -; otherwise "=" and the name's bytes in hex (iwd's rule). Only [Security]'s Passphrase
+ * is read, and it goes to standard output, nowhere else. */
+static void wifi_password(const char *name)
+{
+	size_t n = strlen(name);
+	if (n == 0 || n > 32)
+		fail("that isn't a Wi-Fi network's name");
+	bool plain = true;
+	for (size_t i = 0; i < n; i++) {
+		unsigned char c = (unsigned char)name[i];
+		if (!(isascii(c) && (isalnum(c) || c == ' ' || c == '_' || c == '-')))
+			plain = false;
+	}
+	char file[80], path[PATH_MAX];
+	if (plain) {
+		snprintf(file, sizeof file, "%s", name);
+	} else {
+		file[0] = '=';
+		for (size_t i = 0; i < n; i++)
+			snprintf(file + 1 + 2 * i, 3, "%02x", (unsigned char)name[i]);
+	}
+	snprintf(path, sizeof path, IWD_DIR "/%s.psk", file);
+	int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	FILE *f = fd >= 0 ? fdopen(fd, "r") : NULL;
+	if (!f)
+		fail("no password is kept for that network");
+	char line[600];
+	bool security = false, found = false;
+	while (!found && fgets(line, sizeof line, f)) {
+		line[strcspn(line, "\r\n")] = 0;
+		if (line[0] == '[')
+			security = !strcmp(line, "[Security]");
+		else if (security && !strncmp(line, "Passphrase=", 11)) {
+			printf("%s\n", line + 11);
+			found = true;
+		}
+	}
+	explicit_bzero(line, sizeof line);
+	fclose(f);
+	if (!found)
+		fail("iwd keeps only a key for that network, not its password");
+}
+
 int main(int argc, char **argv)
 {
 	/* Who asked (pkexec's word), then nothing more from whoever started it: not its
@@ -672,7 +721,7 @@ int main(int argc, char **argv)
 	struct { const char *op; int args; } ops[] = {
 		{"timezone", 1}, {"network-time", 1}, {"set-time", 1}, {"autologin", 1}, {"real-name", 1},
 		{"picture", 0}, {"picture-remove", 0}, {"brightness", 2}, {"keyboard", 1}, {"auto-update", 1},
-		{"login-wallpaper", 0}, {"login-wallpaper-remove", 0},
+		{"login-wallpaper", 0}, {"login-wallpaper-remove", 0}, {"wifi-password", 1},
 	};
 	int want = -1;
 	for (size_t i = 0; i < sizeof ops / sizeof *ops; i++)
@@ -708,5 +757,7 @@ int main(int argc, char **argv)
 		keyboard(a);
 	else if (!strcmp(op, "auto-update"))
 		auto_update(on);
+	else if (!strcmp(op, "wifi-password"))
+		wifi_password(a);
 	return 0;
 }

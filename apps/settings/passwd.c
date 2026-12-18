@@ -19,6 +19,9 @@
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
+#ifdef HAVE_KEYCHAIN
+#include "kc-client.h"
+#endif
 
 typedef struct {
 	int fd;
@@ -64,6 +67,30 @@ static char *said(Passwd *p)
 	return g_string_free(s, FALSE);
 }
 
+#ifdef HAVE_KEYCHAIN
+/* The login keychain follows the login password: its master key re-wrapped with the new
+ * one (docs/park/keychain.md). On a thread, as it takes scrypt twice (a second or so on a
+ * G4). If the keychain's password already differed, it's left as it is, and the next
+ * login offers to update it. Neither password is written anywhere. */
+typedef struct {
+	char *old_pw, *new_pw;
+} Rewrap;
+
+static gpointer rewrap(gpointer u)
+{
+	Rewrap *r = u;
+	int rc = kc_passwd(r->old_pw, r->new_pw);
+	if (rc != KC_OK && rc != KC_NOSERVICE && rc != KC_NONE)
+		g_message("the keychain's password wasn't changed with the login password: %s", kc_strerror(rc));
+	explicit_bzero(r->old_pw, strlen(r->old_pw));
+	explicit_bzero(r->new_pw, strlen(r->new_pw));
+	g_free(r->old_pw);
+	g_free(r->new_pw);
+	g_free(r);
+	return NULL;
+}
+#endif
+
 static void finish(Passwd *p, gboolean ok, const char *why)
 {
 	if (p->io)
@@ -74,6 +101,14 @@ static void finish(Passwd *p, gboolean ok, const char *why)
 	if (p->fd >= 0)
 		close(p->fd);
 	p->fd = -1;
+#ifdef HAVE_KEYCHAIN
+	if (ok && p->old_pw && p->new_pw) {
+		Rewrap *r = g_new(Rewrap, 1);
+		r->old_pw = g_strdup(p->old_pw);
+		r->new_pw = g_strdup(p->new_pw);
+		g_thread_unref(g_thread_new("keychain", rewrap, r));
+	}
+#endif
 	forget(&p->old_pw);
 	forget(&p->new_pw);
 	g_autofree char *text = why ? g_strdup(why) : said(p);

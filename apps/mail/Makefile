@@ -25,6 +25,13 @@ PKGS += gmodule-2.0
 DEFS += -DHAVE_WEBKIT -DMAIL_WEB_MODULE='"$(LIBDIR)/g4-mail/g4-mail-web.so"'
 WEB = g4-mail-web.so
 endif
+# The login keychain's client (g4linux/keychain): from the source tree, or as installed.
+# With it, passwords are kept in the login keychain whenever its service runs.
+KC_DIR ?= $(firstword $(wildcard ../keychain /usr/share/g4linux/keychain))
+ifneq ($(KC_DIR),)
+DEFS += -DHAVE_KEYCHAIN -I$(KC_DIR)
+KC_OBJ = kc-client.o
+endif
 ifeq ($(LIBSECRET),1)
 PKGS += libsecret-1
 BASE += libsecret-1
@@ -40,8 +47,11 @@ OBJ = $(CORE:.c=.o) $(UI:.c=.o)
 
 all: g4-mail $(WEB)
 
-g4-mail: $(OBJ)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) $(LDLIBS)
+g4-mail: $(OBJ) $(KC_OBJ)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) $(KC_OBJ) $(LDLIBS)
+
+kc-client.o: $(KC_DIR)/kc-client.c $(KC_DIR)/kc-client.h
+	$(CC) $(CFLAGS) -c -o $@ $<
 
 $(OBJ) test.o: mail.h Makefile
 viewer.o: web.h
@@ -52,8 +62,8 @@ g4-mail-web.so: web.c web.h Makefile
 		$(shell $(PKG_CONFIG) --libs webkit2gtk-4.1 gmodule-2.0)
 
 # The tests: test.c stands in for the window.
-mail-test: $(CORE:.c=.o) test.o
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(CORE:.c=.o) test.o $(LDLIBS)
+mail-test: $(CORE:.c=.o) test.o $(KC_OBJ)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(CORE:.c=.o) test.o $(KC_OBJ) $(LDLIBS)
 
 check: mail-test
 	./mail-test mime

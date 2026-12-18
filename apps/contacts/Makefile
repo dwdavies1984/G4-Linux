@@ -21,14 +21,25 @@ endif
 override CFLAGS += -std=gnu11 -Wall -Wextra $(shell $(PKG_CONFIG) --cflags $(PKGS))
 LDLIBS += $(shell $(PKG_CONFIG) --libs $(PKGS))
 
+# The login keychain's client (g4linux/keychain): from the source tree, or as installed.
+# With it, passwords are kept in the login keychain whenever its service runs.
+KC_DIR ?= $(firstword $(wildcard ../keychain /usr/share/g4linux/keychain))
+ifneq ($(KC_DIR),)
+override CFLAGS += -DHAVE_KEYCHAIN -I$(KC_DIR)
+KC_OBJ = kc-client.o
+endif
+
 SRC = main.c vcard.c store.c window.c card.c prefs.c
 DAV = accounts.c http.c sync.c accounts-ui.c
 OBJ = $(SRC:.c=.o) $(DAV:%.c=dav-%.o)
 
 all: g4-contacts
 
-g4-contacts: $(OBJ)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) $(LDLIBS)
+g4-contacts: $(OBJ) $(KC_OBJ)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) $(KC_OBJ) $(LDLIBS)
+
+kc-client.o: $(KC_DIR)/kc-client.c $(KC_DIR)/kc-client.h
+	$(CC) $(CFLAGS) -c -o $@ $<
 
 $(SRC:.c=.o): contacts.h ../dav/dav.h Makefile
 
@@ -43,6 +54,6 @@ install: g4-contacts
 	install -m 644 g4-contacts.svg $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/g4-contacts.svg
 
 clean:
-	rm -f g4-contacts $(OBJ)
+	rm -f g4-contacts $(OBJ) kc-client.o
 
 .PHONY: all install clean

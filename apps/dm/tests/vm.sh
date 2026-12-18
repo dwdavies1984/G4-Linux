@@ -79,8 +79,12 @@ build)
 	sed -i "s|#define DATA \"/usr/share/g4linux\"|#define DATA \"$T/share/g4linux\"|" $T/shell/g4-login.c
 	(cd $T/shell && gcc -O2 -g -std=gnu11 -Wall -Wextra $(pkg-config --cflags gtk+-3.0 x11) -o g4-login g4-login.c \
 		$(pkg-config --libs gtk+-3.0 x11) -lm 2>&1 | grep -E "warning|error")
+	# the login keychain's service and command, for the keychain test (g4linux/keychain)
+	mkdir -p $T/keychain && cp -a "$REPO"/apps/keychain/. $T/keychain/
+	(cd $T/keychain && make -s clean && make -s CFLAGS="-O2 -g" 2>&1 | grep -E "warning|error")
 	sudo install -m 755 $T/build/g4-dm $T/shell/g4-login "$REPO"/apps/dm/tests/session.sh "$REPO"/apps/dm/tests/power.sh \
-		"$REPO"/apps/dm/tests/bad-greeter.sh "$REPO"/apps/dm/tests/pam-daemon.sh $T/bin/
+		"$REPO"/apps/dm/tests/bad-greeter.sh "$REPO"/apps/dm/tests/pam-daemon.sh \
+		$T/keychain/g4-keychaind $T/keychain/g4-keychain $T/bin/
 	ls -la $T/bin | awk 'NR > 1 {print $1, $5, $9}' ;;
 test)
 	shift; exec sudo bash "$REPO"/apps/dm/tests/tests.sh "$@" ;;

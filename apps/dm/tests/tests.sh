@@ -28,6 +28,9 @@
 #     users        two accounts: the row of pictures, a wrong and the right password for each
 #     daemon       in the background as OpenRC runs it: the PID file, only one at a time
 #     logcap       a session log past 4 MB is cut back (takes a minute)
+#     keychain     the login keychain: the password handed over on a pipe, the service as
+#                  the account, unlocked, and gone at logout (g4-keychaind stands at
+#                  /usr/libexec for the test, then is taken away)
 set -u
 REPO=$(cd "$(dirname "$0")/../../.." && pwd)
 T=/tmp/g4dm
@@ -901,9 +904,46 @@ t_logcap() {
 	finish
 }
 
+t_keychain() {
+	local kd=/usr/libexec/g4-keychaind home=/home/$U/.local/share/g4linux
+	local klog=$home/keychain.log kp
+	if [ ! -x $B/g4-keychaind ]; then bad "g4-keychaind isn't built (vm.sh build)"; return; fi
+	if [ -e $kd ]; then bad "$kd is there already: left alone"; return; fi
+	install -m 755 $B/g4-keychaind $kd
+	rm -f $home/keychain.db $home/keychain.log
+	write_conf
+	start_dm
+	if ! wait_until 40 greeter_up; then bad "the login window didn't appear"; rm -f $kd; tidy; return; fi
+	if ! login_ok; then bad "the session didn't start"; rm -f $kd; tidy; return; fi
+	wait_until 20 grep -q "ready (unlocked)" $klog
+	kp=$(pgrep -u $U -x g4-keychaind)
+	check "the keychain service runs as the account" test -n "$kp" -a "$(stat -c %U /proc/$kp 2>/dev/null)" = $U
+	check "it made the keychain with the login password, unlocked" sh -c "grep -q 'a new keychain' $klog && grep -q 'ready (unlocked)' $klog"
+	check "the password isn't in its arguments" sh -c "! tr '\\0' ' ' < /proc/$kp/cmdline | grep -qF -- '$PASS'"
+	check "nor in its environment" sh -c "! grep -qaF -- '$PASS' /proc/$kp/environ"
+	check "its standard input is no longer the pipe" sh -c "readlink /proc/$kp/fd/0 | grep -q /dev/null"
+	check "the account's other programs can't read its memory (not dumpable)" \
+		sh -c "! runuser -u $U -- cat /proc/$kp/environ > /dev/null 2>&1"
+	check "the account's programs find it unlocked" \
+		test "$(runuser -u $U -- env XDG_RUNTIME_DIR=/run/user/$UID_T $B/g4-keychain status 2>&1)" = unlocked
+	check "its file is the account's, 0600" test "$(stat -c '%U %a' $home/keychain.db)" = "$U 600"
+	logout_ok
+	check "the service went at logout, its keys forgotten" sh -c "! pgrep -u $U -x g4-keychaind > /dev/null && grep -q 'keys forgotten' $klog"
+	if login_ok; then
+		wait_until 20 grep -q "unlocked at login" $klog
+		check "the next login: the same keychain, unlocked with the password" grep -q "unlocked at login" $klog
+		logout_ok
+	else
+		bad "the second session didn't start"
+	fi
+	check "the password is in no log" sh -c "! grep -qF -- '$PASS' $O/dm.log $O/dm.out $klog /home/$U/.local/share/g4linux/session.log"
+	finish
+	rm -f $kd
+}
+
 # ---- Running them ----
 
-all="cycle wrong faillock refused basic autologin live greeter-kill give-up x-kill dm-kill sigterm bad-greeter xhost power users daemon logcap"
+all="cycle wrong faillock refused basic autologin live greeter-kill give-up x-kill dm-kill sigterm bad-greeter xhost power users daemon logcap keychain"
 [ "$(id -u)" = 0 ] || { echo "tests.sh: run as root (vm.sh test)"; exit 2; }
 [ -x $B/g4-dm ] || { echo "tests.sh: build first (vm.sh build)"; exit 2; }
 for name in ${@:-$all}; do
