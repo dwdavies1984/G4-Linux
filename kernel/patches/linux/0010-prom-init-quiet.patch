@@ -46,7 +46,7 @@ the screen until the graphics driver took over. A panic's reason is still writte
  	prom_print(reason);
  	/* Do not call exit because it clears the screen on pmac
  	 * it also causes some sort of double-fault on early pmacs */
-@@ -2294,6 +2304,31 @@
+@@ -2294,6 +2304,34 @@
  #define prom_find_mmu()
  #endif
  
@@ -59,7 +59,10 @@ the screen until the graphics driver took over. A panic's reason is still writte
 +	const char *p = prom_cmd_line;
 +	int l;
 +
-+	if (IS_ENABLED(CONFIG_CMDLINE_FORCE) || (long)prom.chosen <= 0)
++	/* (Not "(long)prom.chosen > 0", as early_cmdline_parse() has it: Open
++	 * Firmware's phandles can be addresses high in memory, negative as a
++	 * long, and with that test the emulated Mac's arguments went unread.) */
++	if (IS_ENABLED(CONFIG_CMDLINE_FORCE) || !PHANDLE_VALID(prom.chosen))
 +		return;
 +	l = prom_getprop(prom.chosen, "bootargs", prom_cmd_line, COMMAND_LINE_SIZE - 1);
 +	if (l < 0)
@@ -78,7 +81,7 @@ the screen until the graphics driver took over. A panic's reason is still writte
  static void __init prom_init_stdout(void)
  {
  	char *path = of_stdout_device;
-@@ -3289,6 +3324,7 @@
+@@ -3289,6 +3327,7 @@
  	/*
  	 * Init prom stdout device
  	 */

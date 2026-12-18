@@ -3,6 +3,8 @@
 # 7.3.9-r1 (G4 Linux 27): the desktops' drivers as modules (35-desktops.config), file
 #     capabilities kept (EXT4_FS_SECURITY, SQUASHFS_XATTR), and a second flavour,
 #     g4linux-kernel-smp, for the dual Power Macs.
+# 7.3.9-r2: a quiet start says nothing before the splash: prom_init now reads the boot
+#     arguments (0010 used a phandle test that skipped /chosen on a Mac).
 # r7: the root cause of r6's oops: a fence found already passed let go of its channel (0009).
 #     And each revision is now its own kernel (7.3.8-g4linux-r7) in its own slot, so an
 #     update keeps the one before in GRUB's menu, as a new version always did.
