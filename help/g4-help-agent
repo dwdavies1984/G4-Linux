@@ -24,7 +24,7 @@ A session ends when its owner presses Stop, when the team ends it, or after four
 until then it carries on if the Mac restarts. What the owner is shown (its state, the
 team's notes, and every command run) stays in /var/lib/g4-help until the next session.
 """
-import base64, hashlib, http.client, io, json, os, re, select, signal, ssl, subprocess, sys, tempfile, time
+import base64, hashlib, http.client, io, json, os, re, select, signal, socket, ssl, subprocess, sys, tempfile, time
 import urllib.error, urllib.parse, urllib.request
 
 KEY = os.environ.get("G4_HELP_KEY", "/usr/share/g4linux/keys/g4linux-help.pub")
@@ -59,6 +59,11 @@ def write(path, text, mode=0o644):
         os.fsync(f.fileno())
     os.chmod(tmp, mode)
     os.replace(tmp, path)
+
+
+def say(text):
+    """A line in agent.log (the agent's own output, when it runs in the background)."""
+    print(time.strftime("%Y-%m-%d %H:%M:%S"), text, flush=True)
 
 
 def append(path, *fields):
@@ -97,6 +102,10 @@ class Link:
     a session waited. Certificates are checked as urllib checks them (the default context)."""
 
     IDLE = 25           # seconds: a connection left longer is not trusted to be open still
+    WAIT = 30           # seconds: the most a connect, or any one read, may take; after that
+                        # the connection is given up and a new one made at the next poll (a
+                        # connection that died without a word, Wi-Fi or a router dropping it,
+                        # would otherwise hold the agent)
 
     def __init__(self):
         self.conn, self.host, self.used = None, None, 0.0
@@ -117,8 +126,16 @@ class Link:
             fresh = self.conn is None or self.host != host or time.time() - self.used > self.IDLE
             if fresh:
                 self.close()
-                self.conn = http.client.HTTPSConnection(host[0], host[1], timeout=60,
+                self.conn = http.client.HTTPSConnection(host[0], host[1], timeout=self.WAIT,
                                                         context=ssl.create_default_context())
+                # (G4_HELP_CONNECT=HOST:PORT: the connection made to HOST:PORT, still to
+                # the website by name and certificate: a stand-in network, for tests.)
+                via = os.environ.get("G4_HELP_CONNECT")
+                if via:
+                    h, _, p = via.rpartition(":")
+                    self.conn._tunnel_host = None
+                    self.conn.sock = ssl.create_default_context().wrap_socket(
+                        socket.create_connection((h, int(p)), self.WAIT), server_hostname=host[0])
                 self.host = host
             try:
                 self.conn.request(method, path, body=data, headers=headers)
@@ -340,20 +357,27 @@ class Agent:
         os.set_blocking(self.wake, False)
         os.set_blocking(w, False)
         signal.set_wakeup_fd(w)
-        busy, failures, sid = 0.0, 0, self.s["id"]
+        busy, failures, sid, lost = 0.0, 0, self.s["id"], 0.0
         shown, shown_at = None, 0.0      # what the state file last said, and when
         state(status="connecting", error="", running="")
         try:
             while not (self.ending or self.leaving) and time.time() < self.s["expires"]:
                 try:
                     r = self.call("GET", f"/poll?id={sid}&after={self.s['after']}")
+                    if failures:
+                        say(f"the website answers again, after {failures} tries and {time.time() - lost:.0f} s")
                     failures = 0
                 except Gone:
                     break
                 except (urllib.error.URLError, OSError, ValueError) as e:
                     failures += 1
+                    why = str(getattr(e, "reason", e))[:200]
+                    if failures == 1:
+                        lost = time.time()
+                    if failures == 1 or failures % 10 == 0:
+                        say(f"no answer from the website ({why}): trying again, {failures} so far")
                     shown = None                 # (so "connected" is written again after)
-                    state(status="reconnecting", error=str(getattr(e, "reason", e))[:200])
+                    state(status="reconnecting", error=why)
                     self.nap(min(30, 3 * failures))
                     continue
                 if r.get("ended"):
