@@ -1,0 +1,24 @@
+G4 Linux: "INIT: version 3.15 booting" and "INIT: Entering runlevel: 3" go to syslog only,
+not the console, for a start-up that shows nothing but G4 Linux's boot screen (they were
+the only lines on the screen between the start-up program and OpenRC, quiet or not, and
+init has no option to leave them out: the kernel keeps "quiet" for itself).
+--- a/src/init.c
++++ b/src/init.c
+@@ -2700,7 +2700,7 @@
+ 			break;
+ 	}
+ 	if (loglevel > 0) {
+-		initlog(L_VB, "Entering runlevel: %c", runlevel);
++		initlog(L_SY, "Entering runlevel: %c", runlevel);
+ 		wrote_utmp_rlevel = 0;
+ 		wrote_wtmp_rlevel = 0;
+ 		write_utmp_wtmp("runlevel", "~~", runlevel + 256 * oldlevel, RUN_LVL, "~");
+@@ -2939,7 +2939,7 @@
+   	/*
+ 	 *	Say hello to the world
+ 	 */
+-  	initlog(L_CO, bootmsg, "booting");
++  	initlog(L_SY, bootmsg, "booting");
+ 
+   	/*
+ 	 *	See if we have to start an emergency shell.

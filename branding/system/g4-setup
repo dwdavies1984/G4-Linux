@@ -129,6 +129,17 @@ settings() {
 		unservice netmount default
 	fi
 	keymap_service
+	# A quiet start-up, under G4 Linux's boot screen: OpenRC shows only errors (rc_quiet:
+	# its banner, each "* Starting ..." and its warnings went to the screen before the
+	# boot screen came, live CD and installed alike); and pkcs8_key_parser, built into
+	# G4 Linux's kernel, isn't asked for as a module (iwd's /usr/lib/modules-load.d/
+	# pkcs8.conf made modprobe say "could not insert ... Module already in kernel").
+	if [ -f "$R/etc/rc.conf" ]; then
+		sed -i '/^rc_quiet=/d' "$R/etc/rc.conf"
+		echo 'rc_quiet="YES"   # G4 Linux: only errors at start-up' >> "$R/etc/rc.conf"
+	fi
+	mkdir -p "$R/etc/modules-load.d"
+	echo "# G4 Linux: pkcs8_key_parser is built into the kernel, not a module to load." > "$R/etc/modules-load.d/pkcs8.conf"
 	local dm
 	# The login screen: g4-dm, G4 Linux's own (WDM only where an update hasn't yet
 	# brought g4-dm: a display manager that isn't there would leave no login screen).

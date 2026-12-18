@@ -1,0 +1,23 @@
+G4 Linux: the modules service asks modprobe for --verbose only when OpenRC isn't quiet
+(rc_quiet: EINFO_QUIET). With it, each module loaded at start-up printed "insmod
+/lib/modules/..." on the screen under G4 Linux's quiet boot.
+--- a/init.d/modules.in
++++ b/init.d/modules.in
+@@ -56,7 +56,7 @@
+ 		ebegin "Loading module $x"
+ 		case "$RC_UNAME" in
+ 			FreeBSD) kldload "$x"; rc=$? ;;
+-			Linux) modprobe --first-time --use-blacklist --verbose "$x"; rc=$? ;;
++			Linux) modprobe --first-time --use-blacklist $(yesno "$EINFO_QUIET" || echo --verbose) "$x"; rc=$? ;;
+ 			*) ;;
+ 		esac
+ 		eend
+@@ -120,7 +120,7 @@
+ 			[ -n "${args}" ] && break
+ 		done
+ 		[ -z "$args" ] && eval args=\$module_${xx}_args
+-		eval modprobe --first-time --use-blacklist --verbose "$x" "$args"
++		eval modprobe --first-time --use-blacklist $(yesno "$EINFO_QUIET" || echo --verbose) "$x" "$args"
+ 	done
+ 	[ -n "$list" ] && eend
+ 	return 0

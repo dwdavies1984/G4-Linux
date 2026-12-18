@@ -14,6 +14,9 @@ export PATH=/bin
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev 2>/dev/null
+# busybox's mount looks for /etc/mtab: with none, the loop mount of the system below said
+# "mount: /etc/mtab: No such file or directory" on the screen, quiet or not.
+mkdir -p /etc && ln -sf /proc/mounts /etc/mtab
 
 rescue() {
 	echo
