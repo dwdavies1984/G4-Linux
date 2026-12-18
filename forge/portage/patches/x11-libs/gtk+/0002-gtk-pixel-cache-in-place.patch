@@ -1,0 +1,194 @@
+G4 Linux: GtkPixelCache moves its content in place (GTK 3.24.52, X11)
+
+GtkTreeView, GtkTextView and GtkViewport draw through a pixel cache: an offscreen
+surface the size of the view plus a margin (64 px for lists). When a scroll step is
+longer than the margin (a wheel click is about 65-70 px), the cache moves the content
+it keeps to its new place through a temporary group: a surface the size of the cache
+and two composites, on every step. Upstream never pays that, because it repaints the
+whole view on every scroll; with 0001's copy it became most of what a list scroll costs.
+
+Here the cache's content moves inside its own surface with one XCopyArea (the X server
+handles the overlap), clipped to the pixels that stay valid, the same way 0001 moves a
+window's pixels. Other surfaces (not X pixmaps) keep the group. G4_GDK_BLIT=0 or
+G4_GDK_BLIT=split keeps upstream's way; G4_PIXEL_CACHE_EXTRA=N changes the default margin,
+for measuring only (a wider margin halves the moves but saves nothing more once a move is
+a copy).
+
+diff -ruN a/gtk/gtkpixelcache.c b/gtk/gtkpixelcache.c
+--- a/gtk/gtkpixelcache.c	2026-12-19 11:48:43
++++ b/gtk/gtkpixelcache.c	2026-12-19 11:48:43
+@@ -20,6 +20,13 @@
+ #include "gtkdebug.h"
+ #include "gtkprivate.h"
+ #include "gtkpixelcacheprivate.h"
++
++#include <stdlib.h>
++
++#ifdef GDK_WINDOWING_X11
++#include <cairo-xlib.h>
++#include <X11/Xlib.h>
++#endif
+ #include "gtkrenderbackgroundprivate.h"
+ #include "gtkstylecontextprivate.h"
+ 
+@@ -57,14 +64,111 @@
+   guint is_opaque : 1;
+ };
+ 
++/* G4 Linux: the cache's content moves inside its surface with one copy in
++ * the X server (XCopyArea, which handles the overlap), rather than through a
++ * temporary group: a surface the size of the cache and two composites, on
++ * every scroll step longer than the cache's margin.  See "scrolling by
++ * copying pixels" in gdk/gdkwindow.c; G4_GDK_BLIT=0 or G4_GDK_BLIT=split
++ * keeps upstream's way. */
++static gboolean
++g4_shift_enabled (void)
++{
++  static int on = -1;
++
++  if (G_UNLIKELY (on < 0))
++    {
++      const char *e = g_getenv ("G4_GDK_BLIT");
++
++      on = !(e != NULL && (g_str_equal (e, "0") || g_str_equal (e, "split")));
++    }
++
++  return on;
++}
++
++/* (For measuring: G4_PIXEL_CACHE_EXTRA=N makes the default margin N pixels.) */
++static guint
++g4_default_extra (void)
++{
++  static int extra = -1;
++
++  if (G_UNLIKELY (extra < 0))
++    {
++      const char *e = g_getenv ("G4_PIXEL_CACHE_EXTRA");
++
++      extra = e != NULL && atoi (e) > 0 ? atoi (e) : DEFAULT_EXTRA_SIZE;
++    }
++
++  return extra;
++}
++
++/* Moves the pixels of @surface that land in @dest from (-@dx, -@dy) away,
++ * in place.  FALSE: it can't (not an X pixmap): do it the usual way. */
++static gboolean
++g4_shift_in_place (cairo_surface_t *surface,
++                   cairo_region_t  *dest,
++                   int              dx,
++                   int              dy)
++{
++#ifdef GDK_WINDOWING_X11
++  cairo_rectangle_int_t ext, r;
++  double sx = 1, sy = 1;
++  XRectangle *rects;
++  XGCValues values;
++  Display *xdisplay;
++  Drawable drawable;
++  GC gc;
++  int i, n;
++
++  if (!g4_shift_enabled () ||
++      cairo_surface_get_type (surface) != CAIRO_SURFACE_TYPE_XLIB)
++    return FALSE;
++
++  n = cairo_region_num_rectangles (dest);
++  if (n == 0)
++    return TRUE;
++
++  cairo_surface_get_device_scale (surface, &sx, &sy);
++  cairo_surface_flush (surface);
++  xdisplay = cairo_xlib_surface_get_display (surface);
++  drawable = cairo_xlib_surface_get_drawable (surface);
++
++  rects = g_new (XRectangle, n);
++  for (i = 0; i < n; i++)
++    {
++      cairo_region_get_rectangle (dest, i, &r);
++      rects[i].x = r.x * sx;
++      rects[i].y = r.y * sy;
++      rects[i].width = r.width * sx;
++      rects[i].height = r.height * sy;
++    }
++  cairo_region_get_extents (dest, &ext);
++
++  values.graphics_exposures = False;
++  gc = XCreateGC (xdisplay, drawable, GCGraphicsExposures, &values);
++  XSetClipRectangles (xdisplay, gc, 0, 0, rects, n, Unsorted);
++  XCopyArea (xdisplay, drawable, drawable, gc,
++             (ext.x - dx) * sx, (ext.y - dy) * sy,
++             ext.width * sx, ext.height * sy,
++             ext.x * sx, ext.y * sy);
++  XFreeGC (xdisplay, gc);
++  g_free (rects);
++
++  cairo_surface_mark_dirty (surface);
++
++  return TRUE;
++#else
++  return FALSE;
++#endif
++}
++
+ GtkPixelCache *
+ _gtk_pixel_cache_new (void)
+ {
+   GtkPixelCache *cache;
+ 
+   cache = g_new0 (GtkPixelCache, 1);
+-  cache->extra_width = DEFAULT_EXTRA_SIZE;
+-  cache->extra_height = DEFAULT_EXTRA_SIZE;
++  cache->extra_width = g4_default_extra ();
++  cache->extra_height = g4_default_extra ();
+ 
+   return cache;
+ }
+@@ -95,8 +199,8 @@
+                                  guint          extra_width,
+                                  guint          extra_height)
+ {
+-  cache->extra_width = extra_width ? extra_width : DEFAULT_EXTRA_SIZE;
+-  cache->extra_height = extra_height ? extra_height : DEFAULT_EXTRA_SIZE;
++  cache->extra_width = extra_width ? extra_width : g4_default_extra ();
++  cache->extra_height = extra_height ? extra_height : g4_default_extra ();
+ }
+ 
+ void
+@@ -303,18 +407,23 @@
+                               cache->surface_y - new_surf_y);
+       cairo_region_intersect_rectangle (copy_region, &r);
+ 
+-      backing_cr = cairo_create (cache->surface);
+-      gdk_cairo_region (backing_cr, copy_region);
+-      cairo_set_operator (backing_cr, CAIRO_OPERATOR_SOURCE);
+-      cairo_clip (backing_cr);
+-      cairo_push_group (backing_cr);
+-      cairo_set_source_surface (backing_cr, cache->surface,
+-                                cache->surface_x - new_surf_x,
+-                                cache->surface_y - new_surf_y);
+-      cairo_paint (backing_cr);
+-      cairo_pop_group_to_source (backing_cr);
+-      cairo_paint (backing_cr);
+-      cairo_destroy (backing_cr);
++      if (!g4_shift_in_place (cache->surface, copy_region,
++                              cache->surface_x - new_surf_x,
++                              cache->surface_y - new_surf_y))
++        {
++          backing_cr = cairo_create (cache->surface);
++          gdk_cairo_region (backing_cr, copy_region);
++          cairo_set_operator (backing_cr, CAIRO_OPERATOR_SOURCE);
++          cairo_clip (backing_cr);
++          cairo_push_group (backing_cr);
++          cairo_set_source_surface (backing_cr, cache->surface,
++                                    cache->surface_x - new_surf_x,
++                                    cache->surface_y - new_surf_y);
++          cairo_paint (backing_cr);
++          cairo_pop_group_to_source (backing_cr);
++          cairo_paint (backing_cr);
++          cairo_destroy (backing_cr);
++        }
+ 
+       cache->surface_x = new_surf_x;
+       cache->surface_y = new_surf_y;
