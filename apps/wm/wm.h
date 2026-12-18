@@ -88,6 +88,7 @@ struct Client {
 	/* What kind of window, and how it's dressed */
 	int type;
 	bool csd_motif;             /* _MOTIF_WM_HINTS says: no decorations */
+	int frame_style;            /* _G4_FRAME_STYLE: FS_USUAL, FS_UNIFIED, FS_DARK */
 	bool decorated;             /* has our title bar now */
 	bool shaped;                /* the program gave its window a shape */
 
@@ -185,7 +186,7 @@ extern bool dirty_stack, dirty_lists, dirty_workarea, dirty_titles;
 /* ---- Atoms ---- */
 enum {
 	WM_PROTOCOLS, WM_DELETE_WINDOW, WM_TAKE_FOCUS, WM_STATE, WM_CHANGE_STATE, WM_CLIENT_LEADER,
-	UTF8_STRING, MANAGER, MOTIF_WM_HINTS, GTK_FRAME_EXTENTS, G4_FRAME, G4_WM_TIME, G4_SNAP, G4_WM_SNAP, G4_ASSIST, G4_SWITCHER, G4_FORCE_QUIT, G4_APPEARANCE, G4_MOVE_TO,
+	UTF8_STRING, MANAGER, MOTIF_WM_HINTS, GTK_FRAME_EXTENTS, G4_FRAME, G4_WM_TIME, G4_SNAP, G4_WM_SNAP, G4_ASSIST, G4_SWITCHER, G4_FORCE_QUIT, G4_APPEARANCE, G4_MOVE_TO, G4_FRAME_STYLE,
 	NET_SUPPORTED, NET_SUPPORTING_WM_CHECK, NET_WM_NAME, NET_WM_VISIBLE_NAME, NET_WM_ICON_NAME,
 	NET_CLIENT_LIST, NET_CLIENT_LIST_STACKING, NET_NUMBER_OF_DESKTOPS, NET_DESKTOP_GEOMETRY,
 	NET_DESKTOP_VIEWPORT, NET_CURRENT_DESKTOP, NET_DESKTOP_NAMES, NET_ACTIVE_WINDOW, NET_WORKAREA,
@@ -252,6 +253,11 @@ void read_wm_hints(Client *c);
 void read_protocols(Client *c);
 void read_type(Client *c);
 void read_motif(Client *c);
+/* _G4_FRAME_STYLE (UTF8_STRING, on the program's window): "unified", the title bar flat in the colour of the
+ * program's toolbar below it, with no line between them; "dark", a dark bar with no title (a calculator's
+ * display running up behind the lights); else the usual bar. */
+enum { FS_USUAL, FS_UNIFIED, FS_DARK };
+void read_frame_style(Client *c);
 void read_transient(Client *c);
 void read_strut(Client *c);
 void read_user_time(Client *c);
@@ -386,6 +392,7 @@ typedef struct {
 	unsigned edge_on, edge_off, bar_top_on, bar_low_on, bar_off, line_on, line_off, text_on, text_off;
 	unsigned btn_off, btn_off_rim;
 	double bar_shine_on, bar_shine_off;       /* the 1-px highlight along the bar's top */
+	unsigned toolbar, bar_dark;               /* a unified bar (the theme's g4_toolbar); a dark one */
 	/* Windows of g4-wm's own (Force Quit) */
 	unsigned window, content, text, text_secondary, text_disabled, list_edge, control, control_edge;
 	unsigned sheet, sheet_edge;

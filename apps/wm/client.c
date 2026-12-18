@@ -257,6 +257,24 @@ void read_motif(Client *c)
 		XFree(v);
 }
 
+void read_frame_style(Client *c)
+{
+	Atom type;
+	int fmt;
+	unsigned long n, after;
+	unsigned char *v = NULL;
+	c->frame_style = FS_USUAL;
+	if (XGetWindowProperty(dpy, c->win, A(G4_FRAME_STYLE), 0, 8, False, A(UTF8_STRING), &type, &fmt, &n, &after, &v) == Success &&
+	    v && fmt == 8) {
+		if (n == 7 && !memcmp(v, "unified", 7))
+			c->frame_style = FS_UNIFIED;
+		else if (n == 4 && !memcmp(v, "dark", 4))
+			c->frame_style = FS_DARK;
+	}
+	if (v)
+		XFree(v);
+}
+
 void read_strut(Client *c)
 {
 	unsigned long n;
@@ -1058,6 +1076,7 @@ void manage(Window w, bool adopting)
 	read_transient(c);
 	read_type(c);
 	read_motif(c);
+	read_frame_style(c);
 	read_net_state(c);
 	read_strut(c);
 	read_user_time(c);
@@ -1341,6 +1360,10 @@ void property_changed(Client *c, Atom a, int state)
 	} else if (a == A(MOTIF_WM_HINTS)) {
 		read_motif(c);
 		update_decoration(c);
+	} else if (a == A(G4_FRAME_STYLE)) {
+		read_frame_style(c);
+		c->title_gen++;
+		frame_redraw(c);
 	} else if (a == A(NET_WM_STRUT) || a == A(NET_WM_STRUT_PARTIAL)) {
 		read_strut(c);
 		dirty_workarea = true;

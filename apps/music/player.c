@@ -76,6 +76,18 @@ static Track *at(int p)
 	return i >= 0 && (guint)i < queue->len ? queue->pdata[i] : NULL;
 }
 
+/* What plays after this, in order (Up Next): not owned. */
+GPtrArray *player_up_next(guint max)
+{
+	GPtrArray *a = g_ptr_array_new();
+	for (int p = pos + 1; queue && p >= 1 && (guint)p < order->len && a->len < max; p++) {
+		Track *t = at(p);
+		if (t)
+			g_ptr_array_add(a, t);
+	}
+	return a;
+}
+
 /* The next place in the order: -1 when the queue is done. */
 static int following(int p, gboolean by_hand)
 {

@@ -223,7 +223,7 @@ placessidebar row:backdrop, placessidebar row:backdrop:selected { color: @g4_tex
 separator.sidebar:backdrop, paned > separator.sidebar:backdrop { background-color: @g4_separator; }
 paned > separator:backdrop { background-image: none; }
 paned > separator.wide, paned > separator.wide:backdrop { background-color: @g4_window; background-image: image(@g4_separator), image(@g4_separator); }
-treeview.view header button:backdrop { color: @g4_text_secondary; background-color: @g4_header; background-image: none; border-color: @g4_separator; }
+treeview.view header button:backdrop { color: @g4_text_secondary; background-color: @g4_content; background-image: none; border-color: @g4_separator; }
 treeview.view.expander:backdrop, treeview.view.expander:selected:backdrop { color: @g4_text_secondary; }
 treeview.view.separator:backdrop { color: @g4_separator; }
 scrollbar slider:backdrop { background-color: @g4_scroll_slider; }
@@ -301,7 +301,11 @@ notebook > header.top > tabs > tab:hover:not(:checked) { box-shadow: inset 0 -3p
 notebook > header.bottom > tabs > tab:hover:not(:checked) { box-shadow: inset 0 3px @g4_separator; }
 notebook > header.left > tabs > tab:hover:not(:checked) { box-shadow: inset -3px 0 @g4_separator; }
 notebook > header.right > tabs > tab:hover:not(:checked) { box-shadow: inset 3px 0 @g4_separator; }
-treeview.view header button { background-color: @g4_header; background-image: none; border: none; border-bottom: 1px solid @g4_separator; border-right: 1px solid @g4_separator; border-radius: 0; box-shadow: none; color: @g4_text_secondary; font-weight: 500; padding: 3px 8px; }
+/* (a table's column headings: on the list's own colour, small and grey, a hairline under them and a faint one between) */
+treeview.view header button { background-color: @g4_content; background-image: none; border: none; border-bottom: 1px solid @g4_separator; border-right: 1px solid alpha(@g4_separator, 0.7); border-radius: 0; box-shadow: none; color: @g4_text_secondary; font-size: 11px; font-weight: 400; padding: 2px 7px; }
+treeview.view header button label { font-size: 11px; color: @g4_text_secondary; }
+/* (no dotted ring round the row with the keyboard's cursor: the selection says where it is, as on the Mac) */
+treeview.view { outline-width: 0; }
 treeview.view header button:hover { background-color: @g4_control_hover; color: @g4_text; }
 treeview.view.expander { color: @g4_text_secondary; }
 infobar, infobar.info, infobar.question { background-color: @g4_info_bg; }
@@ -331,3 +335,141 @@ vte-terminal { padding: 4px 7px; }
 terminal-window scrollbar, terminal-window scrollbar.vertical { background-color: #16181d; border: none; }
 terminal-window scrollbar slider { background-color: #4b4f59; }
 terminal-window notebook > header { background-color: @g4_window; }
+
+
+/* ---- Modern: the layout G4 Linux's own programs share. A flat toolbar under the title bar with bordered
+ * buttons, segmented controls and a search field; a source-list sidebar; the content beside it; a bottom bar
+ * only where one is needed; popovers and sheets. Programs ask for it by class:
+ *   .g4-toolbar          the bar under the title bar (a GtkBox; buttons and search fields in it styled)
+ *   .g4-glyph-button     a borderless glyph button (also .flat inside .g4-toolbar)
+ *   .g4-segmented        a .linked box of toggle buttons: one chosen segment
+ *   .g4-search           a search field anywhere else
+ *   .g4-popup            a GtkMenuButton that acts as a pop-up (combo boxes are styled anyway)
+ *   .g4-sidebar          the one widget that paints a sidebar; .g4-sidebar-heading its section headings,
+ *                        .g4-sidebar-footer a box of flat buttons at its foot
+ *   .g4-content          the main pane beside it
+ *   .g4-bottombar        a status bar along the bottom
+ *   .g4-panel            a panel set into a toolbar (Music's now playing)
+ *   .g4-inset-list       a list whose rows' hairlines start at the text (.g4-inset-line on the text's box)
+ *   .g4-large-title, .g4-title, .g4-subtitle   big headings in the content
+ *   .g4-sheet            a dialog shown as a sheet
+ * With frosted glass (the compositor's, when it is on): the window gets .g4-glass, its own background goes,
+ * and only those parts paint, the sidebar as a tint over the frost. Colours: colors-light.css and
+ * colors-dark.css, "The modern layout". Flat colours only: on a G4 every pixel is the processor's. ---- */
+
+/* The toolbar */
+.g4-toolbar { background-color: @g4_toolbar; background-image: none; border: none; border-bottom: 1px solid @g4_toolbar_line;
+	box-shadow: none; min-height: 38px; padding: 0 8px; color: @g4_text; }
+.g4-toolbar label { font-size: 13px; }
+.g4-toolbar button, .g4-toolbar button:backdrop {
+	min-height: 20px; min-width: 14px; padding: 0 6px; border: 1px solid @g4_toolbar_button_border; border-radius: 5px;
+	background-color: @g4_toolbar_button; background-image: none; color: @g4_text; box-shadow: 0 1px alpha(#000000, 0.05); }
+.g4-toolbar button image, .g4-toolbar button:backdrop image { color: @g4_glyph; }
+.g4-toolbar button:hover { background-color: mix(@g4_toolbar_button, @g4_text, 0.05); }
+.g4-toolbar button:active, .g4-toolbar button:checked, .g4-toolbar button:checked:backdrop, .g4-toolbar button:active:backdrop {
+	background-color: mix(@g4_toolbar_button, @g4_text, 0.15); background-image: none; color: @g4_text; box-shadow: none; }
+.g4-toolbar button:disabled, .g4-toolbar button:disabled:backdrop { background-color: @g4_toolbar_button; border-color: alpha(@g4_toolbar_button_border, 0.6); color: @g4_text_disabled; box-shadow: none; }
+.g4-toolbar button:disabled image { color: @g4_text_disabled; }
+/* borderless glyph buttons (transport controls and the like) */
+.g4-toolbar button.flat, .g4-toolbar button.flat:backdrop, button.g4-glyph-button, button.g4-glyph-button:backdrop {
+	border-color: transparent; background-color: transparent; background-image: none; box-shadow: none; color: @g4_glyph; }
+.g4-toolbar button.flat:hover, button.g4-glyph-button:hover { background-color: transparent; color: @g4_text; }
+.g4-toolbar button.flat:active, .g4-toolbar button.flat:checked, button.g4-glyph-button:active, button.g4-glyph-button:checked {
+	background-color: alpha(@g4_text, 0.08); color: @g4_text; }
+.g4-toolbar button.flat image, button.g4-glyph-button image { color: inherit; }
+
+/* Segmented controls: one segment chosen, dark grey with white words */
+.g4-segmented > button, .g4-segmented > button:backdrop {
+	min-height: 20px; padding: 0 11px; border: 1px solid @g4_toolbar_button_border; border-right-style: none; border-radius: 0;
+	background-color: @g4_toolbar_button; background-image: none; color: @g4_text; box-shadow: 0 1px alpha(#000000, 0.05); }
+.g4-segmented > button:first-child { border-radius: 5px 0 0 5px; }
+.g4-segmented > button:last-child { border-radius: 0 5px 5px 0; border-right-style: solid; }
+.g4-segmented > button:only-child { border-radius: 5px; border-right-style: solid; }
+.g4-segmented > button label { font-size: 13px; }
+.g4-segmented > button:hover { background-color: mix(@g4_toolbar_button, @g4_text, 0.05); }
+.g4-segmented > button:active { background-color: mix(@g4_toolbar_button, @g4_text, 0.15); }
+.g4-segmented > button:checked, .g4-segmented > button:checked:backdrop, .g4-segmented > button:checked:hover {
+	background-color: @g4_segment_on; border-color: @g4_segment_on; color: #ffffff; box-shadow: none; }
+.g4-segmented > button:checked label, .g4-segmented > button:checked image { color: #ffffff; }
+.g4-segmented > button:checked + button { border-left-color: @g4_segment_on; }
+.g4-segmented > button:disabled label { color: @g4_text_disabled; }
+
+/* Search fields: rounded rects with the magnifier, in the toolbar white (Light); in a sidebar a grey well */
+.g4-toolbar entry.search, entry.g4-search, .g4-sidebar entry.search {
+	min-height: 20px; padding: 0 6px; border: 1px solid @g4_toolbar_button_border; border-radius: 5px;
+	background-color: @g4_search; background-image: none; color: @g4_text; box-shadow: none; font-size: 13px; }
+.g4-sidebar entry.search, .g4-sidebar entry.search:backdrop { background-color: alpha(@g4_text, 0.07); border-color: alpha(@g4_text, 0.08); }
+.g4-toolbar entry.search:backdrop, entry.g4-search:backdrop { background-color: @g4_search; border-color: @g4_toolbar_button_border; }
+.g4-toolbar entry.search:focus, entry.g4-search:focus, .g4-sidebar entry.search:focus {
+	border-color: @g4_accent; box-shadow: 0 0 0 2px @g4_focus_ring inset; background-color: @g4_search; }
+entry.search image, entry.g4-search image { color: @g4_text_secondary; }
+
+/* Pop-up buttons: the chevrons on a square of the accent, at the right */
+combobox button.combo arrow, button.g4-popup arrow {
+	min-width: 16px; min-height: 16px; margin: 0 -8px 0 7px; border-radius: 4px;
+	background-color: @g4_accent; color: #ffffff; -gtk-icon-source: -gtk-icontheme("pan-down-symbolic"); }
+combobox button.combo:disabled arrow, button.g4-popup:disabled arrow { background-color: @g4_control_disabled; color: @g4_text_disabled; }
+.g4-toolbar combobox button.combo arrow, .g4-toolbar button.g4-popup arrow { background-color: transparent; color: @g4_glyph; margin: 0 -2px 0 4px; }
+
+/* The source-list sidebar: one widget paints it; what is inside goes clear. Headings small and grey; the chosen
+ * row a full-width grey band, its words as they were; glyphs grey. */
+.g4-sidebar, .g4-sidebar:backdrop { background-color: @g4_sidebar; background-image: none; border: none; border-right: 1px solid @g4_separator; color: @g4_text; }
+.g4-sidebar list, .g4-sidebar list:backdrop, .g4-sidebar viewport, .g4-sidebar scrolledwindow, .g4-sidebar .view, .g4-sidebar .view:backdrop,
+.g4-sidebar treeview.view, .g4-sidebar treeview.view:backdrop, .g4-sidebar iconview {
+	background-color: transparent; background-image: none; border: none; color: @g4_text; }
+.g4-sidebar scrollbar, .g4-sidebar scrollbar.vertical, .g4-sidebar scrollbar.horizontal { background-color: transparent; border: none; }
+.g4-sidebar row, .g4-sidebar row:backdrop { min-height: 24px; padding: 0 10px 0 14px; border: none; border-radius: 0; outline: none;
+	background-color: transparent; background-image: none; box-shadow: none; color: @g4_text; }
+.g4-sidebar row label { font-size: 13px; }
+.g4-sidebar row.activatable:hover { background-color: transparent; }
+.g4-sidebar row:selected, .g4-sidebar row:selected:focus, .g4-sidebar row:selected:backdrop, .g4-sidebar row.activatable:selected:hover,
+.g4-sidebar row.activatable:selected:backdrop, .g4-sidebar treeview.view:selected, .g4-sidebar treeview.view:selected:focus,
+.g4-sidebar treeview.view:selected:backdrop {
+	background-color: @g4_sidebar_selection; background-image: none; color: @g4_text; border-radius: 0; }
+.g4-sidebar row:selected label, .g4-sidebar row:selected:backdrop label { color: @g4_text; }
+.g4-sidebar row image, .g4-sidebar row:selected image { color: @g4_glyph; }
+.g4-sidebar-heading, .g4-sidebar .g4-sidebar-heading, .g4-sidebar row .g4-sidebar-heading {
+	font-size: 11px; font-weight: 700; color: @g4_sidebar_heading; padding: 12px 10px 3px 10px; }
+.g4-sidebar-footer { padding: 4px 6px; background-color: transparent; }
+.g4-sidebar-footer button, .g4-sidebar-footer button:backdrop { border-color: transparent; background-color: transparent; background-image: none;
+	box-shadow: none; color: @g4_text_secondary; padding: 2px 6px; }
+.g4-sidebar-footer button:hover { color: @g4_text; background-color: transparent; }
+.g4-sidebar-footer button:active { background-color: alpha(@g4_text, 0.08); }
+
+/* The content beside it, and a bottom bar */
+.g4-content, .g4-content:backdrop { background-color: @g4_content; color: @g4_text; }
+.g4-bottombar, .g4-bottombar:backdrop { background-color: @g4_toolbar; background-image: none; border-top: 1px solid @g4_toolbar_line; min-height: 24px; padding: 0 8px; }
+.g4-bottombar label { font-size: 11px; color: @g4_text_secondary; }
+
+/* A panel set into a toolbar */
+.g4-panel { background-color: @g4_panel; border: 1px solid @g4_panel_border; border-radius: 5px; }
+
+/* Lists whose hairlines start at the words */
+.g4-inset-list row, .g4-inset-list row:backdrop { border: none; box-shadow: none; }
+.g4-inset-line { border-bottom: 1px solid @g4_separator; }
+.g4-inset-list row:selected .g4-inset-line { border-bottom-color: transparent; }
+
+/* Big headings in the content */
+.g4-large-title { font-size: 26px; font-weight: 700; color: @g4_text; }
+.g4-title { font-size: 20px; font-weight: 700; color: @g4_text; }
+.g4-subtitle { font-size: 13px; color: @g4_text_secondary; }
+
+/* Popovers and sheets */
+popover.background { padding: 8px; box-shadow: 0 2px 8px alpha(#000000, 0.18); color: @g4_text; }
+popover.background label { color: @g4_text; }
+dialog.g4-sheet, dialog.g4-sheet:backdrop { background-color: @g4_window; }
+dialog.g4-sheet box.dialog-vbox { padding: 18px 20px 4px; }
+dialog.g4-sheet .dialog-action-area { padding: 6px 20px 18px; }
+dialog.g4-sheet .dialog-action-area button { min-width: 62px; }
+
+/* Frosted glass, only while the compositor draws it (g4glass.h adds .g4-glass and paints the window's grey itself
+ * everywhere but the glass): the window's background goes, the sidebar and menus are tints over the frost. Without
+ * .g4-glass nothing here applies. */
+window.g4-glass, window.g4-glass:backdrop, window.g4-glass.background, window.g4-glass.background:backdrop { background-color: transparent; }
+.g4-glass .g4-sidebar { background-color: @g4_sidebar_glass; }
+.g4-glass .g4-sidebar:backdrop { background-color: @g4_sidebar_backdrop; }   /* (only the window in front is glass) */
+.g4-glass .g4-sidebar scrolledwindow, .g4-glass .g4-sidebar viewport, .g4-glass .g4-sidebar list, .g4-glass .g4-sidebar list:backdrop,
+.g4-glass .g4-sidebar treeview.view, .g4-glass .g4-sidebar treeview.view:backdrop, .g4-glass .g4-sidebar .view, .g4-glass .g4-sidebar .view:backdrop {
+	background-color: transparent; }
+window.g4-glass.popup menu, window.g4-glass.popup .menu, window.g4-glass.popup .context-menu,
+window.g4-glass.popup menu:backdrop, window.g4-glass.popup .menu:backdrop, window.g4-glass.popup .context-menu:backdrop { background-color: @g4_menu_glass; }

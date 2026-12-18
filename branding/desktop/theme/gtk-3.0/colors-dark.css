@@ -16,6 +16,20 @@
 @define-color g4_menu #2c2c2e;
 @define-color g4_menu_border #121214;
 
+@define-color g4_toolbar #353538;
+@define-color g4_glyph #c4c4c8;
+@define-color g4_toolbar_button #5b5b5f;
+@define-color g4_toolbar_button_border #252527;
+@define-color g4_segment_on #8c8c90;
+@define-color g4_search #4a4a4d;
+@define-color g4_sidebar_selection #4a4a4d;
+@define-color g4_sidebar_heading #7e7e83;
+@define-color g4_panel #424245;
+@define-color g4_panel_border #262628;
+@define-color g4_sidebar_glass rgba(44, 45, 48, 0.74);
+@define-color g4_menu_glass rgba(42, 42, 46, 0.70);
+@define-color g4_sidebar_backdrop #2d2e30;    /* (a glass window behind others: its sidebar solid) */
+
 @define-color g4_text #e5e5e7;
 @define-color g4_text_secondary #98989d;
 @define-color g4_text_tertiary #6c6c70;

@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * The Songs list (columns to sort by, rows striped in the theme's colours, the song playing
- * in bold with a speaker beside it) and the Albums grid (each album's cover, title
- * and artist; covers load a few at a time, so a big library opens at once).
+ * The song tables: the Songs list (columns to sort by, rows striped in the theme's colours,
+ * the song playing in bold with a speaker beside it), and an album's songs (on its page
+ * and on the Artists page: number, name, the artist only when they differ, and time, the
+ * numbers and times in grey, no headings).
  */
 #include "music.h"
 
@@ -31,6 +32,7 @@ static void on_songs_style(GtkWidget *v, gpointer u)
 	gtk_widget_queue_draw(v);
 }
 static GdkPixbuf *speaker;
+static PangoAttrList *grey;        /* numbers and times: the words' colour, fainter (white when chosen) */
 
 static Track *row_track(GtkTreeModel *m, GtkTreeIter *it)
 {
@@ -46,7 +48,6 @@ static gboolean is_playing(Track *t)
 
 static void cell(GtkTreeViewColumn *col, GtkCellRenderer *r, GtkTreeModel *m, GtkTreeIter *it, gpointer data)
 {
-	(void)col;
 	int which = GPOINTER_TO_INT(data);
 	Track *t = row_track(m, it);
 	if (!t)
@@ -85,6 +86,8 @@ static void cell(GtkTreeViewColumn *col, GtkCellRenderer *r, GtkTreeModel *m, Gt
 		break;
 	}
 	g_object_set(r, "text", s ? s : "", "weight", is_playing(t) ? 700 : 400, NULL);
+	if (g_object_get_data(G_OBJECT(col), "grey"))
+		g_object_set(r, "attributes", grey, NULL);
 }
 
 static int cmp_album_order(const Track *a, const Track *b)
@@ -172,6 +175,10 @@ GtkWidget *songs_view_new(gboolean full)
 {
 	if (!speaker)
 		speaker = make_speaker();
+	if (!grey) {
+		grey = pango_attr_list_new();
+		pango_attr_list_insert(grey, pango_attr_foreground_alpha_new(0.55 * 65535));
+	}
 	GtkListStore *store = gtk_list_store_new(1, G_TYPE_POINTER);
 	for (int i = C_NUM; i <= C_PLAYS; i++)
 		gtk_tree_sortable_set_sort_func(GTK_TREE_SORTABLE(store), i, sort_fn, GINT_TO_POINTER(i), NULL);
@@ -250,191 +257,38 @@ void songs_view_select_track(GtkWidget *v, Track *t)
 	}
 }
 
-/* ---- Albums ---- */
-
-#define THUMB 136
-
-enum { A_PIX, A_TEXT, A_ALBUM, A_LOADED };
-
-static GdkPixbuf *placeholder;
-
-static GdkPixbuf *make_placeholder(void)
+/* An album's songs: the speaker, number, name, artist (hidden unless the album's songs have
+ * several), time; no headings, in album order. */
+GtkWidget *songs_view_new_album(void)
 {
-	cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_RGB24, THUMB, THUMB);
-	cairo_t *cr = cairo_create(s);
-	cairo_pattern_t *g = cairo_pattern_create_linear(0, 0, 0, THUMB);
-	cairo_pattern_add_color_stop_rgb(g, 0, 0.88, 0.89, 0.91);
-	cairo_pattern_add_color_stop_rgb(g, 1, 0.75, 0.77, 0.80);
-	cairo_set_source(cr, g);
-	cairo_paint(cr);
-	cairo_pattern_destroy(g);
-	cairo_surface_t *note = ui_icon("note", 64, 1, 1, 1);
-	cairo_set_source_surface(cr, note, (THUMB - 64) / 2.0, (THUMB - 64) / 2.0);
-	cairo_paint_with_alpha(cr, 0.9);
-	cairo_surface_destroy(note);
-	cairo_destroy(cr);
-	GdkPixbuf *p = gdk_pixbuf_get_from_surface(s, 0, 0, THUMB, THUMB);
-	cairo_surface_destroy(s);
-	return p;
-}
-
-static GdkPixbuf *thumb_for(Album *a)
-{
-	if (!a->cover)
-		return NULL;
-	GdkPixbuf *p = gdk_pixbuf_new_from_file_at_scale(a->cover, THUMB - 2, THUMB - 2, FALSE, NULL);
-	if (!p)
-		return NULL;
-	/* A hairline frame, as covers had. */
-	GdkPixbuf *framed = gdk_pixbuf_new(GDK_COLORSPACE_RGB, FALSE, 8, THUMB, THUMB);
-	gdk_pixbuf_fill(framed, 0xc8c9cdff);
-	gdk_pixbuf_copy_area(p, 0, 0, THUMB - 2, THUMB - 2, framed, 1, 1);
-	g_object_unref(p);
-	return framed;
-}
-
-static gboolean load_some(gpointer data)
-{
-	GtkWidget *v = data;
-	GtkTreeModel *m = gtk_icon_view_get_model(GTK_ICON_VIEW(v));
-	GtkTreeIter it;
-	int done = 0;
-	/* Those on screen first. */
-	GtkTreePath *start = NULL, *end = NULL;
-	if (gtk_icon_view_get_visible_range(GTK_ICON_VIEW(v), &start, &end)) {
-		for (gboolean ok = gtk_tree_model_get_iter(m, &it, start); ok && done < 3; ok = gtk_tree_model_iter_next(m, &it)) {
-			gboolean loaded;
-			Album *a;
-			gtk_tree_model_get(m, &it, A_ALBUM, &a, A_LOADED, &loaded, -1);
-			if (!loaded) {
-				g_autoptr(GdkPixbuf) p = thumb_for(a);
-				gtk_list_store_set(GTK_LIST_STORE(m), &it, A_PIX, p ? p : placeholder, A_LOADED, TRUE, -1);
-				done++;
-			}
-			GtkTreePath *here = gtk_tree_model_get_path(m, &it);
-			int past = gtk_tree_path_compare(here, end);
-			gtk_tree_path_free(here);
-			if (past >= 0)
-				break;
-		}
-		gtk_tree_path_free(start);
-		gtk_tree_path_free(end);
+	GtkWidget *v = songs_view_new(FALSE);
+	GList *cols = gtk_tree_view_get_columns(GTK_TREE_VIEW(v));
+	for (GList *c = cols; c; c = c->next)
+		gtk_tree_view_remove_column(GTK_TREE_VIEW(v), c->data);
+	g_list_free(cols);
+	column(v, "", C_NOW, 22, FALSE, 0);
+	GtkTreeViewColumn *n = column(v, "", C_NUM, 30, FALSE, 1);
+	g_object_set_data(G_OBJECT(n), "grey", GINT_TO_POINTER(1));
+	column(v, "", C_NAME, 110, TRUE, 0);
+	GtkTreeViewColumn *a = column(v, "", C_ARTIST, 150, FALSE, 0);
+	gtk_tree_view_column_set_visible(a, FALSE);
+	g_object_set_data(G_OBJECT(v), "artist-column", a);
+	GtkTreeViewColumn *t = column(v, "", C_TIME, 64, FALSE, 1);
+	g_object_set_data(G_OBJECT(t), "grey", GINT_TO_POINTER(1));
+	cols = gtk_tree_view_get_columns(GTK_TREE_VIEW(v));
+	for (GList *l = cols; l; l = l->next) {
+		gtk_tree_view_column_set_clickable(l->data, FALSE);
+		gtk_tree_view_column_set_resizable(l->data, FALSE);
 	}
-	for (gboolean ok = gtk_tree_model_get_iter_first(m, &it); ok && done < 3; ok = gtk_tree_model_iter_next(m, &it)) {
-		gboolean loaded;
-		Album *a;
-		gtk_tree_model_get(m, &it, A_ALBUM, &a, A_LOADED, &loaded, -1);
-		if (!loaded) {
-			g_autoptr(GdkPixbuf) p = thumb_for(a);
-			gtk_list_store_set(GTK_LIST_STORE(m), &it, A_PIX, p ? p : placeholder, A_LOADED, TRUE, -1);
-			done++;
-		}
-	}
-	if (done)
-		return G_SOURCE_CONTINUE;
-	g_object_set_data(G_OBJECT(v), "loader", NULL);
-	return G_SOURCE_REMOVE;
-}
-
-static void load_later(GtkWidget *v)
-{
-	if (g_object_get_data(G_OBJECT(v), "loader"))
-		return;
-	guint id = g_timeout_add(15, load_some, v);
-	g_object_set_data(G_OBJECT(v), "loader", GUINT_TO_POINTER(id));
-}
-
-static void on_album_activated(GtkIconView *v, GtkTreePath *p, gpointer u)
-{
-	(void)u;
-	GtkTreeModel *m = gtk_icon_view_get_model(v);
-	GtkTreeIter it;
-	Album *a = NULL;
-	if (gtk_tree_model_get_iter(m, &it, p))
-		gtk_tree_model_get(m, &it, A_ALBUM, &a, -1);
-	if (a)
-		ui_play_album(a, 0);
-}
-
-static void on_albums_destroy(GtkWidget *v, gpointer u)
-{
-	(void)u;
-	guint id = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(v), "loader"));
-	if (id)
-		g_source_remove(id);
-}
-
-GtkWidget *albums_view_new(void)
-{
-	if (!placeholder)
-		placeholder = make_placeholder();
-	GtkListStore *store = gtk_list_store_new(4, GDK_TYPE_PIXBUF, G_TYPE_STRING, G_TYPE_POINTER, G_TYPE_BOOLEAN);
-	GtkWidget *v = gtk_icon_view_new_with_model(GTK_TREE_MODEL(store));
-	g_object_unref(store);
-	gtk_style_context_add_class(gtk_widget_get_style_context(v), "albums");
-	gtk_icon_view_set_item_width(GTK_ICON_VIEW(v), THUMB + 12);
-	gtk_icon_view_set_item_padding(GTK_ICON_VIEW(v), 6);
-	gtk_icon_view_set_column_spacing(GTK_ICON_VIEW(v), 14);
-	gtk_icon_view_set_row_spacing(GTK_ICON_VIEW(v), 12);
-	gtk_icon_view_set_margin(GTK_ICON_VIEW(v), 18);
-	gtk_icon_view_set_selection_mode(GTK_ICON_VIEW(v), GTK_SELECTION_SINGLE);
-	gtk_icon_view_set_activate_on_single_click(GTK_ICON_VIEW(v), FALSE);
-	GtkCellRenderer *pix = gtk_cell_renderer_pixbuf_new();
-	gtk_cell_layout_pack_start(GTK_CELL_LAYOUT(v), pix, FALSE);
-	gtk_cell_layout_add_attribute(GTK_CELL_LAYOUT(v), pix, "pixbuf", A_PIX);
-	GtkCellRenderer *txt = gtk_cell_renderer_text_new();
-	g_object_set(txt, "ellipsize", PANGO_ELLIPSIZE_END, "xalign", 0.5, "alignment", PANGO_ALIGN_CENTER,
-		     "width", THUMB + 4, NULL);
-	gtk_cell_layout_pack_start(GTK_CELL_LAYOUT(v), txt, FALSE);
-	gtk_cell_layout_add_attribute(GTK_CELL_LAYOUT(v), txt, "markup", A_TEXT);
-	g_signal_connect(v, "item-activated", G_CALLBACK(on_album_activated), NULL);
-	g_signal_connect(v, "destroy", G_CALLBACK(on_albums_destroy), NULL);
+	g_list_free(cols);
+	gtk_tree_view_set_headers_visible(GTK_TREE_VIEW(v), FALSE);
+	gtk_style_context_add_class(gtk_widget_get_style_context(v), "album-songs");
 	return v;
 }
 
-void albums_view_set(GtkWidget *v, GPtrArray *albums)
+void songs_view_show_artist(GtkWidget *v, gboolean on)
 {
-	GtkListStore *store = GTK_LIST_STORE(gtk_icon_view_get_model(GTK_ICON_VIEW(v)));
-	g_object_ref(store);
-	gtk_icon_view_set_model(GTK_ICON_VIEW(v), NULL);
-	gtk_list_store_clear(store);
-	for (guint i = 0; albums && i < albums->len; i++) {
-		Album *a = albums->pdata[i];
-		g_autofree char *m = g_markup_printf_escaped("<span weight='600'>%s</span>\n<span alpha='60%%'>%s</span>",
-							     a->title, a->artist);
-		gtk_list_store_insert_with_values(store, NULL, -1, A_PIX, placeholder, A_TEXT, m, A_ALBUM, a, A_LOADED,
-						  a->cover == NULL, -1);
-	}
-	gtk_icon_view_set_model(GTK_ICON_VIEW(v), GTK_TREE_MODEL(store));
-	g_object_unref(store);
-	load_later(v);
-}
-
-void albums_view_cover_changed(GtkWidget *v, Album *a)
-{
-	GtkTreeModel *m = gtk_icon_view_get_model(GTK_ICON_VIEW(v));
-	GtkTreeIter it;
-	for (gboolean ok = m && gtk_tree_model_get_iter_first(m, &it); ok; ok = gtk_tree_model_iter_next(m, &it)) {
-		Album *r;
-		gtk_tree_model_get(m, &it, A_ALBUM, &r, -1);
-		if (r == a) {
-			gtk_list_store_set(GTK_LIST_STORE(m), &it, A_LOADED, FALSE, -1);
-			load_later(v);
-			return;
-		}
-	}
-}
-
-Album *albums_view_selected(GtkWidget *v)
-{
-	GList *sel = gtk_icon_view_get_selected_items(GTK_ICON_VIEW(v));
-	Album *a = NULL;
-	if (sel) {
-		GtkTreeModel *m = gtk_icon_view_get_model(GTK_ICON_VIEW(v));
-		GtkTreeIter it;
-		if (gtk_tree_model_get_iter(m, &it, sel->data))
-			gtk_tree_model_get(m, &it, A_ALBUM, &a, -1);
-	}
-	g_list_free_full(sel, (GDestroyNotify)gtk_tree_path_free);
-	return a;
+	GtkTreeViewColumn *a = g_object_get_data(G_OBJECT(v), "artist-column");
+	if (a)
+		gtk_tree_view_column_set_visible(a, on);
 }

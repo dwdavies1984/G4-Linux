@@ -25,6 +25,7 @@
 #define COVER_SIZE 256
 
 GPtrArray *lib_tracks, *lib_albums, *lib_playlists;
+guint lib_generation;                /* one more each time the albums are made again */
 gboolean lib_scanning, lib_loaded;
 
 static GHashTable *by_path;        /* path -> Track* (the library's) */
@@ -664,6 +665,7 @@ static GPtrArray *cover_wanted;    /* Album keys */
 static void build_albums(void)
 {
 	GPtrArray *old = lib_albums;
+	lib_generation++;
 	GHashTable *keyed = g_hash_table_new(g_str_hash, g_str_equal);
 	lib_albums = g_ptr_array_new_with_free_func((GDestroyNotify)album_free);
 	for (guint i = 0; i < lib_tracks->len; i++) {
@@ -1305,6 +1307,24 @@ GPtrArray *lib_recent(void)
 	g_ptr_array_sort(a, by_added);
 	if (a->len > 100)
 		g_ptr_array_set_size(a, 100);
+	return a;
+}
+
+/* Albums by when their newest song came, newest first (Recently Added). */
+GPtrArray *lib_recent_albums(guint max)
+{
+	g_autoptr(GPtrArray) t = g_ptr_array_new();
+	for (guint i = 0; i < lib_tracks->len; i++)
+		g_ptr_array_add(t, lib_tracks->pdata[i]);
+	g_ptr_array_sort(t, by_added);
+	GHashTable *seen = g_hash_table_new(NULL, NULL);
+	GPtrArray *a = g_ptr_array_new();
+	for (guint i = 0; i < t->len && a->len < max; i++) {
+		Album *al = ((Track *)t->pdata[i])->alb;
+		if (al && g_hash_table_add(seen, al))
+			g_ptr_array_add(a, al);
+	}
+	g_hash_table_unref(seen);
 	return a;
 }
 

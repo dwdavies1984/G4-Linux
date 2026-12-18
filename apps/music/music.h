@@ -1,14 +1,16 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * Music: G4 Linux's music player and internet radio, in the spirit of the iTunes of
- * the G4's day. Shared declarations for its parts:
+ * Music: G4 Linux's music player and internet radio. Shared declarations for its parts:
  *
- *   main.c     the window: top bar, sidebar, views, settings, keys
+ *   main.c     the window: toolbar, sidebar, the pages, settings, menus, keys
  *   library.c  finding songs, reading their tags, the index kept between runs,
  *              album covers, play counts and playlists
  *   player.c   playing (GStreamer's playbin), the queue, shuffle and repeat
- *   lcd.c      the display in the top bar and the round transport buttons
- *   views.c    the Songs list and the Albums grid
+ *   panel.c    the now-playing panel in the middle of the toolbar, and its glyph buttons
+ *   grid.c     the Albums grid, and album artwork at the sizes shown (kept on disk at the
+ *              grid's size, decoded when it comes into view)
+ *   pages.c    an album's page, the Artists page
+ *   views.c    the song tables
  *   covers.c   Covers: the albums in perspective, drawn with OpenGL 1.x through GLX
  *              (or with cairo, in strips, when there is no hardware GL)
  *   radio.c    the radio stations by genre
@@ -71,7 +73,7 @@ void save_settings(void);
 void ui_now_playing_changed(void);  /* the track or station changed */
 void ui_state_changed(void);        /* playing / paused / stopped */
 void ui_library_changed(void);      /* the library was (re)loaded */
-void ui_status(const char *text);   /* the bottom bar's message; NULL: song count */
+void ui_status(const char *text);   /* a message in the now-playing panel for a while; NULL: none */
 void ui_play_album(Album *a, int first);
 void ui_show_error(const char *primary, const char *secondary);
 void ui_cd_changed(void);
@@ -83,11 +85,19 @@ void ui_select_view(const char *view);
 void ui_set_cover_for_album(Album *a);
 cairo_surface_t *ui_icon(const char *kind, int size, double r, double g, double b);
 double ui_monotonic(void);
+void ui_open_album(Album *a);       /* its page */
+void ui_album_menu(Album *a, GdkEvent *e);
+void ui_song_menu(GtkWidget *list, GdkEvent *e);
+void ui_shuffle_toggle(void);
+void ui_back(void);                 /* from an album's page */
+void ui_shuffle_album(Album *a);
+void ui_repeat_next(void);
 
 /* ---- library.c ---- */
 extern GPtrArray *lib_tracks;      /* Track*, owned (one ref each) */
 extern GPtrArray *lib_albums;      /* Album*, owned, sorted */
 extern GPtrArray *lib_playlists;   /* Playlist* */
+extern guint lib_generation;       /* changes when the albums are made again (old Album* gone) */
 extern gboolean lib_scanning;
 extern gboolean lib_loaded;
 Track *track_ref(Track *t);
@@ -106,6 +116,7 @@ GPtrArray *lib_recent(void);
 GPtrArray *lib_most_played(void);
 GPtrArray *lib_playlist_tracks(Playlist *p);
 GPtrArray *lib_albums_of(GPtrArray *tracks);
+GPtrArray *lib_recent_albums(guint max);
 char *lib_cache_dir(void);
 char *lib_data_dir(void);
 char *lib_cover_file(const char *akey);
@@ -140,23 +151,54 @@ void player_set_shuffle(gboolean on);
 void player_set_repeat(Repeat r);
 void player_library_changed(void);
 gboolean player_have(const char *element);
+GPtrArray *player_up_next(guint max);
 void player_shutdown(void);
 
-/* ---- lcd.c ---- */
-GtkWidget *lcd_new(void);
-void lcd_update(void);
-void lcd_tick(void);
-GtkWidget *round_button_new(const char *glyph, int size, void (*clicked)(void));
-void round_button_set_glyph(GtkWidget *b, const char *glyph);
+/* ---- panel.c ---- */
+GtkWidget *panel_new(void);
+void panel_update(void);
+void panel_tick(void);
+void panel_message(const char *text);   /* NULL: none */
+GtkWidget *glyph_button_new(const char *glyph, int size, void (*clicked)(void));
+void glyph_button_set_glyph(GtkWidget *b, const char *glyph);
+void glyph_draw(cairo_t *cr, const char *g, double cx, double cy, double s);
+gboolean ui_dark(GtkWidget *w);
+void ui_colour(GtkWidget *w, const char *name, GdkRGBA *out, guint32 fallback);
+
+/* ---- grid.c ---- */
+GtkWidget *grid_new(void);                       /* a scrolled window */
+void grid_set(GtkWidget *grid, GPtrArray *albums);
+void grid_cover_changed(GtkWidget *grid, Album *a);
+Album *grid_selected(GtkWidget *grid);
+GtkWidget *grid_area(GtkWidget *grid);
+void grid_show(GtkWidget *grid, Album *a);
+void grid_measure(GtkWidget *grid);              /* G4_MUSIC_MEASURE: time a scroll from top to bottom */
+cairo_surface_t *art_surface(Album *a, int size);   /* decoded now, kept for a while; NULL: no artwork */
+void art_forget(Album *a);
+GtkWidget *art_view_new(int size);               /* an album's artwork, drawn */
+void art_view_set(GtkWidget *v, Album *a);
+void art_placeholder(cairo_t *cr, GtkWidget *w, double x, double y, double size);
+
+/* ---- pages.c ---- */
+GtkWidget *album_page_new(void);
+void album_page_set(GtkWidget *page, Album *a, const char *back);
+Album *album_page_album(GtkWidget *page);
+GtkWidget *album_page_list(GtkWidget *page);
+void album_page_select(GtkWidget *page, Track *t);
+GtkWidget *artists_page_new(void);
+void artists_page_set(GtkWidget *page, GPtrArray *tracks);
+GtkWidget *artists_page_focus_list(GtkWidget *page);   /* the song list last clicked, or NULL */
+Album *artists_page_album(GtkWidget *page);
+void pages_cover_changed(Album *a);
+void pages_refresh_rows(void);
+char *nice_length(gint64 secs);                  /* "48 minutes", "3.6 hours" */
 
 /* ---- views.c ---- */
 GtkWidget *songs_view_new(gboolean album_columns);
+GtkWidget *songs_view_new_album(void);           /* #, name, (artist), time; no headings */
+void songs_view_show_artist(GtkWidget *view, gboolean on);
 void songs_view_set(GtkWidget *view, GPtrArray *tracks);
 GPtrArray *songs_view_tracks(GtkWidget *view);   /* in the order shown */
-GtkWidget *albums_view_new(void);
-void albums_view_set(GtkWidget *view, GPtrArray *albums);
-void albums_view_cover_changed(GtkWidget *view, Album *a);
-Album *albums_view_selected(GtkWidget *view);
 void songs_view_select_track(GtkWidget *view, Track *t);
 
 /* ---- covers.c ---- */

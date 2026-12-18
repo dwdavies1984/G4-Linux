@@ -187,7 +187,7 @@ static unsigned title_key(Client *c)
 		     ((frame_radius(c) == 0) << 9);
 	for (int b = 0; b < B_COUNT; b++)
 		k |= button_enabled(c, b) << (6 + b);
-	return k ^ (c->title_gen << 10) ^ ((unsigned)look.dark << 31);
+	return k ^ (c->title_gen << 10) ^ ((unsigned)c->frame_style << 29) ^ ((unsigned)look.dark << 31);
 }
 
 static void paint_title(Client *c, cairo_t *cr, int w)
@@ -209,6 +209,18 @@ static void paint_title(Client *c, cairo_t *cr, int w)
 	} else {
 		r = 0;
 		cairo_rectangle(cr, 1, 1, w - 2, TITLE_H - 1);
+	}
+	if (c->frame_style != FS_USUAL) {
+		/* Flat, in the toolbar's colour (or dark), with no highlight and no line: the bar and the program's
+		 * toolbar read as one */
+		unsigned bar = c->frame_style == FS_DARK ? look.bar_dark : look.toolbar;
+		set_source(cr, bar);
+		cairo_fill(cr);
+		for (int b = 0; b < B_COUNT; b++)
+			draw_button(cr, c, b);
+		if (c->frame_style == FS_DARK)
+			return;
+		goto title;
 	}
 	if (on) {
 		cairo_pattern_t *g = cairo_pattern_create_linear(0, 1, 0, TITLE_H - 1);
@@ -235,6 +247,7 @@ static void paint_title(Client *c, cairo_t *cr, int w)
 	for (int b = 0; b < B_COUNT; b++)
 		draw_button(cr, c, b);
 
+title:
 	/* The title in the middle, with its program's icon before it; clear of the lights. */
 	const char *text = c->name && c->name[0] ? c->name : "";
 	PangoLayout *l = title_layout;

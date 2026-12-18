@@ -1,23 +1,28 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * g4-music: Music, G4 Linux's music player, in the spirit of the iTunes of the G4's
- * day (7 and 8, on Leopard): the songs in your Music folder as a list, a grid of
- * albums, or Covers, the albums in a row in perspective; internet radio by genre;
- * playlists; audio CDs, played and imported.
+ * g4-music: Music, G4 Linux's music player. The window as the modern Mac's music app has
+ * it: a toolbar with previous, play and next at its left, the now-playing panel in its
+ * middle (the artwork, the song, its artist and album, the time and a thin bar), the
+ * volume and Up Next at its right; a sidebar with Search, the Library (Recently Added,
+ * Artists, Albums, Songs), the radio, an audio CD and the playlists; and the page chosen:
+ * the albums as a grid of large artwork (a click opens an album's page), the artists, the
+ * songs as a table, a playlist. Covers, the albums in a row in perspective, is under View.
+ * Shuffle and repeat are in the Controls menu and the panel; New Playlist in File.
  *
- *   g4-music [FILE...] [--library DIR] [--view songs|albums|covers|radio]
+ *   g4-music [FILE...] [--library DIR] [--view recent|artists|albums|songs|covers|radio]
  *            [--play] [--play-station NAME]
  *
  *   --library DIR        use DIR as the library instead of the Music folder (for
  *                        testing: settings and index then kept apart)
- *   --view NAME          open on that view
- *   --play               start playing the list shown
+ *   --view NAME          open on that page
+ *   --play               start playing what is shown
  *   --play-station NAME  start playing the first station whose name has NAME in it
  *
  * Settings in ~/.config/g4linux/music.conf.
  */
 #include "music.h"
 #include "g4menu.h"
+#include "g4glass.h"
 #include <locale.h>
 #include <math.h>
 #include <stdlib.h>
@@ -26,23 +31,31 @@ GtkWidget *app_window;
 GKeyFile *settings;
 char *library_override;
 
-typedef enum { SRC_MUSIC, SRC_RADIO, SRC_RECENT, SRC_MOST, SRC_PLAYLIST, SRC_CD } Source;
+/* What the window shows: a page of the library, the radio, the CD or a playlist; and over
+ * it, perhaps, an album's page. */
+typedef enum { P_RECENT, P_ARTISTS, P_ALBUMS, P_SONGS, P_COVERS, P_RADIO, P_CD, P_PLAYLIST, P_MOST } Page;
+static const char *const PAGES[] = {"recent", "artists", "albums", "songs", "covers", "radio", "cd", "playlist", "most"};
+static const char *const PAGE_TITLES[] = {"Recently Added", "Artists", "Albums", "Songs", "Covers", "Radio", "Audio CD", "", "Most Played"};
 
 static GtkApplication *app;
-static GtkWidget *sidebar, *stack, *songs, *albums, *covers, *radio, *cdview, *empty, *search, *status;
-static GtkWidget *play_btn, *volume, *view_btn[3], *shuffle_btn, *repeat_btn, *eject_btn, *artwork, *artwork_box;
+static GtkWidget *sidebar, *side_box, *stack, *grid, *recent_grid, *artists, *songs, *list_head, *list_title, *list_sub;
+static GtkWidget *covers, *radio, *cdview, *empty, *album_page, *search;
+static GtkWidget *play_btn, *volume, *upnext_btn;
 static GtkWidget *empty_title, *empty_sub;
-static Source source = SRC_MUSIC;
-static Playlist *source_pl;
-static char *view;                 /* songs, albums or covers */
-static GPtrArray *shown;           /* the songs listed now (not owned) */
-static char *status_text;
+static Page page = P_ALBUMS;
+static Playlist *page_pl;
+static char *open_album;           /* the key of the album whose page shows, or NULL */
+static GPtrArray *shown;           /* the songs of the page now (not owned) */
 static char *start_view, *start_station;
 static gboolean start_play;
 static GPtrArray *open_files;
 static gboolean refreshing;
+static GtkWidget *menu_list;       /* the song list a context menu is for */
 
-static const char *const VIEWS[3] = {"songs", "albums", "covers"};
+static gboolean library_page(Page p)
+{
+	return p == P_RECENT || p == P_ARTISTS || p == P_ALBUMS || p == P_SONGS || p == P_COVERS;
+}
 
 /* ---- Icons, drawn: the theme may have none of these ---- */
 
@@ -68,15 +81,6 @@ static void note_path(cairo_t *cr, double s)
 	cairo_line_to(cr, s * 0.905, s * 0.12);
 	cairo_line_to(cr, s * 0.905, s * 0.27);
 	cairo_line_to(cr, s * 0.38, s * 0.35);
-	cairo_close_path(cr);
-	cairo_fill(cr);
-}
-
-static void arrow_head(cairo_t *cr, double x, double y, double dx, double s)
-{
-	cairo_move_to(cr, x + dx * s * 0.16, y);
-	cairo_line_to(cr, x, y - s * 0.12);
-	cairo_line_to(cr, x, y + s * 0.12);
 	cairo_close_path(cr);
 	cairo_fill(cr);
 }
@@ -134,10 +138,23 @@ cairo_surface_t *ui_icon(const char *kind, int size, double r, double g, double 
 		cairo_arc(cr, s / 2, s / 2, s * 0.44, 0, 2 * G_PI);
 		cairo_arc_negative(cr, s / 2, s / 2, s * 0.12, 2 * G_PI, 0);
 		cairo_fill(cr);
-		cairo_set_source_rgba(cr, 1, 1, 1, 0.45);
-		cairo_set_line_width(cr, s * 0.05);
-		cairo_arc(cr, s / 2, s / 2, s * 0.30, -G_PI * 0.9, -G_PI * 0.55);
+	} else if (!strcmp(kind, "mic")) {
+		/* a microphone, leaning */
+		cairo_translate(cr, s / 2, s / 2);
+		cairo_rotate(cr, G_PI / 5);
+		cairo_arc(cr, 0, -s * 0.22, s * 0.18, 0, 2 * G_PI);
+		cairo_fill(cr);
+		cairo_move_to(cr, 0, -s * 0.05);
+		cairo_line_to(cr, 0, s * 0.42);
+		cairo_set_line_width(cr, s * 0.14);
 		cairo_stroke(cr);
+	} else if (!strcmp(kind, "albums")) {
+		/* a stack of records' sleeves */
+		cairo_set_line_width(cr, MAX(1, s * 0.08));
+		cairo_rectangle(cr, s * 0.30, s * 0.14, s * 0.56, s * 0.56);
+		cairo_stroke(cr);
+		cairo_rectangle(cr, s * 0.14, s * 0.30, s * 0.56, s * 0.56);
+		cairo_fill(cr);
 	} else if (g_str_has_prefix(kind, "speaker")) {
 		cairo_move_to(cr, s * 0.10, s * 0.38);
 		cairo_line_to(cr, s * 0.28, s * 0.38);
@@ -153,78 +170,24 @@ cairo_surface_t *ui_icon(const char *kind, int size, double r, double g, double 
 			cairo_arc(cr, s * 0.50, s / 2, s * (0.18 + 0.17 * i), -G_PI / 3.2, G_PI / 3.2);
 			cairo_stroke(cr);
 		}
-	} else if (!strcmp(kind, "shuffle")) {
-		cairo_move_to(cr, s * 0.08, s * 0.30);
-		cairo_curve_to(cr, s * 0.45, s * 0.30, s * 0.45, s * 0.70, s * 0.78, s * 0.70);
-		cairo_move_to(cr, s * 0.08, s * 0.70);
-		cairo_curve_to(cr, s * 0.45, s * 0.70, s * 0.45, s * 0.30, s * 0.78, s * 0.30);
-		cairo_stroke(cr);
-		arrow_head(cr, s * 0.76, s * 0.30, 1, s);
-		arrow_head(cr, s * 0.76, s * 0.70, 1, s);
-	} else if (g_str_has_prefix(kind, "repeat")) {
-		/* Two arrows chasing each other round a loop. */
-		double x0 = s * 0.12, x1 = s * 0.88, y0 = s * 0.28, y1 = s * 0.72, rr = s * 0.16;
-		cairo_move_to(cr, s * 0.30, y0);
-		cairo_line_to(cr, x1 - rr, y0);
-		cairo_arc(cr, x1 - rr, y0 + rr, rr, -G_PI / 2, 0);
-		cairo_line_to(cr, x1, y1 - rr * 0.6);
-		cairo_move_to(cr, s * 0.70, y1);
-		cairo_line_to(cr, x0 + rr, y1);
-		cairo_arc(cr, x0 + rr, y1 - rr, rr, G_PI / 2, G_PI);
-		cairo_line_to(cr, x0, y0 + rr * 0.6);
-		cairo_stroke(cr);
-		/* heads: one pointing right at the top-left start, one left at the bottom-right start */
-		cairo_move_to(cr, s * 0.30, y0 - s * 0.16);
-		cairo_line_to(cr, s * 0.48, y0);
-		cairo_line_to(cr, s * 0.30, y0 + s * 0.16);
-		cairo_close_path(cr);
-		cairo_move_to(cr, s * 0.70, y1 - s * 0.16);
-		cairo_line_to(cr, s * 0.52, y1);
-		cairo_line_to(cr, s * 0.70, y1 + s * 0.16);
-		cairo_close_path(cr);
-		cairo_fill(cr);
-		if (!strcmp(kind, "repeat-one")) {
-			cairo_set_line_width(cr, MAX(1, s * 0.09));
-			cairo_move_to(cr, s * 0.45, s * 0.44);
-			cairo_line_to(cr, s * 0.52, s * 0.40);
-			cairo_line_to(cr, s * 0.52, s * 0.60);
+	} else if (!strcmp(kind, "list")) {
+		/* Up Next: three lines, each with a dot before it */
+		cairo_set_line_width(cr, MAX(1.2, s * 0.09));
+		for (int i = 0; i < 3; i++) {
+			double y = s * (0.24 + i * 0.26);
+			cairo_arc(cr, s * 0.14, y, s * 0.07, 0, 2 * G_PI);
+			cairo_fill(cr);
+			cairo_move_to(cr, s * 0.32, y);
+			cairo_line_to(cr, s * 0.92, y);
 			cairo_stroke(cr);
 		}
-	} else if (!strcmp(kind, "plus")) {
-		cairo_move_to(cr, s / 2, s * 0.18);
-		cairo_line_to(cr, s / 2, s * 0.82);
-		cairo_move_to(cr, s * 0.18, s / 2);
-		cairo_line_to(cr, s * 0.82, s / 2);
-		cairo_stroke(cr);
-	} else if (!strcmp(kind, "gear")) {
-		for (int i = 0; i < 8; i++) {
-			double a = i * G_PI / 4;
-			cairo_save(cr);
-			cairo_translate(cr, s / 2, s / 2);
-			cairo_rotate(cr, a);
-			cairo_rectangle(cr, -s * 0.08, -s * 0.46, s * 0.16, s * 0.18);
-			cairo_restore(cr);
-		}
-		cairo_fill(cr);
-		cairo_arc(cr, s / 2, s / 2, s * 0.32, 0, 2 * G_PI);
-		cairo_arc_negative(cr, s / 2, s / 2, s * 0.13, 2 * G_PI, 0);
-		cairo_fill(cr);
-	} else if (!strcmp(kind, "eject")) {
-		cairo_move_to(cr, s / 2, s * 0.18);
-		cairo_line_to(cr, s * 0.86, s * 0.56);
-		cairo_line_to(cr, s * 0.14, s * 0.56);
-		cairo_close_path(cr);
-		cairo_fill(cr);
-		cairo_rectangle(cr, s * 0.14, s * 0.68, s * 0.72, s * 0.13);
-		cairo_fill(cr);
 	}
 	cairo_destroy(cr);
 	return surf;
 }
 
-/* A picture drawn when it's shown, in the theme's colours, so it suits Light and Dark
- * and follows a change: the accent for what's on (0x0a78f0), the faintest grey for the
- * big empty-library note (0xb6bcc6), else the words' colour around it. */
+/* A picture drawn when it's shown, in the theme's colours, so it suits Light and Dark and follows a
+ * change: the accent (0x0a78f0), the faintest grey (0xb6bcc6), else the words' colour around it. */
 typedef struct {
 	char kind[24];
 	int size;
@@ -246,15 +209,6 @@ static gboolean on_live_icon(GtkWidget *w, cairo_t *cr, LiveIcon *li)
 	return FALSE;
 }
 
-/* A picture in a colour of its own (the sidebar's, tinted white when its row is chosen). */
-static GtkWidget *fixed_image(const char *kind, int size, guint32 rgb)
-{
-	cairo_surface_t *s = ui_icon(kind, size, ((rgb >> 16) & 255) / 255.0, ((rgb >> 8) & 255) / 255.0, (rgb & 255) / 255.0);
-	GtkWidget *im = gtk_image_new_from_surface(s);
-	cairo_surface_destroy(s);
-	return im;
-}
-
 static GtkWidget *icon_image(const char *kind, int size, guint32 rgb)
 {
 	LiveIcon *li = g_new0(LiveIcon, 1);
@@ -266,6 +220,31 @@ static GtkWidget *icon_image(const char *kind, int size, guint32 rgb)
 	g_signal_connect_data(d, "draw", G_CALLBACK(on_live_icon), li, (GClosureNotify)(void (*)(void))g_free, 0);
 	gtk_widget_show(d);
 	return d;
+}
+
+/* A sidebar row's icon: a white glyph on a rounded square of its own colour (the same in Light and Dark). */
+static GtkWidget *tile_image(const char *kind, guint32 rgb)
+{
+	const int S = 18;
+	cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, S, S);
+	cairo_t *cr = cairo_create(s);
+	double r = 4.5;
+	cairo_new_sub_path(cr);
+	cairo_arc(cr, S - r, r, r, -G_PI / 2, 0);
+	cairo_arc(cr, S - r, S - r, r, 0, G_PI / 2);
+	cairo_arc(cr, r, S - r, r, G_PI / 2, G_PI);
+	cairo_arc(cr, r, r, r, G_PI, 3 * G_PI / 2);
+	cairo_close_path(cr);
+	cairo_set_source_rgb(cr, ((rgb >> 16) & 255) / 255.0, ((rgb >> 8) & 255) / 255.0, (rgb & 255) / 255.0);
+	cairo_fill(cr);
+	cairo_surface_t *g = ui_icon(kind, 12, 1, 1, 1);
+	cairo_set_source_surface(cr, g, 3, 3);
+	cairo_paint(cr);
+	cairo_surface_destroy(g);
+	cairo_destroy(cr);
+	GtkWidget *im = gtk_image_new_from_surface(s);
+	cairo_surface_destroy(s);
+	return im;
 }
 
 double ui_monotonic(void)
@@ -287,7 +266,8 @@ void save_settings(void)
 	g_key_file_set_double(settings, "Music", "volume", player_get_volume());
 	g_key_file_set_boolean(settings, "Music", "shuffle", player_shuffle);
 	g_key_file_set_integer(settings, "Music", "repeat", player_repeat);
-	g_key_file_set_string(settings, "Music", "view", view);
+	if (library_page(page))
+		g_key_file_set_string(settings, "Music", "page", PAGES[page]);
 	if (app_window && gtk_widget_get_realized(app_window) && !gtk_window_is_maximized(GTK_WINDOW(app_window))) {
 		int w, h;
 		gtk_window_get_size(GTK_WINDOW(app_window), &w, &h);
@@ -307,12 +287,11 @@ static gboolean matches(Track *t, char **words)
 	return TRUE;
 }
 
-static GPtrArray *source_tracks(void)
+static GPtrArray *page_tracks(void)
 {
-	switch (source) {
-	case SRC_RECENT: return lib_recent();
-	case SRC_MOST: return lib_most_played();
-	case SRC_PLAYLIST: return source_pl ? lib_playlist_tracks(source_pl) : g_ptr_array_new();
+	switch (page) {
+	case P_MOST: return lib_most_played();
+	case P_PLAYLIST: return page_pl ? lib_playlist_tracks(page_pl) : g_ptr_array_new();
 	default: {
 		GPtrArray *a = g_ptr_array_sized_new(lib_tracks->len);
 		for (guint i = 0; i < lib_tracks->len; i++)
@@ -322,10 +301,24 @@ static GPtrArray *source_tracks(void)
 	}
 }
 
-static void set_switcher_sensitive(gboolean on)
+static Album *album_by_key(const char *key)
 {
-	for (int i = 0; i < 3; i++)
-		gtk_widget_set_sensitive(view_btn[i], on);
+	for (guint i = 0; key && i < lib_albums->len; i++)
+		if (!strcmp(((Album *)lib_albums->pdata[i])->key, key))
+			return lib_albums->pdata[i];
+	return NULL;
+}
+
+static const char *page_title(void)
+{
+	return page == P_PLAYLIST && page_pl ? page_pl->name : PAGE_TITLES[page];
+}
+
+static void tick_view(void)
+{
+	GAction *a = g_action_map_lookup_action(G_ACTION_MAP(app), "view");   /* (View's tick) */
+	if (a)
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_string(PAGES[page]));
 }
 
 static void refresh(void)
@@ -333,25 +326,21 @@ static void refresh(void)
 	if (!stack)
 		return;
 	refreshing = TRUE;
+	tick_view();
 	const char *q = gtk_entry_get_text(GTK_ENTRY(search));
-	if (source == SRC_RADIO) {
-		set_switcher_sensitive(FALSE);
+	if (page == P_RADIO) {
 		radio_filter(radio, q);
 		gtk_stack_set_visible_child_name(GTK_STACK(stack), "radio");
-		ui_status(NULL);
 		refreshing = FALSE;
 		return;
 	}
-	if (source == SRC_CD) {
-		set_switcher_sensitive(FALSE);
+	if (page == P_CD) {
 		gtk_stack_set_visible_child_name(GTK_STACK(stack), "cd");
 		cd_view_refresh();
-		ui_status(NULL);
 		refreshing = FALSE;
 		return;
 	}
-	set_switcher_sensitive(TRUE);
-	g_autoptr(GPtrArray) base = source_tracks();
+	g_autoptr(GPtrArray) base = page_tracks();
 	if (shown)
 		g_ptr_array_unref(shown);
 	g_autofree char *fq = fold(q);
@@ -360,125 +349,113 @@ static void refresh(void)
 	for (guint i = 0; i < base->len; i++)
 		if (!*q || matches(base->pdata[i], words))
 			g_ptr_array_add(shown, base->pdata[i]);
-	if (source == SRC_MUSIC && lib_loaded && !lib_tracks->len) {
+	if (library_page(page) && lib_loaded && !lib_tracks->len) {
 		gtk_stack_set_visible_child_name(GTK_STACK(stack), "empty");
-		ui_status(NULL);
 		refreshing = FALSE;
 		return;
 	}
-	if (!strcmp(view, "songs")) {
-		songs_view_set(songs, shown);
-		gtk_stack_set_visible_child_name(GTK_STACK(stack), "songs");
-	} else {
-		g_autoptr(GPtrArray) al = source == SRC_MUSIC && !*q ? g_ptr_array_ref(lib_albums) : lib_albums_of(shown);
-		if (!strcmp(view, "albums")) {
-			albums_view_set(albums, al);
-			gtk_stack_set_visible_child_name(GTK_STACK(stack), "albums");
-		} else {
+	Album *a = open_album ? album_by_key(open_album) : NULL;
+	if (open_album && !a)
+		g_clear_pointer(&open_album, g_free);
+	switch (page) {
+	case P_ALBUMS: case P_COVERS: {
+		g_autoptr(GPtrArray) al = !*q ? g_ptr_array_ref(lib_albums) : lib_albums_of(shown);
+		if (page == P_ALBUMS)
+			grid_set(grid, al);
+		else
 			covers_set(covers, al);
-			gtk_stack_set_visible_child_name(GTK_STACK(stack), "covers");
-		}
+		break;
 	}
-	ui_status(NULL);
+	case P_RECENT: {
+		g_autoptr(GPtrArray) recent = lib_recent_albums(60);
+		if (*q) {
+			g_autoptr(GPtrArray) in = lib_albums_of(shown);
+			for (guint i = recent->len; i-- > 0;)
+				if (!g_ptr_array_find(in, recent->pdata[i], NULL))
+					g_ptr_array_remove_index(recent, i);
+		}
+		grid_set(recent_grid, recent);
+		break;
+	}
+	case P_ARTISTS:
+		artists_page_set(artists, shown);
+		break;
+	default: {
+		songs_view_set(songs, shown);
+		gboolean head = page == P_PLAYLIST || page == P_MOST;
+		gtk_widget_set_visible(list_head, head);
+		if (head) {
+			gtk_label_set_text(GTK_LABEL(list_title), page_title());
+			gint64 secs = 0;
+			for (guint i = 0; i < shown->len; i++)
+				secs += ((Track *)shown->pdata[i])->length;
+			g_autofree char *len = nice_length(secs);
+			g_autofree char *sub = shown->len ? g_strdup_printf("%u song%s, %s", shown->len, shown->len == 1 ? "" : "s", len)
+							  : g_strdup(page == P_MOST ? "The songs you play most come here."
+										   : "Add songs with a right-click on them: Add to Playlist.");
+			gtk_label_set_text(GTK_LABEL(list_sub), sub);
+		}
+		break;
+	}
+	}
+	if (a) {
+		gtk_stack_set_visible_child_name(GTK_STACK(stack), "album");
+	} else {
+		static const char *const child[] = {"recent", "artists", "albums", "songs", "covers", "radio", "cd", "songs", "songs"};
+		gtk_stack_set_visible_child_name(GTK_STACK(stack), child[page]);
+	}
 	refreshing = FALSE;
 }
 
-void ui_select_view(const char *v)
+/* ---- An album's page ---- */
+
+void ui_open_album(Album *a)
 {
-	for (int i = 0; i < 3; i++)
-		if (!strcmp(v, VIEWS[i]) && !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(view_btn[i])))
-			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(view_btn[i]), TRUE);
+	if (!a)
+		return;
+	g_free(open_album);
+	open_album = g_strdup(a->key);
+	album_page_set(album_page, a, page_title());
+	gtk_stack_set_visible_child_name(GTK_STACK(stack), "album");
+	gtk_widget_grab_focus(album_page_list(album_page));
 }
 
-static void on_view(GtkToggleButton *b, gpointer data)
+void ui_back(void)
 {
-	if (!gtk_toggle_button_get_active(b))
+	if (!open_album)
 		return;
-	g_free(view);
-	view = g_strdup(data);
-	GAction *a = g_action_map_lookup_action(G_ACTION_MAP(app), "view");   /* (View's tick) */
-	if (a)
-		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_string(view));
-	if (source == SRC_RADIO || source == SRC_CD) {
-		/* Back to the library, to see it this way. */
-		GtkListBoxRow *r = gtk_list_box_get_row_at_index(GTK_LIST_BOX(sidebar), 0);
-		gtk_list_box_select_row(GTK_LIST_BOX(sidebar), r);
-		return;
-	}
+	g_autofree char *was = g_steal_pointer(&open_album);
 	refresh();
+	Album *a = album_by_key(was);
+	GtkWidget *g = page == P_RECENT ? recent_grid : page == P_ALBUMS ? grid : NULL;
+	if (g && a) {
+		grid_show(g, a);
+		gtk_widget_grab_focus(grid_area(g));
+	}
 }
 
-static char *nice_time(gint64 secs)
-{
-	if (secs >= 86400 * 2)
-		return g_strdup_printf("%.1f days", secs / 86400.0);
-	if (secs >= 3600 * 2)
-		return g_strdup_printf("%.1f hours", secs / 3600.0);
-	if (secs >= 120)
-		return g_strdup_printf("%" G_GINT64_FORMAT " minutes", (secs + 30) / 60);
-	return g_strdup_printf("%" G_GINT64_FORMAT " seconds", secs);
-}
+/* ---- Status: in the now-playing panel for a while ---- */
 
 void ui_status(const char *text)
 {
-	if (!status)
-		return;
-	if (text) {
-		g_free(status_text);
-		status_text = g_strdup(text);
-		gtk_label_set_text(GTK_LABEL(status), text);
-		return;
-	}
-	g_clear_pointer(&status_text, g_free);
-	if (source == SRC_RADIO) {
-		g_autofree char *s = g_strdup_printf("%d stations", radio_count());
-		gtk_label_set_text(GTK_LABEL(status), s);
-		return;
-	}
-	if (source == SRC_CD) {
-		if (!cd_importing()) {
-			g_autofree char *s = cd_now ? g_strdup_printf("%d songs on the CD", cd_now->ntracks) : g_strdup("");
-			gtk_label_set_text(GTK_LABEL(status), s);
-		}
-		return;
-	}
-	if (lib_scanning && !lib_loaded) {
-		gtk_label_set_text(GTK_LABEL(status), "Looking for music…");
-		return;
-	}
-	gint64 secs = 0, bytes = 0;
-	guint n = shown ? shown->len : 0;
-	for (guint i = 0; i < n; i++) {
-		Track *t = shown->pdata[i];
-		secs += t->length;
-		bytes += t->size;
-	}
-	g_autofree char *tm = nice_time(secs), *sz = g_format_size(bytes);
-	g_autofree char *s = n == 1 ? g_strdup_printf("1 song, %s, %s", tm, sz)
-				    : g_strdup_printf("%u songs, %s, %s", n, tm, sz);
-	gtk_label_set_text(GTK_LABEL(status), n ? s : "");
+	panel_message(text);
 }
 
 /* ---- Sidebar ---- */
 
-static GtkWidget *side_row(const char *title, const char *icon, guint32 colour, Source src, Playlist *pl, const char *section)
+static GtkWidget *side_row(const char *title, const char *icon, guint32 colour, Page p, Playlist *pl, const char *section)
 {
 	GtkWidget *r = gtk_list_box_row_new();
-	GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 7);
-	GtkWidget *im = fixed_image(icon, 16, colour);
-	gtk_box_pack_start(GTK_BOX(h), im, FALSE, FALSE, 0);
-	g_object_set_data(G_OBJECT(r), "image", im);
-	g_object_set_data(G_OBJECT(r), "icon", (gpointer)icon);
-	g_object_set_data(G_OBJECT(r), "colour", GUINT_TO_POINTER(colour));
+	GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_box_pack_start(GTK_BOX(h), tile_image(icon, colour), FALSE, FALSE, 0);
 	GtkWidget *l = gtk_label_new(title);
 	gtk_label_set_xalign(GTK_LABEL(l), 0);
 	gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
 	gtk_box_pack_start(GTK_BOX(h), l, TRUE, TRUE, 0);
 	gtk_container_add(GTK_CONTAINER(r), h);
-	g_object_set_data(G_OBJECT(r), "source", GINT_TO_POINTER(src));
+	g_object_set_data(G_OBJECT(r), "page", GINT_TO_POINTER(p));
 	g_object_set_data(G_OBJECT(r), "playlist", pl);
 	g_object_set_data(G_OBJECT(r), "section", (gpointer)section);
-	g_object_set_data(G_OBJECT(r), "label", l);
 	gtk_widget_show_all(r);
 	return r;
 }
@@ -497,86 +474,82 @@ static void side_header(GtkListBoxRow *row, GtkListBoxRow *before, gpointer u)
 		return;
 	GtkWidget *l = gtk_label_new(s);
 	gtk_label_set_xalign(GTK_LABEL(l), 0);
-	gtk_style_context_add_class(gtk_widget_get_style_context(l), "heading");
+	gtk_style_context_add_class(gtk_widget_get_style_context(l), "g4-sidebar-heading");
 	gtk_list_box_row_set_header(row, l);
+}
+
+/* The row for the page now, chosen (none for Covers). */
+static void select_page_row(void)
+{
+	GList *rows = gtk_container_get_children(GTK_CONTAINER(sidebar));
+	GtkWidget *pick = NULL;
+	for (GList *k = rows; k; k = k->next) {
+		Page p = GPOINTER_TO_INT(g_object_get_data(k->data, "page"));
+		if (p == page && (p != P_PLAYLIST || g_object_get_data(k->data, "playlist") == page_pl))
+			pick = k->data;
+	}
+	g_list_free(rows);
+	gboolean was = refreshing;
+	refreshing = TRUE;
+	if (pick)
+		gtk_list_box_select_row(GTK_LIST_BOX(sidebar), GTK_LIST_BOX_ROW(pick));
+	else
+		gtk_list_box_unselect_all(GTK_LIST_BOX(sidebar));
+	refreshing = was;
 }
 
 static void fill_sidebar(void)
 {
-	Source keep = source;
-	Playlist *keep_pl = source_pl;
 	GList *kids = gtk_container_get_children(GTK_CONTAINER(sidebar));
 	for (GList *k = kids; k; k = k->next)
 		gtk_widget_destroy(k->data);
 	g_list_free(kids);
-	gtk_container_add(GTK_CONTAINER(sidebar), side_row("Music", "note", 0x3f6fb0, SRC_MUSIC, NULL, "LIBRARY"));
-	gtk_container_add(GTK_CONTAINER(sidebar), side_row("Radio", "radio", 0x3f6fb0, SRC_RADIO, NULL, "LIBRARY"));
+	GtkContainer *c = GTK_CONTAINER(sidebar);
+	gtk_container_add(c, side_row("Recently Added", "clock", 0xd2489c, P_RECENT, NULL, "Library"));
+	gtk_container_add(c, side_row("Artists", "mic", 0xa252e0, P_ARTISTS, NULL, "Library"));
+	gtk_container_add(c, side_row("Albums", "albums", 0x7b5cec, P_ALBUMS, NULL, "Library"));
+	gtk_container_add(c, side_row("Songs", "note", 0x5a7ff0, P_SONGS, NULL, "Library"));
+	gtk_container_add(c, side_row("Radio", "radio", 0xe9467a, P_RADIO, NULL, "Internet"));
 	if (cd_now) {
 		const char *t = cd_now->title ? cd_now->title : "Audio CD";
-		gtk_container_add(GTK_CONTAINER(sidebar), side_row(t, "disc", 0x80858c, SRC_CD, NULL, "DEVICES"));
+		gtk_container_add(c, side_row(t, "disc", 0x8e8e93, P_CD, NULL, "Devices"));
 	}
-	gtk_container_add(GTK_CONTAINER(sidebar), side_row("Recently Added", "clock", 0x7a5bb5, SRC_RECENT, NULL, "PLAYLISTS"));
-	gtk_container_add(GTK_CONTAINER(sidebar), side_row("Most Played", "star", 0x7a5bb5, SRC_MOST, NULL, "PLAYLISTS"));
+	gtk_container_add(c, side_row("Most Played", "star", 0x8e8e93, P_MOST, NULL, "Playlists"));
 	for (guint i = 0; i < lib_playlists->len; i++) {
 		Playlist *p = lib_playlists->pdata[i];
-		gtk_container_add(GTK_CONTAINER(sidebar), side_row(p->name, "playlist", 0x3f6fb0, SRC_PLAYLIST, p, "PLAYLISTS"));
+		gtk_container_add(c, side_row(p->name, "playlist", 0x8e8e93, P_PLAYLIST, p, "Playlists"));
 	}
-	/* Select what was selected. */
-	if (keep == SRC_CD && !cd_now)
-		keep = SRC_MUSIC;
-	GList *rows = gtk_container_get_children(GTK_CONTAINER(sidebar));
-	for (GList *k = rows; k; k = k->next) {
-		Source s = GPOINTER_TO_INT(g_object_get_data(k->data, "source"));
-		if (s == keep && (s != SRC_PLAYLIST || g_object_get_data(k->data, "playlist") == keep_pl)) {
-			gtk_list_box_select_row(GTK_LIST_BOX(sidebar), k->data);
-			break;
-		}
-	}
-	g_list_free(rows);
+	if (page == P_CD && !cd_now)
+		page = P_ALBUMS;
+	select_page_row();
 }
 
-/* The selected row's icon in white, the others in their colours. */
-static void tint_icons(void)
+static void go(Page p, Playlist *pl)
 {
-	GList *rows = gtk_container_get_children(GTK_CONTAINER(sidebar));
-	for (GList *k = rows; k; k = k->next) {
-		GtkWidget *im = g_object_get_data(k->data, "image");
-		const char *icon = g_object_get_data(k->data, "icon");
-		if (!im || !icon)
-			continue;
-		guint32 c = gtk_list_box_row_is_selected(k->data) ? 0xffffff : GPOINTER_TO_UINT(g_object_get_data(k->data, "colour"));
-		cairo_surface_t *s = ui_icon(icon, 16, ((c >> 16) & 255) / 255.0, ((c >> 8) & 255) / 255.0, (c & 255) / 255.0);
-		gtk_image_set_from_surface(GTK_IMAGE(im), s);
-		cairo_surface_destroy(s);
-	}
-	g_list_free(rows);
+	gboolean same = p == page && pl == page_pl && !open_album;
+	page = p;
+	page_pl = pl;
+	g_clear_pointer(&open_album, g_free);
+	select_page_row();
+	if (!same || !shown)
+		refresh();
 }
 
 static void on_side(GtkListBox *lb, GtkListBoxRow *r, gpointer u)
 {
 	(void)lb; (void)u;
-	tint_icons();
-	if (!r)
+	if (!r || refreshing)
 		return;
-	Source s = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(r), "source"));
-	Playlist *p = g_object_get_data(G_OBJECT(r), "playlist");
-	if (s == source && p == source_pl && shown)
-		return;
-	source = s;
-	source_pl = p;
-	if (!refreshing)
-		refresh();
+	go(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(r), "page")), g_object_get_data(G_OBJECT(r), "playlist"));
 }
 
-static void select_source(Source s)
+static void go_named(const char *name)
 {
-	GList *rows = gtk_container_get_children(GTK_CONTAINER(sidebar));
-	for (GList *k = rows; k; k = k->next)
-		if ((Source)GPOINTER_TO_INT(g_object_get_data(k->data, "source")) == s) {
-			gtk_list_box_select_row(GTK_LIST_BOX(sidebar), k->data);
-			break;
-		}
-	g_list_free(rows);
+	for (int i = 0; i <= P_COVERS; i++)
+		if (!strcmp(name, PAGES[i]))
+			go(i, NULL);
+	if (!strcmp(name, "radio"))
+		go(P_RADIO, NULL);
 }
 
 /* ---- Playlists ---- */
@@ -585,13 +558,13 @@ static char *ask_name(const char *title, const char *initial)
 {
 	GtkWidget *d = gtk_dialog_new_with_buttons(title, GTK_WINDOW(app_window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
 						   "Cancel", GTK_RESPONSE_CANCEL, "OK", GTK_RESPONSE_OK, NULL);
+	gtk_style_context_add_class(gtk_widget_get_style_context(d), "g4-sheet");
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
 	GtkWidget *e = gtk_entry_new();
 	gtk_entry_set_text(GTK_ENTRY(e), initial);
 	gtk_entry_set_activates_default(GTK_ENTRY(e), TRUE);
 	gtk_widget_set_size_request(e, 280, -1);
 	GtkWidget *box = gtk_dialog_get_content_area(GTK_DIALOG(d));
-	gtk_container_set_border_width(GTK_CONTAINER(box), 14);
 	gtk_box_pack_start(GTK_BOX(box), e, FALSE, FALSE, 0);
 	gtk_widget_show_all(d);
 	char *name = NULL;
@@ -613,33 +586,18 @@ static Playlist *new_playlist(GPtrArray *tracks)
 	for (guint i = 0; tracks && i < tracks->len; i++)
 		playlist_add(p, tracks->pdata[i]);
 	lib_save_playlists();
-	source = SRC_PLAYLIST;
-	source_pl = p;
+	page = P_PLAYLIST;
+	page_pl = p;
+	g_clear_pointer(&open_album, g_free);
 	fill_sidebar();
 	refresh();
 	return p;
 }
 
-static void on_new_playlist(GtkButton *b, gpointer u)
-{
-	(void)b; (void)u;
-	new_playlist(NULL);
-}
-
 /* ---- Selections ---- */
 
-static gboolean songs_showing(void)
+static GPtrArray *selected_in(GtkWidget *v)
 {
-	return source != SRC_RADIO && source != SRC_CD && !strcmp(view, "songs");
-}
-
-GPtrArray *ui_selected_tracks(void)
-{
-	GtkWidget *v = NULL;
-	if (songs_showing())
-		v = songs;
-	else if (source != SRC_RADIO && source != SRC_CD && !strcmp(view, "covers"))
-		v = covers_song_list(covers);
 	GPtrArray *a = g_ptr_array_new();
 	if (!v)
 		return a;
@@ -657,6 +615,26 @@ GPtrArray *ui_selected_tracks(void)
 	return a;
 }
 
+/* The song list in front: the album page's, the table's, Covers', or the one last clicked on Artists. */
+static GtkWidget *front_list(void)
+{
+	if (menu_list)
+		return menu_list;
+	if (open_album)
+		return album_page_list(album_page);
+	switch (page) {
+	case P_SONGS: case P_PLAYLIST: case P_MOST: return songs;
+	case P_COVERS: return covers_song_list(covers);
+	case P_ARTISTS: return artists_page_focus_list(artists);
+	default: return NULL;
+	}
+}
+
+GPtrArray *ui_selected_tracks(void)
+{
+	return selected_in(front_list());
+}
+
 Track *ui_selected_track(void)
 {
 	g_autoptr(GPtrArray) a = ui_selected_tracks();
@@ -665,14 +643,19 @@ Track *ui_selected_track(void)
 
 Album *ui_selected_album(void)
 {
-	if (source == SRC_RADIO || source == SRC_CD)
-		return NULL;
-	if (!strcmp(view, "albums"))
-		return albums_view_selected(albums);
-	if (!strcmp(view, "covers"))
-		return covers_centre(covers);
-	Track *t = ui_selected_track();
-	return t ? t->alb : NULL;
+	if (open_album)
+		return album_by_key(open_album);
+	switch (page) {
+	case P_ALBUMS: return grid_selected(grid);
+	case P_RECENT: return grid_selected(recent_grid);
+	case P_COVERS: return covers_centre(covers);
+	case P_ARTISTS: return artists_page_album(artists);
+	case P_RADIO: case P_CD: return NULL;
+	default: {
+		Track *t = ui_selected_track();
+		return t ? t->alb : NULL;
+	}
+	}
 }
 
 void ui_play_album(Album *a, int first)
@@ -683,28 +666,74 @@ void ui_play_album(Album *a, int first)
 
 /* ---- Transport ---- */
 
+static void show_shuffle_repeat(void)
+{
+	GAction *a;   /* (Controls' ticks) */
+	if ((a = g_action_map_lookup_action(G_ACTION_MAP(app), "shuffle")))
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(player_shuffle));
+	if ((a = g_action_map_lookup_action(G_ACTION_MAP(app), "repeat")))
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_int32(player_repeat));
+	panel_update();
+}
+
+void ui_shuffle_toggle(void)
+{
+	player_set_shuffle(!player_shuffle);
+	show_shuffle_repeat();
+}
+
+void ui_repeat_next(void)
+{
+	player_set_repeat((player_repeat + 1) % 3);
+	show_shuffle_repeat();
+}
+
+void ui_shuffle_album(Album *a)
+{
+	if (!a || !a->tracks->len)
+		return;
+	if (!player_shuffle) {
+		player_set_shuffle(TRUE);
+		show_shuffle_repeat();
+	}
+	player_play_list(a->tracks, g_random_int_range(0, a->tracks->len));
+}
+
+static void play_list_from(GtkWidget *list)
+{
+	g_autoptr(GPtrArray) all = songs_view_tracks(list);
+	Track *sel = NULL;
+	g_autoptr(GPtrArray) s = selected_in(list);
+	if (s->len)
+		sel = s->pdata[0];
+	int at = -1;
+	for (guint i = 0; sel && i < all->len; i++)
+		if (all->pdata[i] == sel)
+			at = i;
+	player_play_list(all, at < 0 ? 0 : at);
+}
+
 static void on_play(void)
 {
 	if (player_track || player_station) {
 		player_toggle();
 		return;
 	}
-	if (source == SRC_RADIO || source == SRC_CD)
+	if (page == P_RADIO || page == P_CD)
 		return;
-	if (!strcmp(view, "songs")) {
-		g_autoptr(GPtrArray) all = songs_view_tracks(songs);
-		Track *sel = ui_selected_track();
-		int at = -1;
-		for (guint i = 0; sel && i < all->len; i++)
-			if (all->pdata[i] == sel)
-				at = i;
-		player_play_list(all, at);
-	} else {
-		Album *a = ui_selected_album();
-		if (!a && lib_albums->len)
-			a = lib_albums->pdata[0];
-		ui_play_album(a, 0);
+	GtkWidget *list = front_list();
+	if (list && !open_album && page != P_COVERS && page != P_ARTISTS) {
+		play_list_from(list);
+		return;
 	}
+	Album *a = ui_selected_album();
+	if (!a && page == P_RECENT) {
+		g_autoptr(GPtrArray) r = lib_recent_albums(1);
+		a = r->len ? r->pdata[0] : NULL;
+	}
+	if (!a && lib_albums->len)
+		a = lib_albums->pdata[0];
+	ui_play_album(a, 0);
 }
 
 static void on_prev(void) { player_previous(); }
@@ -716,74 +745,59 @@ static void on_volume(GtkRange *r, gpointer u)
 	player_set_volume(gtk_range_get_value(r));
 }
 
-static void show_shuffle_repeat(void)
-{
-	GAction *a;   /* (Controls' ticks) */
-	if ((a = g_action_map_lookup_action(G_ACTION_MAP(app), "shuffle")))
-		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(player_shuffle));
-	if ((a = g_action_map_lookup_action(G_ACTION_MAP(app), "repeat")))
-		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_int32(player_repeat));
-	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(shuffle_btn), player_shuffle);
-	gtk_button_set_image(GTK_BUTTON(repeat_btn), icon_image(player_repeat == REPEAT_ONE ? "repeat-one" : "repeat", 16,
-								 player_repeat ? 0x0a78f0 : 0x4a4a4f));
-	gtk_widget_set_tooltip_text(repeat_btn, player_repeat == REPEAT_OFF ? "Repeat: off" : player_repeat == REPEAT_ALL ? "Repeat: all" : "Repeat: this song");
-	gtk_button_set_image(GTK_BUTTON(shuffle_btn), icon_image("shuffle", 16, player_shuffle ? 0x0a78f0 : 0x4a4a4f));
-}
-
-static void on_shuffle(GtkToggleButton *b, gpointer u)
+/* Up Next: what plays after this, in a popover below the button. */
+static void on_upnext(GtkButton *b, gpointer u)
 {
 	(void)u;
-	if (gtk_toggle_button_get_active(b) != player_shuffle) {
-		player_set_shuffle(gtk_toggle_button_get_active(b));
-		show_shuffle_repeat();
+	GtkWidget *pop = gtk_popover_new(GTK_WIDGET(b));
+	gtk_style_context_add_class(gtk_widget_get_style_context(pop), "upnext");
+	GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+	GtkWidget *h = gtk_label_new("Up Next");
+	gtk_label_set_xalign(GTK_LABEL(h), 0);
+	gtk_style_context_add_class(gtk_widget_get_style_context(h), "upnext-title");
+	gtk_box_pack_start(GTK_BOX(v), h, FALSE, FALSE, 0);
+	g_autoptr(GPtrArray) next = player_up_next(20);
+	if (!next->len) {
+		GtkWidget *l = gtk_label_new(player_station ? "The radio plays on." : "Nothing is to play after this.");
+		gtk_label_set_xalign(GTK_LABEL(l), 0);
+		gtk_style_context_add_class(gtk_widget_get_style_context(l), "g4-subtitle");
+		gtk_box_pack_start(GTK_BOX(v), l, FALSE, FALSE, 4);
 	}
-}
-
-static void on_repeat(GtkButton *b, gpointer u)
-{
-	(void)b; (void)u;
-	player_set_repeat((player_repeat + 1) % 3);
-	show_shuffle_repeat();
+	for (guint i = 0; i < next->len; i++) {
+		Track *t = next->pdata[i];
+		GtkWidget *row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+		gtk_style_context_add_class(gtk_widget_get_style_context(row), "upnext-row");
+		GtkWidget *name = gtk_label_new(t->title), *who = gtk_label_new(t->artist ? t->artist : "");
+		gtk_label_set_xalign(GTK_LABEL(name), 0);
+		gtk_label_set_xalign(GTK_LABEL(who), 0);
+		gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_END);
+		gtk_label_set_ellipsize(GTK_LABEL(who), PANGO_ELLIPSIZE_END);
+		gtk_label_set_max_width_chars(GTK_LABEL(name), 34);
+		gtk_label_set_max_width_chars(GTK_LABEL(who), 34);
+		gtk_style_context_add_class(gtk_widget_get_style_context(who), "g4-subtitle");
+		gtk_box_pack_start(GTK_BOX(row), name, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(row), who, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(v), row, FALSE, FALSE, 0);
+	}
+	gtk_widget_set_size_request(v, 260, -1);
+	gtk_container_add(GTK_CONTAINER(pop), v);
+	gtk_widget_show_all(v);
+	g_signal_connect(pop, "closed", G_CALLBACK(gtk_widget_destroy), NULL);
+	gtk_popover_popup(GTK_POPOVER(pop));
 }
 
 /* ---- News from the player ---- */
 
-static void show_artwork(void)
-{
-	Track *t = player_track;
-	g_autofree char *file = NULL;
-	if (t && t->alb && t->alb->cover)
-		file = g_strdup(t->alb->cover);
-	else if (t && t->akey) {
-		file = lib_cover_file(t->akey);
-		if (!g_file_test(file, G_FILE_TEST_EXISTS))
-			g_clear_pointer(&file, g_free);
-	}
-	if (!file) {
-		gtk_widget_hide(artwork_box);
-		return;
-	}
-	g_autoptr(GdkPixbuf) p = gdk_pixbuf_new_from_file_at_scale(file, 168, 168, FALSE, NULL);
-	if (!p) {
-		gtk_widget_hide(artwork_box);
-		return;
-	}
-	gtk_image_set_from_pixbuf(GTK_IMAGE(artwork), p);
-	gtk_widget_show(artwork_box);
-}
-
 void ui_now_playing_changed(void)
 {
-	lcd_update();
+	panel_update();
 	ui_state_changed();
 	ui_refresh_rows();
 	if (radio) {
 		gtk_widget_queue_draw(radio);
-		if (source == SRC_RADIO)
+		if (page == P_RADIO)
 			radio_show_playing(radio);
 	}
-	if (artwork)
-		show_artwork();
 }
 
 void ui_state_changed(void)
@@ -795,18 +809,22 @@ void ui_state_changed(void)
 		g = "stop";
 	else if (player_playing && !player_paused)
 		g = "pause";
-	round_button_set_glyph(play_btn, g);
-	lcd_update();
+	glyph_button_set_glyph(play_btn, g);
+	gtk_widget_set_tooltip_text(play_btn, !strcmp(g, "play") ? "Play" : !strcmp(g, "stop") ? "Stop" : "Pause");
+	panel_update();
 }
 
 void ui_refresh_rows(void)
 {
 	if (songs)
 		gtk_widget_queue_draw(songs);
+	if (album_page)
+		gtk_widget_queue_draw(album_page_list(album_page));
 	if (covers)
 		gtk_widget_queue_draw(covers_song_list(covers));
 	if (cdview)
 		gtk_widget_queue_draw(cdview);
+	pages_refresh_rows();
 }
 
 void ui_library_changed(void)
@@ -817,7 +835,10 @@ void ui_library_changed(void)
 	g_autofree char *m = g_strdup_printf("Music finds the songs in your Music folder (%s) by itself.\n"
 					     "Other folders can be added in Preferences.", folders[0]);
 	gtk_label_set_text(GTK_LABEL(empty_sub), m);
-	/* Playlists might name songs only now found. */
+	/* (an album's page: the album again, as made now) */
+	Album *a = open_album ? album_by_key(open_album) : NULL;
+	if (a)
+		album_page_set(album_page, a, page_title());
 	refresh();
 	if (open_files) {
 		/* Files given to open: those in the library play from it. */
@@ -842,22 +863,38 @@ void ui_library_changed(void)
 			}
 	} else if (start_play && lib_tracks->len) {
 		start_play = FALSE;
-		g_autoptr(GPtrArray) all = songs_view_tracks(songs);
-		if (!strcmp(view, "songs") && all->len)
-			player_play_list(all, 0);
-		else if (lib_albums->len)
-			ui_play_album(strcmp(view, "covers") ? lib_albums->pdata[0] : covers_centre(covers), 0);
+		on_play();
+	}
+	if (g_getenv("G4_MUSIC_OPEN") && lib_albums->len) {
+		/* Testing: open the page of the album of this title (or the first) */
+		const char *want = g_getenv("G4_MUSIC_OPEN");
+		Album *pick = lib_albums->pdata[0];
+		for (guint i = 0; i < lib_albums->len; i++)
+			if (!strcmp(((Album *)lib_albums->pdata[i])->title, want))
+				pick = lib_albums->pdata[i];
+		g_unsetenv("G4_MUSIC_OPEN");
+		ui_open_album(pick);
+	}
+	if (g_getenv("G4_MUSIC_MEASURE") && lib_albums->len && page == P_ALBUMS) {
+		g_unsetenv("G4_MUSIC_MEASURE");
+		grid_measure(grid);
 	}
 }
 
 void ui_set_cover_for_album(Album *a)
 {
-	if (albums)
-		albums_view_cover_changed(albums, a);
+	art_forget(a);
+	if (grid)
+		grid_cover_changed(grid, a);
+	if (recent_grid)
+		grid_cover_changed(recent_grid, a);
 	if (covers)
 		covers_cover_changed(covers, a);
+	if (album_page)
+		gtk_widget_queue_draw(album_page);
+	pages_cover_changed(a);
 	if (player_track && player_track->alb == a)
-		show_artwork();
+		panel_update();
 }
 
 static void on_dialog_response(GtkDialog *d, int r, gpointer u)
@@ -879,9 +916,10 @@ void ui_show_error(const char *primary, const char *secondary)
 void ui_cd_changed(void)
 {
 	fill_sidebar();
-	if (eject_btn)
-		gtk_widget_set_visible(eject_btn, cd_now != NULL);
-	if (source == SRC_CD)
+	GAction *a = g_action_map_lookup_action(G_ACTION_MAP(app), "eject");
+	if (a)
+		g_simple_action_set_enabled(G_SIMPLE_ACTION(a), cd_now != NULL);
+	if (page == P_CD || (!cd_now && page == P_ALBUMS))
 		refresh();
 }
 
@@ -979,11 +1017,11 @@ static void preferences(void)
 	GtkWidget *d = gtk_dialog_new_with_buttons("Music Preferences", GTK_WINDOW(app_window),
 						   GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, "Close", GTK_RESPONSE_CLOSE, NULL);
 	gtk_style_context_add_class(gtk_widget_get_style_context(d), "g4-music");
+	gtk_style_context_add_class(gtk_widget_get_style_context(d), "g4-sheet");
 	GtkWidget *box = gtk_dialog_get_content_area(GTK_DIALOG(d));
-	gtk_container_set_border_width(GTK_CONTAINER(box), 16);
 	gtk_box_set_spacing(GTK_BOX(box), 8);
-	GtkWidget *h = gtk_label_new(NULL);
-	gtk_label_set_markup(GTK_LABEL(h), "<b>Folders with music</b>");
+	GtkWidget *h = gtk_label_new("Folders with music");
+	gtk_style_context_add_class(gtk_widget_get_style_context(h), "pref-heading");
 	gtk_label_set_xalign(GTK_LABEL(h), 0);
 	gtk_box_pack_start(GTK_BOX(box), h, FALSE, FALSE, 0);
 	pref_list = gtk_list_box_new();
@@ -1035,7 +1073,7 @@ static void preferences(void)
 	pref_list = NULL;
 }
 
-/* ---- Menus ---- */
+/* ---- Menus in the window: a song's, an album's, a playlist's ---- */
 
 static void open_folder(const char *dir)
 {
@@ -1048,6 +1086,9 @@ static void act_show_in_folder(GtkMenuItem *i, gpointer u)
 {
 	(void)i; (void)u;
 	Track *t = ui_selected_track();
+	Album *a = ui_selected_album();
+	if (!t && a && a->tracks->len)
+		t = a->tracks->pdata[0];
 	if (!t && player_track)
 		t = player_track;
 	if (t && t->path[0] == '/') {
@@ -1075,19 +1116,21 @@ static void act_add_to(GtkMenuItem *i, gpointer data)
 	lib_save_playlists();
 	g_autofree char *m = g_strdup_printf("Added %u song%s to “%s”", sel->len, sel->len == 1 ? "" : "s", p->name);
 	ui_status(m);
+	if (page == P_PLAYLIST && page_pl == p)
+		refresh();
 }
 
 static void act_remove_from(GtkMenuItem *i, gpointer u)
 {
 	(void)i; (void)u;
-	if (source != SRC_PLAYLIST || !source_pl)
+	if (page != P_PLAYLIST || !page_pl || open_album)
 		return;
 	g_autoptr(GPtrArray) sel = ui_selected_tracks();
 	for (guint k = 0; k < sel->len; k++) {
 		Track *t = sel->pdata[k];
-		for (guint j = 0; j < source_pl->paths->len; j++)
-			if (!strcmp(source_pl->paths->pdata[j], t->path)) {
-				g_ptr_array_remove_index(source_pl->paths, j);
+		for (guint j = 0; j < page_pl->paths->len; j++)
+			if (!strcmp(page_pl->paths->pdata[j], t->path)) {
+				g_ptr_array_remove_index(page_pl->paths, j);
 				break;
 			}
 	}
@@ -1098,15 +1141,12 @@ static void act_remove_from(GtkMenuItem *i, gpointer u)
 static void act_play(GtkMenuItem *i, gpointer u)
 {
 	(void)i; (void)u;
-	if (songs_showing()) {
-		g_autoptr(GPtrArray) all = songs_view_tracks(songs);
-		Track *sel = ui_selected_track();
-		for (guint k = 0; sel && k < all->len; k++)
-			if (all->pdata[k] == sel)
-				player_play_list(all, k);
-	} else {
+	GtkWidget *list = front_list();
+	g_autoptr(GPtrArray) sel = selected_in(list);
+	if (list && sel->len)
+		play_list_from(list);
+	else
 		ui_play_album(ui_selected_album(), 0);
-	}
 }
 
 static void act_info(GtkMenuItem *i, gpointer u)
@@ -1134,11 +1174,22 @@ static GtkWidget *item(GtkWidget *menu, const char *label, GCallback cb, gpointe
 	return i;
 }
 
-static void song_menu(GdkEvent *e)
+static gboolean forget_menu_list(gpointer u)
 {
-	GtkWidget *m = gtk_menu_new();
-	gtk_style_context_add_class(gtk_widget_get_style_context(m), "g4-music");
-	item(m, "Play", G_CALLBACK(act_play), NULL);
+	(void)u;
+	menu_list = NULL;
+	return G_SOURCE_REMOVE;
+}
+
+static void on_menu_done(GtkMenuShell *m, gpointer u)
+{
+	(void)m; (void)u;
+	/* (after the item chosen has done its work) */
+	g_idle_add(forget_menu_list, NULL);
+}
+
+static void add_to_playlist_items(GtkWidget *m)
+{
 	GtkWidget *to = item(m, "Add to Playlist", NULL, NULL);
 	GtkWidget *sub = gtk_menu_new();
 	for (guint i = 0; i < lib_playlists->len; i++)
@@ -1147,14 +1198,110 @@ static void song_menu(GdkEvent *e)
 		gtk_menu_shell_append(GTK_MENU_SHELL(sub), gtk_separator_menu_item_new());
 	item(sub, "New Playlist…", G_CALLBACK(act_add_to), NULL);
 	gtk_menu_item_set_submenu(GTK_MENU_ITEM(to), sub);
-	if (source == SRC_PLAYLIST)
-		item(m, "Remove from Playlist", G_CALLBACK(act_remove_from), NULL);
+}
+
+static void album_items(GtkWidget *m)
+{
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
 	GtkWidget *info = item(m, "Get Album Info", G_CALLBACK(act_info), NULL);
 	GtkWidget *art = item(m, "Get Album Artwork", G_CALLBACK(act_artwork), NULL);
 	gtk_widget_set_sensitive(info, online_enabled());
 	gtk_widget_set_sensitive(art, online_enabled());
 	item(m, "Show in Folder", G_CALLBACK(act_show_in_folder), NULL);
+}
+
+static GtkWidget *context_menu(void)
+{
+	GtkWidget *m = gtk_menu_new();
+	gtk_style_context_add_class(gtk_widget_get_style_context(m), "g4-music");
+	g_signal_connect(m, "deactivate", G_CALLBACK(on_menu_done), NULL);
+	return m;
+}
+
+void ui_song_menu(GtkWidget *list, GdkEvent *e)
+{
+	GtkTreePath *p = NULL;
+	GdkEventButton *b = (GdkEventButton *)e;
+	if (gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(list), b->x, b->y, &p, NULL, NULL, NULL)) {
+		GtkTreeSelection *s = gtk_tree_view_get_selection(GTK_TREE_VIEW(list));
+		if (!gtk_tree_selection_path_is_selected(s, p)) {
+			gtk_tree_selection_unselect_all(s);
+			gtk_tree_selection_select_path(s, p);
+		}
+		gtk_tree_path_free(p);
+	}
+	menu_list = list;
+	GtkWidget *m = context_menu();
+	item(m, "Play", G_CALLBACK(act_play), NULL);
+	add_to_playlist_items(m);
+	if (page == P_PLAYLIST && list == songs)
+		item(m, "Remove from Playlist", G_CALLBACK(act_remove_from), NULL);
+	album_items(m);
+	gtk_widget_show_all(m);
+	gtk_menu_popup_at_pointer(GTK_MENU(m), e);
+}
+
+static char *menu_album;           /* the album an album's menu is for */
+
+static Album *menu_album_now(void)
+{
+	return album_by_key(menu_album);
+}
+
+static void act_album_play(GtkMenuItem *i, gpointer u) { (void)i; (void)u; ui_play_album(menu_album_now(), 0); }
+static void act_album_shuffle(GtkMenuItem *i, gpointer u) { (void)i; (void)u; ui_shuffle_album(menu_album_now()); }
+static void act_album_open(GtkMenuItem *i, gpointer u) { (void)i; (void)u; ui_open_album(menu_album_now()); }
+static void act_album_add(GtkMenuItem *i, gpointer data)
+{
+	(void)i;
+	Album *a = menu_album_now();
+	if (!a)
+		return;
+	if (!data) {
+		new_playlist(a->tracks);
+		return;
+	}
+	Playlist *p = data;
+	for (guint k = 0; k < a->tracks->len; k++)
+		playlist_add(p, a->tracks->pdata[k]);
+	lib_save_playlists();
+	g_autofree char *m = g_strdup_printf("Added “%s” to “%s”", a->title, p->name);
+	ui_status(m);
+}
+static void act_album_info(GtkMenuItem *i, gpointer u) { (void)i; (void)u; Album *a = menu_album_now(); if (a) online_get_album_info(a); }
+static void act_album_artwork(GtkMenuItem *i, gpointer u) { (void)i; (void)u; Album *a = menu_album_now(); if (a) online_get_artwork(a); }
+static void act_album_folder(GtkMenuItem *i, gpointer u)
+{
+	(void)i; (void)u;
+	Album *a = menu_album_now();
+	if (a && a->tracks->len && ((Track *)a->tracks->pdata[0])->path[0] == '/') {
+		g_autofree char *dir = g_path_get_dirname(((Track *)a->tracks->pdata[0])->path);
+		open_folder(dir);
+	}
+}
+
+void ui_album_menu(Album *a, GdkEvent *e)
+{
+	g_free(menu_album);
+	menu_album = g_strdup(a->key);
+	GtkWidget *m = context_menu();
+	item(m, "Play", G_CALLBACK(act_album_play), NULL);
+	item(m, "Shuffle", G_CALLBACK(act_album_shuffle), NULL);
+	item(m, "Open", G_CALLBACK(act_album_open), NULL);
+	GtkWidget *to = item(m, "Add to Playlist", NULL, NULL);
+	GtkWidget *sub = gtk_menu_new();
+	for (guint i = 0; i < lib_playlists->len; i++)
+		item(sub, ((Playlist *)lib_playlists->pdata[i])->name, G_CALLBACK(act_album_add), lib_playlists->pdata[i]);
+	if (lib_playlists->len)
+		gtk_menu_shell_append(GTK_MENU_SHELL(sub), gtk_separator_menu_item_new());
+	item(sub, "New Playlist…", G_CALLBACK(act_album_add), NULL);
+	gtk_menu_item_set_submenu(GTK_MENU_ITEM(to), sub);
+	gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
+	GtkWidget *info = item(m, "Get Album Info", G_CALLBACK(act_album_info), NULL);
+	GtkWidget *art = item(m, "Get Album Artwork", G_CALLBACK(act_album_artwork), NULL);
+	gtk_widget_set_sensitive(info, online_enabled());
+	gtk_widget_set_sensitive(art, online_enabled());
+	item(m, "Show in Folder", G_CALLBACK(act_album_folder), NULL);
 	gtk_widget_show_all(m);
 	gtk_menu_popup_at_pointer(GTK_MENU(m), e);
 }
@@ -1164,25 +1311,7 @@ static gboolean on_list_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 	(void)u;
 	if (e->type != GDK_BUTTON_PRESS || e->button != 3)
 		return FALSE;
-	if (GTK_IS_TREE_VIEW(w)) {
-		GtkTreePath *p = NULL;
-		if (gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(w), e->x, e->y, &p, NULL, NULL, NULL)) {
-			GtkTreeSelection *s = gtk_tree_view_get_selection(GTK_TREE_VIEW(w));
-			if (!gtk_tree_selection_path_is_selected(s, p)) {
-				gtk_tree_selection_unselect_all(s);
-				gtk_tree_selection_select_path(s, p);
-			}
-			gtk_tree_path_free(p);
-		}
-	} else if (GTK_IS_ICON_VIEW(w)) {
-		GtkTreePath *p = gtk_icon_view_get_path_at_pos(GTK_ICON_VIEW(w), e->x, e->y);
-		if (p) {
-			gtk_icon_view_unselect_all(GTK_ICON_VIEW(w));
-			gtk_icon_view_select_path(GTK_ICON_VIEW(w), p);
-			gtk_tree_path_free(p);
-		}
-	}
-	song_menu((GdkEvent *)e);
+	ui_song_menu(w, (GdkEvent *)e);
 	return TRUE;
 }
 
@@ -1197,6 +1326,8 @@ static void act_rename(GtkMenuItem *i, gpointer data)
 	p->name = g_steal_pointer(&name);
 	lib_save_playlists();
 	fill_sidebar();
+	if (page == P_PLAYLIST && page_pl == p)
+		refresh();
 }
 
 static void act_delete(GtkMenuItem *i, gpointer data)
@@ -1208,9 +1339,9 @@ static void act_delete(GtkMenuItem *i, gpointer data)
 	g_ptr_array_unref(p->paths);
 	g_free(p);
 	lib_save_playlists();
-	if (source_pl == p) {
-		source = SRC_MUSIC;
-		source_pl = NULL;
+	if (page_pl == p) {
+		page = P_ALBUMS;
+		page_pl = NULL;
 	}
 	fill_sidebar();
 	refresh();
@@ -1233,53 +1364,30 @@ static gboolean on_side_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 	return TRUE;
 }
 
-static void act_prefs(GtkMenuItem *i, gpointer u) { (void)i; (void)u; preferences(); }
-static void act_rescan(GtkMenuItem *i, gpointer u) { (void)i; (void)u; lib_scan(); }
-static void act_new_playlist(GtkMenuItem *i, gpointer u) { (void)i; (void)u; new_playlist(NULL); }
-static void act_import(GtkMenuItem *i, gpointer u) { (void)i; (void)u; cd_import(); }
-
 static void act_reveal(GtkMenuItem *i, gpointer u)
 {
 	(void)i; (void)u;
 	if (!player_track)
 		return;
-	gtk_entry_set_text(GTK_ENTRY(search), "");
-	if (source == SRC_RADIO || source == SRC_CD)
-		select_source(g_str_has_prefix(player_track->path, "cdda:") ? SRC_CD : SRC_MUSIC);
-	if (!strcmp(view, "covers") && player_track->alb)
-		covers_show_album(covers, player_track->alb);
-	else if (!strcmp(view, "songs"))
-		songs_view_select_track(songs, player_track);
-}
-
-static void on_action_menu(GtkButton *b, gpointer u)
-{
-	(void)u;
-	GtkWidget *m = gtk_menu_new();
-	gtk_style_context_add_class(gtk_widget_get_style_context(m), "g4-music");
-	item(m, "New Playlist…", G_CALLBACK(act_new_playlist), NULL);
-	GtkWidget *rev = item(m, "Show Current Song", G_CALLBACK(act_reveal), NULL);
-	gtk_widget_set_sensitive(rev, player_track != NULL);
-	gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
-	GtkWidget *info = item(m, "Get Album Info", G_CALLBACK(act_info), NULL);
-	GtkWidget *art = item(m, "Get Album Artwork", G_CALLBACK(act_artwork), NULL);
-	gtk_widget_set_sensitive(info, online_enabled() && ui_selected_album());
-	gtk_widget_set_sensitive(art, online_enabled() && ui_selected_album());
-	if (cd_now) {
-		GtkWidget *imp = item(m, "Import CD", G_CALLBACK(act_import), NULL);
-		gtk_widget_set_sensitive(imp, !cd_importing());
+	if (g_str_has_prefix(player_track->path, "cdda:")) {
+		go(P_CD, NULL);
+		return;
 	}
-	gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
-	item(m, "Look for New Music", G_CALLBACK(act_rescan), NULL);
-	item(m, "Preferences…", G_CALLBACK(act_prefs), NULL);
-	gtk_widget_show_all(m);
-	gtk_menu_popup_at_widget(GTK_MENU(m), GTK_WIDGET(b), GDK_GRAVITY_NORTH_WEST, GDK_GRAVITY_SOUTH_WEST, NULL);
-}
-
-static void on_eject(GtkButton *b, gpointer u)
-{
-	(void)b; (void)u;
-	cd_eject();
+	gtk_entry_set_text(GTK_ENTRY(search), "");
+	if (page == P_SONGS) {
+		songs_view_select_track(songs, player_track);
+		return;
+	}
+	if (page == P_COVERS && player_track->alb) {
+		covers_show_album(covers, player_track->alb);
+		return;
+	}
+	if (!library_page(page))
+		go(P_ALBUMS, NULL);
+	if (player_track->alb) {
+		ui_open_album(player_track->alb);
+		album_page_select(album_page, player_track);
+	}
 }
 
 /* ---- The menu bar's menus (g4menu.h): each item an action of Music's ---- */
@@ -1301,7 +1409,10 @@ ACTION(louder, gtk_range_set_value(GTK_RANGE(volume), gtk_range_get_value(GTK_RA
 ACTION(quieter, gtk_range_set_value(GTK_RANGE(volume), gtk_range_get_value(GTK_RANGE(volume)) - 0.08))
 ACTION(info, act_info(NULL, NULL))
 ACTION(artwork, act_artwork(NULL, NULL))
-ACTION(shuffle, player_set_shuffle(!player_shuffle); show_shuffle_repeat())
+ACTION(shuffle, ui_shuffle_toggle())
+ACTION(back, ui_back())
+ACTION(eject, cd_eject())
+ACTION(up_next, if (upnext_btn) on_upnext(GTK_BUTTON(upnext_btn), NULL))
 
 static void a_repeat(GSimpleAction *a, GVariant *v, gpointer u)
 {
@@ -1314,14 +1425,12 @@ static void a_repeat(GSimpleAction *a, GVariant *v, gpointer u)
 	}
 }
 
-/* View > Songs, Albums, Covers: the library's, as Control-1 to 3 */
+/* View > Recently Added, Artists, Albums, Songs, Covers, Radio */
 static void a_view(GSimpleAction *a, GVariant *v, gpointer u)
 {
 	(void)a;
 	(void)u;
-	if (source == SRC_RADIO || source == SRC_CD)
-		select_source(SRC_MUSIC);
-	ui_select_view(g_variant_get_string(v, NULL));
+	go_named(g_variant_get_string(v, NULL));
 }
 
 static const GActionEntry actions[] = {
@@ -1329,12 +1438,13 @@ static const GActionEntry actions[] = {
 	{"close", a_quit, NULL, NULL, NULL, {0}}, {"new-playlist", a_new_playlist, NULL, NULL, NULL, {0}},
 	{"import-cd", a_import_cd, NULL, NULL, NULL, {0}}, {"look-for-music", a_rescan, NULL, NULL, NULL, {0}},
 	{"remove", a_remove, NULL, NULL, NULL, {0}}, {"find", a_find, NULL, NULL, NULL, {0}},
-	{"view", NULL, "s", "'songs'", a_view, {0}},
+	{"view", NULL, "s", "'albums'", a_view, {0}}, {"back", a_back, NULL, NULL, NULL, {0}},
 	{"play", a_play, NULL, NULL, NULL, {0}}, {"next", a_next, NULL, NULL, NULL, {0}},
 	{"previous", a_previous, NULL, NULL, NULL, {0}}, {"reveal", a_reveal, NULL, NULL, NULL, {0}},
 	{"louder", a_louder, NULL, NULL, NULL, {0}}, {"quieter", a_quieter, NULL, NULL, NULL, {0}},
 	{"shuffle", NULL, NULL, "false", a_shuffle, {0}}, {"repeat", NULL, "i", "0", a_repeat, {0}},
 	{"album-info", a_info, NULL, NULL, NULL, {0}}, {"album-artwork", a_artwork, NULL, NULL, NULL, {0}},
+	{"eject", a_eject, NULL, NULL, NULL, {0}}, {"up-next", a_up_next, NULL, NULL, NULL, {0}},
 };
 
 static const G4Menu menu[] = {
@@ -1352,16 +1462,19 @@ static const G4Menu menu[] = {
 	{"Song", NULL, NULL},
 	{"Get Album Info", "app.album-info", NULL}, {"Get Album Artwork", "app.album-artwork", NULL},
 	{"View", NULL, NULL},
-	{"Songs", "app.view::songs", "<Primary>1"}, {"Albums", "app.view::albums", "<Primary>2"},
-	{"Covers", "app.view::covers", "<Primary>3"},
+	{"Recently Added", "app.view::recent", "<Primary>1"}, {"Artists", "app.view::artists", "<Primary>2"},
+	{"Albums", "app.view::albums", "<Primary>3"}, {"Songs", "app.view::songs", "<Primary>4"}, {"-", NULL, NULL},
+	{"Covers", "app.view::covers", "<Primary>5"}, {"Radio", "app.view::radio", NULL}, {"-", NULL, NULL},
+	{"Back", "app.back", "<Primary>bracketleft"},
 	{"Controls", NULL, NULL},
 	{"Play", "app.play", "space"}, {"Next", "app.next", "<Primary>Right"}, {"Previous", "app.previous", "<Primary>Left"},
-	{"Show Current Song", "app.reveal", "<Primary>l"}, {"-", NULL, NULL},
+	{"Show Current Song", "app.reveal", "<Primary>l"}, {"Up Next", "app.up-next", NULL}, {"-", NULL, NULL},
 	{"Increase Volume", "app.louder", "<Primary>Up"}, {"Decrease Volume", "app.quieter", "<Primary>Down"},
 	{"-", NULL, NULL}, {"Shuffle", "app.shuffle", "<Primary>s"},
 	{"{Repeat", NULL, NULL},
 	{"Off", "app.repeat(0)", NULL}, {"All", "app.repeat(1)", NULL}, {"One", "app.repeat(2)", NULL},
-	{"}", NULL, NULL},
+	{"}", NULL, NULL}, {"-", NULL, NULL},
+	{"Eject Disc", "app.eject", "<Primary>e"},
 };
 
 static void menus_install(void)
@@ -1373,11 +1486,12 @@ static void menus_install(void)
 	g_action_map_add_action_entries(G_ACTION_MAP(app), actions, G_N_ELEMENTS(actions), NULL);
 	g4_menus_set(app, menu, G_N_ELEMENTS(menu));
 	g_simple_action_set_state(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(app), "view")),
-				  g_variant_new_string(view ? view : "songs"));
+				  g_variant_new_string(PAGES[page]));
 	g_simple_action_set_state(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(app), "shuffle")),
 				  g_variant_new_boolean(player_shuffle));
 	g_simple_action_set_state(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(app), "repeat")),
 				  g_variant_new_int32(player_repeat));
+	g_simple_action_set_enabled(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(app), "eject")), FALSE);
 }
 
 /* ---- Keys ---- */
@@ -1388,7 +1502,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 	GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(w));
 	gboolean typing = focus && GTK_IS_EDITABLE(focus);
 	guint mods = e->state & gtk_accelerator_get_default_mod_mask();
-	gboolean ctrl = mods == GDK_CONTROL_MASK;
+	gboolean ctrl = mods == GDK_CONTROL_MASK || mods == GDK_SUPER_MASK || mods == GDK_META_MASK;
 	if (ctrl) {
 		switch (e->keyval) {
 		case GDK_KEY_Right: player_next(); return TRUE;
@@ -1396,17 +1510,17 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 		case GDK_KEY_Up: gtk_range_set_value(GTK_RANGE(volume), gtk_range_get_value(GTK_RANGE(volume)) + 0.08); return TRUE;
 		case GDK_KEY_Down: gtk_range_set_value(GTK_RANGE(volume), gtk_range_get_value(GTK_RANGE(volume)) - 0.08); return TRUE;
 		case GDK_KEY_f: gtk_widget_grab_focus(search); return TRUE;
-		case GDK_KEY_1: case GDK_KEY_2: case GDK_KEY_3:
-			if (source == SRC_RADIO || source == SRC_CD)
-				select_source(SRC_MUSIC);
-			ui_select_view(VIEWS[e->keyval - GDK_KEY_1]);
+		case GDK_KEY_1: case GDK_KEY_2: case GDK_KEY_3: case GDK_KEY_4: case GDK_KEY_5:
+			go(P_RECENT + (e->keyval - GDK_KEY_1), NULL);
 			return TRUE;
+		case GDK_KEY_bracketleft: ui_back(); return TRUE;
 		case GDK_KEY_comma: preferences(); return TRUE;
 		case GDK_KEY_n: new_playlist(NULL); return TRUE;
 		case GDK_KEY_l: act_reveal(NULL, NULL); return TRUE;
+		case GDK_KEY_e: if (cd_now) cd_eject(); return TRUE;
 		case GDK_KEY_q: case GDK_KEY_w: save_settings(); gtk_widget_destroy(app_window); return TRUE;
-		case GDK_KEY_r: player_set_repeat((player_repeat + 1) % 3); show_shuffle_repeat(); return TRUE;
-		case GDK_KEY_s: player_set_shuffle(!player_shuffle); show_shuffle_repeat(); return TRUE;
+		case GDK_KEY_r: ui_repeat_next(); return TRUE;
+		case GDK_KEY_s: ui_shuffle_toggle(); return TRUE;
 		default: break;
 		}
 		return FALSE;
@@ -1418,16 +1532,23 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 		}
 		return FALSE;
 	}
+	if (mods == GDK_MOD1_MASK && e->keyval == GDK_KEY_Left) {
+		ui_back();
+		return TRUE;
+	}
 	if (mods)
 		return FALSE;
 	if (e->keyval == GDK_KEY_space) {
 		on_play();
 		return TRUE;
 	}
-	if (source != SRC_RADIO && source != SRC_CD && !strcmp(view, "covers") && focus != covers_song_list(covers) &&
-	    covers_key(covers, e))
+	if (open_album && (e->keyval == GDK_KEY_Escape || e->keyval == GDK_KEY_BackSpace)) {
+		ui_back();
 		return TRUE;
-	if ((e->keyval == GDK_KEY_Delete || e->keyval == GDK_KEY_BackSpace) && source == SRC_PLAYLIST) {
+	}
+	if (page == P_COVERS && !open_album && focus != covers_song_list(covers) && covers_key(covers, e))
+		return TRUE;
+	if ((e->keyval == GDK_KEY_Delete || e->keyval == GDK_KEY_BackSpace) && page == P_PLAYLIST) {
 		act_remove_from(NULL, NULL);
 		return TRUE;
 	}
@@ -1436,46 +1557,44 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 
 /* ---- The window ---- */
 
-/* (in the theme's colours, g4_*: Light and Dark both; the cover stage stays black) */
+/* Music's own look, on the theme's shared one (base.css, "Modern"): the taller toolbar, the transport's glyphs,
+ * the album and artist pages. In the theme's colours (g4_*), so Light and Dark both; the cover stage stays black. */
 static const char *CSS =
-	"window.g4-music, .g4-music dialog { background: @g4_window; }"
-	".g4-music label, .g4-music entry, .g4-music button, .g4-music treeview, .g4-music iconview, .g4-music menuitem {"
-	"  font-family: Inter; font-size: 13px; }"
-	".g4-music label { color: @g4_text; }"
-	".g4-music .topbar { background-image: linear-gradient(to bottom, @g4_toolbar_top, @g4_toolbar_bottom); border-bottom: 1px solid @g4_toolbar_line; }"
-	".g4-music .topbar scale { padding: 0; }"
-	".g4-music .topbar scale trough { min-height: 4px; background: mix(@g4_text, @g4_window, 0.55); border: none; border-radius: 2px; }"
-	".g4-music .topbar scale highlight { background: @g4_text_secondary; border-radius: 2px; }"
-	".g4-music .topbar scale slider { min-width: 13px; min-height: 13px; margin: -5px; border-radius: 7px;"
-	"  background-image: linear-gradient(to bottom, #ffffff, #d4d4d9); border: 1px solid @g4_border; box-shadow: none; }"
-	".g4-music .topbar entry { border-radius: 12px; min-height: 22px; padding: 0 8px; background: @g4_content;"
-	"  border: 1px solid @g4_border; box-shadow: inset 0 1px 1px rgba(0,0,0,.12); color: @g4_text; }"
-	".g4-music .views button { padding: 1px 10px; min-height: 20px; font-size: 12px; color: @g4_text; border-radius: 0;"
-	"  background-image: linear-gradient(to bottom, @g4_control, shade(@g4_control, 0.9)); border: 1px solid @g4_border; box-shadow: none; text-shadow: none; }"
-	".g4-music .views button:first-child { border-radius: 5px 0 0 5px; }"
-	".g4-music .views button:last-child { border-radius: 0 5px 5px 0; }"
-	".g4-music .views button:checked { background-image: linear-gradient(to bottom, shade(@g4_control_active, 0.82), @g4_control_active); color: @g4_text; }"
-	".g4-music .views button:disabled label { color: @g4_text_disabled; }"
-	".g4-music .bottombar { background-image: linear-gradient(to bottom, @g4_toolbar_top, @g4_toolbar_bottom); border-top: 1px solid @g4_toolbar_line; }"
-	".g4-music .bottombar button { padding: 2px 6px; min-height: 18px; min-width: 22px; border-radius: 4px; box-shadow: none;"
-	"  background-image: linear-gradient(to bottom, @g4_control, shade(@g4_control, 0.9)); border: 1px solid @g4_border; color: @g4_text_secondary; }"
-	".g4-music .bottombar button:checked { background-image: linear-gradient(to bottom, shade(@g4_control_active, 0.9), @g4_control_active); }"
-	".g4-music .topbar button { color: @g4_text_secondary; }"
-	".g4-music .bottombar .status { font-size: 11px; color: @g4_text_secondary; }"
-	".g4-music .side, .g4-music .side list, .g4-music .side viewport { background: @g4_sidebar; border: none; }"
-	".g4-music .side { border-right: 1px solid @g4_separator; }"
-	".g4-music .side row { padding: 3px 10px 3px 16px; background: none; outline: none; box-shadow: none; border: none; }"
-	".g4-music .side row:selected { background: @g4_accent; }"
-	".g4-music .side row:selected label { color: #ffffff; }"
-	".g4-music .side .heading { font-size: 11px; font-weight: 700; color: @g4_text_secondary; padding: 11px 12px 3px; }"
-	".g4-music .artwork { background: @g4_sidebar; border-top: 1px solid @g4_separator; padding: 6px; }"
-	".g4-music treeview.songs { background: @g4_content; color: @g4_text; }"
-	".g4-music treeview.songs:selected { background: @g4_accent; color: #ffffff; }"
-	".g4-music treeview.songs header button { background-image: linear-gradient(to bottom, @g4_header, shade(@g4_header, 0.95));"
-	"  border: none; border-right: 1px solid @g4_separator; border-bottom: 1px solid @g4_separator; padding: 1px 6px; box-shadow: none; }"
-	".g4-music treeview.songs header button label { font-size: 11px; font-weight: 600; color: @g4_text_secondary; }"
-	".g4-music iconview.albums { background: @g4_content; color: @g4_text; }"
-	".g4-music iconview.albums:selected { background: @g4_accent; color: #ffffff; border-radius: 6px; }"
+	".g4-music, .g4-music label, .g4-music entry, .g4-music button, .g4-music treeview, .g4-music menuitem { font-family: Inter; }"
+	".g4-music .music-toolbar { min-height: 52px; padding: 0 12px; }"
+	".g4-music .music-toolbar button.transport, .g4-music .music-toolbar button.transport:hover,"
+	" .g4-music .music-toolbar button.transport:backdrop { padding: 0 3px; min-height: 0; min-width: 0; color: alpha(@g4_text, 0.82);"
+	"  background: none; border-color: transparent; box-shadow: none; }"
+	".g4-music .music-toolbar button.transport:active { color: @g4_text; background: none; }"
+	".g4-music .music-toolbar button.transport:backdrop { color: alpha(@g4_text, 0.55); }"
+	".g4-music .music-toolbar scale { padding: 0; margin: 0 2px; }"
+	".g4-music .music-toolbar scale trough { min-height: 3px; background-color: alpha(@g4_text, 0.18); border: none; }"
+	".g4-music .music-toolbar scale highlight { background-color: alpha(@g4_text, 0.55); border: none; }"
+	".g4-music .music-toolbar scale slider { min-width: 13px; min-height: 13px; margin: -6px; border-radius: 7px; }"
+	".g4-music .music-sidebar { min-width: 196px; }"
+	".g4-music .music-sidebar entry.search { margin: 12px 10px 2px 10px; }"
+	".g4-music .music-sidebar row { min-height: 26px; }"
+	".g4-music .album-page { padding: 10px 30px 30px 30px; }"
+	".g4-music .album-page button.back { padding: 2px 4px; margin: 0 0 10px -4px; min-height: 0; border-color: transparent;"
+	"  background: none; box-shadow: none; color: @g4_accent; }"
+	".g4-music .album-page button.back label { color: @g4_accent; font-size: 13px; }"
+	".g4-music .album-head { margin-bottom: 20px; }"
+	".g4-music .album-artist { color: @g4_accent; font-size: 20px; }"
+	".g4-music .album-info { color: @g4_text_secondary; font-size: 11px; font-weight: 600; }"
+	".g4-music button.pill, .g4-music button.pill:backdrop { padding: 3px 16px; min-height: 20px; border-radius: 6px; border: none; box-shadow: none;"
+	"  background-color: alpha(@g4_text, 0.07); color: @g4_accent; }"
+	".g4-music button.pill:hover { background-color: alpha(@g4_text, 0.11); }"
+	".g4-music button.pill:active { background-color: alpha(@g4_text, 0.16); }"
+	".g4-music button.pill label { color: @g4_accent; font-weight: 600; }"
+	".g4-music .album-foot { color: @g4_text_secondary; font-size: 11px; margin-top: 12px; }"
+	".g4-music treeview.album-songs { background-color: @g4_content; }"
+	".g4-music .artist-page { padding: 20px 30px 30px 30px; }"
+	".g4-music .artist-album { margin-top: 26px; }"
+	".g4-music .artist-album-title { font-size: 17px; font-weight: 700; }"
+	".g4-music list.artists row { padding: 6px 12px; }"
+	".g4-music .list-head { padding: 18px 24px 12px 24px; }"
+	".g4-music .upnext-title { font-weight: 700; font-size: 13px; margin-bottom: 4px; }"
+	".g4-music .upnext-row { padding: 3px 0; }"
 	".g4-music .covers-stage { background: #000000; }"
 	".g4-music .covers-title { color: #ffffff; font-weight: 600; font-size: 14px; margin-top: 2px; }"
 	".g4-music .covers-artist { color: #a6a6ad; font-size: 12px; }"
@@ -1484,24 +1603,17 @@ static const char *CSS =
 	".g4-music .covers-stage scale slider { min-width: 46px; min-height: 9px; margin: -2px 0; border-radius: 5px;"
 	"  background-image: linear-gradient(to bottom, #a9a9b0, #6c6c73); border: 1px solid #2a2a2e; box-shadow: none; }"
 	".g4-music paned > separator { background: @g4_separator; min-height: 1px; }"
-	".g4-music .empty { background: @g4_content; }"
 	".g4-music .empty .big { font-size: 22px; font-weight: 600; }"
 	".g4-music .empty .sub { color: @g4_text_secondary; }"
+	".g4-music .pref-heading { font-weight: 700; }"
 	".g4-music scrolledwindow, .g4-music viewport { border: none; }";
-
-static GtkWidget *bar_button(const char *icon, const char *tip, gboolean toggle)
-{
-	GtkWidget *b = toggle ? gtk_toggle_button_new() : gtk_button_new();
-	gtk_button_set_image(GTK_BUTTON(b), icon_image(icon, 16, 0x4a4a4f));
-	gtk_widget_set_tooltip_text(b, tip);
-	gtk_widget_set_valign(b, GTK_ALIGN_CENTER);
-	gtk_widget_set_can_focus(b, FALSE);
-	return b;
-}
 
 static void on_search(GtkSearchEntry *e, gpointer u)
 {
 	(void)e; (void)u;
+	if (open_album) {
+		g_clear_pointer(&open_album, g_free);
+	}
 	refresh();
 }
 
@@ -1516,13 +1628,14 @@ static void open_music_folder(GtkButton *b, gpointer u)
 static void listen_radio(GtkButton *b, gpointer u)
 {
 	(void)b; (void)u;
-	select_source(SRC_RADIO);
+	go(P_RADIO, NULL);
 }
 
 static GtkWidget *make_empty(void)
 {
 	GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
 	gtk_style_context_add_class(gtk_widget_get_style_context(v), "empty");
+	gtk_style_context_add_class(gtk_widget_get_style_context(v), "g4-content");
 	GtkWidget *in = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
 	gtk_widget_set_valign(in, GTK_ALIGN_CENTER);
 	gtk_widget_set_halign(in, GTK_ALIGN_CENTER);
@@ -1563,7 +1676,7 @@ static GtkWidget *scrolled(GtkWidget *child)
 static gboolean tick(gpointer u)
 {
 	(void)u;
-	lcd_tick();
+	panel_tick();
 	return G_SOURCE_CONTINUE;
 }
 
@@ -1579,7 +1692,7 @@ static gboolean start_station_later(gpointer u)
 	(void)u;
 	const Station *s = radio_find(start_station);
 	if (s) {
-		select_source(SRC_RADIO);
+		go(P_RADIO, NULL);
 		player_play_station(s);
 	} else {
 		g_printerr("music: no station called %s\n", start_station);
@@ -1607,6 +1720,14 @@ static void g4_colour_fallback(void)
 	}
 }
 
+/* g4-wm: the title bar in the toolbar's colour, with no line between them (the theme's "unified" look). */
+static void on_realize_frame_style(GtkWidget *w, gpointer u)
+{
+	(void)u;
+	gdk_property_change(gtk_widget_get_window(w), gdk_atom_intern_static_string("_G4_FRAME_STYLE"),
+			    gdk_atom_intern_static_string("UTF8_STRING"), 8, GDK_PROP_MODE_REPLACE, (const guchar *)"unified", 7);
+}
+
 static void build_window(void)
 {
 	/* The menu bar names the app from its window's class: Music. */
@@ -1617,11 +1738,12 @@ static void build_window(void)
 	gtk_window_set_role(GTK_WINDOW(app_window), "g4-music");
 	gtk_window_set_icon_name(GTK_WINDOW(app_window), "audio-x-generic");
 	int w = g_key_file_get_integer(settings, "Window", "width", NULL), h = g_key_file_get_integer(settings, "Window", "height", NULL);
-	gtk_window_set_default_size(GTK_WINDOW(app_window), w >= 600 ? w : 900, h >= 400 ? h : 600);
+	gtk_window_set_default_size(GTK_WINDOW(app_window), w >= 640 ? w : 940, h >= 420 ? h : 620);
 	gtk_window_set_position(GTK_WINDOW(app_window), GTK_WIN_POS_CENTER);
 	gtk_style_context_add_class(gtk_widget_get_style_context(app_window), "g4-music");
 	g_signal_connect(app_window, "key-press-event", G_CALLBACK(on_key), NULL);
 	g_signal_connect(app_window, "delete-event", G_CALLBACK(on_delete), NULL);
+	g_signal_connect(app_window, "realize", G_CALLBACK(on_realize_frame_style), NULL);
 
 	g4_colour_fallback();
 	GtkCssProvider *css = gtk_css_provider_new();
@@ -1633,67 +1755,56 @@ static void build_window(void)
 	GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_add(GTK_CONTAINER(app_window), outer);
 
-	/* The top bar: transport and volume, the display, the views and search. */
-	GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-	gtk_style_context_add_class(gtk_widget_get_style_context(top), "topbar");
-	gtk_container_set_border_width(GTK_CONTAINER(top), 0);
-	gtk_widget_set_size_request(top, -1, 64);
-	GtkWidget *transport = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
-	gtk_widget_set_margin_start(transport, 10);
-	gtk_box_pack_start(GTK_BOX(transport), round_button_new("prev", 28, on_prev), FALSE, FALSE, 0);
-	play_btn = round_button_new("play", 36, on_play);
+	/* The toolbar: previous, play, next; the now-playing panel in the middle; the volume and Up Next. */
+	GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	gtk_style_context_add_class(gtk_widget_get_style_context(top), "g4-toolbar");
+	gtk_style_context_add_class(gtk_widget_get_style_context(top), "music-toolbar");
+	GtkWidget *transport = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	GtkWidget *prev = glyph_button_new("prev", 16, on_prev), *next = glyph_button_new("next", 16, on_next);
+	play_btn = glyph_button_new("play", 20, on_play);
+	gtk_widget_set_tooltip_text(prev, "Previous");
+	gtk_widget_set_tooltip_text(next, "Next");
+	gtk_widget_set_tooltip_text(play_btn, "Play");
+	gtk_box_pack_start(GTK_BOX(transport), prev, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(transport), play_btn, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(transport), round_button_new("next", 28, on_next), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(transport), next, FALSE, FALSE, 0);
+	gtk_widget_set_margin_start(transport, 6);
 	gtk_box_pack_start(GTK_BOX(top), transport, FALSE, FALSE, 0);
-	GtkWidget *vol = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
+	gtk_box_set_center_widget(GTK_BOX(top), panel_new());
+	upnext_btn = gtk_button_new();
+	gtk_style_context_add_class(gtk_widget_get_style_context(upnext_btn), "flat");
+	gtk_container_add(GTK_CONTAINER(upnext_btn), icon_image("list", 16, 0x4a4a4f));
+	gtk_widget_set_tooltip_text(upnext_btn, "Up Next");
+	gtk_widget_set_valign(upnext_btn, GTK_ALIGN_CENTER);
+	gtk_widget_set_can_focus(upnext_btn, FALSE);
+	g_signal_connect(upnext_btn, "clicked", G_CALLBACK(on_upnext), NULL);
+	gtk_box_pack_end(GTK_BOX(top), upnext_btn, FALSE, FALSE, 0);
+	GtkWidget *vol = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
 	gtk_widget_set_valign(vol, GTK_ALIGN_CENTER);
-	gtk_widget_set_margin_start(vol, 8);
-	gtk_box_pack_start(GTK_BOX(vol), icon_image("speaker-low", 13, 0x4a4a4f), FALSE, FALSE, 0);
+	gtk_widget_set_margin_end(vol, 10);
+	gtk_box_pack_start(GTK_BOX(vol), icon_image("speaker", 14, 0x4a4a4f), FALSE, FALSE, 0);
 	volume = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 1, 0.02);
 	gtk_scale_set_draw_value(GTK_SCALE(volume), FALSE);
-	gtk_widget_set_size_request(volume, 86, -1);
+	gtk_widget_set_size_request(volume, 84, -1);
 	gtk_widget_set_can_focus(volume, FALSE);
+	gtk_widget_set_tooltip_text(volume, "Volume");
 	gtk_range_set_value(GTK_RANGE(volume), player_get_volume());
 	g_signal_connect(volume, "value-changed", G_CALLBACK(on_volume), NULL);
 	gtk_box_pack_start(GTK_BOX(vol), volume, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(vol), icon_image("speaker-high", 15, 0x4a4a4f), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(top), vol, FALSE, FALSE, 0);
-	GtkWidget *lcd = lcd_new();
-	gtk_widget_set_margin_top(lcd, 7);
-	gtk_widget_set_margin_bottom(lcd, 7);
-	gtk_widget_set_margin_start(lcd, 14);
-	gtk_widget_set_margin_end(lcd, 14);
-	gtk_box_pack_start(GTK_BOX(top), lcd, TRUE, TRUE, 0);
-	GtkWidget *views = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-	gtk_style_context_add_class(gtk_widget_get_style_context(views), "views");
-	gtk_style_context_add_class(gtk_widget_get_style_context(views), "linked");
-	gtk_widget_set_valign(views, GTK_ALIGN_CENTER);
-	static const char *const labels[3] = {"Songs", "Albums", "Covers"};
-	GSList *group = NULL;
-	for (int i = 0; i < 3; i++) {
-		view_btn[i] = gtk_radio_button_new_with_label(group, labels[i]);
-		group = gtk_radio_button_get_group(GTK_RADIO_BUTTON(view_btn[i]));
-		gtk_toggle_button_set_mode(GTK_TOGGLE_BUTTON(view_btn[i]), FALSE);
-		gtk_widget_set_can_focus(view_btn[i], FALSE);
-		gtk_box_pack_start(GTK_BOX(views), view_btn[i], FALSE, FALSE, 0);
-	}
-	gtk_box_pack_start(GTK_BOX(top), views, FALSE, FALSE, 0);
-	search = gtk_search_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(search), "Search");
-	gtk_entry_set_width_chars(GTK_ENTRY(search), 16);
-	gtk_widget_set_valign(search, GTK_ALIGN_CENTER);
-	gtk_widget_set_margin_end(search, 10);
-	gtk_widget_set_margin_start(search, 8);
-	g_signal_connect(search, "search-changed", G_CALLBACK(on_search), NULL);
-	gtk_box_pack_start(GTK_BOX(top), search, FALSE, FALSE, 0);
+	gtk_box_pack_end(GTK_BOX(top), vol, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(outer), top, FALSE, FALSE, 0);
 
-	/* The sidebar and what it shows. */
+	/* The sidebar: Search, then the library, the radio, a CD, the playlists. */
 	GtkWidget *body = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_box_pack_start(GTK_BOX(outer), body, TRUE, TRUE, 0);
-	GtkWidget *side = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-	gtk_style_context_add_class(gtk_widget_get_style_context(side), "side");
-	gtk_widget_set_size_request(side, 184, -1);
+	side_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	gtk_style_context_add_class(gtk_widget_get_style_context(side_box), "g4-sidebar");
+	gtk_style_context_add_class(gtk_widget_get_style_context(side_box), "music-sidebar");
+	search = gtk_search_entry_new();
+	gtk_entry_set_placeholder_text(GTK_ENTRY(search), "Search");
+	gtk_entry_set_width_chars(GTK_ENTRY(search), 12);
+	g_signal_connect(search, "search-changed", G_CALLBACK(on_search), NULL);
+	gtk_box_pack_start(GTK_BOX(side_box), search, FALSE, FALSE, 0);
 	sidebar = gtk_list_box_new();
 	gtk_list_box_set_header_func(GTK_LIST_BOX(sidebar), side_header, NULL, NULL);
 	g_signal_connect(sidebar, "row-selected", G_CALLBACK(on_side), NULL);
@@ -1701,24 +1812,39 @@ static void build_window(void)
 	GtkWidget *side_sw = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(side_sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_container_add(GTK_CONTAINER(side_sw), sidebar);
-	gtk_box_pack_start(GTK_BOX(side), side_sw, TRUE, TRUE, 0);
-	artwork_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-	gtk_style_context_add_class(gtk_widget_get_style_context(artwork_box), "artwork");
-	artwork = gtk_image_new();
-	gtk_box_pack_start(GTK_BOX(artwork_box), artwork, FALSE, FALSE, 0);
-	gtk_widget_set_no_show_all(artwork_box, TRUE);
-	gtk_widget_show(artwork);
-	gtk_box_pack_end(GTK_BOX(side), artwork_box, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(body), side, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(side_box), side_sw, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(body), side_box, FALSE, FALSE, 0);
 
+	/* The pages */
 	stack = gtk_stack_new();
+	gtk_style_context_add_class(gtk_widget_get_style_context(stack), "g4-content");
 	gtk_stack_set_transition_type(GTK_STACK(stack), GTK_STACK_TRANSITION_TYPE_NONE);
+	grid = grid_new();
+	gtk_stack_add_named(GTK_STACK(stack), grid, "albums");
+	recent_grid = grid_new();
+	gtk_stack_add_named(GTK_STACK(stack), recent_grid, "recent");
+	artists = artists_page_new();
+	gtk_stack_add_named(GTK_STACK(stack), artists, "artists");
+	GtkWidget *list_page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	list_head = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+	gtk_style_context_add_class(gtk_widget_get_style_context(list_head), "list-head");
+	list_title = gtk_label_new("");
+	list_sub = gtk_label_new("");
+	gtk_label_set_xalign(GTK_LABEL(list_title), 0);
+	gtk_label_set_xalign(GTK_LABEL(list_sub), 0);
+	gtk_label_set_ellipsize(GTK_LABEL(list_title), PANGO_ELLIPSIZE_END);
+	gtk_style_context_add_class(gtk_widget_get_style_context(list_title), "g4-large-title");
+	gtk_style_context_add_class(gtk_widget_get_style_context(list_sub), "g4-subtitle");
+	gtk_box_pack_start(GTK_BOX(list_head), list_title, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(list_head), list_sub, FALSE, FALSE, 0);
+	gtk_widget_set_no_show_all(list_head, TRUE);
+	gtk_widget_show(list_title);
+	gtk_widget_show(list_sub);
+	gtk_box_pack_start(GTK_BOX(list_page), list_head, FALSE, FALSE, 0);
 	songs = songs_view_new(TRUE);
 	g_signal_connect(songs, "button-press-event", G_CALLBACK(on_list_press), NULL);
-	gtk_stack_add_named(GTK_STACK(stack), scrolled(songs), "songs");
-	albums = albums_view_new();
-	g_signal_connect(albums, "button-press-event", G_CALLBACK(on_list_press), NULL);
-	gtk_stack_add_named(GTK_STACK(stack), scrolled(albums), "albums");
+	gtk_box_pack_start(GTK_BOX(list_page), scrolled(songs), TRUE, TRUE, 0);
+	gtk_stack_add_named(GTK_STACK(stack), list_page, "songs");
 	covers = covers_new();
 	g_signal_connect(covers_song_list(covers), "button-press-event", G_CALLBACK(on_list_press), NULL);
 	gtk_stack_add_named(GTK_STACK(stack), covers, "covers");
@@ -1726,52 +1852,19 @@ static void build_window(void)
 	gtk_stack_add_named(GTK_STACK(stack), scrolled(radio), "radio");
 	cdview = cd_view_new();
 	gtk_stack_add_named(GTK_STACK(stack), cdview, "cd");
+	album_page = album_page_new();
+	gtk_stack_add_named(GTK_STACK(stack), album_page, "album");
 	empty = make_empty();
 	gtk_stack_add_named(GTK_STACK(stack), empty, "empty");
 	gtk_box_pack_start(GTK_BOX(body), stack, TRUE, TRUE, 0);
 
-	/* The bottom bar. */
-	GtkWidget *bottom = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-	gtk_style_context_add_class(gtk_widget_get_style_context(bottom), "bottombar");
-	gtk_widget_set_size_request(bottom, -1, 30);
-	GtkWidget *plus = bar_button("plus", "New Playlist", FALSE);
-	g_signal_connect(plus, "clicked", G_CALLBACK(on_new_playlist), NULL);
-	gtk_widget_set_margin_start(plus, 8);
-	gtk_box_pack_start(GTK_BOX(bottom), plus, FALSE, FALSE, 0);
-	shuffle_btn = bar_button("shuffle", "Shuffle", TRUE);
-	g_signal_connect(shuffle_btn, "toggled", G_CALLBACK(on_shuffle), NULL);
-	gtk_box_pack_start(GTK_BOX(bottom), shuffle_btn, FALSE, FALSE, 0);
-	repeat_btn = bar_button("repeat", "Repeat", FALSE);
-	g_signal_connect(repeat_btn, "clicked", G_CALLBACK(on_repeat), NULL);
-	gtk_box_pack_start(GTK_BOX(bottom), repeat_btn, FALSE, FALSE, 0);
-	GtkWidget *gear = bar_button("gear", "More", FALSE);
-	g_signal_connect(gear, "clicked", G_CALLBACK(on_action_menu), NULL);
-	gtk_box_pack_start(GTK_BOX(bottom), gear, FALSE, FALSE, 0);
-	status = gtk_label_new("");
-	gtk_style_context_add_class(gtk_widget_get_style_context(status), "status");
-	gtk_label_set_ellipsize(GTK_LABEL(status), PANGO_ELLIPSIZE_END);
-	gtk_box_set_center_widget(GTK_BOX(bottom), status);
-	eject_btn = bar_button("eject", "Eject the CD", FALSE);
-	g_signal_connect(eject_btn, "clicked", G_CALLBACK(on_eject), NULL);
-	gtk_widget_set_margin_end(eject_btn, 8);
-	gtk_widget_set_no_show_all(eject_btn, TRUE);
-	gtk_box_pack_end(GTK_BOX(bottom), eject_btn, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(outer), bottom, FALSE, FALSE, 0);
+	/* Frosted glass behind the sidebar, when the compositor draws it (g4glass.h) */
+	g4_glass_attach(GTK_WINDOW(app_window), side_box);
 
-	show_shuffle_repeat();
 	gtk_widget_show_all(app_window);
 	fill_sidebar();
-	int vi = 0;
-	for (int i = 0; i < 3; i++)
-		if (!strcmp(view, VIEWS[i]))
-			vi = i;
-	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(view_btn[vi]), TRUE);
-	for (int i = 0; i < 3; i++)
-		g_signal_connect(view_btn[i], "toggled", G_CALLBACK(on_view), (gpointer)VIEWS[i]);
-	select_source(SRC_MUSIC);
 	refresh();
-	ui_status(NULL);
-	gtk_widget_grab_focus(songs);
+	gtk_widget_grab_focus(grid_area(grid));
 	g_timeout_add(250, tick, NULL);
 }
 
@@ -1787,10 +1880,8 @@ static void activate(GApplication *a, gpointer u)
 	if (g_getenv("G4_MUSIC_DEBUG"))
 		g_printerr("music: window built in %.2f s\n", (g_get_monotonic_time() - t0) / 1e6);
 	ui_library_changed();
-	if (start_view && !strcmp(start_view, "radio"))
-		select_source(SRC_RADIO);
-	else if (start_view)
-		ui_select_view(start_view);
+	if (start_view)
+		go_named(start_view);
 	if (start_station)
 		g_timeout_add(600, start_station_later, NULL);
 	mpris_init();
@@ -1837,7 +1928,7 @@ int main(int argc, char **argv)
 		} else if (!strcmp(argv[i], "--play")) {
 			start_play = TRUE;
 		} else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
-			g_print("Usage: g4-music [FILE...] [--library DIR] [--view songs|albums|covers|radio] [--play]"
+			g_print("Usage: g4-music [FILE...] [--library DIR] [--view recent|artists|albums|songs|covers|radio] [--play]"
 				" [--play-station NAME]\n");
 			return 0;
 		} else {
@@ -1855,12 +1946,18 @@ int main(int argc, char **argv)
 	settings = g_key_file_new();
 	g_autofree char *sf = settings_file();
 	g_key_file_load_from_file(settings, sf, G_KEY_FILE_KEEP_COMMENTS, NULL);
-	g_autofree char *v = g_key_file_get_string(settings, "Music", "view", NULL);
-	view = g_strdup(v && (!strcmp(v, "albums") || !strcmp(v, "covers")) ? v : "songs");
-	if (start_view && strcmp(start_view, "radio")) {
-		g_free(view);
-		view = g_strdup(!strcmp(start_view, "albums") || !strcmp(start_view, "covers") ? start_view : "songs");
-	}
+	/* The page it was on (Albums at first; an older "view" setting of Covers is kept) */
+	g_autofree char *pg = g_key_file_get_string(settings, "Music", "page", NULL);
+	g_autofree char *old = pg ? NULL : g_key_file_get_string(settings, "Music", "view", NULL);
+	if (old && !strcmp(old, "covers"))
+		page = P_COVERS;
+	for (int i = 0; pg && i <= P_COVERS; i++)
+		if (!strcmp(pg, PAGES[i]))
+			page = i;
+	if (start_view && strcmp(start_view, "radio"))
+		for (int i = 0; i <= P_COVERS; i++)
+			if (!strcmp(start_view, PAGES[i]))
+				page = i;
 
 	online_init();
 	player_init();

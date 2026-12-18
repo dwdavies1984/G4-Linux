@@ -20,6 +20,23 @@
 @define-color g4_menu #f6f6f8;
 @define-color g4_menu_border #c2c2c7;
 
+/* The modern layout: a flat toolbar under the title bar, its bordered buttons, segmented
+ * controls, search fields, source-list sidebars and inset panels (base.css, "Modern") */
+@define-color g4_toolbar #e9e9eb;             /* flat: continues g4-wm's title bar */
+@define-color g4_glyph #6b6b70;               /* a toolbar's or sidebar's glyphs */
+@define-color g4_toolbar_button #fbfbfb;
+@define-color g4_toolbar_button_border #c3c3c7;
+@define-color g4_segment_on #727276;          /* a segmented control's chosen segment (white words) */
+@define-color g4_search #ffffff;
+@define-color g4_sidebar_selection #cfcfd2;   /* a source list's chosen row: grey, full width */
+@define-color g4_sidebar_heading #9b9ba0;
+@define-color g4_panel #fafafb;               /* a panel set into a toolbar (Music's now playing) */
+@define-color g4_panel_border #cdcdd1;
+/* Frosted glass (the compositor draws the frost; these tint it): the solid colours above stay the look without glass */
+@define-color g4_sidebar_glass rgba(232, 232, 234, 0.74);
+@define-color g4_menu_glass rgba(240, 240, 242, 0.72);
+@define-color g4_sidebar_backdrop #f6f6f6;    /* (a glass window behind others: its sidebar solid) */
+
 /* Words */
 @define-color g4_text #1d1d1f;
 @define-color g4_text_secondary #6e6e73;
