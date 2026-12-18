@@ -1,4 +1,5 @@
-# Help Improve G4 Linux, from the App Store while G4 Linux is tuned model by model:
+# Help Improve G4 Linux, installed with every Mac from G4 Linux 27 on (desktop-6), and from
+# the App Store on earlier releases:
 # reports, and help sessions in which the G4 Linux team works on the Mac over the
 # internet while its owner watches (g4-help, g4-help-agent).
 # help-4: a command that times out no longer holds the session if something it
