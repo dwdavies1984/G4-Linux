@@ -246,6 +246,7 @@ int flags_from_node(Node *list);
 char *flags_to_imap(int flags);
 /* response parsing, for the tests */
 Node *imap_parse_string(const char *s, gsize len);
+gboolean imap_refusal_is_auth(const char *text);   /* "[ALERT] Application-specific password required..." */
 void node_free(Node *n);
 
 /* ---- smtp.c ---- */
@@ -284,6 +285,17 @@ Account *account_copy(const Account *a);   /* settings only */
 void account_free(Account *a);
 void account_remove(Account *a);
 
+/* A provider that takes only app passwords from mail programs: how to make one, for
+ * the sheet that asks for it (prefs.c), up front when adding the account and again
+ * whenever the provider refuses it. */
+typedef struct {
+	const char *headline;          /* "Google needs an app password for Mail." */
+	const char *who;               /* "Google": "Your normal Google password won’t work here." */
+	const char *steps[3];
+	const char *button, *url;      /* "Open Google’s App Passwords Page", the page */
+	int length;                    /* its length without spaces (Google's: 16), or 0 */
+} AppPassword;
+
 typedef struct {
 	const char *id, *label, *domains, *imap_host, *smtp_host;
 	int imap_port, smtp_port;
@@ -291,10 +303,18 @@ typedef struct {
 	gboolean saves_sent;
 	const char *note;              /* how to get a password it will take */
 	gboolean needs_oauth;
+	const AppPassword *app_password;   /* only app passwords work there, or NULL */
 } Provider;
 extern const Provider providers[];
 const Provider *provider_by_id(const char *id);
 const Provider *provider_for_email(const char *email);
+/* The account's provider: by its setting, else by its IMAP server (an "other" account
+ * typed in by hand at imap.gmail.com is still Google's). NULL: none Mail knows. */
+const Provider *provider_for_account(const Account *a);
+const AppPassword *app_password_for(const Account *a);
+/* An app password as pasted: the spaces it's shown with (and any other white space,
+ * non-breaking too) taken out. */
+char *app_password_clean(const char *typed);
 /* Looks the settings up (built in, the domain's autoconfig, Mozilla's ISPDB, MX,
  * then guesses). Blocking: call from a thread. Fills host, port, security, user. */
 gboolean autoconfig_find(Account *a, GString *log, GError **err);
@@ -457,7 +477,7 @@ gboolean compose_any_open(void);
 /* ---- prefs.c ---- */
 void prefs_show(int page);
 void setup_account_sheet(GtkWindow *parent);
-void password_sheet(GtkWindow *parent, Account *a, const char *why);
+void password_sheet(GtkWindow *parent, Account *a, const char *why);   /* an app password's, where that's all that works */
 void cert_sheet(GtkWindow *parent, Account *a, CertInfo *c);
 void account_info_sheet(GtkWindow *parent, Account *a);
 

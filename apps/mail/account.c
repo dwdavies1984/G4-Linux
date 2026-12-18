@@ -28,27 +28,59 @@
 
 GPtrArray *accounts;
 
+/* Where each provider that takes only app passwords has you make one, in its own
+ * words for the buttons (their help pages, December 2026). */
+static const AppPassword AP_GOOGLE = {
+	"Google needs an app password for Mail.", "Google",
+	{"Turn on 2-Step Verification for your Google Account, if it isn’t on already.",
+	 "Click Open Google’s App Passwords Page, sign in, and make an app password named “G4 Linux Mail”.",
+	 "Copy the 16-character password Google shows you and paste it below."},
+	"Open Google’s App Passwords Page", "https://myaccount.google.com/apppasswords", 16,
+};
+static const AppPassword AP_YAHOO = {
+	"Yahoo needs an app password for Mail.", "Yahoo",
+	{"Click Open Yahoo’s Account Security Page and sign in.",
+	 "Under External connections, click Create app password, name it “G4 Linux Mail” and click Generate password.",
+	 "Copy the password Yahoo shows you and paste it below."},
+	"Open Yahoo’s Account Security Page", "https://login.yahoo.com/account/security", 0,
+};
+static const AppPassword AP_ICLOUD = {
+	"iCloud needs an app-specific password for Mail.", "iCloud",
+	{"Click Open the iCloud Account Page and sign in (two-factor authentication must be on).",
+	 "Under Sign-In and Security, choose App-Specific Passwords and make one named “G4 Linux Mail”.",
+	 "Copy the password it shows you and paste it below."},
+	"Open the iCloud Account Page", "https://account.apple.com", 0,
+};
+static const AppPassword AP_FASTMAIL = {
+	"Fastmail needs an app password for Mail.", "Fastmail",
+	{"Click Open Fastmail’s Security Settings and sign in.",
+	 "Under Connected apps & API tokens, click Manage app passwords and access, then New app password, and Generate password.",
+	 "Copy the 16-character password Fastmail shows you and paste it below."},
+	"Open Fastmail’s Security Settings", "https://app.fastmail.com/settings/security", 16,
+};
+
 const Provider providers[] = {
 	{"icloud", "iCloud", "icloud.com me.com mac.com", "imap.mail.me.com", "smtp.mail.me.com", 993, 587, SEC_TLS, SEC_STARTTLS, FALSE,
-	 "iCloud needs an app-specific password: make one at appleid.apple.com, under Sign-In and Security.", FALSE},
+	 "iCloud needs an app-specific password: make one at appleid.apple.com, under Sign-In and Security.", FALSE, &AP_ICLOUD},
 	{"gmail", "Google", "gmail.com googlemail.com", "imap.gmail.com", "smtp.gmail.com", 993, 465, SEC_TLS, SEC_TLS, TRUE,
-	 "Google needs an app password: turn on 2-Step Verification, then make one at myaccount.google.com/apppasswords.", FALSE},
+	 "Google needs an app password: turn on 2-Step Verification, then make one at myaccount.google.com/apppasswords.", FALSE,
+	 &AP_GOOGLE},
 	{"yahoo", "Yahoo!", "yahoo.com yahoo.co.nz yahoo.com.au yahoo.co.uk ymail.com rocketmail.com", "imap.mail.yahoo.com",
 	 "smtp.mail.yahoo.com", 993, 465, SEC_TLS, SEC_TLS, FALSE,
-	 "Yahoo needs an app password: Account Info, Account Security, Generate app password.", FALSE},
+	 "Yahoo needs an app password: Account Security, Create app password.", FALSE, &AP_YAHOO},
 	{"outlook", "Outlook.com", "outlook.com hotmail.com live.com msn.com passport.com hotmail.co.nz outlook.co.nz live.co.nz",
 	 "outlook.office365.com", "smtp-mail.outlook.com", 993, 587, SEC_TLS, SEC_STARTTLS, TRUE,
 	 "Since September 2024 Microsoft only lets mail programs sign in to Outlook.com through its own web page (OAuth2), "
-	 "which Mail can’t do yet. A password will be refused.", TRUE},
+	 "which Mail can’t do yet. A password will be refused.", TRUE, NULL},
 	{"fastmail", "Fastmail", "fastmail.com fastmail.fm fastmail.net fastmail.org fastmail.co.uk fastmail.us messagingengine.com",
 	 "imap.fastmail.com", "smtp.fastmail.com", 993, 465, SEC_TLS, SEC_TLS, FALSE,
-	 "Fastmail needs an app password: Settings, Privacy & Security, Manage app passwords.", FALSE},
+	 "Fastmail needs an app password: Settings, Privacy & Security, Manage app passwords.", FALSE, &AP_FASTMAIL},
 	{"xtra", "Spark (Xtra Mail)", "xtra.co.nz", "imap.xtra.co.nz", "send.xtra.co.nz", 993, 465, SEC_TLS, SEC_TLS, FALSE,
-	 "Use your Xtra Mail address and password.", FALSE},
+	 "Use your Xtra Mail address and password.", FALSE, NULL},
 	{"onenz", "One NZ", "vodafone.co.nz vodafone.net.nz clear.net.nz paradise.net.nz ihug.co.nz es.co.nz quik.co.nz wave.co.nz",
 	 NULL, NULL, 0, 0, SEC_TLS, SEC_TLS, FALSE,
-	 "One NZ (Vodafone) no longer runs its own mail: Mail looks up where your address is kept now.", FALSE},
-	{NULL, NULL, NULL, NULL, NULL, 0, 0, 0, 0, FALSE, NULL, FALSE},
+	 "One NZ (Vodafone) no longer runs its own mail: Mail looks up where your address is kept now.", FALSE, NULL},
+	{NULL, NULL, NULL, NULL, NULL, 0, 0, 0, 0, FALSE, NULL, FALSE, NULL},
 };
 
 const Provider *provider_by_id(const char *id)
@@ -84,6 +116,32 @@ const Provider *provider_for_email(const char *email)
 			r = p;
 	g_free(d);
 	return r;
+}
+
+const Provider *provider_for_account(const Account *a)
+{
+	const Provider *p = a ? provider_by_id(a->provider) : NULL;
+	for (const Provider *q = providers; a && !p && a->imap_host && q->id; q++)
+		if (q->imap_host && !g_ascii_strcasecmp(q->imap_host, a->imap_host))
+			p = q;
+	return p;
+}
+
+const AppPassword *app_password_for(const Account *a)
+{
+	const Provider *p = provider_for_account(a);
+	return p ? p->app_password : NULL;
+}
+
+char *app_password_clean(const char *typed)
+{
+	GString *o = g_string_new(NULL);
+	for (const char *s = typed ? typed : ""; *s; s = g_utf8_next_char(s)) {
+		gunichar c = g_utf8_get_char(s);
+		if (!g_unichar_isspace(c) && c != 0xA0 && c != 0x202F && c != 0x2007 && c != 0x200B)
+			g_string_append_unichar(o, c);
+	}
+	return g_string_free(o, FALSE);
 }
 
 /* ---- Settings ---- */

@@ -56,6 +56,26 @@ submission server. Nothing is committed (the engine is in d206c5d; everything si
 - **The window:** threads, search (local, plus the server's TEXT search), delete to Trash, flags, dark
   appearance, and Preferences (five tabs).
 
+## App passwords (2026-12-18)
+Google, Yahoo, iCloud and Fastmail take only app passwords from mail programs. Mail now says so before
+anything is tried, and again whenever one of them refuses:
+- **Adding an account:** once the address (or the provider chosen) is one of those, the form shows why ("Google
+  needs an app password for Mail. Your normal Google password won’t work here."), three steps, a button that
+  opens the provider's page in the default browser (Google's: https://myaccount.google.com/apppasswords), and
+  the field becomes App Password. An address at your own domain whose mail Google keeps switches to the same
+  form after the first refusal.
+- **Later refusals:** `password_sheet()` shows the same sheet for those accounts, whatever the refusal: Gmail's
+  `[ALERT] Application-specific password required`, `[AUTHENTICATIONFAILED] Invalid credentials`,
+  `[ALERT] Please log in via your web browser`, SMTP's 534 5.7.9 and 535 5.7.8, and Yahoo's equivalents.
+  An "other" account typed in by hand at imap.gmail.com counts as Google's.
+- **Pasting:** the spaces Google shows the password with (and non-breaking ones) are taken out; Google's and
+  Fastmail's must then be 16 characters, else the sheet says it isn't an app password.
+- **IMAP:** `[ALERT]` with words about logging in now counts as a sign-in problem (MAIL_ERR_AUTH).
+- **Tests:** scripts/tests/mail-fake-provider.py answers logging in as Gmail does, word for word (and as
+  Yahoo does); scripts/tests/mail-app-password.sh runs `mail-test apppw` against it (25 checks, by IMAP,
+  SMTP and the worker). In the window (mail-app.sh with `G4MT_CA`): the sheet, a pasted normal password
+  caught, the app password with spaces signing in, and the button opening Google's page.
+
 ## Bugs found and fixed while testing
 - Unpadded base64 lost its end.
 - UTF-16 with no BOM was read in the host's byte order.

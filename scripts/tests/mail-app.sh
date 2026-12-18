@@ -4,7 +4,8 @@
 # mail server (scripts/tests/mail-server.sh): Xvfb :161 at 1024x768 (the 12-inch
 # PowerBook's screen), G4 Linux's window manager, the build root's G4 theme, icons and
 # Inter, a private session bus (recorded, for the notifications and the Dock badge),
-# and a scratch home in /tmp/g4mt. The test authority is trusted with SSL_CERT_FILE.
+# and a scratch home in /tmp/g4mt. The test authority is trusted with SSL_CERT_FILE
+# (G4MT_CA: another's, such as scripts/tests/mail-app-password.sh's fake providers).
 #   scripts/tests/mail-app.sh build          compile g4-mail, g4-wm and vmshot
 #   scripts/tests/mail-app.sh home           a fresh home, with a Contacts address book
 #   scripts/tests/mail-app.sh start [ARGS]   start the screen (once) and g4-mail ARGS
@@ -25,7 +26,7 @@ export DISPLAY=$DPY HOME=$T/home XDG_CONFIG_HOME=$T/home/.config XDG_DATA_HOME=$
 export XDG_CACHE_HOME=$T/home/.cache XDG_RUNTIME_DIR=$T/runtime
 export XDG_DATA_DIRS=$BR/usr/share:/usr/local/share:/usr/share
 export FONTCONFIG_FILE=$T/fonts.conf LANG=en_NZ.UTF-8 LC_ALL=en_NZ.UTF-8 NO_AT_BRIDGE=1 GTK_OVERLAY_SCROLLING=0 TZ=Pacific/Auckland
-export SSL_CERT_FILE=/tmp/g4mail/srv/ca.pem G4_MAIL_ISPDB=https://localhost:10443/v1.1/
+export SSL_CERT_FILE=${G4MT_CA:-/tmp/g4mail/srv/ca.pem} G4_MAIL_ISPDB=https://localhost:10443/v1.1/
 [ -f $T/bus ] && export DBUS_SESSION_BUS_ADDRESS="$(cat $T/bus)"
 [ -f $T/fonts.conf ] || cat > $T/fonts.conf <<CONF
 <?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd">

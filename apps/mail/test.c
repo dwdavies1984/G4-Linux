@@ -7,6 +7,8 @@
  *   mail-test sync HOST PORT USER       the worker brings the whole Inbox in (timed)
  *   mail-test idle HOST PORT USER SECONDS   the worker waits; a delivery must arrive
  *   mail-test autoconfig EMAIL          find the settings
+ *   mail-test apppw HOST                against scripts/tests/mail-fake-provider.py: Gmail's
+ *                                       and Yahoo's refusals, and their app passwords
  *
  * The password comes from G4_MAIL_TEST_PASSWORD, never the command line. */
 #include "mail.h"
@@ -408,6 +410,48 @@ static void t_imap_parse(void)
 	g_free(s);
 }
 
+/* ---- App passwords: what the providers say, and what Mail makes of it ---- */
+
+static void t_app_password_units(void)
+{
+	CHECK(imap_refusal_is_auth("[ALERT] Application-specific password required: "
+				   "https://support.google.com/accounts/answer/185833 (Failure)"), "Gmail's app-password alert");
+	CHECK(imap_refusal_is_auth("[AUTHENTICATIONFAILED] Invalid credentials (Failure)"), "Gmail's invalid credentials");
+	CHECK(imap_refusal_is_auth("[ALERT] Please log in via your web browser: "
+				   "https://support.google.com/mail/accounts/answer/78754 (Failure)"), "Gmail's web-browser alert");
+	CHECK(imap_refusal_is_auth("[ALERT] Please verify your account by going to https://login.yahoo.com"), "a verify alert");
+	CHECK(!imap_refusal_is_auth("[ALERT] Your mailbox is almost full"), "an alert about something else");
+	CHECK(!imap_refusal_is_auth("[TRYCREATE] No folder"), "another code");
+	char *c = app_password_clean("abcd efgh ijkl mnop");
+	SAME(c, "abcdefghijklmnop");
+	g_free(c);
+	c = app_password_clean(" abcd\u00a0efgh\u202fijkl\tmnop\n");
+	SAME(c, "abcdefghijklmnop");
+	g_free(c);
+	c = app_password_clean("abcd-efgh-ijkl-mnop");   /* (hyphens are part of some) */
+	SAME(c, "abcd-efgh-ijkl-mnop");
+	g_free(c);
+	Account *a = account_new();
+	g_free(a->provider);
+	a->provider = g_strdup("other");
+	a->imap_host = g_strdup("IMAP.gmail.com");
+	const Provider *p = provider_for_account(a);
+	SAME(p ? p->id : NULL, "gmail");
+	const AppPassword *apw = app_password_for(a);
+	CHECK(apw && apw->length == 16 && strstr(apw->url, "myaccount.google.com/apppasswords"), "Google's app passwords page");
+	SAME(apw ? apw->button : NULL, "Open Google’s App Passwords Page");
+	g_free(a->imap_host);
+	a->imap_host = g_strdup("imap.xtra.co.nz");
+	CHECK(!app_password_for(a), "Xtra takes the normal password");
+	g_free(a->provider);
+	a->provider = g_strdup("yahoo");
+	apw = app_password_for(a);
+	CHECK(apw && !strcmp(apw->who, "Yahoo"), "Yahoo's");
+	account_free(a);
+	CHECK(provider_for_email("someone@googlemail.com") && provider_for_email("someone@googlemail.com")->app_password,
+	      "googlemail.com is Google's, app password up front");
+}
+
 /* ---- Against a server ---- */
 
 static Account *test_account(int argc, char **argv, int first)
@@ -626,6 +670,122 @@ static int t_idle(int argc, char **argv)
 	return e ? 0 : 1;
 }
 
+/* Against the fake Gmail and Yahoo (scripts/tests/mail-fake-provider.py): log in with the
+ * normal password, a wrong one, and the app password as Google shows it (with spaces),
+ * by IMAP and SMTP, and through the worker as the window sees it. */
+static Account *fake_account(const char *id, const char *provider, const char *email, const char *host, int imap_port,
+			     int smtp_port)
+{
+	Account *a = account_new();
+	a->id = g_strdup(id);
+	g_free(a->provider);
+	a->provider = g_strdup(provider);
+	a->email = g_strdup(email);
+	a->imap_user = g_strdup(email);
+	a->smtp_user = g_strdup(email);
+	a->imap_host = g_strdup(host);
+	a->smtp_host = g_strdup(host);
+	a->imap_port = imap_port;
+	a->smtp_port = smtp_port;
+	a->imap_sec = a->smtp_sec = SEC_TLS;
+	a->desc = g_strdup(email);
+	if (!accounts)
+		accounts = g_ptr_array_new();
+	g_ptr_array_add(accounts, a);
+	return a;
+}
+
+static void try_imap(Account *a, const char *pass, int want_code, const char *want_text)
+{
+	GError *e = NULL;
+	Imap *im = imap_connect(a->imap_host, a->imap_port, TRUE, a->imap_user, pass, &e);
+	if (want_code < 0) {
+		CHECK(im != NULL, "%s: IMAP signs in (%s)", a->email, e ? e->message : "");
+		if (im) {
+			GPtrArray *fs = g_ptr_array_new();
+			CHECK(imap_list(im, fs, &e) && fs->len >= 2, "%s: folders listed", a->email);
+			g_ptr_array_free(fs, TRUE);
+		}
+	} else {
+		CHECK(!im && e && e->code == want_code, "%s: IMAP refused with code %d, got %d (%s)", a->email, want_code,
+		      e ? e->code : -1, e ? e->message : "signed in");
+		CHECK(e && strstr(e->message, want_text), "%s: says [%s], got [%s]", a->email, want_text, e ? e->message : "");
+		printf("  IMAP %s: %s\n", a->email, e ? e->message : "");
+	}
+	imap_close(im);
+	g_clear_error(&e);
+}
+
+static void try_smtp(Account *a, const char *pass, int want_code, const char *want_text)
+{
+	GError *e = NULL;
+	gboolean ok = smtp_check(a->smtp_host, a->smtp_port, TRUE, a->smtp_user, pass, &e);
+	if (want_code < 0) {
+		CHECK(ok, "%s: SMTP signs in (%s)", a->email, e ? e->message : "");
+	} else {
+		CHECK(!ok && e && e->code == want_code, "%s: SMTP refused with code %d, got %d (%s)", a->email, want_code,
+		      e ? e->code : -1, e ? e->message : "signed in");
+		CHECK(e && strstr(e->message, want_text), "%s: says [%s], got [%s]", a->email, want_text, e ? e->message : "");
+		printf("  SMTP %s: %s\n", a->email, e ? e->message : "");
+	}
+	g_clear_error(&e);
+}
+
+static int t_apppw(const char *host)
+{
+	Account *g = fake_account("g1", "gmail", "aroha.test@gmail.com", host, 12993, 12465);
+	/* the normal password, with 2-Step Verification on: Google wants an app password */
+	try_imap(g, "kauri-normal-pass", MAIL_ERR_AUTH, "Application-specific password required");
+	try_smtp(g, "kauri-normal-pass", MAIL_ERR_AUTH, "5.7.9 Application-specific password required");
+	/* a wrong one */
+	try_imap(g, "not-my-password", MAIL_ERR_AUTH, "Invalid credentials");
+	try_smtp(g, "not-my-password", MAIL_ERR_AUTH, "5.7.8 Username and Password not accepted");
+	/* each of those gets the app-password sheet: the account is Google's */
+	const AppPassword *apw = app_password_for(g);
+	CHECK(apw && !strcmp(apw->who, "Google"), "Gmail's refusals lead to Google's app-password sheet");
+	/* the app password as Google shows it, pasted: spaces and all */
+	char *clean = app_password_clean("wxyz abcd efgh jkmn");
+	try_imap(g, clean, -1, NULL);
+	try_smtp(g, clean, -1, NULL);
+	/* no 2-Step Verification: the normal password is just refused */
+	Account *t = fake_account("g2", "gmail", "tane.test@gmail.com", host, 12993, 12465);
+	try_imap(t, "rimu-normal-pass", MAIL_ERR_AUTH, "Invalid credentials");
+	/* Google wanting the sign-in confirmed in a browser: an [ALERT] about logging in */
+	Account *w = fake_account("g3", "other", "web.test@gmail.com", host, 12993, 12465);
+	try_imap(w, "totara-normal-pass", MAIL_ERR_AUTH, "Please log in via your web browser");
+	/* Yahoo's */
+	Account *y = fake_account("y1", "yahoo", "mere.test@yahoo.com", host, 12994, 12466);
+	try_imap(y, "pohutukawa-normal", MAIL_ERR_AUTH, "Invalid credentials");
+	try_smtp(y, "pohutukawa-normal", MAIL_ERR_AUTH, "5.7.0");
+	apw = app_password_for(y);
+	CHECK(apw && !strcmp(apw->who, "Yahoo"), "Yahoo's refusals lead to Yahoo's app-password sheet");
+	try_imap(y, "qrstuvwxyzabcdef", -1, NULL);
+	/* through the worker, as the window sees it: the normal password kept, then the error
+	 * event the window answers with password_sheet(), which shows Google's app-password
+	 * sheet for this account */
+	secret_store(g->id, "kauri-normal-pass", NULL);
+	sync_start(g);
+	Event *ev = wait_event(30, EV_ERROR);
+	CHECK(ev && ev->code == MAIL_ERR_AUTH && ev->text && strstr(ev->text, "Application-specific password required"),
+	      "the worker reports Gmail's refusal as a sign-in problem (code %d: %s)", ev ? ev->code : -1, ev ? ev->text : "none");
+	if (ev)
+		event_free(ev);
+	sync_stop(g);
+	/* the app password, kept as the sheet keeps it: the worker gets on */
+	secret_store(g->id, clean, NULL);
+	sync_start(g);
+	ev = wait_event(30, EV_ONLINE);
+	CHECK(ev != NULL, "with the app password the worker connects (%s)", ev && ev->text ? ev->text : "");
+	if (ev)
+		event_free(ev);
+	sync_stop(g);
+	secret_forget(g->id);
+	wipe_free(clean);
+	g_usleep(300000);
+	printf("%d passed, %d failed\n", passes, fails);
+	return fails ? 1 : 0;
+}
+
 static int t_autoconfig(const char *email)
 {
 	Account *a = account_new();
@@ -658,6 +818,7 @@ int main(int argc, char **argv)
 		t_html();
 		t_build();
 		t_imap_parse();
+		t_app_password_units();
 		printf("%d passed, %d failed\n", passes, fails);
 		r = fails ? 1 : 0;
 	} else if (!strcmp(what, "imap")) {
@@ -668,6 +829,8 @@ int main(int argc, char **argv)
 		r = t_sync(argc, argv);
 	} else if (!strcmp(what, "idle") && argc >= 4) {
 		r = t_idle(argc, argv);
+	} else if (!strcmp(what, "apppw")) {
+		r = t_apppw(argc > 2 ? argv[2] : "localhost");
 	} else if (!strcmp(what, "autoconfig") && argc >= 3) {
 		r = t_autoconfig(argv[2]);
 	} else {

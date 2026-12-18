@@ -725,6 +725,137 @@ void cert_sheet(GtkWindow *parent, Account *a, CertInfo *c)
 
 static GHashTable *asking;   /* account ids with a password sheet up */
 
+/* ---- App passwords: why, three steps, and the button that opens the page ---- */
+
+static void on_open_app_page(GtkButton *b, gpointer url)
+{
+	open_uri(GTK_WINDOW(gtk_widget_get_toplevel(GTK_WIDGET(b))), url);
+}
+
+static GtkWidget *app_password_panel(const AppPassword *apw)
+{
+	GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+	add_class(v, "app-password");
+	GtkWidget *h = gtk_label_new(apw->headline);
+	add_class(h, "big");
+	gtk_label_set_xalign(GTK_LABEL(h), 0);
+	gtk_label_set_line_wrap(GTK_LABEL(h), TRUE);
+	gtk_box_pack_start(GTK_BOX(v), h, FALSE, FALSE, 0);
+	char *t = g_strdup_printf("Your normal %s password won’t work here.", apw->who);
+	GtkWidget *sub = gtk_label_new(t);
+	g_free(t);
+	gtk_label_set_xalign(GTK_LABEL(sub), 0);
+	gtk_label_set_line_wrap(GTK_LABEL(sub), TRUE);
+	gtk_label_set_max_width_chars(GTK_LABEL(sub), 56);
+	gtk_box_pack_start(GTK_BOX(v), sub, FALSE, FALSE, 0);
+	GtkWidget *g = gtk_grid_new();
+	gtk_grid_set_row_spacing(GTK_GRID(g), 5);
+	gtk_grid_set_column_spacing(GTK_GRID(g), 6);
+	gtk_widget_set_margin_top(g, 4);
+	for (int i = 0; i < 3; i++) {
+		char n[8];
+		g_snprintf(n, sizeof n, "%d.", i + 1);
+		GtkWidget *nl = note(n);
+		gtk_label_set_xalign(GTK_LABEL(nl), 1);
+		gtk_widget_set_valign(nl, GTK_ALIGN_START);
+		gtk_grid_attach(GTK_GRID(g), nl, 0, i, 1, 1);
+		GtkWidget *sl = note(apw->steps[i]);
+		gtk_widget_set_hexpand(sl, TRUE);
+		gtk_grid_attach(GTK_GRID(g), sl, 1, i, 1, 1);
+	}
+	gtk_box_pack_start(GTK_BOX(v), g, FALSE, FALSE, 0);
+	GtkWidget *b = gtk_button_new_with_label(apw->button);
+	gtk_widget_set_halign(b, GTK_ALIGN_START);
+	gtk_widget_set_margin_top(b, 4);
+	gtk_widget_set_margin_start(b, 18);
+	g_signal_connect(b, "clicked", G_CALLBACK(on_open_app_page), (gpointer)apw->url);
+	gtk_box_pack_start(GTK_BOX(v), b, FALSE, FALSE, 0);
+	return v;
+}
+
+/* NULL if `clean` (spaces gone) could be an app password; else why not, for people. */
+static char *app_password_problem(const AppPassword *apw, const char *clean)
+{
+	if (!*clean)
+		return g_strdup("Paste the app password.");
+	long n = g_utf8_strlen(clean, -1);
+	if (apw->length && n != apw->length)
+		return g_strdup_printf("That isn’t an app password: %s’s are %d characters long (spaces don’t count), "
+				       "and that is %ld. Your normal %s password won’t work here.", apw->who, apw->length, n, apw->who);
+	return NULL;
+}
+
+static void app_password_sheet(GtkWindow *parent, const char *id, const AppPassword *apw, const char *why)
+{
+	Account *a = account_by_id(id);
+	GtkWidget *d = gtk_dialog_new_with_buttons("App Password", parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+						   "Cancel", GTK_RESPONSE_CANCEL, "OK", GTK_RESPONSE_OK, NULL);
+	add_class(d, "g4mail-aux");
+	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
+	GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(d));
+	gtk_container_set_border_width(GTK_CONTAINER(area), 18);
+	gtk_box_set_spacing(GTK_BOX(area), 8);
+	gtk_box_pack_start(GTK_BOX(area), app_password_panel(apw), FALSE, FALSE, 0);
+	GtkWidget *g = form();
+	gtk_container_set_border_width(GTK_CONTAINER(g), 0);
+	GtkWidget *who = gtk_label_new(a->email);
+	gtk_label_set_xalign(GTK_LABEL(who), 0);
+	gtk_label_set_selectable(GTK_LABEL(who), TRUE);
+	form_row(g, 0, "Account:", who);
+	GtkWidget *e = entry_with("", 250);
+	gtk_entry_set_visibility(GTK_ENTRY(e), FALSE);
+	gtk_entry_set_input_purpose(GTK_ENTRY(e), GTK_INPUT_PURPOSE_PASSWORD);
+	gtk_entry_set_activates_default(GTK_ENTRY(e), TRUE);
+	if (apw->length) {
+		char *ph = g_strdup_printf("%d characters", apw->length);
+		gtk_entry_set_placeholder_text(GTK_ENTRY(e), ph);
+		g_free(ph);
+	}
+	form_row(g, 1, "App Password:", e);
+	gtk_box_pack_start(GTK_BOX(area), g, FALSE, FALSE, 0);
+	GtkWidget *problem = note("");
+	add_class(problem, "problem");
+	gtk_box_pack_start(GTK_BOX(area), problem, FALSE, FALSE, 0);
+	if (why) {
+		char *w = g_strdup_printf("%s said: %s", apw->who, why);
+		gtk_box_pack_start(GTK_BOX(area), note(w), FALSE, FALSE, 0);
+		g_free(w);
+	}
+	gtk_box_pack_start(GTK_BOX(area), note(secret_where()), FALSE, FALSE, 0);
+	gtk_widget_show_all(d);
+	gtk_widget_hide(problem);
+	gtk_widget_grab_focus(e);
+	for (;;) {
+		int r = gtk_dialog_run(GTK_DIALOG(d));
+		Account *still = account_by_id(id);
+		if (r != GTK_RESPONSE_OK || !still)
+			break;
+		char *clean = app_password_clean(gtk_entry_get_text(GTK_ENTRY(e)));
+		char *bad = app_password_problem(apw, clean);
+		if (bad) {
+			gtk_label_set_text(GTK_LABEL(problem), bad);
+			gtk_widget_show(problem);
+			g_free(bad);
+			wipe_free(clean);
+			continue;
+		}
+		GError *err = NULL;
+		if (!secret_store(still->id, clean, &err)) {
+			message_dialog(parent, GTK_MESSAGE_WARNING, "Mail couldn’t keep the app password.", err ? err->message : NULL);
+			g_clear_error(&err);
+		} else {
+			g_clear_pointer(&still->status, g_free);
+			sync_restart(still);
+			window_show_status(still);
+		}
+		wipe_free(clean);
+		break;
+	}
+	/* the entry's text, gone */
+	gtk_entry_set_text(GTK_ENTRY(e), "");
+	gtk_widget_destroy(d);
+}
+
 void password_sheet(GtkWindow *parent, Account *a, const char *why)
 {
 	if (!asking)
@@ -733,6 +864,14 @@ void password_sheet(GtkWindow *parent, Account *a, const char *why)
 		return;
 	char *id = g_strdup(a->id);
 	g_hash_table_add(asking, g_strdup(id));
+	const AppPassword *apw = app_password_for(a);
+	if (apw) {
+		/* only an app password works there: say so, and how to get one */
+		app_password_sheet(parent, id, apw, why);
+		g_hash_table_remove(asking, id);
+		g_free(id);
+		return;
+	}
 	GtkWidget *d = gtk_dialog_new_with_buttons("Password", parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, "Cancel",
 						   GTK_RESPONSE_CANCEL, "OK", GTK_RESPONSE_OK, NULL);
 	add_class(d, "g4mail-aux");
@@ -827,6 +966,9 @@ typedef struct {
 	GtkWidget *ihost, *iport, *isec, *iuser, *ohost, *oport, *osec, *ouser;
 	GtkWidget *provider_list;
 	const Provider *provider;
+	GtkWidget *ap_holder, *pw_caption;
+	const AppPassword *apw;        /* the address's provider takes only app passwords: asked for up front */
+	gboolean apw_shown;
 	gboolean busy, manual_shown;
 	/* the thread's answer */
 	Account *a;
@@ -940,6 +1082,47 @@ static void show_manual(Setup *s, Account *a)
 
 static void start_signin(Setup *s);
 
+static void destroy_child(GtkWidget *w, gpointer u)
+{
+	(void)u;
+	gtk_widget_destroy(w);
+}
+
+/* The provider the form is for: the address's, once it names one Mail knows (a Gmail
+ * address typed under Other is still Google's); else the one chosen. */
+static const Provider *setup_provider(Setup *s)
+{
+	const Provider *p = provider_for_email(gtk_entry_get_text(GTK_ENTRY(s->email)));
+	return p ? p : s->provider;
+}
+
+/* Where only an app password works, the form says so before anything is tried: why,
+ * the three steps, the button to the page, and the field becomes App Password. */
+static void setup_update_provider(Setup *s, gboolean force)
+{
+	const Provider *p = setup_provider(s);
+	const AppPassword *apw = p ? p->app_password : NULL;
+	if (!force && s->apw_shown && apw == s->apw)
+		return;
+	s->apw = apw;
+	s->apw_shown = TRUE;
+	gtk_container_foreach(GTK_CONTAINER(s->ap_holder), destroy_child, NULL);
+	if (apw) {
+		gtk_box_pack_start(GTK_BOX(s->ap_holder), app_password_panel(apw), FALSE, FALSE, 0);
+		gtk_widget_show_all(s->ap_holder);
+		gtk_widget_hide(s->note_l);
+	} else {
+		gtk_widget_hide(s->ap_holder);
+		gtk_label_set_text(GTK_LABEL(s->note_l), p && p->note ? p->note : "Mail looks up the settings for your address.");
+		gtk_widget_show(s->note_l);
+	}
+	gtk_label_set_text(GTK_LABEL(s->pw_caption), apw ? "App Password:" : "Password:");
+	char *ph = apw && apw->length ? g_strdup_printf("%d characters", apw->length) : NULL;
+	gtk_entry_set_placeholder_text(GTK_ENTRY(s->password), ph);
+	g_free(ph);
+	gtk_label_set_text(GTK_LABEL(s->status), "");
+}
+
 static gboolean setup_done_cb(gpointer u)
 {
 	Setup *s = u;
@@ -990,14 +1173,32 @@ static gboolean setup_done_cb(gpointer u)
 		gtk_label_set_text(GTK_LABEL(s->status), "Not connected: the server’s certificate wasn’t trusted.");
 	} else {
 		const char *msg = s->err ? s->err->message : "Mail couldn’t sign in.";
-		char *t = s->err && s->err->code == MAIL_ERR_AUTH
-				  ? g_strdup_printf("The name or password was refused. %s", s->provider && s->provider->note ? s->provider->note : "")
-				  : g_strdup(msg);
+		gboolean auth = s->err && s->err->code == MAIL_ERR_AUTH;
+		const AppPassword *apw = auth ? app_password_for(s->a) : NULL;
+		char *t;
+		if (apw && !s->apw) {
+			/* found only by looking the address up (your own domain, its mail kept by
+			 * Google): now the form asks for an app password, and says how */
+			s->provider = provider_for_account(s->a);
+			setup_update_provider(s, TRUE);
+			gtk_entry_set_text(GTK_ENTRY(s->password), "");
+			t = g_strdup_printf("Your address’s mail is kept by %s, which needs an app password. (%s said: %s)",
+					    apw->who, apw->who, msg);
+		} else if (apw) {
+			t = g_strdup_printf("%s didn’t accept that app password. Check you copied all of it, or make a new one, "
+					    "and paste it above. (%s said: %s)", apw->who, apw->who, msg);
+		} else if (auth) {
+			t = g_strdup_printf("The name or password was refused. %s", s->provider && s->provider->note ? s->provider->note : "");
+		} else {
+			t = g_strdup(msg);
+		}
 		gtk_label_set_text(GTK_LABEL(s->status), t);
 		g_free(t);
 	}
-	/* show what was tried, to change by hand */
-	if (!s->manual_shown)
+	/* show what was tried, to change by hand (not when it's only the app password a
+	 * provider Mail knows refused: its settings are right) */
+	gboolean known = s->a && provider_for_account(s->a) && s->err && s->err->code == MAIL_ERR_AUTH;
+	if (!s->manual_shown && !known)
 		show_manual(s, s->a);
 	account_free(s->a);
 	s->a = NULL;
@@ -1013,12 +1214,26 @@ static void start_signin(Setup *s)
 		gtk_label_set_text(GTK_LABEL(s->status), "Enter your email address.");
 		return;
 	}
-	if (!*pass) {
-		gtk_label_set_text(GTK_LABEL(s->status), "Enter your password.");
-		return;
+	if (s->apw) {
+		/* as Google shows it, "abcd efgh ijkl mnop": the spaces aren't part of it */
+		char *clean = app_password_clean(pass);
+		char *bad = app_password_problem(s->apw, clean);
+		if (bad) {
+			gtk_label_set_text(GTK_LABEL(s->status), bad);
+			g_free(bad);
+			wipe_free(clean);
+			return;
+		}
+		wipe_free(s->pass);
+		s->pass = clean;
+	} else {
+		if (!*pass) {
+			gtk_label_set_text(GTK_LABEL(s->status), "Enter your password.");
+			return;
+		}
+		wipe_free(s->pass);
+		s->pass = g_strdup(pass);
 	}
-	wipe_free(s->pass);
-	s->pass = g_strdup(pass);
 	account_free(s->a);
 	s->a = setup_account(s);
 	set_busy(s, TRUE, s->manual_shown ? "Signing in…" : "Looking up your provider’s settings…");
@@ -1039,8 +1254,7 @@ static void on_setup_response(GtkDialog *d, int r, Setup *s)
 		GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(s->provider_list));
 		int i = row ? gtk_list_box_row_get_index(row) : -1;
 		s->provider = i >= 0 && providers[i].id ? &providers[i] : NULL;
-		gtk_label_set_text(GTK_LABEL(s->note_l), s->provider && s->provider->note ? s->provider->note
-										    : "Mail looks up the settings for your address.");
+		setup_update_provider(s, TRUE);
 		gtk_stack_set_visible_child_name(GTK_STACK(s->stack), "form");
 		gtk_widget_hide(gtk_dialog_get_widget_for_response(GTK_DIALOG(s->dlg), 2));
 		gtk_widget_show(s->signin);
@@ -1052,6 +1266,12 @@ static void on_setup_response(GtkDialog *d, int r, Setup *s)
 		return;   /* (wait for the thread) */
 	gtk_widget_destroy(s->dlg);
 	setup_free(s);
+}
+
+static void on_setup_email_changed(GtkEditable *e, Setup *s)
+{
+	(void)e;
+	setup_update_provider(s, FALSE);
 }
 
 static void on_provider_activated(GtkListBox *l, GtkListBoxRow *r, Setup *s)
@@ -1115,6 +1335,8 @@ void setup_account_sheet(GtkWindow *parent)
 	gtk_box_pack_start(GTK_BOX(fv), fh, FALSE, FALSE, 0);
 	s->note_l = note("");
 	gtk_box_pack_start(GTK_BOX(fv), s->note_l, FALSE, FALSE, 0);
+	s->ap_holder = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	gtk_box_pack_start(GTK_BOX(fv), s->ap_holder, FALSE, FALSE, 0);
 	GtkWidget *g = form();
 	gtk_container_set_border_width(GTK_CONTAINER(g), 0);
 	s->name = entry_with(g_get_real_name() && strcmp(g_get_real_name(), "Unknown") ? g_get_real_name() : "", 250);
@@ -1127,7 +1349,10 @@ void setup_account_sheet(GtkWindow *parent)
 	gtk_entry_set_activates_default(GTK_ENTRY(s->password), TRUE);
 	form_row(g, 0, "Name:", s->name);
 	form_row(g, 1, "Email Address:", s->email);
-	form_row(g, 2, "Password:", s->password);
+	form_row(g, 2, NULL, s->password);
+	s->pw_caption = caption("Password:");
+	gtk_grid_attach(GTK_GRID(g), s->pw_caption, 0, 2, 1, 1);
+	g_signal_connect(s->email, "changed", G_CALLBACK(on_setup_email_changed), s);
 	gtk_box_pack_start(GTK_BOX(fv), g, FALSE, FALSE, 4);
 	s->manual = form();
 	gtk_container_set_border_width(GTK_CONTAINER(s->manual), 0);

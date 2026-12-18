@@ -290,6 +290,29 @@ static void log_line(const char *dir, const char *line)
 	g_free(cut);
 }
 
+/* "[ALERT] ..." about logging in: Gmail's "[ALERT] Application-specific password
+ * required" and "[ALERT] Please log in via your web browser", and the like. */
+static gboolean alert_about_login(const char *text)
+{
+	if (g_ascii_strncasecmp(text, "[ALERT]", 7))
+		return FALSE;
+	static const char *const WORDS[] = {
+		"password", "credential", "log in", "login", "logon", "sign in", "signin", "sign-in",
+		"authenticat", "application-specific", "web browser", "verif", "2-step", "two-step",
+	};
+	char *low = g_ascii_strdown(text + 7, -1);
+	gboolean r = FALSE;
+	for (gsize i = 0; i < G_N_ELEMENTS(WORDS) && !r; i++)
+		r = strstr(low, WORDS[i]) != NULL;
+	g_free(low);
+	return r;
+}
+
+gboolean imap_refusal_is_auth(const char *text)
+{
+	return strstr(text, "[AUTHENTICATIONFAILED]") || alert_about_login(text);
+}
+
 /* Read answers until our tag's. Untagged ones update the state, then go to `on`. */
 static gboolean finish(Imap *im, ImapUntagged on, gpointer user, GError **err)
 {
@@ -385,7 +408,7 @@ static gboolean finish(Imap *im, ImapUntagged on, gpointer user, GError **err)
 			}
 			int code = MAIL_ERR_PROTO;
 			if (strstr(text, "[AUTHENTICATIONFAILED]") || strstr(text, "[AUTHORIZATIONFAILED]") ||
-			    strstr(text, "[EXPIRED]") || strstr(text, "[PRIVACYREQUIRED]"))
+			    strstr(text, "[EXPIRED]") || strstr(text, "[PRIVACYREQUIRED]") || alert_about_login(text))
 				code = MAIL_ERR_AUTH;
 			g_set_error(err, MAIL_ERROR, code, "%s", *say ? say : "The server refused.");
 			return FALSE;

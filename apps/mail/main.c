@@ -146,13 +146,15 @@ void set_setting_str(const char *key, const char *v)
 	".g4mail-aux .mono { font-family: \"JetBrains Mono\", monospace; font-size: 11px; }" \
 	".g4mail-aux list row { padding: 6px 10px; }" \
 	".g4mail-aux .provider { padding: 5px 12px; }" \
-	".g4mail-aux .provider label { font-size: 15px; }"
+	".g4mail-aux .provider label { font-size: 15px; }" \
+	".g4mail-aux .app-password { padding-bottom: 6px; }"
 
 /* The colours are the theme's (g4_*), so Mail is Light or Dark, with the accent, as
  * System Settings' General pane says, and changes with it. */
 static const char *CSS_COLOURS =
 	"window.g4mail, window.g4mail-aux, .g4mail-aux dialog { background-color: @g4_window; color: @g4_text; }"
 	".g4mail label, .g4mail-aux label { color: @g4_text; }"
+	".g4mail-aux label.problem { color: @g4_destructive; }"
 	".g4mail .toolbar, .g4mail-aux .toolbar { background-image: linear-gradient(@g4_toolbar_top, @g4_toolbar_bottom); border-bottom: 1px solid @g4_toolbar_line; }"
 	".g4mail .toolbar button, .g4mail-aux .toolbar button { background-image: linear-gradient(@g4_control, shade(@g4_control, 0.96)); border: 1px solid @g4_border;"
 	"  color: @g4_text_secondary; }"
