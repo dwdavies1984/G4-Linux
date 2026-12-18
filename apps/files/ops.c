@@ -14,6 +14,11 @@
  *    then only the items in trash:///. Items that can't go to the Trash stay put.
  *  - A move that can't be a simple rename (another disk) copies and leaves the
  *    original, and says so.
+ *  - A file's AppleDouble companion, "._NAME" beside it (the classic Mac's resource
+ *    fork and Finder details, as macOS and Archive Utility write them), goes where
+ *    the file goes: moved, copied, duplicated, renamed, sent to the Trash and put
+ *    back with it, as the Finder does. A stray one where the file is going belongs
+ *    to nothing (or to what was replaced), so it goes to the Trash first.
  * Long operations run in a thread with a progress window and a Stop button.
  *
  * Two more that change files, at the person's asking:
@@ -185,6 +190,243 @@ static void add_note(Job *j, const char *s)
 	g_mutex_unlock(&j->lock);
 }
 
+/* ---- AppleDouble companions ("._NAME") ---- */
+
+gboolean ops_test_mode;                 /* g4-files --op: no dialogs, answers from the environment */
+static Answer test_answer = ASK_NONE;
+
+/* Where F's companion is, or would be: "._NAME" in F's folder. NULL for the Trash's
+ * own items (theirs are found by where they came from) and for companions. */
+static GFile *appledouble_path(GFile *f)
+{
+	if (!f || file_is_trash(f) || file_is_virtual(f))
+		return NULL;
+	GFile *dir = g_file_get_parent(f);
+	char *base = g_file_get_basename(f);
+	GFile *c = NULL;
+	if (dir && base && !name_is_appledouble(base) && strcmp(base, "/")) {
+		char *n = g_strconcat("._", base, NULL);
+		c = g_file_get_child(dir, n);
+		g_free(n);
+	}
+	g_free(base);
+	g_clear_object(&dir);
+	return c;
+}
+
+GFile *appledouble_of(GFile *f)
+{
+	GFile *c = appledouble_path(f);
+	if (c && g_file_query_file_type(c, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL) != G_FILE_TYPE_REGULAR)
+		g_clear_object(&c);
+	return c;
+}
+
+/* The item in the Trash that came from ORIG (the newest, if there are several). */
+GFile *ops_trash_item_from(const char *orig, GCancellable *cancel)
+{
+	GFile *trash = g_file_new_for_uri("trash:///"), *best = NULL;
+	char *best_date = NULL;
+	GFileEnumerator *en = g_file_enumerate_children(trash, "standard::name,trash::orig-path,trash::deletion-date",
+							G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, cancel, NULL);
+	GFileInfo *ci;
+	GFile *child;
+	while (en && g_file_enumerator_iterate(en, &ci, &child, cancel, NULL) && ci) {
+		const char *o = g_file_info_get_attribute_byte_string(ci, G_FILE_ATTRIBUTE_TRASH_ORIG_PATH);
+		const char *d = g_file_info_get_attribute_string(ci, G_FILE_ATTRIBUTE_TRASH_DELETION_DATE);
+		if (o && !strcmp(o, orig) && (!best || g_strcmp0(d, best_date) > 0)) {
+			g_set_object(&best, child);
+			g_free(best_date);
+			best_date = g_strdup(d);
+		}
+	}
+	g_clear_object(&en);
+	g_object_unref(trash);
+	g_free(best_date);
+	return best;
+}
+
+/* The Trash folder holding what was at WANT, read from the disk as the freedesktop.org
+ * Trash spec has it: TDIR/info/NAME.trashinfo says where TDIR/files/NAME came from
+ * (relative to TOPDIR for a disk's own Trash). gvfs's trash:/// can miss an item put
+ * back and trashed again under the same name, so companions aren't looked for there. */
+static void trash_dir_find(const char *tdir, const char *topdir, const char *want, char **file, char **info, char **date)
+{
+	char *idir = g_build_filename(tdir, "info", NULL);
+	GDir *d = g_dir_open(idir, 0, NULL);
+	const char *n;
+	while (d && (n = g_dir_read_name(d))) {
+		if (!g_str_has_suffix(n, ".trashinfo"))
+			continue;
+		char *ip = g_build_filename(idir, n, NULL);
+		GKeyFile *kf = g_key_file_new();
+		char *path = NULL, *when = NULL, *u = NULL, *abs = NULL;
+		if (g_key_file_load_from_file(kf, ip, G_KEY_FILE_NONE, NULL)) {
+			path = g_key_file_get_string(kf, "Trash Info", "Path", NULL);
+			when = g_key_file_get_string(kf, "Trash Info", "DeletionDate", NULL);
+			u = path ? g_uri_unescape_string(path, NULL) : NULL;
+			abs = !u ? NULL : u[0] == '/' ? g_strdup(u) : topdir ? g_build_filename(topdir, u, NULL) : NULL;
+		}
+		struct stat st;
+		char *name = g_strndup(n, strlen(n) - strlen(".trashinfo"));
+		char *fp = g_build_filename(tdir, "files", name, NULL);
+		if (abs && !strcmp(abs, want) && (!*info || g_strcmp0(when, *date) > 0) && !lstat(fp, &st) && S_ISREG(st.st_mode)) {
+			g_free(*file);
+			g_free(*info);
+			g_free(*date);
+			*file = g_steal_pointer(&fp);
+			*info = g_steal_pointer(&ip);
+			*date = g_strdup(when);
+		}
+		g_free(fp);
+		g_free(name);
+		g_free(abs);
+		g_free(u);
+		g_free(when);
+		g_free(path);
+		g_free(ip);
+		g_key_file_free(kf);
+	}
+	if (d)
+		g_dir_close(d);
+	g_free(idir);
+}
+
+/* The companion trashed from WANT: the home Trash, then the disk's own. */
+static GFile *trashed_companion(const char *want, char **info)
+{
+	char *file = NULL, *date = NULL;
+	char *home = g_build_filename(g_get_user_data_dir(), "Trash", NULL);
+	trash_dir_find(home, NULL, want, &file, info, &date);
+	g_free(home);
+	/* The disk's top: the last folder up from WANT's that is still on its disk. */
+	char *top = g_path_get_dirname(want);
+	struct stat st, pst;
+	if (!stat(top, &st)) {
+		for (;;) {
+			char *up = g_path_get_dirname(top);
+			if (!strcmp(up, top) || stat(up, &pst) || pst.st_dev != st.st_dev) {
+				g_free(up);
+				break;
+			}
+			g_free(top);
+			top = up;
+		}
+		char *uid = g_strdup_printf("%u", (unsigned)getuid()), *dash = g_strconcat(".Trash-", uid, NULL);
+		char *t1 = g_build_filename(top, ".Trash", uid, NULL), *t2 = g_build_filename(top, dash, NULL);
+		trash_dir_find(t1, top, want, &file, info, &date);
+		trash_dir_find(t2, top, want, &file, info, &date);
+		g_free(t1);
+		g_free(t2);
+		g_free(dash);
+		g_free(uid);
+	}
+	g_free(top);
+	g_free(date);
+	GFile *f = file ? g_file_new_for_path(file) : NULL;
+	g_free(file);
+	return f;
+}
+
+/* SRC's companion: beside it, or (for an item in the Trash) the one trashed from
+ * beside where it came from, with INFO set to its .trashinfo. */
+static GFile *companion_of_source(GFile *src, GCancellable *cancel, char **info)
+{
+	*info = NULL;
+	if (!file_is_trash(src))
+		return appledouble_of(src);
+	GFileInfo *i = g_file_query_info(src, G_FILE_ATTRIBUTE_TRASH_ORIG_PATH, 0, cancel, NULL);
+	const char *orig = i ? g_file_info_get_attribute_byte_string(i, G_FILE_ATTRIBUTE_TRASH_ORIG_PATH) : NULL;
+	GFile *c = NULL;
+	if (orig) {
+		char *dir = g_path_get_dirname(orig), *base = g_path_get_basename(orig);
+		char *name = g_strconcat("._", base, NULL), *want = g_build_filename(dir, name, NULL);
+		if (!name_is_appledouble(base))
+			c = trashed_companion(want, info);
+		g_free(dir);
+		g_free(base);
+		g_free(name);
+		g_free(want);
+	}
+	g_clear_object(&i);
+	return c;
+}
+
+/* Bring FROM, the companion of what is now DST, beside it: moved with a move, copied
+ * with a copy (out of the Trash, its INFO goes too). With none, a stray one there goes. */
+static void carry_appledouble(Job *j, GFile *from, const char *info, GFile *dst, gboolean move)
+{
+	GFile *to = appledouble_path(dst);
+	if (!to || (from && g_file_equal(from, to))) {
+		g_clear_object(&to);
+		return;
+	}
+	GFileCopyFlags fl = G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_ALL_METADATA;
+	if (g_file_query_file_type(to, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL) == G_FILE_TYPE_REGULAR) {
+		/* A stray one there belonged to nothing, and would now seem to be the new
+		 * item's: to the Trash, or (a disk with no Trash) replaced by the real one. */
+		if (!g_file_trash(to, NULL, NULL) && from)
+			fl |= G_FILE_COPY_OVERWRITE;
+	}
+	if (!from) {
+		g_object_unref(to);
+		return;
+	}
+	GError *err = NULL;
+	gboolean ok = move ? g_file_move(from, to, fl, NULL, NULL, NULL, &err) : g_file_copy(from, to, fl, NULL, NULL, NULL, &err);
+	if (ok && move && info)
+		g_unlink(info);
+	if (!ok) {
+		char *name = item_name(dst);
+		add_error(j, "“%s” lost its classic Mac details (its resource fork, type and creator): %s", name, err->message);
+		g_free(name);
+		g_error_free(err);
+	}
+	g_object_unref(to);
+}
+
+static guint32 be32(const guint8 *p)
+{
+	return (guint32)p[0] << 24 | (guint32)p[1] << 16 | (guint32)p[2] << 8 | p[3];
+}
+
+/* The Finder's details from F's companion (see files.h): its entries are an id, an
+ * offset and a length each; 9 is the Finder's info (type, creator, flags first), 2 the
+ * resource fork. */
+gboolean appledouble_read(GFile *f, MacInfo *mi)
+{
+	memset(mi, 0, sizeof *mi);
+	GFile *c = appledouble_of(f);
+	const char *path = c ? g_file_peek_path(c) : NULL;
+	int fd = path ? open(path, O_RDONLY | O_CLOEXEC) : -1;
+	g_clear_object(&c);
+	if (fd < 0)
+		return FALSE;
+	guint8 h[26 + 12 * 16];
+	ssize_t n = pread(fd, h, sizeof h, 0);
+	gboolean ok = FALSE;
+	guint32 magic = n >= 26 ? be32(h) : 0;
+	if (magic == 0x00051607 || magic == 0x00051600) {   /* AppleDouble, AppleSingle */
+		int count = MIN((h[24] << 8) | h[25], 16);
+		for (int k = 0; k < count && 26 + 12 * (k + 1) <= n; k++) {
+			const guint8 *e = h + 26 + 12 * k;
+			guint32 id = be32(e), off = be32(e + 4), len = be32(e + 8);
+			guint8 fi[10];
+			if (id == 9 && len >= 10 && pread(fd, fi, 10, off) == 10) {
+				memcpy(mi->type, fi, 4);
+				memcpy(mi->creator, fi + 4, 4);
+				mi->flags = (fi[8] << 8) | fi[9];
+				ok = TRUE;
+			} else if (id == 2) {
+				mi->rsrc = len;
+				ok = TRUE;
+			}
+		}
+	}
+	close(fd);
+	return ok;
+}
+
 static void progress_cb(goffset cur, goffset total, gpointer p)
 {
 	(void)total;
@@ -199,6 +441,8 @@ static gboolean ask_main(gpointer p);
 /* A name is taken: the person decides, the thread waits. */
 static Answer ask(Job *j, GFile *src, GFile *dst)
 {
+	if (ops_test_mode && test_answer != ASK_NONE)
+		return test_answer;
 	if (j->all != ASK_NONE)
 		return j->all;
 	g_mutex_lock(&j->lock);
@@ -300,8 +544,12 @@ static gboolean is_regular(GFile *f)
 static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move, gboolean allow_fallback)
 {
 	GFile *dst = g_object_ref(dst_in);
-	gboolean overwrite = FALSE, result = FALSE;
+	gboolean overwrite = FALSE, result = FALSE, copied = FALSE;
 	char *name = item_name(src);
+	/* Found first: an item's companion in the Trash is known by where they both came
+	 * from, which is forgotten once the item is out. */
+	char *ad_info;
+	GFile *ad = companion_of_source(src, j->cancel, &ad_info);
 	for (;;) {
 		GError *err = NULL;
 		gboolean ok;
@@ -313,6 +561,7 @@ static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move, gbool
 				/* Another disk after all: copy, and leave the original. */
 				g_clear_error(&err);
 				ok = overwrite && is_regular(src) ? g_file_copy(src, dst, fl, j->cancel, progress_cb, j, &err) : copy_tree(j, src, dst, &err);
+				copied = ok;
 				if (ok) {
 					char *n = g_strdup_printf("“%s” was copied rather than moved, because it is on another disk; the original is still where it was.", name);
 					add_note(j, n);
@@ -331,6 +580,7 @@ static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move, gbool
 			g_mutex_lock(&j->lock);
 			j->created = g_list_append(j->created, g_object_ref(dst));
 			g_mutex_unlock(&j->lock);
+			carry_appledouble(j, ad, ad_info, dst, move && !copied);
 			result = TRUE;
 			break;
 		}
@@ -364,8 +614,15 @@ static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move, gbool
 				break;
 			}
 			GError *te = NULL;
-			if (g_file_trash(dst, j->cancel, &te))
+			GFile *old_ad = appledouble_of(dst);
+			if (g_file_trash(dst, j->cancel, &te)) {
+				/* The replaced item's companion goes with it. */
+				if (old_ad)
+					g_file_trash(old_ad, NULL, NULL);
+				g_clear_object(&old_ad);
 				continue;
+			}
+			g_clear_object(&old_ad);
 			gboolean no_trash = g_error_matches(te, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
 			if (no_trash && is_regular(src) && is_regular(dst)) {
 				/* This disk keeps no Trash: the person chose Replace, so overwrite the file. */
@@ -383,6 +640,8 @@ static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move, gbool
 		break;
 	}
 	g_free(name);
+	g_clear_object(&ad);
+	g_free(ad_info);
 	g_object_unref(dst);
 	return result || !g_cancellable_is_cancelled(j->cancel);
 }
@@ -489,13 +748,20 @@ static gpointer job_thread(gpointer p)
 			else
 				set_what(j, "Moving “%s” to the Trash", name);
 			GError *err = NULL;
-			if (!g_file_trash(src, j->cancel, &err)) {
+			GFile *ad = appledouble_of(src);
+			if (g_file_trash(src, j->cancel, &err)) {
+				/* Its companion with it, to come back with it on Put Back. */
+				if (ad && !g_file_trash(ad, NULL, NULL))
+					add_error(j, "“%s” went to the Trash, but its classic Mac details (its “._” file) "
+						  "couldn’t, and were left where it was.", name);
+			} else {
 				if (g_error_matches(err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED))
 					add_error(j, "“%s” can’t go to the Trash: this disk has none. It was left where it is.", name);
 				else if (!g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED))
 					add_error(j, "“%s” couldn’t be moved to the Trash: %s", name, err->message);
 				g_error_free(err);
 			}
+			g_clear_object(&ad);
 			g_mutex_lock(&j->lock);
 			j->done_items++;
 			g_mutex_unlock(&j->lock);
@@ -736,7 +1002,17 @@ static gboolean job_finished(gpointer p)
 		gtk_widget_destroy(j->row);
 	if (progress_win && !jobs)
 		gtk_widget_hide(progress_win);
-	if (j->errors->len) {
+	if (ops_test_mode) {
+		if (j->errors->len)
+			g_printerr("g4-files --op: %s\n", j->errors->str);
+		if (j->notes->len)
+			g_printerr("g4-files --op: %s\n", j->notes->str);
+		for (GList *l = j->created; l; l = l->next) {
+			char *p = g_file_get_parse_name(l->data);
+			g_print("made %s\n", p);
+			g_free(p);
+		}
+	} else if (j->errors->len) {
 		const char *title = j->kind == OP_TRASH ? "Some items couldn’t be moved to the Trash."
 				    : j->kind == OP_EMPTY_TRASH ? "The Trash couldn’t be emptied completely."
 				    : "The operation couldn’t be completed.";
@@ -779,8 +1055,25 @@ void ops_run(GtkWindow *parent, OpKind kind, GList *sources, GFile *dest)
 	}
 	Job *j = g_new0(Job, 1);
 	j->kind = kind;
-	for (GList *l = sources; l; l = l->next)
-		j->sources = g_list_append(j->sources, g_object_ref(l->data));
+	for (GList *l = sources; l; l = l->next) {
+		/* A companion given with its file (dragged in from elsewhere) goes with it. */
+		char *base = g_file_get_basename(l->data);
+		gboolean with_owner = FALSE;
+		if (name_is_appledouble(base) && !file_is_trash(l->data)) {
+			GFile *dir = g_file_get_parent(l->data), *owner = dir ? g_file_get_child(dir, base + 2) : NULL;
+			for (GList *m = sources; owner && m && !with_owner; m = m->next)
+				with_owner = g_file_equal(m->data, owner);
+			g_clear_object(&owner);
+			g_clear_object(&dir);
+		}
+		g_free(base);
+		if (!with_owner)
+			j->sources = g_list_append(j->sources, g_object_ref(l->data));
+	}
+	if (kind != OP_EMPTY_TRASH && !j->sources) {
+		g_free(j);
+		return;
+	}
 	j->dest = dest ? g_object_ref(dest) : NULL;
 	j->cancel = g_cancellable_new();
 	j->parent = parent;
@@ -798,6 +1091,13 @@ void ops_run(GtkWindow *parent, OpKind kind, GList *sources, GFile *dest)
 		progress_timer = g_timeout_add(200, progress_tick, NULL);
 }
 
+/* For tests (g4-files --op, main.c): what to answer when a name is taken. */
+void ops_test_answer(const char *answer)
+{
+	test_answer = !g_strcmp0(answer, "keep") ? ASK_KEEP : !g_strcmp0(answer, "replace") ? ASK_REPLACE
+		      : !g_strcmp0(answer, "stop") ? ASK_STOP : ASK_NONE;
+}
+
 /* ---- Single quick operations ---- */
 
 typedef struct {
@@ -811,15 +1111,44 @@ static void rename_done(GObject *src, GAsyncResult *res, gpointer p)
 	GError *err = NULL;
 	GFile *n = g_file_set_display_name_finish(G_FILE(src), res, &err);
 	if (n) {
+		/* Its companion takes the new name too. */
+		GFile *ad = appledouble_of(G_FILE(src)), *to = ad ? appledouble_path(n) : NULL;
+		if (ad && to && !g_file_equal(ad, to)) {
+			GFileCopyFlags fl = G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_ALL_METADATA;
+			if (g_file_query_exists(to, NULL) && !g_file_trash(to, NULL, NULL))
+				fl |= G_FILE_COPY_OVERWRITE;
+			GError *ae = NULL;
+			if (!g_file_move(ad, to, fl, NULL, NULL, NULL, &ae)) {
+				char *name = item_name(n);
+				char *msg = g_strdup_printf("“%s” was renamed, but its classic Mac details couldn’t follow.", name);
+				if (ops_test_mode)
+					g_printerr("g4-files --op: %s %s\n", msg, ae->message);
+				else
+					show_error(c->parent, msg, ae->message);
+				g_free(msg);
+				g_free(name);
+				g_error_free(ae);
+			}
+		}
+		g_clear_object(&ad);
+		g_clear_object(&to);
+		if (ops_test_mode) {
+			char *pn = g_file_get_parse_name(n);
+			g_print("made %s\n", pn);
+			g_free(pn);
+		}
 		GList *l = g_list_prepend(NULL, n);
 		win_after_op(c->dir, l, FALSE);
 		g_list_free_full(l, g_object_unref);
 	} else {
 		char *name = item_name(G_FILE(src));
 		char *msg = g_strdup_printf("“%s” couldn’t be renamed.", name);
-		show_error(c->parent, msg, g_error_matches(err, G_IO_ERROR, G_IO_ERROR_EXISTS)
-					     ? "That name is already taken. Please choose a different name."
-					     : err->message);
+		if (ops_test_mode)
+			g_printerr("g4-files --op: %s %s\n", msg, err->message);
+		else
+			show_error(c->parent, msg, g_error_matches(err, G_IO_ERROR, G_IO_ERROR_EXISTS)
+						     ? "That name is already taken. Please choose a different name."
+						     : err->message);
 		g_free(msg);
 		g_free(name);
 		g_error_free(err);
@@ -828,6 +1157,7 @@ static void rename_done(GObject *src, GAsyncResult *res, gpointer p)
 		g_object_remove_weak_pointer(G_OBJECT(c->parent), (gpointer *)&c->parent);
 	g_clear_object(&c->dir);
 	g_free(c);
+	g_application_release(G_APPLICATION(app));
 }
 
 void ops_rename(GtkWindow *parent, GFile *file, const char *new_name)
@@ -872,6 +1202,7 @@ void ops_rename(GtkWindow *parent, GFile *file, const char *new_name)
 		g_object_add_weak_pointer(G_OBJECT(parent), (gpointer *)&c->parent);
 	c->dir = dir;
 	/* GIO refuses when the name is taken by then; it never replaces. */
+	g_application_hold(G_APPLICATION(app));
 	g_file_set_display_name_async(file, new_name, G_PRIORITY_DEFAULT, NULL, rename_done, c);
 	g_free(final);
 }
@@ -917,9 +1248,20 @@ void ops_empty_trash(GtkWindow *parent)
 	GFileInfo *i = g_file_query_info(trash, G_FILE_ATTRIBUTE_TRASH_ITEM_COUNT, 0, NULL, NULL);
 	guint32 n = i ? g_file_info_get_attribute_uint32(i, G_FILE_ATTRIBUTE_TRASH_ITEM_COUNT) : 1;
 	g_clear_object(&i);
-	g_object_unref(trash);
-	if (!n)
+	if (!n) {
+		g_object_unref(trash);
 		return;
+	}
+	/* The items as the Trash shows them: "._" companions are part of theirs. */
+	GFileEnumerator *en = g_file_enumerate_children(trash, "standard::display-name", 0, NULL, NULL);
+	guint32 shown = 0;
+	GFileInfo *ci;
+	while (en && g_file_enumerator_iterate(en, &ci, NULL, NULL, NULL) && ci)
+		shown += !name_is_appledouble(g_file_info_get_display_name(ci));
+	if (en && shown)
+		n = shown;
+	g_clear_object(&en);
+	g_object_unref(trash);
 	if (!prefs.warn_trash) {    /* (Preferences > Advanced: no warning) */
 		ops_run(parent, OP_EMPTY_TRASH, NULL, NULL);
 		return;

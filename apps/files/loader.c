@@ -616,6 +616,12 @@ static void apply(Loader *l)
 			continue;
 		if (!l->virt && !l->hidden && (g_file_info_get_is_hidden(info) || g_file_info_get_is_backup(info)))
 			continue;
+		/* A "._" companion is part of its file (files.h): never shown, even with
+		 * hidden files showing, and not in the Trash either. */
+		const char *slash = strrchr(base, '/');
+		if (name_is_appledouble(slash ? slash + 1 : base) ||
+		    name_is_appledouble(g_file_info_get_display_name(info)))
+			continue;
 		g_hash_table_add(seen, (char *)base);
 		Entry *e = g_hash_table_lookup(l->entries, base);
 		if (!e) {

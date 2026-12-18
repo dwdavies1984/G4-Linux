@@ -456,6 +456,25 @@ void grid_set_look(Grid *g, int spacing, int text_px, gboolean label_right, gboo
 
 typedef enum { OP_COPY, OP_MOVE, OP_DUPLICATE, OP_TRASH, OP_EMPTY_TRASH, OP_PUT_BACK } OpKind;
 
+/* The classic Mac's AppleDouble companion: "._NAME" beside NAME holds NAME's resource
+ * fork and Finder details (type, creator), as macOS and Archive Utility write them on
+ * disks without forks. Never shown (loader.c); carried with its file by every
+ * operation here, as the Finder does. */
+static inline gboolean name_is_appledouble(const char *n)
+{
+	return n && n[0] == '.' && n[1] == '_' && n[2];
+}
+GFile *appledouble_of(GFile *f);           /* the "._" file beside F, if there is one */
+typedef struct {
+	char type[5], creator[5];           /* four Mac OS Roman characters each */
+	guint16 flags;                      /* the Finder's */
+	guint64 rsrc;                       /* the resource fork's size */
+} MacInfo;
+gboolean appledouble_read(GFile *f, MacInfo *mi);   /* F's details, from its companion */
+GFile *ops_trash_item_from(const char *orig, GCancellable *cancel);   /* in trash:///, from ORIG */
+extern gboolean ops_test_mode;             /* g4-files --op: printing, not dialogs */
+void ops_test_answer(const char *answer);  /* keep, replace or stop when a name is taken */
+
 void ops_run(GtkWindow *parent, OpKind kind, GList *sources, GFile *dest);
 void ops_new_folder(Win *w);
 void ops_rename(GtkWindow *parent, GFile *file, const char *new_name);

@@ -112,8 +112,34 @@ C, with nothing new to depend on:
 - vmtest.sh's "nounar" case now expects StuffIt 4.5 to expand without unar, and StuffIt X
   to say it needs it.
 
-**Still to do (not in this change):**
-- Files carrying a file's "._" companion along when it moves, copies, renames or goes to
-  the Trash (as the Finder does on disks without forks).
-- mimeapps.list defaults for the new types.
-- Bump the archive package's revision (and its Manifest) at the next release.
+mimeapps.list defaults for the new types and archive-1-r1 came with the commit (3b179cf).
+
+## Files and the "._" companions
+
+Files (apps/files) treats a "._NAME" file as part of NAME, as the Finder does on disks
+without forks:
+- Moving, copying, duplicating, renaming, Keep Both, a move to another disk (a copy),
+  sending to the Trash, Put Back and dragging out of the Trash all take it along.
+- Replace sends the old item's companion to the Trash with the old item. A stray "._NAME"
+  where an item arrives without one goes to the Trash too, so it can't seem to be the new
+  item's.
+- A companion dragged in along with its own file is handled once, with the file.
+- Companions are never shown: not in any view, not on the desktop, not in the Trash, and
+  not when hidden files are showing.
+  - Get Info's folder item counts and Empty Trash's count leave them out. Their bytes
+    still count, because they take up space.
+- Get Info has a "Mac File:" section when the companion has Finder info: type and creator
+  as ‘TEXT’ and ‘MSWD’, with a name for well-known codes (Microsoft Word, SimpleText...),
+  the resource fork's size, and the Finder's invisible flag.
+- A trashed companion is found on disk, from the Trash folders' .trashinfo files
+  (freedesktop.org Trash spec), not through gvfs's trash:///.
+  - gvfs 1.57 never lists an item trashed again under a name gvfs itself once moved out
+    of the Trash.
+  - This happens with plain `gio trash` / `gio move` too, so it is not Files' doing. It
+    hides a re-trashed item from the Trash window until gvfsd-trash restarts.
+
+scripts/tests/files-appledouble.sh runs every one of these with companions macarc made
+from macfiles.py's archives, through `g4-files --op`: 16/16 in the forge VM.
+- `--op` runs one operation as a window runs it, with no dialogs.
+- It only works in a copy of its own (G4_FILES_NO_UNIQUE=1). The copy already running
+  for the session refuses it, and the test checks that it does.

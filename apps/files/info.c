@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Get Info: a window about one item. Its tags under its name, then General (kind,
- * size, where, dates), Name, Open with, Preview, and Sharing & Permissions. A folder's
+ * size, where, dates), Mac File (a classic Mac file's type, creator and resource fork,
+ * from its "._" companion), Name, Open with, Preview, and Sharing & Permissions. A folder's
  * size is added up in a thread, item by item through GIO, while the window shows it
  * growing.
  */
@@ -29,7 +30,8 @@ static void walk(SizeJob *j, GFile *dir)
 	GFileInfo *ci;
 	GFile *child;
 	while (en && !g_cancellable_is_cancelled(j->cancel) && g_file_enumerator_iterate(en, &ci, &child, j->cancel, NULL) && ci) {
-		g_atomic_int_inc(&j->items);
+		if (!name_is_appledouble(g_file_info_get_name(ci)))   /* part of its file, not an item */
+			g_atomic_int_inc(&j->items);
 		if (g_file_info_get_file_type(ci) == G_FILE_TYPE_DIRECTORY)
 			walk(j, child);
 		else
@@ -145,6 +147,55 @@ static const char *privilege(guint32 mode, int shift)
 {
 	gboolean r = (mode >> shift) & 4, w = (mode >> shift) & 2;
 	return r && w ? "Read & Write" : r ? "Read only" : w ? "Write only (Drop Box)" : "No Access";
+}
+
+/* A four-character code as the Mac shows it, ‘TEXT’, with what it means when known. */
+static char *mac_code(const char *code, const char *meaning)
+{
+	char *u = g_convert(code, 4, "UTF-8", "MACINTOSH", NULL, NULL, NULL);
+	if (!u) {
+		u = g_strndup(code, 4);
+		for (char *p = u; *p; p++)
+			if ((unsigned char)*p >= 0x80)
+				*p = '?';
+	}
+	for (char *p = u; *p; p++)
+		if ((unsigned char)*p < 0x20)
+			*p = ' ';
+	char *s = meaning ? g_strdup_printf("‘%s’ (%s)", u, meaning) : g_strdup_printf("‘%s’", u);
+	g_free(u);
+	return s;
+}
+
+static const char *mac_type_name(const char *t)
+{
+	static const char *const TYPES[][2] = {
+		{"APPL", "application"}, {"TEXT", "text"}, {"PICT", "PICT picture"}, {"INIT", "system extension"},
+		{"cdev", "control panel"}, {"FFIL", "font suitcase"}, {"rsrc", "resources"}, {"SIT!", "StuffIt archive"},
+		{"shlb", "shared library"}, {"appe", "background application"}, {"zsys", "System file"},
+		{"ttro", "read-only text"}, {"PDF ", "PDF document"}, {"JPEG", "JPEG picture"}, {"GIFf", "GIF picture"},
+	};
+	for (guint i = 0; i < G_N_ELEMENTS(TYPES); i++)
+		if (!memcmp(t, TYPES[i][0], 4))
+			return TYPES[i][1];
+	return NULL;
+}
+
+static const char *mac_creator_name(const char *c)
+{
+	static const char *const CREATORS[][2] = {
+		{"ttxt", "SimpleText"}, {"MSWD", "Microsoft Word"}, {"XCEL", "Microsoft Excel"},
+		{"PPT3", "Microsoft PowerPoint"}, {"8BIM", "Adobe Photoshop"}, {"ARTZ", "Adobe Illustrator"},
+		{"CARO", "Adobe Acrobat"}, {"MOSS", "Netscape Navigator"}, {"MSIE", "Internet Explorer"},
+		{"R*ch", "BBEdit"}, {"SIT!", "StuffIt"}, {"MACS", "the Finder"}, {"TVOD", "QuickTime Player"},
+		{"ogle", "PictureViewer"}, {"CWIE", "CodeWarrior"}, {"ToyS", "Script Editor"},
+		{"BOBO", "ClarisWorks"}, {"MWII", "MacWrite II"}, {"MPNT", "MacPaint"}, {"FMPR", "FileMaker Pro"},
+		{"XPR3", "QuarkXPress"},
+	};
+	for (guint i = 0; i < G_N_ELEMENTS(CREATORS); i++)
+		if (!memcmp(c, CREATORS[i][0], 4))
+			return CREATORS[i][1];
+	return NULL;
 }
 
 static void on_name_activate(GtkEntry *e, gpointer p)
@@ -360,6 +411,27 @@ void info_show(GtkWindow *parent, GFile *file)
 			g_free(fr);
 			g_object_unref(fs);
 		}
+	}
+
+	/* Mac File: the classic Mac's type and creator, and the resource fork, from its
+	 * "._" companion (as Archive Utility writes them). */
+	MacInfo mi;
+	if (path && !trash && appledouble_read(file, &mi)) {
+		section(box, "Mac File:", TRUE, &c);
+		GtkWidget *mg = kv_grid(c);
+		int mr = 0;
+		if (mi.type[0] || mi.creator[0]) {
+			char *t = mac_code(mi.type, mac_type_name(mi.type)), *cr = mac_code(mi.creator, mac_creator_name(mi.creator));
+			kv(GTK_GRID(mg), &mr, "Type:", t);
+			kv(GTK_GRID(mg), &mr, "Creator:", cr);
+			g_free(t);
+			g_free(cr);
+		}
+		char *rs = mi.rsrc ? format_size_long(mi.rsrc) : g_strdup("None");
+		kv(GTK_GRID(mg), &mr, "Resource fork:", rs);
+		g_free(rs);
+		if (mi.flags & 0x4000)
+			kv(GTK_GRID(mg), &mr, "On the Mac:", "Invisible");
 	}
 
 	/* Name */

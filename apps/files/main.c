@@ -23,6 +23,12 @@
  *                      timings, how long folders and searches take, and when a
  *                      window first shows
  *   --size WxH         the first window's size
+ *   --op KIND ARGS     run one operation as a window would (ops.c), print what it
+ *                      made, and quit when it is done: copy|move DEST SRC...,
+ *                      duplicate|trash SRC..., put-back ORIGINAL-PATH..., rename SRC
+ *                      NEW-NAME, empty-trash. G4_FILES_TEST_ANSWER=keep|replace|stop
+ *                      answers when a name is taken. Only with G4_FILES_NO_UNIQUE=1:
+ *                      never in the copy already running.
  *
  * G4_FILES_NO_UNIQUE=1 runs a separate copy even when one is running.
  */
@@ -1004,6 +1010,59 @@ static gboolean daemon_mode;
 void volumes_watch(void);
 void volumes_unwatch(void);
 
+/* g4-files --op (see the top): one operation, for tests. */
+static int run_test_op(GApplicationCommandLine *cl, const char *op, char **args, int n)
+{
+	/* Never in the copy already running for the session: no dialogs there, ever. */
+	if (g_application_command_line_get_is_remote(cl)) {
+		g_application_command_line_printerr(cl, "g4-files: --op runs only in a copy of its own (G4_FILES_NO_UNIQUE=1)\n");
+		return 1;
+	}
+	ops_test_mode = TRUE;
+	ops_test_answer(g_getenv("G4_FILES_TEST_ANSWER"));
+	if (!strcmp(op, "rename") && n == 2) {
+		GFile *f = g_application_command_line_create_file_for_arg(cl, args[0]);
+		ops_rename(NULL, f, args[1]);
+		g_object_unref(f);
+		return 0;
+	}
+	OpKind kind;
+	int first = 0;
+	if ((!strcmp(op, "copy") || !strcmp(op, "move")) && n >= 2) {
+		kind = op[0] == 'c' ? OP_COPY : OP_MOVE;
+		first = 1;
+	} else if (!strcmp(op, "duplicate") && n >= 1) {
+		kind = OP_DUPLICATE;
+	} else if (!strcmp(op, "trash") && n >= 1) {
+		kind = OP_TRASH;
+	} else if (!strcmp(op, "put-back") && n >= 1) {
+		kind = OP_PUT_BACK;
+	} else if (!strcmp(op, "empty-trash")) {
+		kind = OP_EMPTY_TRASH;
+	} else {
+		g_application_command_line_printerr(cl, "g4-files: --op %s: see the top of main.c\n", op);
+		return 1;
+	}
+	GFile *dest = first ? g_application_command_line_create_file_for_arg(cl, args[0]) : NULL;
+	GList *sources = NULL;
+	for (int i = first; i < n; i++) {
+		GFile *f = g_application_command_line_create_file_for_arg(cl, args[i]);
+		if (kind == OP_PUT_BACK) {
+			GFile *t = ops_trash_item_from(g_file_peek_path(f), NULL);
+			if (!t)
+				g_application_command_line_printerr(cl, "g4-files: %s isn't in the Trash\n", args[i]);
+			g_object_unref(f);
+			f = t;
+		}
+		if (f)
+			sources = g_list_append(sources, f);
+	}
+	ops_run(NULL, kind, sources, dest);
+	g_list_free_full(sources, g_object_unref);
+	g_clear_object(&dest);
+	return 0;
+}
+
 static int on_command_line(GApplication *a, GApplicationCommandLine *cl, gpointer u)
 {
 	(void)a;
@@ -1015,7 +1074,12 @@ static int on_command_line(GApplication *a, GApplicationCommandLine *cl, gpointe
 	gboolean only_files = FALSE, daemon = FALSE, quit = FALSE, preferences = FALSE;
 	for (int i = 1; i < argc; i++) {
 		const char *s = argv[i];
-		if (!only_files && !strcmp(s, "--")) {
+		if (!only_files && !strcmp(s, "--op") && i + 1 < argc) {
+			int r = run_test_op(cl, argv[i + 1], argv + i + 2, argc - i - 2);
+			g_ptr_array_unref(files);
+			g_strfreev(argv);
+			return r;
+		} else if (!only_files && !strcmp(s, "--")) {
 			only_files = TRUE;
 		} else if (!only_files && !strcmp(s, "--view") && i + 1 < argc) {
 			o.mode = parse_view(argv[++i]);
