@@ -606,7 +606,10 @@ static void sr_load_programs(void)
 			h->cmd = g_strdup(cmd);
 			g_autofree char *prog = program_of(cmd);
 			Known *kn = prog ? known_for(prog, NULL) : NULL;
-			h->icon = g_strdup(kn && kn->icon ? kn->icon : prog ? prog : "program");
+			/* g4-shell --open NAME (Software Update): its own picture, g4-NAME. */
+			const char *open = prog && !strcmp(prog, "g4-shell") ? strstr(cmd, "--open ") : NULL;
+			h->icon = open ? g_strdup_printf("g4-%.*s", (int)strcspn(open + 7, " "), open + 7)
+				       : g_strdup(kn && kn->icon ? kn->icon : prog ? prog : "program");
 			/* Found by its whole menu name too ("Geany (code)") and its submenu's. */
 			h->detail = g_strdup_printf("\x1f%s %s", *n, *g);
 			g_ptr_array_add(sr_programs, h);
