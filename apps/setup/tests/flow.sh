@@ -68,6 +68,18 @@ page_is $LOG done 20
 check "An empty disk and a USB stick: the Mac's own disk is chosen, not the stick" grep -qx 'DISK=/dev/sda' "$FAKE_LOG"
 stop
 
+# A slow CD: the disks come while Introduction is up, and the only disk is too small.
+: > "$FAKE_LOG"
+FAKE_SCENARIO=small FAKE_PROBE_DELAY=2 setsid $B/g4-installer > $LOG 2>&1 < /dev/null &
+page_is $LOG intro 10; w=$(xdotool search --sync --onlyvisible --name "Install G4 Linux" | head -n 1)
+w1=$(xwininfo -id "$w" | awk '/Width:/ { print $2 }'); sleep 4; w2=$(xwininfo -id "$w" | awk '/Width:/ { print $2 }')
+check "A slow CD, the disks found while Introduction is up: the window keeps its width ($w1 px, then $w2 px)" test "$w1" = "$w2"
+xdotool key Return
+check "...and Continue still goes on, though no disk is big enough" page_is $LOG licence
+xdotool key Return; page_is $LOG dest; sleep 1; xdotool key Return; sleep 1
+check "...and Destination keeps it there, saying the disk is too small" test "$(grep '^page: ' $LOG | tail -n 1)" = "page: dest"
+stop
+
 echo "== The Setup Assistant, before the login window (changing nothing)"
 G4_SETUP_DRY=1 G4_IWD_BUS=session dbus-run-session -- bash -c "
 	python3 $REPO/scripts/tests/mock-iwd.py > $T/iwd.log 2>&1 &

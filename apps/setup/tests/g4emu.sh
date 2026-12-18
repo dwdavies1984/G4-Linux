@@ -9,10 +9,13 @@
 #                                  in (the PowerPC programs built in the build root) ->
 #                                  out/g4linux-setup-test.iso
 #   g4emu.sh live                  start the CD's live desktop (direct boot), the disk attached
+#                                  (G4EMU_ISO=another CD, a copy of a release's say, with its
+#                                  initramfs in $WORK/setup-test/live; G4EMU_APPEND=its menu's
+#                                  kernel arguments)
 #   g4emu.sh disk                  start from the installed disk (Open Firmware, GRUB)
 #   g4emu.sh shot NAME             the screen -> out/setup/emulated/NAME.png
 #   g4emu.sh key KEY...            keys through the monitor (ret, tab, spc, down, shift-tab...)
-#   g4emu.sh type TEXT             letters, digits, space, - . _
+#   g4emu.sh type TEXT             letters, digits, space and a shell's symbols
 #   g4emu.sh click DX DY           move the pointer by DX DY, then click
 #   g4emu.sh serial [N]            the last N lines of the serial console
 #   g4emu.sh disk-busy             seconds since the disk image last changed
@@ -21,7 +24,7 @@ set -u
 REPO=/Users/dylandavies/Git/PowerBookG4
 . "$REPO/forge/lib.sh"
 E=$WORK/setup-test
-ISO=$REPO/out/g4linux-setup-test.iso
+ISO=${G4EMU_ISO:-$REPO/out/g4linux-setup-test.iso}
 DISK=$E/disk.img
 SOCK=$E/monitor.sock
 SERIAL=$E/serial.log
@@ -74,9 +77,9 @@ make-cd)
 	G4_LIVE=$E/live G4_ISO=$ISO G4_APPEND="console=tty0 console=ttyS0" "$REPO/forge/iso.sh" || exit 1
 	ls -la "$ISO" ;;
 live)
-	[ -f "$DISK" ] || truncate -s 8G "$DISK"
+	[ -f "$DISK" ] || truncate -s 10G "$DISK"   # (G4 Linux needs 8 GB and a little more)
 	qemu -drive "file=$ISO,format=raw,if=ide,index=2,media=cdrom,readonly=on" \
-		-kernel "$KERNEL" -initrd "$E/live/initramfs.xz" -append "g4linux.live console=tty0 console=ttyS0" ;;
+		-kernel "$KERNEL" -initrd "$E/live/initramfs.xz" -append "g4linux.live ${G4EMU_APPEND:-} console=tty0 console=ttyS0" ;;
 disk)
 	bootpart=$(parted -sm "$DISK" print 2>/dev/null | awk -F: '$6 == "bootstrap" { print $1 }' | tail -n 1)
 	qemu -boot c -prom-env "boot-device=hd:${bootpart:-2},\\System\\Library\\CoreServices\\grub.elf" ;;
@@ -93,7 +96,12 @@ type)
 		c=${s:i:1}
 		case "$c" in
 			[a-z0-9]) k=$c ;; [A-Z]) k="shift-$(tr 'A-Z' 'a-z' <<< "$c")" ;;
-			' ') k=spc ;; '-') k=minus ;; '.') k=dot ;; '_') k=shift-minus ;; *) continue ;;
+			' ') k=spc ;; '-') k=minus ;; '.') k=dot ;; '_') k=shift-minus ;;
+			'/') k=slash ;; '|') k=shift-backslash ;; '>') k=shift-dot ;; '<') k=shift-comma ;;
+			'=') k=equal ;; '+') k=shift-equal ;; ':') k=shift-semicolon ;; ';') k=semicolon ;;
+			"'") k=apostrophe ;; '"') k=shift-apostrophe ;; ',') k=comma ;; '~') k=shift-grave_accent ;;
+			'$') k=shift-4 ;; '&') k=shift-7 ;; '*') k=shift-8 ;; '(') k=shift-9 ;; ')') k=shift-0 ;;
+			'[') k=bracket_left ;; ']') k=bracket_right ;; '!') k=shift-1 ;; '#') k=shift-3 ;; *) continue ;;
 		esac
 		mon "sendkey $k"; sleep .35
 	done ;;

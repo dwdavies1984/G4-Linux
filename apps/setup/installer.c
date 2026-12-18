@@ -617,7 +617,10 @@ static GtkWidget *disk_tile(Disk *d)
 static void dest_update(void)
 {
 	gboolean ok = chosen && disk_big_enough(chosen);
-	gtk_widget_set_sensitive(go_btn, ok);
+	/* Continue is the disk's to allow only on Destination: the disks can come (the probe
+	 * end) while another page is up, slowly from a CD, and must leave its Continue be. */
+	if (page == P_DEST)
+		gtk_widget_set_sensitive(go_btn, ok);
 	if (!chosen) {
 		gtk_label_set_text(GTK_LABEL(dest_info), disks && disks->len ? "Choose a disk." : "");
 		gtk_widget_hide(dest_options);
@@ -710,6 +713,10 @@ static void fill_disks(void)
 		return;
 	}
 	GtkFlowBoxChild *first = NULL;
+	/* As many to a line as there are disks (at most 4), from the left: a flow box asks for a
+	 * full line's width however few it holds, and the window would grow as the disks come. */
+	gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(dest_flow), MIN(disks->len, 4));
+	gtk_widget_set_halign(dest_flow, GTK_ALIGN_START);
 	for (guint i = 0; i < disks->len; i++) {
 		Disk *d = g_ptr_array_index(disks, i);
 		GtkWidget *t = disk_tile(d);
