@@ -1,0 +1,702 @@
+G4 Linux: scroll by copying pixels on screen, not repainting them (GTK 3.24.52, X11)
+
+Since GTK 3.16, GDK copies nothing when a child window moves or scrolls: every step
+of a scroll repaints the whole visible view, in the program and in the X server. On a
+1 GHz G4 that repaint is most of the cost of scrolling. This brings the copy back for
+the paths GTK's scrolling views use: a move of a client-side child window that keeps
+its size (GtkViewport, GtkIconView, GtkLayout, GtkTreeView sideways) and
+gdk_window_scroll() (GtkTreeView, GtkTextView).
+
+- The pixels that stay visible are copied inside the native window (XCopyArea, with a
+  clip of exactly the pixels that can land); only what the copy can't fill is
+  invalidated, and the pending update area moves with the pixels it covers.
+- Nothing is copied from or onto a part another window draws over (a popover, an
+  overlay, a native child, such as a scroll bar in its own X window): those parts are
+  repainted as before.
+- A move to where a window already is (GtkTreeView moves its windows to the same place
+  on every scroll) copies and repaints nothing; upstream repaints the whole window.
+- Translucent child windows, shaped ones, offscreen and GL-painted windows, and windows
+  with native windows inside them keep upstream's repaint.
+- X11: GraphicsExpose events, for what X couldn't copy (off screen, or under another
+  window when nothing composites), become invalidations, and Expose events from before
+  a copy are moved with it (the translate queue GTK 2 had).
+- An update area made of pieces far apart (the new strip at the bottom of a view, the
+  scroll bar at its side, the rows under the pointer) is painted in separate passes, at
+  most four, whenever a pass saves more pixels than it costs (32,768), so the double
+  buffer and the clip are the size of each piece rather than their bounding box.
+
+gdk_window_move_region() stays invalidate-only, as upstream, on purpose: WebKit's view
+copies its own pixels (net-libs/webkit-gtk), and two copies of the same pixels must
+never run.
+
+Checked pixel for pixel against full repaints: Xvfb at 16 and 24 bits, Xephyr with glamor,
+our compositor; popovers, menus, 32-bit windows, windows moved and partly off screen while
+scrolling, tree rows expanded, sorted, added and removed while scrolled; Files, Mail, Text
+and a WebKit view; and on a 12-inch PowerBook G4. (That Mac's X server, EXA on a GeForce FX
+Go5200, draws antialiased edges a little differently depending on the size of the area
+painted, with or without this patch.)
+
+G4_GDK_BLIT=0 in the environment turns all of it off (upstream's behaviour);
+G4_GDK_BLIT=copy or G4_GDK_BLIT=split keeps only one half, for measuring.
+
+diff -ruN a/gdk/gdkwindow.c b/gdk/gdkwindow.c
+--- a/gdk/gdkwindow.c	2026-12-19 11:40:25
++++ b/gdk/gdkwindow.c	2026-12-19 11:40:25
+@@ -3949,6 +3949,328 @@
+     }
+ }
+ 
++/* G4 Linux: scrolling by copying pixels.
++ *
++ * Since GTK 3.16 GDK copies nothing when a child window moves or scrolls:
++ * each step of a scroll repaints the whole visible view.  On a 1 GHz G4
++ * that repaint is most of the cost of scrolling, in the application and
++ * in the X server.  This brings the copy back for the paths GTK's
++ * scrolling views use:
++ *
++ *   - a move of a client-side child window that keeps its size
++ *     (GtkViewport, GtkIconView, GtkLayout, GtkTreeView sideways), in
++ *     gdk_window_move_resize_internal(), and
++ *   - gdk_window_scroll() (GtkTreeView, GtkTextView).
++ *
++ * The pixels that stay visible are copied inside the native window by the
++ * backend (XCopyArea on X11), only what the copy can't fill is
++ * invalidated, and the pending update area moves with the pixels it
++ * covers.  Nothing is copied from or onto a part another window draws
++ * over (a popover, an overlay, a native child): those parts are repainted
++ * as before.  The X11 backend turns GraphicsExpose events, for what X
++ * couldn't copy (off screen, or under another window when nothing
++ * composites), into invalidations, and moves older Expose events along
++ * with the copy.
++ *
++ * gdk_window_move_region() stays invalidate-only, as upstream: WebKit's
++ * view copies its own pixels (our webkit-gtk patches), and two copies of
++ * the same pixels must never run.
++ *
++ * Painting: an update area made of pieces far apart (the new strip at the
++ * bottom of a view and the scroll bar at its side) is painted in separate
++ * passes, so the double buffer and the clip are the size of each piece,
++ * not of their bounding box.
++ *
++ * G4_GDK_BLIT=0 turns both off (upstream's behaviour); G4_GDK_BLIT=copy
++ * or G4_GDK_BLIT=split keeps only one, for measuring.
++ */
++
++#define G4_BLIT_COPY   1
++#define G4_BLIT_SPLIT  2
++#define G4_MAX_PASSES  4
++/* What a paint pass costs (a walk of the widgets, a double buffer), as pixels painted */
++#define G4_PASS_PX     (2 * 128 * 128)
++
++static int
++g4_blit_mode (void)
++{
++  static int mode = -1;
++
++  if (G_UNLIKELY (mode < 0))
++    {
++      const char *e = g_getenv ("G4_GDK_BLIT");
++
++      if (e != NULL && g_str_equal (e, "0"))
++        mode = 0;
++      else if (e != NULL && g_str_equal (e, "copy"))
++        mode = G4_BLIT_COPY;
++      else if (e != NULL && g_str_equal (e, "split"))
++        mode = G4_BLIT_SPLIT;
++      else
++        mode = G4_BLIT_COPY | G4_BLIT_SPLIT;
++    }
++
++  return mode;
++}
++
++static gint64
++g4_area (const cairo_rectangle_int_t *r)
++{
++  return (gint64) r->width * r->height;
++}
++
++/* Groups the rectangles of @region into at most G4_MAX_PASSES boxes of
++ * nearby ones, when painting them together would cost much more than
++ * apart.  Returns the number of boxes, or 0 to paint @region in one go.
++ */
++static int
++g4_split_region (const cairo_region_t  *region,
++                 cairo_rectangle_int_t *out)
++{
++  cairo_rectangle_int_t box[32], ext;
++  gint64 area = 0;
++  int n, i, j;
++
++  n = cairo_region_num_rectangles (region);
++  if (n < 2 || n > (int) G_N_ELEMENTS (box))
++    return 0;
++
++  for (i = 0; i < n; i++)
++    {
++      cairo_region_get_rectangle (region, i, &box[i]);
++      area += g4_area (&box[i]);
++    }
++
++  /* Compact enough: one pass costs less than several */
++  cairo_region_get_extents (region, &ext);
++  if (g4_area (&ext) - area <= G4_PASS_PX)
++    return 0;
++
++  /* Merge the two boxes whose union adds least, until the boxes left are
++   * few and each merge would add more pixels than a pass costs.  (The
++   * threshold is fixed: measured against the boxes' own areas, merges
++   * snowball into one box the size of the window.) */
++  while (n > 1)
++    {
++      cairo_rectangle_int_t u, best_u = { 0, };
++      gint64 best = G_MAXINT64, waste;
++      int bi = 0, bj = 1;
++
++      for (i = 0; i < n; i++)
++        for (j = i + 1; j < n; j++)
++          {
++            gdk_rectangle_union (&box[i], &box[j], &u);
++            waste = g4_area (&u) - g4_area (&box[i]) - g4_area (&box[j]);
++            if (waste < best)
++              {
++                best = waste;
++                best_u = u;
++                bi = i;
++                bj = j;
++              }
++          }
++
++      if (n <= G4_MAX_PASSES && best > G4_PASS_PX)
++        break;
++
++      box[bi] = best_u;
++      box[bj] = box[--n];
++    }
++
++  if (n < 2)
++    return 0;
++
++  for (i = 0; i < n; i++)
++    out[i] = box[i];
++
++  return n;
++}
++
++/* Paints @expose_region of the native @window: in one pass, or in one
++ * pass per group of nearby rectangles when they are far apart.
++ */
++static void
++g4_process_updates_recurse (GdkWindow          *window,
++                            GdkWindowImplClass *impl_class,
++                            cairo_region_t     *expose_region)
++{
++  cairo_rectangle_int_t box[G4_MAX_PASSES];
++  cairo_region_t *done, *part;
++  int n = 0, i;
++
++  if ((g4_blit_mode () & G4_BLIT_SPLIT) && window->gl_paint_context == NULL)
++    n = g4_split_region (expose_region, box);
++
++  if (impl_class->queue_antiexpose)
++    impl_class->queue_antiexpose (window, expose_region);
++
++  if (n == 0)
++    {
++      impl_class->process_updates_recurse (window, expose_region);
++      return;
++    }
++
++  done = cairo_region_create ();
++  for (i = 0; i < n && !GDK_WINDOW_DESTROYED (window); i++)
++    {
++      part = cairo_region_create_rectangle (&box[i]);
++      cairo_region_intersect (part, expose_region);
++      cairo_region_subtract (part, done);
++      if (!cairo_region_is_empty (part))
++        {
++          cairo_region_union (done, part);
++          impl_class->process_updates_recurse (window, part);
++        }
++      cairo_region_destroy (part);
++    }
++  cairo_region_destroy (done);
++}
++
++/* Can the pixels @window shows be moved on screen, rather than repainted?
++ */
++static gboolean
++g4_can_copy (GdkWindow *window)
++{
++  GdkWindow *impl_window = window->impl_window;
++  GdkWindow *w;
++  GList *l;
++
++  if (!(g4_blit_mode () & G4_BLIT_COPY))
++    return FALSE;
++
++  /* (native windows are moved by the window system) */
++  if (window->destroyed || gdk_window_has_impl (window) ||
++      gdk_window_is_subsurface (window) ||
++      impl_window == NULL || impl_window->destroyed)
++    return FALSE;
++
++  if (!window->viewable || window->input_only || window->composited ||
++      window->shape != NULL)
++    return FALSE;
++
++  if (impl_window->window_type == GDK_WINDOW_FOREIGN ||
++      impl_window->window_type == GDK_WINDOW_ROOT ||
++      gdk_window_is_offscreen (impl_window) ||
++      impl_window->gl_paint_context != NULL ||
++      impl_window->current_paint.surface != NULL ||
++      impl_window->in_update ||
++      GDK_WINDOW_IMPL_GET_CLASS (impl_window->impl)->g4_copy_area == NULL)
++    return FALSE;
++
++  /* What shows through a translucent window doesn't move with it */
++  for (w = window; w != impl_window; w = w->parent)
++    if (w->alpha != 255)
++      return FALSE;
++
++  /* Native windows inside @window move by themselves */
++  for (l = impl_window->native_children; l != NULL; l = l->next)
++    for (w = ((GdkWindow *) l->data)->parent;
++         w != NULL && w != impl_window;
++         w = w->parent)
++      if (w == window)
++        return FALSE;
++
++  return TRUE;
++}
++
++/* Where, in its native window's coordinates, windows that aren't inside
++ * @window draw over it: siblings stacked above it or above one of its
++ * parents (children lists start at the top), and native children, which
++ * the window system shows above everything drawn in their parent.
++ */
++static cairo_region_t *
++g4_obscured_region (GdkWindow *window)
++{
++  GdkWindow *impl_window = window->impl_window;
++  cairo_region_t *region = cairo_region_create ();
++  cairo_rectangle_int_t r;
++  GdkWindow *w, *s;
++  GList *l;
++
++  for (w = window; w != impl_window; w = w->parent)
++    for (l = w->parent->children; l != NULL && l->data != w; l = l->next)
++      {
++        s = l->data;
++        if (s->destroyed || s->input_only || !GDK_WINDOW_IS_MAPPED (s))
++          continue;
++        r.x = w->parent->abs_x + s->x;
++        r.y = w->parent->abs_y + s->y;
++        r.width = s->width;
++        r.height = s->height;
++        cairo_region_union_rectangle (region, &r);
++      }
++
++  for (l = impl_window->native_children; l != NULL; l = l->next)
++    {
++      s = l->data;
++      if (s->destroyed || s->input_only || !s->viewable)
++        continue;
++      r.x = s->parent->abs_x + s->x;
++      r.y = s->parent->abs_y + s->y;
++      r.width = s->width;
++      r.height = s->height;
++      cairo_region_union_rectangle (region, &r);
++    }
++
++  return region;
++}
++
++/* Moves the pixels @window shows in @src (native window coordinates) by
++ * (@dx, @dy) on screen, landing only inside @dest_clip.  Returns where
++ * pixels were copied to, or NULL if nothing was.  Whatever was waiting to
++ * be painted moves with the pixels it covered.
++ */
++static cairo_region_t *
++g4_copy_pixels (GdkWindow            *window,
++                const cairo_region_t *src,
++                const cairo_region_t *dest_clip,
++                gint                  dx,
++                gint                  dy)
++{
++  GdkWindow *impl_window = window->impl_window;
++  cairo_region_t *obscured, *dest, *from, *moved;
++
++  obscured = g4_obscured_region (window);
++
++  dest = cairo_region_copy (src);
++  cairo_region_subtract (dest, obscured);
++  cairo_region_translate (dest, dx, dy);
++  cairo_region_intersect (dest, dest_clip);
++  cairo_region_subtract (dest, obscured);
++  cairo_region_destroy (obscured);
++
++  /* A move to where the window already is (GtkTreeView moves its windows
++   * to the same place on every scroll): nothing to copy, nothing to
++   * repaint.  (A copy of pixels onto themselves isn't free: a blit of the
++   * whole window, and all of it damaged for a compositor.) */
++  if (dx == 0 && dy == 0)
++    return dest;
++
++  if (cairo_region_is_empty (dest) ||
++      !GDK_WINDOW_IMPL_GET_CLASS (impl_window->impl)->g4_copy_area (impl_window, dest, dx, dy))
++    {
++      cairo_region_destroy (dest);
++      return NULL;
++    }
++
++  /* A copy of pixels that were waiting to be painted waits too; pixels
++   * copied from painted ones are now painted */
++  if (impl_window->update_area != NULL)
++    {
++      from = cairo_region_copy (dest);
++      cairo_region_translate (from, -dx, -dy);
++      moved = cairo_region_copy (impl_window->update_area);
++      cairo_region_intersect (moved, from);
++      cairo_region_translate (moved, dx, dy);
++      cairo_region_subtract (impl_window->update_area, dest);
++      cairo_region_union (impl_window->update_area, moved);
++      cairo_region_destroy (moved);
++      cairo_region_destroy (from);
++    }
++
++  return dest;
++}
++
+ /* Process and remove any invalid area on the native window by creating
+  * expose events for the window and all non-native descendants.
+  */
+@@ -4014,11 +4336,8 @@
+ 	      g_usleep (70000);
+ 	    }
+ 
+-          if (impl_class->queue_antiexpose)
+-            impl_class->queue_antiexpose (window, expose_region);
++          g4_process_updates_recurse (window, impl_class, expose_region);
+ 
+-          impl_class->process_updates_recurse (window, expose_region);
+-
+           gdk_window_append_old_updated_area (window, window->active_update_area);
+ 
+           cairo_region_destroy (expose_region);
+@@ -6055,6 +6374,7 @@
+ 				 gint       height)
+ {
+   cairo_region_t *old_region, *new_region;
++  cairo_region_t *g4_old_visible;
+   GdkWindowImplClass *impl_class;
+   gboolean expose;
+   int old_abs_x, old_abs_y;
+@@ -6087,6 +6407,7 @@
+ 
+   expose = FALSE;
+   old_region = NULL;
++  g4_old_visible = NULL;
+ 
+   if (gdk_window_is_viewable (window) &&
+       !window->input_only)
+@@ -6101,6 +6422,17 @@
+       r.height = window->height;
+ 
+       old_region = cairo_region_create_rectangle (&r);
++
++      /* G4 Linux: a move that keeps the size copies the pixels (see
++       * "scrolling by copying pixels") */
++      if (with_move &&
++          ((width < 0 && height < 0) ||
++           (width == window->width && height == window->height)) &&
++          g4_can_copy (window))
++        {
++          g4_old_visible = cairo_region_copy (window->clip_region);
++          cairo_region_translate (g4_old_visible, window->abs_x, window->abs_y);
++        }
+     }
+ 
+   /* Set the new position and size */
+@@ -6137,7 +6469,20 @@
+   if (expose)
+     {
+       GdkRectangle r;
++      cairo_region_t *copied = NULL;
+ 
++      if (g4_old_visible != NULL)
++        {
++          cairo_region_t *new_visible = cairo_region_copy (window->clip_region);
++
++          cairo_region_translate (new_visible, window->abs_x, window->abs_y);
++          copied = g4_copy_pixels (window, g4_old_visible, new_visible,
++                                   window->abs_x - old_abs_x,
++                                   window->abs_y - old_abs_y);
++          cairo_region_destroy (new_visible);
++          cairo_region_destroy (g4_old_visible);
++        }
++
+       r.x = window->x;
+       r.y = window->y;
+       r.width = window->width;
+@@ -6147,6 +6492,14 @@
+ 
+       cairo_region_union (new_region, old_region);
+ 
++      /* (only what the copy didn't fill) */
++      if (copied != NULL)
++        {
++          cairo_region_translate (copied, -window->parent->abs_x, -window->parent->abs_y);
++          cairo_region_subtract (new_region, copied);
++          cairo_region_destroy (copied);
++        }
++
+       gdk_window_invalidate_region_full (window->parent, new_region, TRUE);
+ 
+       cairo_region_destroy (old_region);
+@@ -6306,6 +6659,8 @@
+ 		   gint       dy)
+ {
+   GList *tmp_list;
++  cairo_region_t *copied = NULL;
++  gboolean copy;
+ 
+   g_return_if_fail (GDK_IS_WINDOW (window));
+ 
+@@ -6315,6 +6670,9 @@
+   if (window->destroyed)
+     return;
+ 
++  /* G4 Linux: see "scrolling by copying pixels" */
++  copy = g4_can_copy (window);
++
+   /* First move all child windows, without causing invalidation */
+ 
+   tmp_list = window->children;
+@@ -6333,8 +6691,30 @@
+ 
+   move_native_children (window);
+ 
+-  gdk_window_invalidate_rect_full (window, NULL, TRUE);
++  if (copy)
++    {
++      cairo_region_t *visible = cairo_region_copy (window->clip_region);
+ 
++      cairo_region_translate (visible, window->abs_x, window->abs_y);
++      copied = g4_copy_pixels (window, visible, visible, dx, dy);
++      cairo_region_destroy (visible);
++    }
++
++  if (copied != NULL)
++    {
++      /* Only what the copy didn't fill */
++      cairo_rectangle_int_t r = { 0, 0, window->width, window->height };
++      cairo_region_t *exposed = cairo_region_create_rectangle (&r);
++
++      cairo_region_translate (copied, -window->abs_x, -window->abs_y);
++      cairo_region_subtract (exposed, copied);
++      gdk_window_invalidate_region_full (window, exposed, TRUE);
++      cairo_region_destroy (exposed);
++      cairo_region_destroy (copied);
++    }
++  else
++    gdk_window_invalidate_rect_full (window, NULL, TRUE);
++
+   _gdk_synthesize_crossing_events_for_geometry_change (window);
+ }
+ 
+@@ -6370,6 +6750,9 @@
+   if (window->destroyed)
+     return;
+ 
++  /* G4 Linux: invalidate-only, as upstream, on purpose: WebKit copies its
++   * own view's pixels, and two copies of the same pixels must never run
++   * (see "scrolling by copying pixels") */
+   expose_area = cairo_region_copy (region);
+   cairo_region_translate (expose_area, dx, dy);
+   cairo_region_union (expose_area, region);
+diff -ruN a/gdk/gdkwindowimpl.h b/gdk/gdkwindowimpl.h
+--- a/gdk/gdkwindowimpl.h	2026-12-19 11:40:25
++++ b/gdk/gdkwindowimpl.h	2026-12-19 11:40:25
+@@ -325,6 +325,14 @@
+ 
+   gboolean (* titlebar_gesture) (GdkWindow          *window,
+                                  GdkTitlebarGesture  gesture);
++
++  /* G4 Linux: copies the pixels the native @window shows at @dest
++   * (window coordinates) minus (@dx, @dy) to @dest; see "scrolling by
++   * copying pixels" in gdkwindow.c.  NULL or FALSE: it can't. */
++  gboolean (* g4_copy_area) (GdkWindow            *window,
++                             const cairo_region_t *dest,
++                             gint                  dx,
++                             gint                  dy);
+ };
+ 
+ /* Interface Functions */
+diff -ruN a/gdk/x11/gdkgeometry-x11.c b/gdk/x11/gdkgeometry-x11.c
+--- a/gdk/x11/gdkgeometry-x11.c	2026-12-19 11:40:25
++++ b/gdk/x11/gdkgeometry-x11.c	2026-12-19 11:40:25
+@@ -33,6 +33,11 @@
+   GdkWindow *window;
+   gulong serial;
+   cairo_region_t *antiexpose_area;
++  /* G4 Linux: a copy (gdk_x11_window_g4_copy_area) rather than a paint:
++   * the pixels in antiexpose_area moved by (dx, dy), so an Expose event
++   * from before it names pixels that are now there too */
++  gboolean translate;
++  gint dx, dy;
+ };
+ 
+ void
+@@ -198,8 +203,11 @@
+ 	  GdkWindowQueueItem *item = tmp_list->data;
+ 	  GList *next = tmp_list->next;
+ 	  
+-	  queue_delete_link (display_x11->translate_queue, tmp_list);
+-	  queue_item_free (item);
++	  if (!item->translate)
++	    {
++	      queue_delete_link (display_x11->translate_queue, tmp_list);
++	      queue_item_free (item);
++	    }
+ 
+ 	  tmp_list = next;
+ 	}
+@@ -218,13 +226,29 @@
+ _gdk_x11_window_queue_antiexpose (GdkWindow *window,
+ 				  cairo_region_t *area)
+ {
+-  GdkWindowQueueItem *item = g_new (GdkWindowQueueItem, 1);
++  GdkWindowQueueItem *item = g_new0 (GdkWindowQueueItem, 1);
+   item->antiexpose_area = cairo_region_reference (area);
+ 
+   gdk_window_queue (window, item);
+ }
+ 
++/* G4 Linux: call just before the copy request goes out */
+ void
++_gdk_x11_window_queue_translation (GdkWindow      *window,
++                                   cairo_region_t *area,
++                                   gint            dx,
++                                   gint            dy)
++{
++  GdkWindowQueueItem *item = g_new0 (GdkWindowQueueItem, 1);
++  item->antiexpose_area = cairo_region_copy (area);
++  item->translate = TRUE;
++  item->dx = dx;
++  item->dy = dy;
++
++  gdk_window_queue (window, item);
++}
++
++void
+ _gdk_x11_window_process_expose (GdkWindow    *window,
+                                 gulong        serial,
+                                 GdkRectangle *area)
+@@ -244,7 +268,17 @@
+           /* an overflow-safe (serial < item->serial) */
+           if (serial - item->serial > (gulong) G_MAXLONG)
+             {
+-              if (item->window == window)
++              if (item->window == window && item->translate)
++                {
++                  /* (repaint where the pixels went, too) */
++                  cairo_region_t *moved = cairo_region_copy (invalidate_region);
++
++                  cairo_region_intersect (moved, item->antiexpose_area);
++                  cairo_region_translate (moved, item->dx, item->dy);
++                  cairo_region_union (invalidate_region, moved);
++                  cairo_region_destroy (moved);
++                }
++              else if (item->window == window)
+ 		cairo_region_subtract (invalidate_region, item->antiexpose_area);
+             }
+           else
+diff -ruN a/gdk/x11/gdkprivate-x11.h b/gdk/x11/gdkprivate-x11.h
+--- a/gdk/x11/gdkprivate-x11.h	2026-12-19 11:40:25
++++ b/gdk/x11/gdkprivate-x11.h	2026-12-19 11:40:25
+@@ -128,6 +128,10 @@
+ 
+ void     _gdk_x11_window_queue_antiexpose  (GdkWindow *window,
+                                             cairo_region_t *area);
++void     _gdk_x11_window_queue_translation (GdkWindow *window,
++                                            cairo_region_t *area,
++                                            gint       dx,
++                                            gint       dy);
+ void     _gdk_x11_window_translate         (GdkWindow *window,
+                                             cairo_region_t *area,
+                                             gint       dx,
+diff -ruN a/gdk/x11/gdkwindow-x11.c b/gdk/x11/gdkwindow-x11.c
+--- a/gdk/x11/gdkwindow-x11.c	2026-12-19 11:40:25
++++ b/gdk/x11/gdkwindow-x11.c	2026-12-19 11:40:25
+@@ -5829,6 +5829,62 @@
+   return TRUE;
+ }
+ 
++/* G4 Linux: see "scrolling by copying pixels" in gdk/gdkwindow.c */
++static gboolean
++gdk_x11_window_g4_copy_area (GdkWindow            *window,
++                             const cairo_region_t *dest,
++                             gint                  dx,
++                             gint                  dy)
++{
++  GdkWindowImplX11 *impl = GDK_WINDOW_IMPL_X11 (window->impl);
++  Display *xdisplay = GDK_WINDOW_XDISPLAY (window);
++  Window xwindow = GDK_WINDOW_XID (window);
++  int scale = impl->window_scale;
++  cairo_rectangle_int_t ext, r;
++  cairo_region_t *src;
++  XRectangle *rects;
++  XGCValues values;
++  GC gc;
++  int i, n;
++
++  n = cairo_region_num_rectangles (dest);
++  if (n == 0)
++    return TRUE;
++
++  rects = g_new (XRectangle, n);
++  for (i = 0; i < n; i++)
++    {
++      cairo_region_get_rectangle (dest, i, &r);
++      rects[i].x = r.x * scale;
++      rects[i].y = r.y * scale;
++      rects[i].width = r.width * scale;
++      rects[i].height = r.height * scale;
++    }
++  cairo_region_get_extents (dest, &ext);
++
++  /* GraphicsExpose events for what X can't copy (off screen, or under
++   * another window when nothing composites) become invalidations */
++  values.graphics_exposures = True;
++  gc = XCreateGC (xdisplay, xwindow, GCGraphicsExposures, &values);
++  XSetClipRectangles (xdisplay, gc, 0, 0, rects, n, Unsorted);
++
++  /* Expose events X sent before this copy name pixels it moves */
++  src = cairo_region_copy (dest);
++  cairo_region_translate (src, -dx, -dy);
++  _gdk_x11_window_queue_translation (window, src, dx, dy);
++  cairo_region_destroy (src);
++
++  XCopyArea (xdisplay, xwindow, xwindow, gc,
++             (ext.x - dx) * scale, (ext.y - dy) * scale,
++             ext.width * scale, ext.height * scale,
++             ext.x * scale, ext.y * scale);
++
++  XFreeGC (xdisplay, gc);
++  g_free (rects);
++
++  return TRUE;
++}
++
+ static void
+ gdk_window_impl_x11_class_init (GdkWindowImplX11Class *klass)
+ {
+@@ -5857,6 +5913,7 @@
+   impl_class->shape_combine_region = gdk_window_x11_shape_combine_region;
+   impl_class->input_shape_combine_region = gdk_window_x11_input_shape_combine_region;
+   impl_class->queue_antiexpose = _gdk_x11_window_queue_antiexpose;
++  impl_class->g4_copy_area = gdk_x11_window_g4_copy_area;
+   impl_class->destroy = gdk_x11_window_destroy;
+   impl_class->destroy_foreign = gdk_x11_window_destroy_foreign;
+   impl_class->get_shape = gdk_x11_window_get_shape;
