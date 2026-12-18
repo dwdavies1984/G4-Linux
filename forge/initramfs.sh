@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Build the live CD's initramfs: a static busybox and live/initramfs/init,
 # packed as a compressed cpio archive. Runs inside the forge VM:
 #   bin/forge initramfs        -> $WORK/live/initramfs.xz

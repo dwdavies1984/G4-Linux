@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-reminders: G4 Linux's Reminders.
  *
  *   g4-reminders              the Reminders window (the one already open, if there is one)

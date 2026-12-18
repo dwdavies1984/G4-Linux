@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # elogind runs this before and after it puts the Mac to sleep (the Apple menu's Sleep,
 # `loginctl suspend`): every person's lock screen up first. Installed as
 # /usr/lib/elogind/system-sleep/g4-lock.

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Contacts' window, laid out as Catalina's: the groups down the side (All Contacts, then
  * each account's and On My Mac's), the people in the middle with search above them, and
  * the card on the right. Drag a person onto a group to add them to it. */

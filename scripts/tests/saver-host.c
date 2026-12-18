@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* saver-host: a stand-in for the lock screen (apps/lock/saver.c), to try a screen
  * saver the way g4-lock runs it. It makes a black window, runs the saver with
  * --window 0xID and G4_SAVER_WINDOW, checks it draws, makes the window smaller (as a

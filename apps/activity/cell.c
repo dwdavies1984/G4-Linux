@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The table's cells, drawn cheaply.
  *
  * GTK's own text cell lays its text out afresh each time it is drawn: shaping it with

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # A window drawn where its window manager says it's going (in the forge VM): with _G4_MOVE_TO
 # (x, y) on it, as g4-wm sets it while a window is dragged and moves the real one only now
 # and then, it's drawn there, wherever X has it meanwhile; without it, where X has it.

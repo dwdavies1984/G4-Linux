@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-wm: G4 Linux's window manager.
  *
  * Mac OS X's frames (a title bar with its traffic lights, round top corners) around

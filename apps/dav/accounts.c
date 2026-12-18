@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Internet accounts for Calendar and Contacts, and their passwords.
  *
  * The accounts live in ~/.config/g4linux/accounts.ini, one group each, shared by both

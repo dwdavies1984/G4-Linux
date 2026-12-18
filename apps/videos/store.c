@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* What's remembered: for each video seen, its length and size (found when its thumbnail
  * is made), where you stopped and when, in ~/.local/share/g4linux/videos/library.ini, a
  * group a file (named by its path's MD5: paths may hold anything). And the settings,

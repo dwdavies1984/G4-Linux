@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Day and Week: the days side by side, the hours down the side, all-day events in a
  * strip at the top, and the red line for now. One drawing area, scrolled by hand (so
  * the day names and the all-day strip stay put and line up with the columns).

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Passwords (g4-passwords): G4 Linux's Keychain Access (main.c says what it does). GTK 3,
 # and the login keychain's client (g4linux/keychain), built in.
 #   make && make DESTDIR=... install

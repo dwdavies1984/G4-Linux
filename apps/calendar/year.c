@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Year: twelve little months, each day shaded by how much is on (yellow, orange, red,
  * as Catalina's); click a day to go to it, a month's name to see the month. And the
  * little month under the sidebar's calendars, with its own arrows. */

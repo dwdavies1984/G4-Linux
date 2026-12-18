@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # The installed disk's start-up path, before the real system exists: a disk
 # image laid out as the installer lays it out (Apple partition map, an HFS
 # bootstrap partition holding GRUB as grub-install --macppc-directory leaves

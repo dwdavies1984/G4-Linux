@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Today with the real menu bar: g4-shell (this tree's, built here as shell-u27.sh does)
 # and g4-today --daemon on the tests' screen (today-app.sh's :84 and home). The menu
 # bar's ☰ opens and closes it; Do Not Disturb holds banners back but not the history;

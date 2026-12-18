@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Boot the emulated G4 (QEMU "mac99" with a PMU, like a PowerBook) with our
 # kernel and the test disk. Runs inside the forge VM: `bin/forge qemu`.
 #

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Text's windows: one per document, each with its menus, the find bar and a small
  * status line (where the cursor is, and how the file is written). */
 #include "text.h"

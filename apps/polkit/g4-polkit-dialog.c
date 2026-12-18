@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-polkit-dialog: the window of G4 Linux's password prompt (g4-polkit-agent), as the
  * Mac's:
  *

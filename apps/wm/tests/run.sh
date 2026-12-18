@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-wm's tests, headless in the forge VM (x86_64): Xvfb on :88, G4 Linux's GTK theme,
 # icons and Inter font from the build root, and a scratch home in /tmp/g4wm/home.
 #   bin/forge run apps/wm/tests/run.sh build        compile g4-wm and the GTK test program
@@ -101,5 +102,5 @@ x)
 log)
 	tail -n "${2:-60}" $T/wm.log ;;
 *)
-	sed -n '2,12p' "$0" ;;
+	sed -n '3,13p' "$0" ;;
 esac

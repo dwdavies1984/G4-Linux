@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The Birthdays calendar: read-only, made from the birthdays on Contacts' cards
  * (~/.local/share/g4linux/contacts, a folder of .vcf files per address book). Only the
  * name and BDAY lines are read here; Contacts owns the cards. */

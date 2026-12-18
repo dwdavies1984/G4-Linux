@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-calendar --self-test: changing parts of a repeating event, as the popover and
  * dragging do (only this occurrence, this and those after), deleting them, and undo,
  * checked against the occurrences that result. It works in a calendar of its own,

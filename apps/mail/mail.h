@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * Mail: G4 Linux's email program, in the spirit of the Mac's Mail (laid out as
  * Catalina's: mailboxes, the message list and the message, side by side).

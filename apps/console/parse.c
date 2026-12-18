@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* A log line's parts: its time, the program that said it, and what it said, from the
  * formats G4 Linux's logs are in:
  *

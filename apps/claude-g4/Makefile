@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # claude-g4: talk to Claude from a terminal on the PowerBook G4.
 # Needs libcurl (with OpenSSL), cJSON and GNU readline.
 

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-contacts: G4 Linux's Contacts.
  *
  *   g4-contacts [FILE.vcf...]       the window (a file given is offered for import)

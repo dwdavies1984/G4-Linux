@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * g4-compositor: the desktop drawn the way Mac OS X's Quartz Extreme drew it on the
  * same graphics chips. Every window keeps its own picture (X's Composite), each

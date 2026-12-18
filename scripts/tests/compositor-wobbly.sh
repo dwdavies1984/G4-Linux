@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # A wobbly window dragged and let go (in the forge VM): each frame of the jelly draws only
 # where it was and where it is, so once it has settled nothing of it may be left behind.
 # The screen then is compared with the screen drawn whole again (SIGUSR1 rereads the

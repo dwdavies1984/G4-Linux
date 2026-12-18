@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Reminders' store: a folder for each list, a file for each reminder (vdir), read and
  * written with libical. A file is changed only where Reminders has something to say:
  * everything else in it (another program's properties, a repeat rule) is kept.

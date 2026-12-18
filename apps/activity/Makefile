@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-activity: G4 Linux's Activity Monitor (GTK 3), and g4-activity-signal, the helper
 # that quits another user's process through pkexec.
 #   make && make DESTDIR=... install

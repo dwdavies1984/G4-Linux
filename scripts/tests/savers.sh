@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # G4 Linux's screen savers (apps/savers), built for this PC and tried under Xvfb with
 # Mesa's software OpenGL (llvmpipe). Runs inside the forge VM:
 #

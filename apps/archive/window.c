@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Archive Utility's windows: the progress window (one row for each job, as the Mac
  * shows a copy: the file's icon, what is happening, a thin bar, how much is done and
  * how long is left, and a round Stop button), alerts in the Mac's words, the password

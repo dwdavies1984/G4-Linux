@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* gtkstart: where a small GTK app's start-up goes, on a G4 (the performance pass,
  * scripts/perf). It times, from the moment it was started:
  *   main        reaching main(): the kernel's exec and the dynamic linker loading and

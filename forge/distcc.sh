@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # The cross-compiling helper. Compiling under qemu-user is slow, so the build
 # root hands its compile jobs over distcc to a native x86-64 cross-compiler of
 # the very same GCC, binutils and glibc versions, which Gentoo's crossdev

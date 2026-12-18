@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Photos (apps/photos) on a headless screen in the forge VM (x86-64): Xvfb :86 at the
 # 12-inch's 1024x768, g4-wm, the build root's theme, icons and Inter, a session bus of its
 # own, and a scratch home on the VM's disk (not /tmp, which is memory: indexing and
@@ -88,5 +89,5 @@ wipe)
 	rm -rf $H $T
 	echo wiped ;;
 *)
-	sed -n '2,16p' "$0" ;;
+	sed -n '3,17p' "$0" ;;
 esac

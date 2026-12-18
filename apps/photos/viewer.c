@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* One photo, the whole window: fitted, at once from its 256-pixel thumbnail, then sharp
  * when the photo itself is ready (decoded in a thread at the window's size, a JPEG at the
  * fraction of its size that's enough). The ones either side are read ahead, so the

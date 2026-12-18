@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Help Improve G4 Linux on the preview's screen, in the states its owner sees: not
 # connected, and a session under way (with what the team found and fixed, and what
 # ran). Run in the VM with the preview mounted; look at out/screens/help/.

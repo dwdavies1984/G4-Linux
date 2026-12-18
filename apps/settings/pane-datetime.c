@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Date & Time: the time zone (G4 Linux starts in Pacific/Auckland), setting the clock
  * from the network (chronyd, at start-up and now) or by hand, and a 24-hour clock.
  *

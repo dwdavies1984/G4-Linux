@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Does a fresh account with G4 Linux's Audacious preset start in the skinned
 # (Winamp-style) interface? Runs Debian's Audacious in Xvfb with a new HOME.
 set -u

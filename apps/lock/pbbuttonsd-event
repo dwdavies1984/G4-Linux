@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # pbbuttonsd's event script for the lock screen (g4-lock) and sleep. pbbuttonsd runs
 # the scripts in /etc/power/event.d at each power event, with the event, the power
 # source and an argument; this is linked there as /etc/power/event.d/g4-lock.

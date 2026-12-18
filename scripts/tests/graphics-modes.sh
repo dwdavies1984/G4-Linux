@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # GRUB's Graphics menu and g4linux.graphics= (in the forge VM, or anywhere with GRUB's
 # tools): g4-graphics writes X's settings for each mode, g4-session starts the
 # compositor only in auto, the installed Mac's submenu (41_g4linux) and the CD's are

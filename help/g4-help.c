@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * g4-help: Help Improve G4 Linux. Two ways a Mac's owner can help make G4 Linux
  * right on their model:

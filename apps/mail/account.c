@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Accounts: their settings (~/.config/g4linux/mail/accounts.conf, no passwords in
  * it), the providers Mail knows, finding the settings for any other address, and
  * keeping passwords.

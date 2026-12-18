@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Today's settings, in ~/.config/g4linux/today.ini: which widgets, in what order, the
  * weather's place and units, and the World Clock's cities. */
 #include "today.h"

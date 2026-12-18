@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Videos' checks and screenshots, on the tests' headless screen (scripts/tests/videos-app.sh)
 # with sample videos made by ffmpeg: the self-test; the thumbnail helper (and its cache
 # entries, named and labelled as Files' and Photos'); the library; playing each sample

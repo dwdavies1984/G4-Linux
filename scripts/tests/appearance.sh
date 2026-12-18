@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Appearance (Light, Dark, Auto and the accent colours) on a headless screen in the forge
 # VM: Xvfb :162 (its own; it won't use one it didn't start), G4 Linux's window manager,
 # the theme from this tree (branding/desktop/theme) as /tmp/g4ap/share/themes/G4, the
@@ -91,5 +92,5 @@ quit)
 	[ -f $T/bus ] && { dbus-send --session --dest=org.freedesktop.DBus / org.freedesktop.DBus.Exit 2>/dev/null; rm -f $T/bus; }
 	echo "quit" ;;
 *)
-	sed -n '2,17p' "$0" ;;
+	sed -n '3,18p' "$0" ;;
 esac

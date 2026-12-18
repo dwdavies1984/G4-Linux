@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-photos: Photos, G4 Linux's photo library.
  *
  *   g4-photos                    the library

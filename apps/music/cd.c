@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * Audio CDs, as iTunes had them: put one in and it shows in the sidebar under
  * DEVICES with its songs; their names, the album and its cover come from

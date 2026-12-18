@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Snapping and tiling: a window dragged to an edge of the screen takes half of the work
  * area (between the menu bar and the Dock), a quarter in a corner, all of it at the top;
  * Command-Option and an arrow or U, I, J, K does the same by key. Two windows side by side

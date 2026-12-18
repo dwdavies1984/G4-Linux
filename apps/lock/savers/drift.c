@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* drift: G4 Linux's simplest screen saver. The wallpaper, a little larger than the
  * screen, drifts slowly to and fro.
  *

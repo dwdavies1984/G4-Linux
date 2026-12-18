@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Videos: G4 Linux's video player, in the spirit of macOS 10.15's QuickTime Player, and a
  * library window in the spirit of its TV app.
  *

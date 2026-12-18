@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* firstaid.c: First Aid. Checks a volume's file system (or each on a disk) for errors and
  * repairs what it can, unmounting it first and mounting it again after, with a log of
  * what it did. Through udisks's Check and Repair for the file systems it knows (MS-DOS,

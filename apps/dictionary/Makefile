@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Dictionary: G4 Linux's dictionary and thesaurus (g4-dictionary), and g4-define (a
 # word's meaning on the command line, for Search).
 #   make                build them

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Ask Portage what it would build in the PowerPC build root, without building
 # anything. Portage runs natively in the cross-compiling helper (fast) and
 # reads the build root's installed packages, with the settings from this

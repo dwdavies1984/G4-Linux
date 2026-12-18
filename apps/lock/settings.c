@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* settings.c: ~/.config/g4linux/lock, read again whenever it changes.
  *
  *   display-sleep=10        minutes without use before the screen dims, then turns off (never: 0)

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-get, end to end. In a throwaway copy of the image (an overlay on
 # $WORK/image-root, best made as the CD edition) and with the forge's packages
 # served the way bin/forge serve does, g4-get finds and installs the

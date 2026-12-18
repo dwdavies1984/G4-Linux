@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-sysinfo: System Information, G4 Linux's System Profiler.
  *
  * What this Mac is made of, read from Open Firmware's device tree, /proc and /sys:

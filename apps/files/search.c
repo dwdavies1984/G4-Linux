@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Searches: Recents and the tags' places in the sidebar. Each is a place like a folder
  * (a GFile of its own, g4-recents:/// or g4-tag:///Red, which GIO never opens), whose
  * Loader is filled from a search here instead of reading one folder.

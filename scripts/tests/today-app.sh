@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Today (apps/today) on a headless screen in the forge VM (x86-64): Xvfb :84 with a
 # menu bar's worth of strut (a stand-in window), the build root's theme, icons, Inter and
 # wallpapers, a scratch home in /tmp/g4today, a session bus of its own, and made-up
@@ -87,5 +88,5 @@ stop)
 	[ -f $T/bus.pid ] && kill "$(cat $T/bus.pid)" 2>/dev/null; rm -f $T/bus $T/bus.pid
 	echo stopped ;;
 *)
-	sed -n '2,16p' "$0" ;;
+	sed -n '3,17p' "$0" ;;
 esac

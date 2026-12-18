@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Voice Memos' sound, through GStreamer.
  *
  * Recording is two pipelines. The first hears the microphone and hands Voice Memos the

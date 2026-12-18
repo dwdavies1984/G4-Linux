@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Wi-Fi with the real iwd, in the emulated G4: no emulated Mac has an AirPort, so the
 # kernel's simulated radios (mac80211_hwsim) stand in. iwd runs one as an access point
 # and joins it with the other, as on a PowerBook: rfkill, the kernel's Wi-Fi layer,

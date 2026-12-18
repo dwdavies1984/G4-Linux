@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # After scripts/rename-internal.py --apply: move the build root from the old
 # codename's package repository ("velocity") to G4 Linux's ("g4linux"), then
 # rebuild our own packages under their new names. Runs inside the forge VM,

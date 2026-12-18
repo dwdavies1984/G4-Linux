@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # /etc/grub.d/42_macos (G4 Linux): Mac OS X and Mac OS 9 in GRUB's menu, if they're on the
 # disk G4 Linux starts from (g4-macos-boot --detect).
 #

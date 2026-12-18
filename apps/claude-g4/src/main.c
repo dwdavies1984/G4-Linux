@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* claude-g4: talk to Claude from a terminal on the PowerBook G4.
  *
  * A small agent in C. It streams Claude's replies from the Messages API,

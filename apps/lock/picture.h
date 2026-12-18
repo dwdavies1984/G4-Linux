@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* picture.h: the person's wallpaper and picture, for the lock screen (g4-lock-ui)
  * and the drift saver. As the menu bar finds it (glass.h): their choice in
  * ~/.config/g4linux/wallpaper, else G4 Linux's own; the large copy beside it for

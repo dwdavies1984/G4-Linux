@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Desktop & Dock: the wallpaper, the Dock's size and magnification, and the desktop's
  * effects. The same files the menu bar's own windows write, and the menu bar told:
  *

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The library, as Catalina's Books: what's in ~/Books (EPUBs and PDFs, in folders too),
  * by their covers. Reading Now: the book you're reading, with how far through you are,
  * and those you read lately. Library: All Books, Books, PDFs, or by author, sorted by

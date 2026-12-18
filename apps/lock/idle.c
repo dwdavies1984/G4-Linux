@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* idle.c: the Mac left alone.
  *
  * How long since a key or the pointer was last used is the X server's (the

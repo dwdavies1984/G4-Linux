@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4: find, install, remove and update software on G4 Linux. Everything comes
 # ready-built for the G4 from G4 Linux's repository, each package signed with its
 # release key: nothing is compiled on the Mac, and nothing unsigned is installed.
@@ -162,7 +163,7 @@ for line in sys.stdin:
 		exec g4-update "$@"
 		;;
 	""|-h|--help|help)
-		sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+		sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'
 		;;
 	*)
 		die "unknown command $cmd (try: g4 help)"

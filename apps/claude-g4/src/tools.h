@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The bash tool: one long-lived shell, so cd and variables carry over
  * between Claude's commands, as Anthropic's bash tool expects. */
 #ifndef TOOLS_H

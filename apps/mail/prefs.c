@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Preferences, as Mail's in Mac OS X 10.15 (a row of pictures along the top: General,
  * Accounts, Viewing, Composing, Signatures), and the sheets: adding an account, a
  * certificate Mail can't verify, a password the server refused, an account's

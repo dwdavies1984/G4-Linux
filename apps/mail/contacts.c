@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Addresses from Contacts: ~/.local/share/g4linux/contacts holds a folder per address
  * book with a .vcf file per person (the vdir layout apps/dav keeps in step with
  * CardDAV). Mail only reads each card's name (FN) and email addresses (EMAIL), for

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The paper tape: each sum and its answer, as an adding machine prints them, in a
  * window of its own beside the calculator. It can be cleared, printed and saved as
  * text. It is kept while Calculator runs, shown or not. */

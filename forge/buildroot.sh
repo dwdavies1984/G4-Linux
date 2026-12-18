@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # The Gentoo PowerPC build root, where every package of the distro is compiled
 # for the G4. It is Gentoo's ppc stage3 running on the forge VM through
 # qemu-user, with our Portage settings. Finished packages land in

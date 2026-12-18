@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # The cube by hand (in the forge VM). Control-drag on the desktop's empty space turns it;
 # a Control-click on a desktop icon goes to the desktop (Files adds it to the selection);
 # Control-Option-drag turns it anywhere, over a window or an icon, and nothing under it sees

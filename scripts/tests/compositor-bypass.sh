@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # A window that asks to draw straight to the screen (_NET_WM_BYPASS_COMPOSITOR=1, as SDL's
 # games do), in the forge VM: given back to X while it's focused and nothing covers it,
 # composited again the moment something does, it loses the focus, or the overview opens;

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Run the installer's own partition and format steps against a loop disk:
 # an Apple partition map with an HFS bootstrap and an ext4 system. Runs as
 # root in the forge VM (Debian's parted, e2fsprogs and hfsutils):

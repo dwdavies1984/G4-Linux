@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Watch the emulated G4 start a CD: every 15 s, how much it has read from the
 # CD, where the processor is, and the screen. For finding out where a CD boot
 # stalls (firmware, GRUB loading the kernel, or the kernel). Runs in the VM:

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-run SET COMMAND...: run COMMAND, which needs a program from one of
 # G4 Linux's larger sets (apps, media, web). The CD edition comes without
 # them: then this says so, and offers to fetch the set from the iMac with

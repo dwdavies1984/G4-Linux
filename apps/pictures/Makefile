@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-pictures: G4 Linux's picture viewer (GTK 3, GdkPixbuf and libexif), with Markup;
 # and its PDF part, pdf.so (MuPDF), loaded only when a PDF is opened.
 #   make && make DESTDIR=... install

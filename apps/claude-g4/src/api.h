@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* One streamed request to the Claude Messages API. */
 #ifndef API_H
 #define API_H

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Reading messages: the MIME tree, transfer encodings (base64, quoted-printable,
  * uuencode), character sets, RFC 2047 encoded words in headers, RFC 2231 parameters
  * (long and non-ASCII file names), address lists, format=flowed, and HTML turned into

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Photos: the pictures in your Pictures folder, one after another, each slowly
  * panning and zooming (as documentary film-makers move across a still photograph),
  * crossfading from one to the next. With no pictures there, G4 Linux's wallpapers.

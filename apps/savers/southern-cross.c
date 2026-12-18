@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Southern Cross: a slow flight through the stars, along the Milky Way, until the
  * Southern Cross comes into view, with the Pointers beside it and the Coalsack's
  * dark cloud at its foot. The sky is the real one: the bright stars where they are

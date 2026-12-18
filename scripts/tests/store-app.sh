@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # The App Store on the preview's screen: Featured (its banners first), a shelf, and
 # a search. Run in the VM with the preview mounted; look at out/screens/store/.
 #   scripts/tests/store-app.sh [BINARY] [STORE_CONF]

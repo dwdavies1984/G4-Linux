@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * MPRIS 2 on the session bus (org.mpris.MediaPlayer2.g4music), so the keyboard's
  * play/pause keys, and anything else that speaks it, can drive Music and see what

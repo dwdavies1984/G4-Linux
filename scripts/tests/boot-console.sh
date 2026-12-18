@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # The whole console of a start-up, as a person would see it under the default `quiet`, for
 # a spotless boot: the emulated G4 starts a CD's own kernel and initramfs with its menu's
 # first entry, plus a serial port as the last console, so that everything written to the

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* appearance.h: Light, Dark or Auto, and the accent and highlight colours, as Mac OS X
  * 10.15's General pane has them. System Settings writes the choice; g4-settingsd makes a
  * GTK theme of it (~/.local/share/themes/G4-Appearance-1 or -2: G4's colours and rules

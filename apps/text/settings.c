@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Text's settings: the fonts, wrapping, line numbers and colours, kept in
  * ~/.config/g4linux/text.ini and shared by every window. */
 #include "text.h"

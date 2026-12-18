@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* kc-client.c: the keychain's client (kc-client.h). One connection per question, to
  * $XDG_RUNTIME_DIR/g4-keychain; each packet's fields end with NUL. What carried a secret
  * is cleared before it's let go. */

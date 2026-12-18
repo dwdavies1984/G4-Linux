@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Force Quit Applications (Command-Option-Escape), as the Mac's: a small window listing
  * the programs with windows open (as the Dock names them: apps.c), each with its icon;
  * "(not responding)" in red by any that hasn't answered g4-wm's _NET_WM_PING within

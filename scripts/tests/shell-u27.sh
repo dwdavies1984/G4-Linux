@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # G4 Linux 27's screenshots and recording, Search and folders in the Dock (g4-shell's
 # capture.h, search.h, stacks.h), natively in the forge VM (x86-64): Xvfb :83 at the
 # 12-inch's 1024x768, g4-wm, g4-shell built here against the build root's data (icons,
@@ -110,5 +111,5 @@ stop)
 log)
 	cat $T/shell.log ;;
 *)
-	sed -n '2,13p' "$0" ;;
+	sed -n '3,14p' "$0" ;;
 esac

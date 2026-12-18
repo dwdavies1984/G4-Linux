@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The note itself: a text view that knows titles, headings, lists and checklists, bold
  * and italic, and pictures, and keeps them in a small XML of its own:
  *

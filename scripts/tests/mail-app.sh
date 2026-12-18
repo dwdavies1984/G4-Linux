@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Mail (apps/mail) on a headless screen in the forge VM (x86-64), against the test
 # mail server (scripts/tests/mail-server.sh): Xvfb :161 at 1024x768 (the 12-inch
 # PowerBook's screen), G4 Linux's window manager, the build root's G4 theme, icons and
@@ -97,5 +98,5 @@ log)
 bus)
 	cat $T/dbus.log ;;
 *)
-	sed -n '2,15p' "$0" ;;
+	sed -n '3,16p' "$0" ;;
 esac

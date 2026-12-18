@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* draw.c: Disk Utility's own pictures, drawn so they look the same in any theme: the
  * toolbar's glyphs, each kind of disk in colour (the details' big icon) and in outline
  * (the sidebar's, as Catalina draws them), and the program's icon. */

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Text: G4 Linux's text editor, in the spirit of the Mac's: one window per document,
  * plain text in a pleasant font, and nothing in the way.
  *

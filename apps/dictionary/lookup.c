@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Look Up: the Mac's panel with a word's meaning, by the pointer, over whatever program
  * the word was chosen in. g4-dictionary --look-up reads the selection (X's PRIMARY:
  * the text just chosen, in any program), takes its first words, and shows the entry,

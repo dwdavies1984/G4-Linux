@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The day's things: events from Calendar, reminders from Reminders.
  *
  * Events come from Calendar's helper (g4-calendar --daemon), which has them all in

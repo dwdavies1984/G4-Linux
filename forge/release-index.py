@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """The package index of a G4 Linux release, as Portage reads it from GitHub.
 
 GitHub's release files have no folders, and an update releases only what changed: so the

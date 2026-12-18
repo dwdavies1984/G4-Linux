@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* A parser for server-sent events, fed with whatever chunks the network gives. */
 #ifndef SSE_H
 #define SSE_H

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Screenshots show the windows (in the forge VM): a scrot of the screen shows a test
 # window as it is; and when the screen has been asleep (X's own screen saver window up,
 # as when the display sleeps), the desktop isn't set aside for that window, and a

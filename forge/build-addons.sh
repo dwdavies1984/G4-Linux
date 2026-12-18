@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Build the App Store's add-on apps in the build root, one at a time, unattended.
 # A package Gentoo hasn't marked tested on PowerPC is accepted (~ppc, then **) in
 # G4 Linux's profile, so installed Macs accept it too. Each result goes to

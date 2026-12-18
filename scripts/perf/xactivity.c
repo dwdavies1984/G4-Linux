@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* xactivity: who keeps the X server busy while the desktop is idle (the performance
  * pass, scripts/perf). For SECONDS (10) it counts
  *   - each X client's requests, by kind, through the RECORD extension, and

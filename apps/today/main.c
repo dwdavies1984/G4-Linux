@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-today: Notification Center's Today view.
  *
  *   g4-today --toggle          open it, or close it if it's open (the menu bar's button)

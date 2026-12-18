@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* vCards (RFC 2426, 3.0, and RFC 6350, 4.0; 2.1 is read too).
  *
  * A card is kept as its lines, each with its group, name, parameters and value as

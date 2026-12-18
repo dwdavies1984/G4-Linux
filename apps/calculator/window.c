@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Calculator's window: the display, the keys (Basic, Scientific or Programmer), the
  * Programmer's bits and choices, the menus, and the keyboard.
  *

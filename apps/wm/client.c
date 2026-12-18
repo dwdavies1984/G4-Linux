@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Programs' windows: taking them in (a frame around each), reading what they say of
  * themselves, doing what they ask within reason, and letting them go.
  *

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* An entry, set in a text view as the Mac's Dictionary sets it: the headword large with
  * its pronunciation, each part of speech, the meanings numbered with their examples in
  * italics; the thesaurus's words for each meaning, the opposites under them. Every word

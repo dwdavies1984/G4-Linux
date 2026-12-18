@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Everything after the package build, in order, stopping at the first failure:
 # the system image, its check, the CD image, then three runs of the emulated
 # G4: the live desktop, an unattended install onto a blank disk, the

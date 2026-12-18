@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* saver.h: what G4 Linux's own screen savers share (saver.c does the work).
  *
  * Each saver is a program of its own (aurora.c, southern-cross.c, glass-g4.c,

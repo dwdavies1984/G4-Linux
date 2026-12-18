@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Keyboard & Trackpad: key repeat (XKB), the keyboard's layout (as setxkbmap sets it,
  * through XKB's rules), and the trackpad's tap to click, tracking speed and natural
  * scrolling (libinput's properties through XInput 2). Each applies at once, and is

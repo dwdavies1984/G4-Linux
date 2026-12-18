@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-terminal: G4 Linux's Terminal (GTK 3 and VTE 2.91).
 #   make && make DESTDIR=... install
 

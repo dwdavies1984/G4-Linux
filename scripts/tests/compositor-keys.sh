@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # The overview's keys (in the forge VM): this Mac's defaults by its keyboard, the person's
 # own from ~/.config/g4linux/shortcuts, read again when g4-shell sets _G4_SHORTCUTS; and
 # Hot Corners asking through _G4_OVERVIEW.

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The photo grid: one widget that draws what's in view, with a scroll bar of its own
  * (a library of thousands is far taller than the 32,767 pixels an X window can be).
  *

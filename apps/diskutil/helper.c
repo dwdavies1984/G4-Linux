@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-diskutil-helper: the few things Disk Utility does as root that udisks can't. Run
  * only through pkexec, which has asked polkit first (org.g4linux.diskutil.policy: an
  * action for each task, by the first argument, so each asks for what it should), and

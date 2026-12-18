@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # System Settings' Displays pane on two screens: X.Org's dummy driver (16 virtual
 # outputs; DUMMY0 stands for the built-in screen, DUMMY1 an external one) on :79,
 # with g4-wm. Resolutions, keeping or going back, arranging by dragging, mirroring,
@@ -136,5 +137,5 @@ start) up ;;
 lower) lower; echo "== $ok passed, $bad failed" ;;
 checks) checks; echo "== $ok passed, $bad failed" ;;
 stop) pkill -f "$T/wm/g4-wm" ; pkill -f "$T/build/g4-settings( |$)"; sudo pkill -f "Xorg :79"; echo stopped ;;
-*) sed -n '2,9p' "$0" ;;
+*) sed -n '3,10p' "$0" ;;
 esac

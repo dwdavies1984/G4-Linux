@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* gl-alpha-formats: which texture formats with transparency draw correctly here?
  * For each format a 2x1 texture (one see-through texel, one solid) is drawn blended
  * over red, then read back. Prints OK or WRONG per format. Built for finding the

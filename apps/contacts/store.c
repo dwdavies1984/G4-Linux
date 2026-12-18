@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The address books and their cards, under ~/.local/share/g4linux/contacts: a folder
  * per address book, a .vcf file per card. Groups are cards too, as Apple's and the
  * vCard 4.0 standard make them: X-ADDRESSBOOKSERVER-KIND:group (or KIND:group) with

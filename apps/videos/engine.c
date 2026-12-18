@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The engine: mpv, showing the video in our own window, with our own controls over it.
  *
  * Three ways, chosen once (the library's menu: Show Video With; or G4_VIDEOS_RENDER=

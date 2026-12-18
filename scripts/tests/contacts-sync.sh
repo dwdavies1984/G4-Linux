@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # CardDAV sync tests for Contacts against the local Radicale (calendar-app.sh radicale),
 # with the made-up test user bob only; and a card's round trip keeping what Contacts
 # doesn't show. Run in the VM after calendar-app.sh build:

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* locker.c: holding the keyboard and pointer, covering the screens, reading the
  * password, and looking after the lock screen's two helpers (g4-lock-ui draws, and
  * g4-lock-auth checks the password).

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* A copy of shell/volume.h (g4linux/shell), so System Settings sets the volume to the
  * same top as the menu bar and the volume keys: keep the two the same. */
 /*

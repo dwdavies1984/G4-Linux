@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-archive: G4 Linux's Archive Utility (GTK 3 and libarchive).
 #   make && make DESTDIR=... install
 

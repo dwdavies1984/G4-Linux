@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Made-up things for Today's tests (scripts/tests/today-app.sh data): a calendar with
 events around now, reminders due today, late, later and done, the menu bar's
 notification history (today's and yesterday's), and the wallpaper.

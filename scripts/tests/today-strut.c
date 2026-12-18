@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* today-strut: a stand-in for the menu bar and Dock (g4-shell) on the tests' headless
  * screen: the wallpaper on the root window, a menu bar 24 pixels high at the top and a
  * Dock's band at the bottom, each reserving its room (_NET_WM_STRUT_PARTIAL), as

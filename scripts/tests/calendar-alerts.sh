@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Calendar's alerts (g4-calendar --daemon) with a stand-in notification service
 # (fake-notifications.py), on a bus and in a home of their own: an alert due in a
 # moment, one missed while the Mac was off, one too old to give, a repeating event's,

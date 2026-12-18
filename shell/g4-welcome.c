@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * g4-welcome: the first time someone logs in, "Welcome" drifts by in the
  * languages G4 Linux's fonts can write, over their wallpaper, frosted, as

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* What a picture's head says: a JPEG's EXIF (when it was taken, the camera, its lens and
  * exposure, which way up, where) and its size from its frame header, reading only the
  * segments before the picture itself; a TIFF's the same way; PNG's size from IHDR; other

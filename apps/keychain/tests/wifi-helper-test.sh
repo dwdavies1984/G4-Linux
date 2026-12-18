@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-settings-helper's wifi-password, in its test build (everything inside a pretend root):
 # iwd's file names (as they are; "=" and hex), the Passphrase line only, the refusals.
 #   bin/forge run bash apps/keychain/tests/wifi-helper-test.sh

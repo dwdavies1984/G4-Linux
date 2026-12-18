@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The keyboard and the pointer: the shortcuts, the title bar's lights and clicks,
  * moving and resizing, and going round the windows with Command-Tab.
  *

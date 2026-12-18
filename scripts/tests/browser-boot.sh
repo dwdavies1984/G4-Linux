@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # The browser on the emulated G4, where its sandbox can run (the preview, a chroot, cannot
 # make one): a copy of the disk full-run.sh installed starts up, logs in and opens a site.
 # Says whether the page was in the sandbox; out/screens/cd-desktop-*.png show the page.

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Turning a photo a quarter to the left, losing nothing, as Files does (apps/files/ops.c):
  *  - a JPEG by jpegtran, which moves its compressed blocks without decoding them; its
  *    EXIF orientation is taken into account, then set upright. One whose size isn't a

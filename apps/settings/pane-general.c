@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* General, as Mac OS X 10.15's: Appearance (Light, Dark, or Auto: dark from sunset to
  * sunrise), the accent colour and the highlight colour. The choice is written to
  * ~/.config/g4linux/appearance; g4-settingsd makes the theme of it and every GTK

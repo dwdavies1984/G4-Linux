@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Radio on the preview's screen: the stations near you (from the directory, live),
 # then a genre. Run in the VM with the preview mounted; look at out/screens/radio/.
 #   scripts/tests/radio-app.sh [BINARY]

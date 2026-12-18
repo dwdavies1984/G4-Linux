@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The panel: frosted glass the height of the screen between the menu bar and the Dock,
  * PANEL_W wide, at the right. A plain override-redirect window (as the menu bar's
  * menus are): it slides in, a few frames at 30 a second, and takes the pointer and

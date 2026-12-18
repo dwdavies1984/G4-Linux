@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4bench: quick OpenGL 1.5 numbers for the G4's GPUs. Each test runs 4 s, no vsync. */
 #define GL_GLEXT_PROTOTYPES 1
 #include <GL/gl.h>

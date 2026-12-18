@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """g4-wm with g4-compositor (a copy built for the VM, allowed llvmpipe): does the
 compositor see what it needs? The Genie on minimising and restoring, the cube on a
 workspace switch, a full-screen window drawn straight to the screen, and no stalls.

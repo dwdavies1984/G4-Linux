@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # A login window that misbehaves, for the tests. What it does comes from a file the
 # tests write (/tmp/g4dm/out/bad-greeter):
 #   crash       exits at once

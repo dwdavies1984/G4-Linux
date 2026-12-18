@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Reads only: the NV34's PLL registers (core NVPLL, memory MPLL), the crystal strap and
 # the VRAM tile regions, through BAR0. Prints the clocks they give. Run as root.
 # (Each register is read with one 32-bit load: an mmap slice goes byte by byte, which

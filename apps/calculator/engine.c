@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The calculator itself: what each key does, with no window. The window (window.c) and
  * the self-test (--self-test, at the end) both work it through these functions.
  *

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Writing: a new message, a reply (to the sender, or to everyone), a forward, or a
  * draft opened again. Plain text in UTF-8. The account's signature goes in (above the
  * quoted message, as the Mac does). Attachments come from the paperclip, from files

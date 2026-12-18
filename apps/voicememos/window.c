@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Voice Memos' window, laid out as the Mac's: the recordings down the left (name, date,
  * length) with the round red record button under them; on the right the recording
  * chosen: its name (click to rename), its waveform scrolling past a red playhead with

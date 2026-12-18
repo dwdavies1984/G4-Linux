@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Files and G4 Linux's other programs: Markup in Pictures for pictures and PDFs
  * (g4-pictures --markup), Share > Mail (g4-mail --attach), and Compress (g4-archive
  * --compress), the new zip chosen once it's there. Each is offered only where its

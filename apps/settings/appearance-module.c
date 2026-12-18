@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* appearance-module.c: libg4-appearance, the GTK 3 module that lets a program switch between Light and Dark,
  * or to another accent colour, without reading its theme again.
  *

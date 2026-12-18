@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # System Settings (g4-settings), the part that applies its settings at each login
 # (g4-settingsd) and the helper for what needs root (g4-settings-helper).
 #   make && make DESTDIR=... install

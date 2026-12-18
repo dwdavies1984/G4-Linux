@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Use G4 Linux's browser as a person would, with real key presses and clicks: addresses,
 links, forms, tabs, find, zoom, downloads, pop-ups, and a few sites on the web. The pages
 (scripts/tests/browser/drive.html) tell the test server what happened to them.

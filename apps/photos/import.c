@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Import, from a camera's card or a phone that mounts as a disk (it has a DCIM folder),
  * or any folder: its pictures in a grid, those already in the library dimmed. "Import All
  * New Items" (or the chosen ones) copies them into ~/Pictures/Photos/YYYY/MM, by when

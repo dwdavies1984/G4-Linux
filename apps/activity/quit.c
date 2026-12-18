@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Quitting a process, as the Mac's Activity Monitor does: it asks first, with Quit
  * (SIGTERM: the process may tidy up), Force Quit (SIGKILL: at once) and Cancel. A
  * process that hasn't quit four seconds after being asked is offered Force Quit.

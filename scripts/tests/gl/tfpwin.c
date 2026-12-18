@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* tfpwin: a redirected window (so its pixmap is X's GPU backing pixmap), filled by X,
  * read through GLX_EXT_texture_from_pixmap, pixel by pixel. */
 #define GL_GLEXT_PROTOTYPES 1

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-notes: G4 Linux's Notes (GTK 3 and SQLite).
 #   make && make DESTDIR=... install
 

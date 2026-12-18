@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The Notifications tab: today's notifications and yesterday's, newest first, as the
  * menu bar showed them, each day with an × to clear it.
  *

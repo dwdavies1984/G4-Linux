@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Test programs for g4-wm's tests, each its own X client (so it can crash, hang or
 be killed without taking the tests with it).
 

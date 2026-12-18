@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-applications-sync: keep /Applications in step with the programs installed, as a
 # Mac's Applications folder is. Every program with a launcher in /usr/share/applications
 # that a person would open (it has a usual category, isn't hidden, isn't only for

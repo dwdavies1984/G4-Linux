@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* apply.h: the settings X forgets at logout, read from their files and applied to
  * the screen: the keyboard (XKB), pointers and trackpads (XInput 2's libinput
  * properties), the screens' arrangement and the night tint (XRandR), and the alert

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The index: SQLite, ~/.local/share/g4linux/photos/library.db (WAL, so the scanner's
  * thread writes while the window reads). A row per picture under ~/Pictures: where it is,
  * its time and size (to see it change), when it was taken, its size in pixels, camera,

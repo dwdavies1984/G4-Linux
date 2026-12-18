@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Decimal numbers (_Decimal128: 34 significant digits, worked in decimal as on paper):
  * reading them from what was typed, rounding them, and showing them.
  *

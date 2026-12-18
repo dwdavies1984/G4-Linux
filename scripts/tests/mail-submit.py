@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """A submission server for Mail's tests (see mail-server.sh): SMTPS on 10465 and
 SMTP with STARTTLS required on 10587, AUTH PLAIN/LOGIN against the test accounts,
 delivery to the local Dovecot by LMTP, and a copy of each message as received in

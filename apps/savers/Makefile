@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # G4 Linux's own screen savers, for its lock screen (apps/lock/SAVERS.md): Aurora,
 # Southern Cross, Glass G4 and Photos, each a program of its own sharing
 # saver.c (OpenGL 1.3, a gentle cairo version where there's none).

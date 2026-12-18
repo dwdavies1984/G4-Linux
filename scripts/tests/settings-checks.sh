@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # System Settings driven with xdotool on the forge VM's headless screen, and the files
 # it writes checked: each pane's settings land where the desktop reads them.
 # First: scripts/tests/settings-app.sh build && ... root && ... polkit-on

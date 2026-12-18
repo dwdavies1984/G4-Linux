@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Gallery view, Catalina's replacement for Cover Flow: the chosen item large, a strip
  * of small pictures of the rest along the bottom (the chosen one lit and kept in
  * view), and the preview pane at the right (preview.c).

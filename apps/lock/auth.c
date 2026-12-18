@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-lock-auth: checks one password, for the lock screen (g4-lock).
  *
  * The password comes on standard input (the locker writes it and closes the pipe);

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # The screen changing size under g4-compositor (in the forge VM): a resizable Xephyr in an
 # Xvfb, g4-wm, a wallpaper and windows; xrandr to 800x600 (a new 800x600 wallpaper set
 # there) and back to 1024x768 before the wallpaper is made again (so the old pixmap is

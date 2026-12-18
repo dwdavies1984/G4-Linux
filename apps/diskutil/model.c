@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* model.c: the disks and their volumes, from udisks over D-Bus, in the order the sidebar
  * shows them: the Mac's own disks, then external ones (USB sticks and disks, cards,
  * FireWire), disc drives, and disk images. Each says what it is, how big, its partition

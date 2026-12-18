@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Decoding pictures and making thumbnails, in one background thread.
  *
  * The G4 has one processor, so one thread decodes, taking the most wanted job first:

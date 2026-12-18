@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # See G4 Linux's real desktop, live: its PowerPC programs, run through QEMU on
 # a virtual 1024x768 screen (the 12-inch PowerBook's) inside the forge VM.
 #
@@ -98,5 +99,5 @@ case "$cmd" in
            import -display ":$D" -window root "$ROOT/out/screens/$1.png" && echo "out/screens/$1.png" ;;
   stop)    sudo pkill -f "Xtigervnc :$D " || true; pkill -f "websockify.*$WEB" || true; sleep 1
            chroot_umount "$M"; mountpoint -q "$M" && sudo umount -l "$M" || true ;;
-  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

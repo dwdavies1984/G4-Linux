@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Each account's workers. The window never waits on the network: it asks, and the
  * answers come back as events on the main loop (ui_event in window.c).
  *

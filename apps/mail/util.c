@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Small helpers: where Mail keeps things, dates for people and for headers, random
  * numbers, and IMAP's modified UTF-7 mailbox names. */
 #include "mail.h"

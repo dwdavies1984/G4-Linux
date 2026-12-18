@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * The library: the songs in the Music folder and the folders added in Preferences.
  *

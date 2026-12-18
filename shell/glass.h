@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * The wallpaper, and frosted glass made from it. Shared by g4-shell and
  * g4-login; include it after the screen's size, SW and SH.

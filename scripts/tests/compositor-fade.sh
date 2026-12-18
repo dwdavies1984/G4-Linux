@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # A window its program fades (in the forge VM): a full-screen window at half opacity
 # (_NET_WM_WINDOW_OPACITY, as Launchpad sets it each frame as it fades) shows the
 # desktop through it, half and half; what's under it keeps changing on the screen while

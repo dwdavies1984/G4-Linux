@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Today's screenshots -> out/catalina-apps/today*.png: Light and Dark, the Today view (its
 # top, and scrolled to the widgets below), the Notifications tab, and Edit. Made-up data,
 # and a made-up forecast (today-weather-server.py), so nothing goes to the internet.

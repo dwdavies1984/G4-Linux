@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Terminal colours and small display helpers. */
 #ifndef UI_H
 #define UI_H

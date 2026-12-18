@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Rebuild every package that was not compiled for the G4: those that came
 # ready-made in Gentoo's stage3 (glibc, bash, perl, binutils...) and so carry
 # its generic flags. Each installed package records its CFLAGS, so they are

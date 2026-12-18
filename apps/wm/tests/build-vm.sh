@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Build g4-wm (and the test helpers) natively in the forge VM, for the tests.
 #   bin/forge run apps/wm/tests/build-vm.sh
 set -u

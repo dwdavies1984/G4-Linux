@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Assemble the G4 Linux system from the build root and compress it for the
 # live CD. Runs inside the forge VM:
 #

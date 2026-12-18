@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-calculator: G4 Linux's Calculator (GTK 3; decimal sums with GCC's _Decimal128).
 #   make && make DESTDIR=... install
 

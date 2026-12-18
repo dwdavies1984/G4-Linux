@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Markup on a picture: the picture fitted to the window, what's drawn on it, and its
  * turns, crop and size, changed as they're made and undone in order. Nothing touches
  * the file until Done (into the file) or Duplicate (a copy beside it). Then, in the

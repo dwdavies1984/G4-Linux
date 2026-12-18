@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-calendar: G4 Linux's Calendar (GTK 3, libical, libsoup 3, libxml2).
 #   make && make DESTDIR=... install
 #

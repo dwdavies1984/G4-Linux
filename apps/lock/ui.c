@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-lock-ui: the lock screen people see, as the login screen looks (g4-login), as
  * Catalina's: the wallpaper frosted and dimmed behind; the time at the top in the
  * middle, the battery and Wi-Fi at the top right; the person's round picture and name

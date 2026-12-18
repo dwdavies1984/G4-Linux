@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # System Settings (apps/settings) on a headless screen in the forge VM (x86-64):
 # Xvfb :78, the build root's G4 theme, icons and Inter, a scratch home in /tmp/g4s,
 # and a pretend system (G4_SETTINGS_ROOT) with G4 Linux's wallpapers, the drift saver,
@@ -132,5 +133,5 @@ stop)
 log)
 	cat $T/settings.log ;;
 *)
-	sed -n '2,13p' "$0" ;;
+	sed -n '3,14p' "$0" ;;
 esac

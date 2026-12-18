@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Archive Utility's work, each job in a thread of its own.
  *
  * Expanding: libarchive reads most archives (zip, tar and its compressed forms, 7z,

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-pictures: G4 Linux's picture viewer.
  *
  *   g4-pictures [--fullscreen | --slideshow | --markup] [FILE | FOLDER]...

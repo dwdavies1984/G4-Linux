@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Two-way sync of vdir folders with CalDAV and CardDAV servers, and the folders
  * themselves.
  *

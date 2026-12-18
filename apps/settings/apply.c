@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* apply.c: applying the settings X forgets at logout (apply.h says which). */
 #define _GNU_SOURCE
 #include "apply.h"

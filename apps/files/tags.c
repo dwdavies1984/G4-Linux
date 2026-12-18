@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Tags: Catalina's seven colours, kept where other Linux programs look for tags: the
  * user.xdg.tags extended attribute, the names separated by commas ("Red,Work"). Tags
  * of other names are kept as they are and shown as a hollow dot. A disk with no room

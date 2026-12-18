@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The messages, as Console shows them: Type (a dot, red for an error, yellow for a
  * warning), Time, Process and Message, one row each in a fixed-width face, the rows
  * banded. Drawn here, not with a list widget: only the rows in sight are drawn, so a log

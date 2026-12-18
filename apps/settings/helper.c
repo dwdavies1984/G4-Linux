@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-settings-helper: the few changes System Settings makes as root. Run only through
  * pkexec, which has asked polkit first (org.g4linux.settings.policy: one action for
  * each task, so each asks for what it should), and which says who asked (PKEXEC_UID).

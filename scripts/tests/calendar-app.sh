@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Calendar (apps/calendar) and Contacts (apps/contacts) on a headless screen in the forge
 # VM (x86-64): Xvfb :81, the build root's G4 theme, icons and Inter, g4-wm for the
 # frames, a scratch home in /tmp/g4cal, a session bus of its own, and a local CalDAV
@@ -120,5 +121,5 @@ stop-all)
 log)
 	cat $T/app.log ;;
 *)
-	sed -n '2,19p' "$0" ;;
+	sed -n '3,20p' "$0" ;;
 esac

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Receive G4 Linux reports from Macs on this network (g4-report --send).
 
     python3 scripts/report-server.py [PORT]      (default 8099)

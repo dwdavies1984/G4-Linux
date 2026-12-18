@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Photos' screenshots -> out/catalina-apps/photos-*.png, Light and Dark: Years, Months,
 # Days, All Photos, one photo with Info, an album, Favourites, Import from a card, the
 # Imports, Recently Deleted, and the first index under way. Made-up photos.

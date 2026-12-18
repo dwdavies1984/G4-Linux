@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * search.h: Search (G4 Linux 27), in g4-shell.
  *

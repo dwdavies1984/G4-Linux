@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Writing messages: RFC 5322 headers (RFC 2047 for anything not ASCII, folded to
  * 78 columns), plain text in UTF-8 (quoted-printable when it isn't plain ASCII with
  * short lines), and attachments in base64 with RFC 2231 file names. Every line ends

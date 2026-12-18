@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # The gate before a g4-compositor build goes to a real Mac (in the forge VM): the lock
 # screen, unlocking and the saver show (compositor-lock.sh); what's on the screen is
 # each window's own picture (compositor-truth.sh), as the build stands and with frames

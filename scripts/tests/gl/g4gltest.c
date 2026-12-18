@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4gltest: fixed OpenGL scenes, each read back and written as a PPM, to compare one
  * Mesa build against another pixel for pixel (no animation, nothing random).
  *   g4gltest OUTDIR      writes OUTDIR/<scene>.ppm

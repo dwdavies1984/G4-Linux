@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * Playing: one GStreamer playbin, audio only. Songs follow one another without a gap:
  * when a song is nearly done, playbin asks for the next (about-to-finish) and gets

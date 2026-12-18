@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* saver.c: running the screen saver (the interface is in SAVERS.md).
  *
  * The chosen saver (saver=NAME in ~/.config/g4linux/lock) is SAVERS/NAME, run with

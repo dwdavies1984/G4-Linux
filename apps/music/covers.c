@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * Covers: the albums as big covers standing in a row, the one in the middle facing
  * you, the others turned towards it on either side, each with its reflection on a

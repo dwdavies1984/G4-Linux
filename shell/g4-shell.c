@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * g4-shell: G4 Linux's desktop: the menu bar, the Dock and the wallpaper.
  *

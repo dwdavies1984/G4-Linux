@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Calendar's and Contacts' screenshots (out/catalina-apps/), and the UI checks between
 # them: a birthday from Contacts in Calendar, adding an account through Settings'
 # dialog (the made-up test user on the local Radicale only), light and dark.

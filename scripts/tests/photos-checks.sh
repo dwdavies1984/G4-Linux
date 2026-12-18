@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Photos' checks, on the tests' headless screen (scripts/tests/photos-app.sh) with a fresh
 # library of made-up photos: the self-test; indexing; the thumbnail cache shared with
 # Files (named as it names them, and one Files made used, not made again); the viewer,

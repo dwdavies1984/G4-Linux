@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The switcher, as Catalina's Command-Tab: a rounded panel in the middle of the screen,
  * each program's icon (one per program, as the Dock has them: apps.c), the one most
  * recently used first, the chosen one's name under it.

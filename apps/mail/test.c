@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Mail's tests, with no window: this file stands in for window.c.
  *
  *   mail-test mime                      reading and writing messages (no server)

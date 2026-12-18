@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # /etc/grub.d/41_g4linux (G4 Linux): GRUB's Graphics submenu on an installed Mac, for
 # when the screen goes wrong. grub-mkconfig runs it after 10_linux, so the usual entry
 # stays first and starts by itself; the menu shows for 3 seconds as the Mac starts

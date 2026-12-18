@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* reminder-alerts.h: Reminders' alerts, for a daemon that wants to give them.
  *
  * G4 Linux's reminders say when they're due through the desktop's notifications. One

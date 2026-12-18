@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Makes stations.json, the radio stations Music lists by genre, from radio-browser.info
 # (the directory G4 Linux's Radio add-on uses): the most-listened stations of each genre
 # that send MP3, AAC, Ogg or Opus, with tidy names. Run from a computer with internet:

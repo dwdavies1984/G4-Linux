@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-videos: Videos, G4 Linux's video player (QuickTime Player's spirit) and its library
  * (the TV app's).
  *

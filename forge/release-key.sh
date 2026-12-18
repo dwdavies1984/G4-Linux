@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Make G4 Linux's release signing key, once. Its secret half stays in the
 # forge VM ($WORK/release-gnupg: back it up, every future release needs it);
 # its public half goes in the source tree (branding/system/g4linux-release.*),

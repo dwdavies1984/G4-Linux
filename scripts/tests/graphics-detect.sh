@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-graphics, on pretend machines: each G4 laptop's graphics chip, as the kernel
 # shows it in /sys, must get the right X driver; anything else is left to X.
 #   scripts/tests/graphics-detect.sh

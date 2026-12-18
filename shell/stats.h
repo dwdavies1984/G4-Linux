@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * stats.h: the menu bar's Activity, and Energy Saver (g4-shell).
  *

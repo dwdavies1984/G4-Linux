@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * capture.h: screenshots and screen recordings (G4 Linux 27), in g4-shell.
  *

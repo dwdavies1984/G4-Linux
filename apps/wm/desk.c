@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Workspaces (Desktop 1 to 4 at first). Each window stays on its own; switching shows
  * one set and hides the other: the new workspace's windows shown, the old one's hidden
  * (their WM_STATE left Normal: hidden, not minimised), then _NET_CURRENT_DESKTOP

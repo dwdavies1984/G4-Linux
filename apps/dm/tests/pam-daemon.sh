@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # A stand-in for Gentoo's pam_openrc in the tests' PAM session stack (pam_exec, which
 # Debian has, runs it as root): when a session opens it starts a daemon, detached and
 # root's, with a child running as the person, as pam_openrc's supervise-daemon does

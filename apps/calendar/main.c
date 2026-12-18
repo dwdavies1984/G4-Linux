@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-calendar: G4 Linux's Calendar.
  *
  *   g4-calendar [FILE.ics...]        the window (a file given is offered for import)

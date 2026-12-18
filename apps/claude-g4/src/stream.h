@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Rebuilds Claude's reply from the Messages API's streamed events: every
  * content block exactly as the API sent it (thinking signatures, tool inputs,
  * citations, server tool results), so it can go back into the conversation

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Notes' storage: one SQLite file, ~/.local/share/g4linux/notes/notes.db, with the
  * folders and the notes, and the pictures beside it in pictures/ (each as it was
  * given, and a smaller copy to show). A deleted note waits in Recently Deleted for

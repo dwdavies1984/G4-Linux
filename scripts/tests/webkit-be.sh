@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # WebKit's SIMD text code on the PowerPC (big-endian) build: opens
 # scripts/tests/webkit-be.html in G4 Linux's browser in the preview (the build
 # root, run under PowerPC emulation) and reads the verdict from the window title.

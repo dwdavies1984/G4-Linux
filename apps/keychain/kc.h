@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* kc.h: the login keychain's insides, shared by g4-keychaind's parts (crypto.c, store.c,
  * keychaind.c). docs/park/keychain.md says how it works. */
 #ifndef KC_H

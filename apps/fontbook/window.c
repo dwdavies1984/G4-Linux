@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Font Book's window, as the Mac's: the collections down the left (All Fonts, the
  * computer's and yours, English, Fixed Width), the families in the middle (each opens to
  * its styles; those turned off in grey), and the one chosen on the right in one of four

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Desktop & Dock's wallpapers: G4 Linux's in their order (the default, the photographs as
 # CREDITS.md lists them, AltiVec and Tasman, then others by name) and the selected
 # photograph's credit under them, as text (a row with markup in it is shown as written).

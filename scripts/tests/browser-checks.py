@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Check what G4 Linux's browser can do: opens scripts/tests/browser/checks.html in it, in the
 preview (PowerPC code under emulation), and prints what the checks reported. One that crashes
 the page is recorded, and the page reopened to carry on after it.

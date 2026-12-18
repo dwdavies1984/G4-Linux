@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* uploadtest: a texture uploaded in chunks from one reused buffer, as the compositor
  * reads the wallpaper (XShmGetImage into one shared image, glTexSubImage2D, the next
  * chunk into the same image). Each row says its own number (red = row & 255, green =

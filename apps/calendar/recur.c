@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Repeating events and alerts.
  *
  * A repeating event's occurrences are worked out by libical from its rule (RRULE), in

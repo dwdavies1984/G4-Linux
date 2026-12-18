@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * The display in the top bar, as iTunes 7 had it on Leopard: a rounded grey-green
  * panel with the song's name, its artist and album, and below them the time gone,

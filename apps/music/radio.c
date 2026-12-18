@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * Radio, as iTunes listed it: the genres, each opening to its stations, with their
  * bit rate and a word about them. The stations come from radio-browser.info, the

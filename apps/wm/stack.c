@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Which window is above which, and which has the keyboard.
  *
  * Windows are kept in the order they were last brought forward (stack[], bottom to

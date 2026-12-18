@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-wm: G4 Linux's window manager. What the parts share.
  *
  * One frame window per program's window, a child of the root, holding the program's

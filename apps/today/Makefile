@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-today: Notification Center's Today view (GTK 3, libical, libsoup 3, json-glib).
 #   make && make DESTDIR=... install
 

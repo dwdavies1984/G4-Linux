@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Photos' speed with a 5,000-photo library, in the forge VM: natively (x86-64), and the
 # PowerPC build under qemu-ppc (user mode) for a G4's proportions. (qemu isn't a G4: its
 # numbers say how the work divides, not a G4's own; the real ones need a G4.)

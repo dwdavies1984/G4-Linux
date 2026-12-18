@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-contacts: G4 Linux's Contacts (GTK 3, libsoup 3, libxml2).
 #   make && make DESTDIR=... install
 #

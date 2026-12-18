@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Cities: for the weather (where to ask about) and the World Clock (what time it is
  * there). The first city of each time zone is where the weather is for a Mac in that
  * zone, unless the widget's settings choose another; Auckland when the zone has none. */

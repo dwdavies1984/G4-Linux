@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* greeter.c: what the login window (g4-login) sends.
  *
  * WDM's protocol, which g4-login already speaks: on its file descriptor (3 here) the

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * xclicks: a window that says each click it's given (for scripts/tests/compositor-cube.sh).
  *

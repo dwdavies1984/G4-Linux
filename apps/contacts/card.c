@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The card, as Catalina's: the picture in a circle (or the initials), the name large and
  * the company under it, then each phone, email, address and web page with its label,
  * the birthday and the notes. Edit turns it into fields where it stands: a red minus

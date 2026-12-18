@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* gtktest MODE: GTK 3 windows of each kind, for g4-wm's tests. Says what happens to
  * them on standard output, a line at a time ("state ...", "size W H").
  *   normal TITLE   a plain window

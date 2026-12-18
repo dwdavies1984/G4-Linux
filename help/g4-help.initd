@@ -1,4 +1,5 @@
 #!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-2.0-or-later
 # A help session carries on after the Mac restarts (the G4 Linux team may restart it
 # to try a new kernel), until its owner presses Stop or its four hours are up.
 description="Carries a help session on after a restart"

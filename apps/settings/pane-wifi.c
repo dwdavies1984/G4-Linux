@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Wi-Fi: the menu bar's own Wi-Fi window (g4-shell --open wifi) does the work: turning
  * Wi-Fi on and off, the networks this Mac has joined, joining a hidden one. This pane
  * says how Wi-Fi is (from iwd, over D-Bus, as the menu bar asks it) and opens that

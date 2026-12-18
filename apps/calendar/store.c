@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The calendars and their events.
  *
  * Each calendar is a folder of .ics files under ~/.local/share/g4linux/calendars. Reading

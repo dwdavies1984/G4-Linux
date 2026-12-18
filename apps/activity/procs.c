@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The processes, from /proc.
  *
  * Every sample reads, for each process, /proc/PID/stat (its state, threads, processor

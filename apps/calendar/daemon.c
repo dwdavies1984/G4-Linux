@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-calendar --daemon: Calendar's helper, started with the session. It has no window.
  *
  * Alerts: at each event's alert time it sends a notification (through

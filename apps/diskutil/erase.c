@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* erase.c: Erase. A whole USB stick or card (a new partition map and one volume), one
  * volume, or a rewritable disc. A sheet asks first, naming the disk, its size and model,
  * and saying plainly that everything on it goes. Through udisks's Format where it can

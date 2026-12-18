@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # G4 Linux's login keychain (docs/park/keychain.md): g4-keychaind, the session's service
 # (OpenSSL, SQLite, GLib), and g4-keychain, its command. kc-client.c and kc-client.h are
 # the client the programs build in (plain C).

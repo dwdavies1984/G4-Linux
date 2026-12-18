@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* cpusample: where the processor goes, a few milliseconds at a time, for programs by
  * name (their /proc/PID/comm). For finding what stalls the desktop for a moment, as
  * when a window opens:

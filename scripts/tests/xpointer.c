@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * xpointer: drive the pointer and keyboard of a running X desktop through XTEST, for
  * tests, screenshots and films on a G4 (no xdotool there). Steps run in order:

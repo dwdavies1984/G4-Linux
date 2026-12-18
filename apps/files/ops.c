@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Operations: everything that changes files, and only through GIO.
  *
  * Rules, because these are people's files:

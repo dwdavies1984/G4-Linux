@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* WordNet, read where it lies: the database's own files (index.* sorted, data.* found by
  * their byte offsets), mapped into memory and searched in place, so nothing is loaded or
  * converted, and a word found takes a few page reads. Pronunciations from the CMU

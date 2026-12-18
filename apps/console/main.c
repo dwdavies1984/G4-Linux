@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Console (g4-console): G4 Linux's logs, after the Mac's Console. The session's log
  * (what the desktop's programs say), the kernel's messages, the system's (sysklogd's)
  * and the other log files, followed as they're written, searched, and filtered to the

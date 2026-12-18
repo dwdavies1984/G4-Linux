@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The Inspect window: one process in detail, as the Mac's has it. At the top, its
  * name, parent, user and share of the processor; then its memory (with the map of what
  * it has loaded), statistics, open files and network connections, and environment.

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* A PDF, read by MuPDF on a thread of its own (pdfdoc.c). The window (pdfwin.c) never
  * touches MuPDF: it asks for pages at a scale, and paints what comes back. Everything
  * the thread sends comes to the hooks in the main loop. Coordinates on a page are in

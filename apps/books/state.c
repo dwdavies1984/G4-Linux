@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* What Books keeps: where you are in each book, how far through it, its bookmarks, when
  * you last opened it; and the reader's look (font, size, theme, justified, pages or
  * scrolling). ~/.local/share/g4linux/books/books.ini, written when it changes. */

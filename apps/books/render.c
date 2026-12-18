@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Laying a book out: each chapter (an XHTML file) read with libxml2's HTML parser into
  * blocks (paragraphs, headings, quotations, list items, pictures, rules), each block's
  * words set by Pango in the reader's type at the page's width, and the lines cut into

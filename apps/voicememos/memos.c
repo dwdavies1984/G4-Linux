@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The recordings: the .opus (and .ogg) files in ~/Music/Voice Memos. Beside them,
  * outside that folder, Voice Memos remembers each one's date and length (in
  * ~/.local/share/g4linux/voicememos/memos.ini) and its waveform (in

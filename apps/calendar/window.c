@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Calendar's window, laid out as Catalina's: a toolbar (Calendars, +, Day Week Month Year,
  * search), the calendars down the side with a little month under them, and the view
  * with its title ("December 2026") and the arrows and Today beside it. */

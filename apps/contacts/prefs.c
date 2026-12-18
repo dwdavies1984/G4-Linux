@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Contacts' settings (~/.config/g4linux/contacts.ini) and their window: General (how
  * names are shown and sorted) and Accounts. */
 #include "contacts.h"

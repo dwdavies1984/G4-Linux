@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* image.c: disk images. New Image makes one from a disk or volume (a copy of every byte,
  * .img, or .iso from a disc), read through udisks's OpenForBackup (polkit asks), or from
  * a folder: a CD or DVD master (.iso, made by xorriso) or a Linux disk image (.img, ext4,

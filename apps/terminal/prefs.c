@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Terminal's Preferences (Command-,): the profile new windows open with, and the size
  * of the text. Changes apply at once, to open windows too, and are kept in
  * ~/.config/g4linux/terminal.ini. */

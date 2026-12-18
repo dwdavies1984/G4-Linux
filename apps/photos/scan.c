@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Keeping the index in step with ~/Pictures, in a thread of its own at low priority:
  * every folder walked (not hidden ones), each picture's time and size compared with
  * the index's, and only new or changed ones read (their heads: exif.c), newest first,

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-photos: G4 Linux's Photos (GTK 3, SQLite, libjpeg).
 #   make && make DESTDIR=... install
 

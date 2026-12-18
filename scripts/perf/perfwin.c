@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* perfwin: start a program and time its first window, or close windows, for the
  * performance pass (scripts/perf/measure.sh).
  *

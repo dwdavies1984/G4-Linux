@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-dm's test session, in place of g4-session: notes what it was given, starts
 # processes that try to outlive it, and waits until the tests say "log out".
 O=/tmp/g4dm/out

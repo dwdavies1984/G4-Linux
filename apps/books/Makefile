@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Books: G4 Linux's e-book reader (g4-books).
 #   make            build g4-books
 #   make install    install it (DESTDIR and PREFIX honoured)

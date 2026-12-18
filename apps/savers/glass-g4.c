@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Glass G4: the rainbow G4 as a thick slab of glass, turning slowly above a dark,
  * glossy floor. Studio lights slide across its faces as it turns; through it the
  * light behind is bent and tinted by the six stripes (green, yellow, orange, red,

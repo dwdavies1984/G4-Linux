@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Run each QuickJS-ng suite test on its own, big-endian under emulation, to
 # find which ones fail (the whole-suite run aborts before printing anything).
 set -u

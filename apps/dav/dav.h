@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * The parts Calendar (g4-calendar) and Contacts (g4-contacts) share: Internet accounts,
  * their passwords, and keeping folders of events or cards in step with a CalDAV or

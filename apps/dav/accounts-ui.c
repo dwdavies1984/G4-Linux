@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The Accounts pane of Calendar's and Contacts' settings, and adding an account:
  * choose iCloud, Fastmail, Google or another server, give the user name and an app
  * password, and sign in (in a thread: the window never waits on the network). */

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Sound: the output (which sound card), its volume and mute, and the alert volume,
  * through ALSA's mixer as the menu bar's volume does (volume.h).
  *

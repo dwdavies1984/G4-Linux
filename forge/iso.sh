@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Make the bootable G4 Linux CD. Runs inside the forge VM:
 #
 #   bin/forge iso        -> out/g4linux.iso, or out/g4linux-public.iso for a public image

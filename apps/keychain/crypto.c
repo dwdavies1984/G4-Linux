@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* crypto.c: the keychain's cryptography, from OpenSSL alone: scrypt for the key from the
  * password, AES-256-GCM (a fresh random 96-bit nonce for every seal) for the master key
  * and each secret, RAND_bytes for the randomness. */

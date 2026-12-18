@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-stickies: G4 Linux's Stickies (GTK 3).
 #   make && make DESTDIR=... install
 

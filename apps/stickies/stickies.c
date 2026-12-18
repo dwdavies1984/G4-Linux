@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Stickies: G4 Linux's sticky notes, in the spirit of the Mac's. Each note is a small
  * window of its own with no frame: a thin bar along the top to drag it by (a close box
  * at its left, a fold box at its right; double-click it to fold the note to just the

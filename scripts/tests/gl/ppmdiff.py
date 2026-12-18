@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """ppmdiff.py REF_DIR TEST_DIR: per scene, the share of pixels that differ by more than
 a small tolerance (8 in any channel). Exit 1 if any scene differs by more than 1%."""
 import os, sys

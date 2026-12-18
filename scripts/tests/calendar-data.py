@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Test calendars for Calendar (g4-calendar): made-up events only.
 
     calendar-data.py dst OUT.ics       repeats across New Zealand's daylight-saving changes

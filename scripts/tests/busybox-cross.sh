@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Cross-compile a static busybox for the G4 with the forge's native cross
 # compiler, for testing the CD's start-up program before the build root has
 # its own. Prints the path of the result.

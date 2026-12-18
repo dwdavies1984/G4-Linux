@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Console (g4-console): G4 Linux's logs, after the Mac's Console. */
 #pragma once
 #include <gtk/gtk.h>

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # measure.sh: G4 Linux 27's performance pass (docs/plan-27.md, section 4). On the Mac, in
 # its desktop: each program's start-up (warm and cold), memory and idle cost; the parts
 # that always run; and the whole desktop. Writes a table to docs/perf-27.md (or --out).
@@ -57,7 +58,7 @@ while [ $# -gt 0 ]; do
 	--desktop) DESKTOP=$2; shift ;;
 	--out) OUT=$2; shift ;;
 	--cold-from) COLD_FROM="$COLD_FROM $(echo "$2" | tr ',' ' ')"; shift ;;
-	*) sed -n '2,12p' "$0"; exit 2 ;;
+	*) sed -n '3,13p' "$0"; exit 2 ;;
 	esac
 	shift
 done

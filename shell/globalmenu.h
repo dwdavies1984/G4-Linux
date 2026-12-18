@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * globalmenu.h: the program in front's own menus in the menu bar, as the Mac's (g4-shell).
  * Included by g4-shell.c after the menus' helpers.

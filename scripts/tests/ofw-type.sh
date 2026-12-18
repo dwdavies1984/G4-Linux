@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Type at the emulated G4's Open Firmware prompt (through QEMU's keyboard) and
 # save a screenshot after each command: for finding out why a CD doesn't
 # start. OpenBIOS's prompt is on the screen only. Runs in the VM:

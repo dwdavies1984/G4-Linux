@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* A growable string buffer. */
 #ifndef BUF_H
 #define BUF_H

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-dm: G4 Linux's display manager, new in G4 Linux 27 in place of WDM.
  *
  *   g4-dm [-n] [-c FILE]

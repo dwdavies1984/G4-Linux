@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * Today (g4-today): Notification Center's Today view, as Catalina's. A panel of frosted
  * glass slides in from the right under the menu bar, the height of the screen above the

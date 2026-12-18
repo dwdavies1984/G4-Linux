@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Run the G4's own build of g4-wm (overlay/.shchk/wm/g4-wm, made by build.sh there) in
 # the PowerPC build root, through qemu-user, on the tests' X server (over TCP: the chroot
 # has no /tmp/.X11-unix, so :88 becomes 127.0.0.1:88). The tests use it as G4WM_BIN:

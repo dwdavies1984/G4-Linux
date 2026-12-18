@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Mail (g4-mail): G4 Linux's email program.
 #   make && make DESTDIR=... install
 #   make WEBKIT=0       HTML shown as text, without WebKitGTK

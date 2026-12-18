@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Make shutter.wav: the camera-shutter sound g4-shell plays for a screenshot.
 
 Made from nothing but noise and a sine: a quick "click" as the blades open, a

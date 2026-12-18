@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The index's own functions for the threads that write it (scan.c, import.c): each
  * thread passes its own connection (db_thread_open). */
 #ifndef G4_PHOTOS_DB_H

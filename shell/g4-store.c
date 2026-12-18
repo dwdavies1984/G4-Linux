@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * g4-store: the App Store, as Catalina's. Finds, installs and removes software from G4
  * Linux's repository, with the `g4` command underneath (as root through pkexec, which

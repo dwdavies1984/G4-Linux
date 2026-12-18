@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* appearance.c: the Appearance settings (appearance.h), where the sun is, and the
  * theme they make. */
 #include "appearance.h"

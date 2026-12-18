@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Files: G4 Linux's file browser.
 #   make            build g4-files
 #   make install    install it (DESTDIR and PREFIX honoured)

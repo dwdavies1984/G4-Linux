@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* xpopup: a plain window over everything (override-redirect, as a menu or a tooltip is),
  * for a while; for the compositor's tests.   xpopup X Y W H SECONDS */
 #include <X11/Xlib.h>

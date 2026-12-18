@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Shared helpers for the scripts that run inside the forge VM.
 # Source this file; don't run it.
 

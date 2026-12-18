@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-keychaind: the session's login keychain (docs/park/keychain.md).
  *
  *   g4-keychaind --login    at login, from g4-dm: the login password on standard input

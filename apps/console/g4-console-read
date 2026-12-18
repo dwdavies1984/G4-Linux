@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-console-read FILE | kernel: a log only root may read, for Console (g4-console), which
 # runs this through pkexec (org.g4linux.console: an administrator's password, kept for
 # a few minutes). Its last 20000 lines, then each new one, until Console closes.

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The panel under the table, one for each view, as the Mac has it: a white box with
  * numbers either side of a graph of the last few minutes. Only the panel on show is
  * filled in and redrawn. */

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Does GStreamer turn each kind of video into the right colour? An orange frame (C8 3C 14)
 # in each format, converted in the preview: PowerPC code under emulation. Run in the VM.
 cd "$(dirname "$0")/../.."

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Dictionary's window, as the Mac's: back and forward and the text's size at the left of
  * the toolbar, the search field at its right; All, Dictionary and Thesaurus under it;
  * the words beginning with what's typed down the left, the entry for the one chosen on

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Frosted glass for the panel, made as the menu bar and Dock make theirs (shell/glass.h):
  * the wallpaper behind it, blurred. So it needs no compositor, and costs a G4 nothing
  * to draw: it's worked out once for each wallpaper and screen size and kept in

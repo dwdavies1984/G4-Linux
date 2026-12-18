@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* A family or face drawn: Sample (each style's name, then the alphabet and numbers in it,
  * as Font Book shows them; a font of symbols, or of another script, its own characters)
  * and Repertoire (every character it has, in a grid, only the rows in sight drawn). */

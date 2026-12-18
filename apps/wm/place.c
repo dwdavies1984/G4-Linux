@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Screens, the work area, and where new windows go.
  *
  * The work area is a screen less what the menu bar and Dock reserve (their

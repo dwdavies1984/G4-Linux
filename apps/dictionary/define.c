@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-define: a word's meaning on the command line, for Search (Command-Space) and
  * scripts. Needs only GLib, so it starts in a moment.
  *

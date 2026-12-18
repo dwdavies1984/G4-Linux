@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-graphics: tell X which driver this Mac's graphics chip needs, from the driver
 # the kernel chose for it, so X neither guesses nor tries the others:
 #

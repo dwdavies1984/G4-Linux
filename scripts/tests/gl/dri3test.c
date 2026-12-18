@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* dri3test: does X export pixmaps' buffers over DRI3 (what zero-copy textures need)? */
 #include <X11/Xlib.h>
 #include <X11/Xlib-xcb.h>

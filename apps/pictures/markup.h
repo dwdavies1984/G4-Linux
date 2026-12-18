@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Markup, as on the Mac: a toolbar of drawing tools (pen, highlighter, rectangle, oval,
  * line, arrow, text, signature), the colour and line width, and rotate, crop and size,
  * over a picture or a PDF. markup.c is the toolbar and the shapes; whoever shows the

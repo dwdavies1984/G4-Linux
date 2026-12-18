@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* partition.c: Partition. A simple editor for the volumes on a removable disk (a USB
  * stick, a card, an external disk) or a disk image: its map drawn across the sheet, each
  * volume in proportion; click one to resize or delete it, or free space to add a volume

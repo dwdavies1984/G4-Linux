@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Lock Screen: when the password is asked for, the lid, and the screen saver, from
  * those in /usr/libexec/g4linux/savers (NAME and NAME.saver, SAVERS.md in g4-lock's
  * source), with a preview: the saver itself, running in a little window of the pane

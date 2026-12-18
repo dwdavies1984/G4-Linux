@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # G4 Linux's menu bar and Dock (g4-shell), login window (g4-login),
 # first-login welcome (g4-welcome), App Store (g4-store), and the desktop drawn
 # on the graphics chip with its effects (g4-compositor); Energy Saver (g4-power);

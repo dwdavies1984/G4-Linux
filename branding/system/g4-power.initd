@@ -1,4 +1,5 @@
 #!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-2.0-or-later
 # G4 Linux: Energy Saver. g4-power sets the processor's speed (and, on the 12-inch
 # PowerBook's GeForce FX, the graphics core's) for the power source, as the battery
 # menu's Energy Saver says (/etc/g4linux/energy), and follows the power adapter

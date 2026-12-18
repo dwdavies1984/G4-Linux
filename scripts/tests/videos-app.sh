@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Videos (apps/videos) on a headless screen in the forge VM (x86-64): Xvfb :87, g4-wm, the
 # build root's theme, icons and Inter, a session bus of its own, a scratch home in
 # /tmp/g4videos with sample videos made by ffmpeg, no sound (mpv's null output), and a
@@ -116,5 +117,5 @@ wipe)
 	rm -rf $T
 	echo wiped ;;
 *)
-	sed -n '2,15p' "$0" ;;
+	sed -n '3,16p' "$0" ;;
 esac

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Columns view: one column per folder level, each a list read by its own Loader; the
  * last column shows a preview of a chosen file: the preview pane (preview.c), which
  * View > Show Preview turns on and off. Left and Right move between columns, Up and

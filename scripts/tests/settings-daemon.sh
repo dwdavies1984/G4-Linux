@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-settingsd, which applies System Settings' choices at each login and keeps them
 # applied: on the VM's headless screens.
 #   - Xvfb :78: the keyboard (layout, repeat), the alert bell, and pointers. Xvfb has no

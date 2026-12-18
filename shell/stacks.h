@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * stacks.h: folders in the Dock (G4 Linux 27), as the Mac's Stacks.
  *

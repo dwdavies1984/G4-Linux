@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """trim-adwaita.py: G4 Linux's own copy of the widget rules GTK 3's Adwaita has, trimmed to what the desktop
 uses, so the G4 theme stands alone (branding/desktop/theme/gtk-3.0/widgets.css).
 

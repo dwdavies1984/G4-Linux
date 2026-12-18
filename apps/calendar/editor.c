@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The event's popover, as Catalina's: the title (and the calendar's colour beside it),
  * the place, then when it starts and ends, whether it repeats, an alert, and notes.
  * Changes are kept when it closes; for a repeating event, Calendar asks whether they're

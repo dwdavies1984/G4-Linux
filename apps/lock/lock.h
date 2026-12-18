@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-lock: G4 Linux's lock screen and screen saver.
  *
  * Three programs, so that nothing the screen shows can unlock it by going wrong:

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The weather, from MET Norway's free forecast (api.met.no, Locationforecast 2.0), for
  * the place the time zone says (Auckland for New Zealand) or the one chosen in the
  * widget's settings.

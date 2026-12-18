@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* util.c: files, programs and the menu bar, for the panes (settings.h). */
 #define _GNU_SOURCE
 #include "settings.h"

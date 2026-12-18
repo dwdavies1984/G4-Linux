@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-activity: G4 Linux's Activity Monitor.
  *
  *   g4-activity              show it (a second one brings the first to the front)

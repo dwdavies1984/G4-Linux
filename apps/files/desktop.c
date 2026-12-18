@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The desktop, drawn by the session's Files (g4-files --daemon), as Finder draws the
  * Mac's: ~/Desktop's files and folders and the disks that are plugged in, as big icons
  * from the top right, down and then to the left, their names in white under them.

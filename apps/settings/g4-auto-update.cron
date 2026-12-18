@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Software Update by itself, once a day (cron.daily), when System Settings' "Automatically
 # keep my Mac up to date" is on (/etc/g4linux/update.conf: AUTO_UPDATE=yes). It runs
 # g4-update as Software Update does: G4 Linux's signed releases only. Never from the

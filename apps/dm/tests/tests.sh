@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-dm's tests, as root in the forge VM (vm.sh test runs this). Each test starts its
 # own g4-dm in the foreground (-n) with its own settings, on Xvfb :61 (or, with
 # G4DM_XORG=1, real Xorg with the dummy driver on vt7), drives the real login window

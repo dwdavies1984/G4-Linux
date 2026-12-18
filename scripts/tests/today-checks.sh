@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Today's checks, on the tests' headless screen (scripts/tests/today-app.sh), with a
 # stand-in for MET Norway (today-weather-server.py) so nothing goes out to the internet:
 # closing on Escape and on a click outside; the forecast asked for only while it's open,

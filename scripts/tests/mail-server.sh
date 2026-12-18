@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # A mail server for testing Mail (apps/mail) in the forge VM, all of it under
 # /tmp/g4mail/srv and on high ports, so it disturbs nothing else in the VM:
 #   Dovecot 2.4  IMAPS 10993, IMAP+STARTTLS 10143 (a private instance, not the system's)
@@ -157,5 +158,5 @@ status)
 log)
 	tail -30 $S/dovecot.log; tail -10 $S/submit.log ;;
 *)
-	sed -n '2,17p' "$0" ;;
+	sed -n '3,18p' "$0" ;;
 esac

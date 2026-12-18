@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Shared by the browser's tests: G4 Linux's browser run in the preview (PowerPC code under
 # emulation), on a screen, D-Bus and profile of its own, so that a browser someone has open
 # in the preview is left alone. Run in the VM, from the source tree, with the preview mounted.

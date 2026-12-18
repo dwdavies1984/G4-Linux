@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Disk Utility's root helper through real pkexec and polkit, in the forge VM, on image
 # files only: what it must refuse (the VM's own disk, anyone else's loop devices, bad
 # names and arguments, mounted volumes, a "system" mount, too big an image), and what it

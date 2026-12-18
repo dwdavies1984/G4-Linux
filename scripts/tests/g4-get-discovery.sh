@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Does g4-get find a package server on the local network? Serves the
 # marker file on port 8080 in the VM, then runs g4-get's own discovery.
 set -uo pipefail

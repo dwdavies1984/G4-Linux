@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* session.c: a login's worker. g4-dm starts one for each try at logging in; it
  * checks the password with PAM and, if g4-dm says go on, opens the session and runs
  * it, then closes it. One process holds the PAM handle from the password to the

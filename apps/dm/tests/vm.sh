@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-dm's tests, natively in the forge VM (x86_64 Debian, systemd-logind standing in
 # for elogind): the real g4-dm and g4-login, on Xvfb (or Xorg's dummy driver on vt7),
 # the throwaway account g4locktest (never a real one), a tiny test session, and the
@@ -124,5 +125,5 @@ unsetup)
 	sudo sed -i '/G4DM_PROFILE/d' /home/$U/.profile
 	echo "removed (the macOS pointer in /usr/share/icons stays: the lock tests use it too)" ;;
 *)
-	sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+	sed -n '3,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

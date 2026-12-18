@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Calendar's settings, in ~/.config/g4linux/calendar.ini. */
 #include "cal.h"
 

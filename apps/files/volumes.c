@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Removable media, for the session's background copy (g4-files --daemon), in place
  * of thunar-volman: when a USB stick, a camera's card or a data CD or DVD is put in,
  * it is mounted (udisks through gvfs's GVolumeMonitor) and a window opens on it.

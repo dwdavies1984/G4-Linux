@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-install: put G4 Linux on this Mac's disk (a PowerBook G4 or iBook G4).
 #
 # Run it from the live CD: the Install icon in the dock, or the CD's "Install

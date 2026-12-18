@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* kv.c: key=value settings files (kv.h).
  *
  * Read as g4-lock reads its file: '#' starts a comment (anywhere on a line), spaces

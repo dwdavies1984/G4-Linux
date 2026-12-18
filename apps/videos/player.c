@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* A player window, as QuickTime Player's: just the video, no frame. Move the pointer over
  * it and the title shows in a strip at the top (with the close, minimise and full screen
  * buttons; drag the strip to move the window), and the controls float at the bottom:

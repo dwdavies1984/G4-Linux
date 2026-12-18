@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-voicememos: G4 Linux's Voice Memos (GTK 3 and GStreamer: ALSA in, Opus or Vorbis out).
 #   make && make DESTDIR=... install
 

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # At rest, and stuck (in the forge VM). With nothing changing on the screen the compositor
 # and its watchdog don't wake at all; a frame that never ends (G4_TEST_HANG: as if the
 # graphics chip stopped) still has the watchdog end it within seconds, and X draws the

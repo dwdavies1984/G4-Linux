@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* linger.h: staying open a while after the last window closes, as a Mac's apps do, so
  * the next window opens at once (on a G4, a fresh start takes a second or two of GTK
  * starting again; a window from a running app, under half a second).

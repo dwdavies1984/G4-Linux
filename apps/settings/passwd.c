@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* passwd.c: changing the account's password through passwd(1), in a pseudo-terminal,
  * as a person would at a console. passwd is setuid root and asks PAM, so the system's
  * own rules hold (G4 Linux's PAM asks pam_passwdqc whether the new one is strong

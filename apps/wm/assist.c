@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Snap Assist, as Windows and Split View have it: a window snapped to one half, the other
  * half (if nothing's in it) shows the workspace's other windows as cards, each its
  * program's icon and its title. A click on one (or the arrows and Return) snaps that

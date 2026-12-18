@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* A PDF on a thread of its own. MuPDF's document can't be used from two threads at
  * once, so one thread does everything with it: it opens the file, finds each page's
  * size, draws the pages the window wants (the ones on show first, then the

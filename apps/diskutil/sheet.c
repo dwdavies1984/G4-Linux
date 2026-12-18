@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* sheet.c: sheets, as on the Mac: a panel that drops from under the toolbar and holds
  * the window until it's answered. Every question Disk Utility asks before it changes a
  * disk is one, with the disk's picture, its name in the question and plain words for

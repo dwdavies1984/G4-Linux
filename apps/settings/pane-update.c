@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Software Update, as Catalina's: G4 Linux's gear on the left, with the release this is;
  * on the right, whether the Mac is up to date ("Your Mac is up to date — G4 Linux
  * 2026.12.5", and when it last looked), or the update there is, its notes and Update Now;

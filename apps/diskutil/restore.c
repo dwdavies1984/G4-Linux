@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* restore.c: Restore. Writes a disk image, byte for byte, over a USB stick, card or
  * external disk, then reads it back and compares (through the helper, as the image is
  * written raw, which udisks doesn't do). This is how a G4 Linux start-up stick is made

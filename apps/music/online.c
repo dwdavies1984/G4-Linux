@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * Album details and artwork from the internet, as iTunes got them from Gracenote,
  * but from open services: MusicBrainz (what an album or CD is) and the Cover Art

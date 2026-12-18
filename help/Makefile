@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Help Improve G4 Linux (g4-help), from the App Store.
 PKG_CONFIG ?= pkg-config
 CFLAGS ?= -O2

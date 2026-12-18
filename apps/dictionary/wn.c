@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* WordNet's files, searched where they lie (see wn.h).
  *
  *   index.POS   one line a word, sorted: "lemma pos n_synsets n_ptrs ptrs... n_senses

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Energy Saver: how fast the processor and graphics run, on the power adapter and on
  * the battery (the menu bar's Energy Saver: /etc/g4linux/energy, changed through
  * `pkexec /usr/bin/g4-power --set`, which needs no password for the person at the

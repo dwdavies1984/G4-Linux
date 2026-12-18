@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * launchpad.h: Launchpad (G4 Linux 27), in g4-shell, as Catalina's.
  *

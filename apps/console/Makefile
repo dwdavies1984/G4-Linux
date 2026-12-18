@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Console: G4 Linux's logs (g4-console), and g4-console-read (for logs only root may
 # read, run through pkexec).
 #   make            build g4-console

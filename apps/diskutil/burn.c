@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* burn.c: Burn. A disc image (.iso, .img) to a CD-R, CD-RW, DVD-R or DVD+R/RW, through
  * the helper (cdrskin), which then reads the disc back and compares it with the image.
  *

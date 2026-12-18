@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* ui.c: how a pane is laid out (settings.h), and System Settings' own look on top of
  * G4 Linux's GTK theme, after Mac OS X 10.15's settings window: light grey all over, a
  * toolbar along the top, Show All's bands of pictures, and panes laid out as forms:

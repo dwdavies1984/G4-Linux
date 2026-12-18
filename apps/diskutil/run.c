@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* run.c: doing things to disks. Through udisks where it has a way (mounting, unmounting,
  * ejecting; erasing and partitioning are in their own files), each method asking polkit
  * as udisks does; and through the helper (pkexec g4-diskutil-helper) for the rest, its

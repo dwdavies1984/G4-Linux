@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Get Info: a window about one item. Its tags under its name, then General (kind,
  * size, where, dates), Name, Open with, Preview, and Sharing & Permissions. A folder's
  * size is added up in a thread, item by item through GIO, while the window shows it

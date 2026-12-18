@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-keychain: the login keychain from a terminal or a script. Passwords and secrets
  * come on standard input (a line each) and go to standard output, never the command line.
  *   g4-keychain status                      none, locked, unlocked or mismatch

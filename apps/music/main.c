@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * g4-music: Music, G4 Linux's music player, in the spirit of the iTunes of the G4's
  * day (7 and 8, on Leopard): the songs in your Music folder as a list, a grid of

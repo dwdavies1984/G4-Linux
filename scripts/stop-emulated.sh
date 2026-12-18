@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Stop every emulated PowerPC process in the VM (a running emerge and its
 # children), politely first. Run from a file so the pattern can't match the
 # calling shell's own command line.

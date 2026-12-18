@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Cross-compile QuickJS-ng's test runner for the G4 with the forge's cross
 # compiler, then run upstream's own test suite (tests.conf) in the PowerPC
 # build root under emulation: does the engine work big-endian?

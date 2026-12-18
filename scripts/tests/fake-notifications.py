@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """A stand-in for the menu bar's notification service (org.freedesktop.Notifications),
 for Calendar's alert tests: it writes each notification to a log, one JSON line each,
 and, when told to (a file "press" holding "ACTION"), presses that action on the next

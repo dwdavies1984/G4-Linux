@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* fbotest: does an FBO-attached texture keep what was drawn into it across frames?
  * Draw it all red, then for several frames draw only a scissored corner green and
  * show it in the window; read a pixel outside the corner each time. */

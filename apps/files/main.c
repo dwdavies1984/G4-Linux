@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Files: G4 Linux's file browser, as Catalina's Finder (on a G4: see window.c,
  * gallery.c and the rest for how each part keeps quick on one).
  *

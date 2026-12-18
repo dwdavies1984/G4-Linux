@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Frames: the title bar and its traffic lights, drawn with cairo and pango; the
  * rounded top corners, cut with the Shape extension so they look right with no
  * compositor; and the grip for resizing from just outside the edges.

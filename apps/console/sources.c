@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The logs, read and followed.
  *
  *   Session            ~/.local/share/g4linux/session.log: what the desktop's programs

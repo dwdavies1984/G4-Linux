@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """g4-wm's memory and idle wake-ups, as the performance pass measures them (docs/plan-27.md,
 section 4): a plain build (-O2, no sanitizers, no debug log), a menu bar and six windows
 (GTK and xterm), then over a quiet minute: its PSS, its wake-ups (/proc/PID/schedstat),

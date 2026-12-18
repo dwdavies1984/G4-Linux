@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Thumbnails: previews of pictures and PDFs, made one at a time in a low-priority
  * thread and kept in the freedesktop.org cache (~/.cache/thumbnails/normal for 128
  * pixels, large for 256), which other programs share. Only what is on screen is

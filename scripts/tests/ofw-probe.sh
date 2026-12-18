@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Type commands at the emulated G4's Open Firmware (OpenBIOS) prompt and show
 # what it prints: for finding out why a CD doesn't start. Runs in the VM:
 #   scripts/tests/ofw-probe.sh ISO 'command 1' 'command 2' ...

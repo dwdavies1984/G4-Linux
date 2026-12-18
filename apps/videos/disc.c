@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Discs in the drive, mounted or not: a video DVD (its ISO 9660 side, which every
  * DVD-Video has beside its UDF, holds a VIDEO_TS folder; its volume name is the label) or
  * an audio CD (the drive says so from the disc's table of contents). Asked for each time

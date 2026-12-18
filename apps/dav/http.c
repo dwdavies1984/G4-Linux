@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Talking to a CalDAV or CardDAV server: WebDAV requests over libsoup (its blocking
  * calls: this runs in the sync thread, never the window's), and the XML they answer
  * with, read by libxml2.

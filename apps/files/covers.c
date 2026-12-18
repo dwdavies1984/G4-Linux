@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Covers view: the folder's items as large covers in a row, the chosen one facing
  * you, the rest turned towards it in perspective with reflections on a black floor,
  * over the list.

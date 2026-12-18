@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * badges.h: counts on the Dock's icons (G4 Linux 27), as Mail's unread.
  *

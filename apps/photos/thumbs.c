@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Thumbnails, as Files makes them (apps/files/thumbs.c) and in the same place, so
  * neither makes one twice: the freedesktop.org cache, ~/.cache/thumbnails/normal (128
  * pixels) and large (256), named by the MD5 of the picture's file: URI, each PNG saying

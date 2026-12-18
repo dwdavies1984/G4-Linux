@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Programs, as the Dock sees them: for the switcher (Command-Tab) and Force Quit.
  *
  * A window's program is what the Dock shows it as. Its dock.conf entry if one matches

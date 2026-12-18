@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* state.c: the note that the screen is locked.
  *
  * While the screen is locked, $XDG_RUNTIME_DIR/g4-lock/locked$DISPLAY says so (in

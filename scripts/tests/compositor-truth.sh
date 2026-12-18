@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # What g4-compositor puts on the screen, checked against each window's own picture.
 # Under g4-wm: a big terminal running top (most of it redrawn every 0.6 s), a clock
 # ticking in one corner and a terminal scrolling in another, so frames change several

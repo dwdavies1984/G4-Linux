@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* window.c: Disk Utility's window, laid out as Catalina's: a toolbar of what can be done
  * along the top (Image, First Aid, Partition, Erase, Restore, Burn, Mount, Eject, Info),
  * the disks and their volumes down the left (Internal, External, Disc, Disk Images), and

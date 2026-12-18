@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* util.c: the settings, the log, and small things the rest share. */
 #define _GNU_SOURCE
 #include "dm.h"

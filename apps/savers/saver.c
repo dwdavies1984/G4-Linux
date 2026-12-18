@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* saver.c: the part every G4 Linux screen saver shares (saver.h says what's here).
  *
  * It does what apps/lock/SAVERS.md asks of a saver:

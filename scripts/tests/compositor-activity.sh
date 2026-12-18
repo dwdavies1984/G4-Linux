@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Activity Monitor through what's done to a window, the screen checked after each (in
 # the forge VM): opened; its tabs (CPU, Memory, Energy, Disk, Network: much of it drawn
 # again); made larger and smaller; minimised and back; away to another desktop and

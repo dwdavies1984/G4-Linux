@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Photos: G4 Linux's photo library, as macOS 10.15's Photos, made light enough for a G4.
  *
  * The pictures stay where they are, in ~/Pictures and its folders; an index of them

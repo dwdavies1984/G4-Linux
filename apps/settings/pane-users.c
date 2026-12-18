@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Users & Login: your picture and name, your password, and logging in by itself.
  *
  *   The picture   ~/.face, which the lock screen shows (a 256-pixel square PNG, made

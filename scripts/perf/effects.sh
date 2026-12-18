@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # The desktop's effects, one at a time, and how each went, from g4-compositor's own
 # timing. Runs on the Mac, as root, with the compositor started with --debug and its
 # output in LOG (default /tmp/g4-compositor.log). Uses a test window of its own (an

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* store.c: the keychain's file, ~/.local/share/g4linux/keychain.db (SQLite), made 0600 in
  * a folder only its owner can open. Only g4-keychaind opens it. Secrets are kept sealed
  * (crypto.c); the names beside them (kind, service, account, label) aren't, so the list

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """g4-wm with the real menu bar and Dock (g4-shell, a copy built for the VM): its struts
 make the work area; windows get Dock icons (_NET_WM_ICON_GEOMETRY); a click on a Dock
 icon minimises the window in front into the Dock (XIconifyWindow) and brings it back

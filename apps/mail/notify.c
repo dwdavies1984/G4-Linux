@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* New mail, told: a notification through the desktop's notification service
  * (org.freedesktop.Notifications, which g4-shell provides) for messages arriving in an
  * Inbox, and the unread count for the Dock's badge, sent as the launcher-entry signal

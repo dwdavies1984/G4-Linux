@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Sending, by SMTP submission (RFC 6409): TLS from the start on 465, or STARTTLS on
  * 587 (and then only if the server agrees: never in the clear), AUTH PLAIN or LOGIN,
  * one MAIL FROM, a RCPT TO for each person (Bcc included, though it isn't in the

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The text editor tool (text_editor_20250728, str_replace_based_edit_tool):
  * view, create, str_replace and insert. */
 #ifndef EDITOR_H

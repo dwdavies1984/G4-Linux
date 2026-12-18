@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Quick View: the space bar shows what the chosen file holds without opening it.
  * Pictures scaled to fit, the start of a text file, a PDF's first page (drawn by
  * mutool, as big as the window), and for anything else its big icon, name, kind and

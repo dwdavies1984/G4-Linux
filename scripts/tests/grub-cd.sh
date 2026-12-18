@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # The CD's start-up path the way the PowerBook takes it: Open Firmware finds
 # GRUB on the disc, GRUB shows its menu and loads the kernel and initramfs.
 # Uses forge/iso.sh with a small test system (live-boot-chain.sh's), so it

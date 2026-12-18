@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """g4-help-agent: a remote help session for this Mac. Help Improve G4 Linux (g4-help)
 starts and stops it, with its owner's password.
 

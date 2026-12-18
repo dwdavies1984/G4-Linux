@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-terminal: G4 Linux's Terminal.
  *
  * The first g4-terminal stays running and draws every Terminal window; each later one

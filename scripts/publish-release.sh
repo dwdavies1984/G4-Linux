@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Put a release made by forge/release.sh on GitHub (needs gh, signed in):
 # its packages as a pre-release named packages-VERSION, then the release
 # itself, vVERSION, which becomes "latest" for Software Update and the website.

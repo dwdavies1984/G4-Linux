@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # End-to-end test of claude-g4 against tests/mock_api.py: two runs, the
 # second resuming the first's saved conversation.
 set -uo pipefail

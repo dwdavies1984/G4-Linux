@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Terminal's command line: xfce4-terminal's options (those G4 Linux uses, and the
  * rest accepted and ignored), so g4-terminal can stand in for it anywhere. */
 #include "terminal.h"

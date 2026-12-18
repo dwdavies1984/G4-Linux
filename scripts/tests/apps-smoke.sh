@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Open each of G4 Linux's programs in the live preview (scripts/preview.sh),
 # wait for its window, photograph it, and close it. A program whose window
 # never appears is a failure. Runs inside the forge VM, with the preview up:

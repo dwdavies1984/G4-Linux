@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Connections: TCP with a time limit on everything, and TLS through OpenSSL.
  *
  * Every connection is encrypted: either TLS from the first byte (IMAPS 993, SMTPS 465)

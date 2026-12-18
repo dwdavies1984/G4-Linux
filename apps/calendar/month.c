@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Month: the weeks of a month, each day a box with its number at the top right and
  * its events listed (all-day ones as bars across the days they span). Drag an event to
  * another day to move it there; double-click a day for a new all-day event. */

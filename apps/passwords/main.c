@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-passwords: Passwords, G4 Linux's Keychain Access. The passwords kept in the login
  * keychain (g4-keychaind: websites, Mail, Calendar and Contacts) and the Wi-Fi networks iwd
  * knows: a list to search, each one's password shown or copied once the login password is

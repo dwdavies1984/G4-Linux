@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # CalDAV sync tests for Calendar against a local Radicale (scripts/tests/calendar-app.sh
 # radicale), with the made-up test user alice only. Run in the VM after
 # calendar-app.sh build:   bin/forge run scripts/tests/calendar-sync.sh [big [N]]

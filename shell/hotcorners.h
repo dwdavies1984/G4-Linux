@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * hotcorners.h: Hot Corners (g4-shell), as Catalina's: System Settings > Desktop & Dock >
  * Hot Corners… writes ~/.config/g4linux/hot-corners, and g4-shell --open hotcorners has it

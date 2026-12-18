@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Test the live CD's start-up chain before the real system is built: our
 # initramfs (with a cross-built static busybox) finds a CD holding
 # g4linux/root.sfs, mounts it under a RAM overlay and starts its system. The

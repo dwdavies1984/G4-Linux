@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The log: ~/.cache/g4-wm.log (or $XDG_CACHE_HOME's), a few lines a session at most
  * unless --debug asks for more. When it passes 256 KB it becomes g4-wm.log.1 (the one
  * before that goes) and a new one starts, so it never grows without end. */

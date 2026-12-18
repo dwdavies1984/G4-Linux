@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* fillbench: what one full-screen (1024x768) pass costs on this GPU, by where its
  * pixels come from: nothing (plain fill), a texture made with glTexImage2D, a
  * window's pixmap bound through texture-from-pixmap (as the compositor does), and

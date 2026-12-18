@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Build G4 Linux's packages in the PowerPC build root, in stages, so the core
 # desktop is ready first. Compiling goes over distcc to the native
 # cross-compiler; finished packages land in $WORK/binpkgs. Runs inside the

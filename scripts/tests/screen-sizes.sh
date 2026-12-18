@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # G4 Linux's login window and desktop on a screen of each G4 laptop's size, in the preview:
 # the login window in its test mode, then a fresh account's first login. No emulated
 # machine is needed (QEMU's firmware draws only a few sizes). Run in the VM, with the

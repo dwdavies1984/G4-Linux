@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* web.h: Mail's HTML view, in a module of its own (web.c, g4-mail-web.so) that Mail
  * loads the first time an HTML message is shown, so that it starts without WebKit's
  * libraries (on a G4 their loading took longer than all the rest of Mail's start). */

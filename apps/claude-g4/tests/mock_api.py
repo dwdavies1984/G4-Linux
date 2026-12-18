@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """A stand-in for the Claude Messages API, for testing claude-g4 with no key
 and no network. Each request gets the next scripted stream, and each request
 is checked against what the client should send. The report file records how

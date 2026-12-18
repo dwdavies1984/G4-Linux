@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-reminders: G4 Linux's Reminders (GTK 3 and libical), and its alerts as a small
 # library (libg4reminders.a, pkg-config g4-reminders) for a daemon that gives them
 # for it, such as Calendar's.

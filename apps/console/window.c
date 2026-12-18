@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Console's window, as the Mac's: Now, Clear, Reload and Info in the toolbar, with
  * Search; All Messages or Errors and Faults under it; the logs down the left (this Mac's
  * own, then the log files); the messages, and the one chosen in full under them. */

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* pidsig.h: send a signal to a process only if it is still the one that was meant.
  *
  * A process is named by its PID and the time it started (field 22 of /proc/PID/stat,

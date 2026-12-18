@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The message: who it's from (with their initials in a circle, as the Mac shows
  * people it doesn't have a picture of), when, the subject and who else it went to
  * (Details for the full addresses), the attachments, and the text.

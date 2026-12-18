@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Light or Dark, and the accent colour, as G4 Linux's settings choose them.
  *
  * g4-settingsd sets _G4_APPEARANCE on the root window ("dark accent=#0a84ff mode=auto",

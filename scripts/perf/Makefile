@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # perfwin: the performance pass's helper (scripts/perf/measure.sh); xactivity: who keeps
 # the X server busy while the desktop is idle; gtkstart: where a GTK app's start-up goes.
 CC ?= cc

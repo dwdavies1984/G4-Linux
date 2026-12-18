@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Photos' window, laid out as Catalina's: a toolbar (back, the zoom, Years Months Days
  * All Photos, Info, Share, the heart, Rotate, Search), the sidebar (Library: Photos,
  * Favourites, Imports, Recently Deleted; any camera's card; Albums), and the grid, or one

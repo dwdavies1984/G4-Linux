@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Time zones and dates.
  *
  * Every time is kept as seconds since 1970 (UTC) and shown in one zone: the system's

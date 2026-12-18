@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Activity Monitor: G4 Linux's view of what the Mac is doing, after the Mac's own.
  *
  * Every process, with how much of the processor, memory, energy and disk it uses, in a

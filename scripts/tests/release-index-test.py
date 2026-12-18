@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """The package index of an update (forge/release-index.py), against the real 2026.12.0
 release: two updates in a row, each with one package rebuilt. Each index must send a
 Mac to the release each package is really in, and GitHub must serve it there.

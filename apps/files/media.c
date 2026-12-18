@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* What's in a file, cheaply: a picture's size from its header, and a song's or film's
  * length from the few bytes that say it (FLAC's STREAMINFO, an MP3's Xing header or
  * its bit rate, Ogg's last page, MP4's mvhd, Matroska's Info, AVI's avih, WAV's data

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Made-up photos for Photos' tests (scripts/tests/photos-app.sh data): JPEGs with EXIF
 as cameras write it, in both byte orders (Canon's and Apple's II, Nikon's MM): the
 camera, lens, exposure, when (some with their zone), which way up, and, for the phone's,

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # The installed disk's boot partition as a real Mac's firmware needs it. The emulator's
 # firmware can't check this (it neither looks for blessed folders nor runs the BootX
 # script), so this looks at the disk: GRUB's BootX of type tbxi in a blessed folder, and

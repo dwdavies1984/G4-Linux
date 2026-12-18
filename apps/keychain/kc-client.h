@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* kc-client.h: asking the session's login keychain (g4-keychaind) for passwords. Plain C,
  * no libraries: Mail, Calendar, Contacts, System Settings and Passwords build it in.
  *

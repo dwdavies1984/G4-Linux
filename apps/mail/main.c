@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Mail's start: the application (one per session: a second g4-mail hands its command
  * line to the first), its settings, the look in light and dark, and helpers the
  * windows share.

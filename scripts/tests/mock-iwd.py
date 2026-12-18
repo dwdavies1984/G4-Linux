@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """A stand-in for iwd on the session bus, to try g4-shell's Wi-Fi menu in the
 preview without Wi-Fi hardware: three networks in reach; "Kiwi Home" takes the
 password "g4linux2026", "Cafe" is open.

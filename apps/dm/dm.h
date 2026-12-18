@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-dm: G4 Linux's display manager (main.c says how it fits together). */
 #pragma once
 

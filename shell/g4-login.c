@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * g4-login: G4 Linux's login window, as Catalina's: the wallpaper blurred and dimmed
  * behind; the person's round picture in the middle, their name under it, and a

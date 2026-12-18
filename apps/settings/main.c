@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-settings: System Settings, G4 Linux's settings app (settings.h says what's where).
  *
  * One window, as Mac OS X's settings have it: a toolbar with back and forward, a

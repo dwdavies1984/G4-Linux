@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Notes' window: the folders on the left, the folder's notes in the middle (pinned
  * first), and the note on the right, with a toolbar over them as the Mac has it. A
  * note is saved a moment after each change, and when another is chosen or Notes

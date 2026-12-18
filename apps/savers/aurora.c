@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Aurora: G4 Linux's headline screen saver. Streams of coloured light swirl through
  * the dark, each a glowing ribbon that folds as it turns and sheds sparks that drift
  * and fade; behind them, curtains of the aurora australis ripple: green at their

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-activity-signal: Activity Monitor's helper for quitting another person's process.
  *
  *   pkexec /usr/libexec/g4linux/g4-activity-signal SIGNAL PID STARTTIME

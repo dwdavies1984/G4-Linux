@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Reading and writing a document's file, keeping its text encoding and line endings
  * as they were.
  *

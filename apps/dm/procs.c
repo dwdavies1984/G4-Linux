@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* procs.c: finding and ending processes, and doing things as another account.
  *
  * A session's processes are found by descent, not by process group: g4-dm and each

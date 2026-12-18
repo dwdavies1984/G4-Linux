@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* What g4-wm tells other programs, and what they ask of it: the ICCCM's and the
  * EWMH's properties and messages. The menu bar and Dock (g4-shell) and the compositor
  * rely on these: the list of windows, the one in front, the workspaces, the work area

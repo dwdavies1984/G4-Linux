@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Dictionary (g4-dictionary): G4 Linux's dictionary and thesaurus, after the Mac's.
  * English from WordNet (Princeton's, 3.1) and pronunciations from CMU's dictionary,
  * both on the Mac itself: searched as you type, with no network and nothing loaded

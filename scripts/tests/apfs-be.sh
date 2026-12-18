@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Can the PowerBook read a USB drive formatted on a modern Mac (APFS)? The
 # linux-apfs-rw module, built for G4 Linux's kernel, runs in the emulated G4
 # (big-endian, as the PowerBook) on a disk image made on the iMac with hdiutil,

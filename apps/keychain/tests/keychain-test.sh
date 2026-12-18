@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # The login keychain in the forge VM (x86-64): g4-keychaind and g4-keychain built from the
 # tree, a scratch home. A round trip, the store's file, locking, a wrong password, a password
 # change, a login whose password differs (update, and a new keychain), another user refused,

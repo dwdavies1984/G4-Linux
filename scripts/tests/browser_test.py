@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Shared by browser-checks.py and browser-drive.py: the web server their pages come from,
 and G4 Linux's browser, started and watched through browser-lib.sh."""
 import base64, gzip, hashlib, json, pathlib, shutil, struct, subprocess, tempfile, threading

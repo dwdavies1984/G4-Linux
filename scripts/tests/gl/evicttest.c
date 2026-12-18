@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* evicttest: does a texture survive being pushed out of VRAM and back?
  * A 1024x768 texture whose every row says its own number (red = row & 255, green =
  * row >> 8, blue = 0x5a) is drawn and read back; then K other textures of the same

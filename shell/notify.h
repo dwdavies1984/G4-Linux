@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * notify.h: notifications, in the menu bar's own process (g4-shell), in place of dunst.
  *

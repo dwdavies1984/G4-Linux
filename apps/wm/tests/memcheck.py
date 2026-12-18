@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Does g4-wm's memory stay put over a long session? A plain build (no sanitizers),
 2000 windows opened and closed in rounds, GTK windows with titles and icons among them,
 workspaces switched and windows minimised; its resident memory after each round."""

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-sleep: the Mac to sleep (suspend to RAM), every person's lock screen up first.
 # Run as root: by pbbuttonsd's event script when the lid closes, and by elogind (its
 # system-sleep hook) before the Apple menu's Sleep.

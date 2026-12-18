@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Software Update, end to end: a copy of the public image plays an installed
 # G4 Linux one release behind, and a local web server plays GitHub's releases.
 # It passes when:

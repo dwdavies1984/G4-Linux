@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Importing and exporting .ics files.
  *
  * An imported file's events are split, one file per event (with any occurrences changed

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Mac OS beside G4 Linux, in the emulated G4: a disk laid out as a dual-boot Mac's
 # (Apple partition map; G4 Linux's HFS bootstrap and ext4; a "Macintosh HD" with Mac OS X's
 # file layout; a Mac OS 9 volume), and g4-macos-boot run on it in the emulated G4's Linux,

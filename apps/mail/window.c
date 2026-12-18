@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The mail window, laid out as Mail's in Mac OS X 10.15: a toolbar (Get Mail, New
  * Message; Archive; Delete and Junk; Reply, Reply All and Forward; Flag; Move to; the
  * search field), the favourites bar (Mailboxes, Inbox, Sent, Drafts), then three

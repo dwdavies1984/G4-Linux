@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Activity Monitor's window: the toolbar (Quit, Inspect, the action menu, the five
  * views and the search box), the table of processes, the panel under it, and the
  * settings it keeps (~/.config/g4linux/activity.conf).

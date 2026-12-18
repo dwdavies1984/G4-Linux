@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Where something is on a screenshot, for Photos' tests: prints "X Y" (or "0 0").
 
     photos-find.py IMAGE accent     the chosen photo (its blue frame)

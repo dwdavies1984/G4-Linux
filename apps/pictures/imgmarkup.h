@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Markup on a picture (imgmarkup.c): a canvas and Markup's bar, which Pictures' window
  * shows in place of the picture while Markup is on. */
 #pragma once

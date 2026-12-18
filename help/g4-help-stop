@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Ends the help session. The App Store's Help Improve G4 Linux, and the menu bar's
 # help sign, run it through pkexec: anyone at the Mac may end a session, without a
 # password (org.g4linux.help.policy).

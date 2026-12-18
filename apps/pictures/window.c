@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Pictures' windows: the toolbar, the thumbnails down the side, the picture, the Info
  * panel and the status line; going through a folder, full screen and slideshows; and
  * what can be done with a picture (copy it, open it in another program, make it the

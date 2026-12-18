@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* saverbench: what each kind of drawing the screen savers (apps/savers) do costs on
  * this graphics chip, so they can be built to fit a frame (33 ms at 30 a second).
  * Built with the savers' own saver.c, it runs like one of them:

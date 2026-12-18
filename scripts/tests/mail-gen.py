@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Test mailboxes for Mail (see mail-server.sh), written straight into Maildirs:
   aroha  a small, lifelike mailbox for screenshots: threads, HTML with remote
          pictures, attachments, Māori, Japanese and Russian text, odd encodings;

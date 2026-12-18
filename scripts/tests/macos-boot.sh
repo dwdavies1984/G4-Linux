@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Mac OS X and Mac OS 9 beside G4 Linux (g4-macos-boot, 42_macos), on pretend volumes:
 # what's found and what isn't, Open Firmware's boot script, GRUB's entries.
 #   scripts/tests/macos-boot.sh

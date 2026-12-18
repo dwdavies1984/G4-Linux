@@ -1,4 +1,5 @@
 #!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Tells X which driver this Mac's graphics chip needs (g4-graphics), before the
 # login screen starts: every G4 laptop, and a disk moved from one to another.
 description="Chooses X's graphics driver for this Mac"

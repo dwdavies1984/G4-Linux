@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-notes: G4 Linux's Notes.
  *
  *   g4-notes            the Notes window (the one already open, if there is one)

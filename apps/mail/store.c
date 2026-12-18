@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The local cache: one SQLite file, ~/.local/share/g4linux/mail/cache.db, readable
  * only by its owner. It keeps each folder's message headers (for the list, search and
  * threads) and the messages read recently (the last 300, so going back to one is

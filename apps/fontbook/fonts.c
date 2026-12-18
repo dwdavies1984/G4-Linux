@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The fonts: fontconfig's list of them (outline fonts only: the X server's old bitmap
  * fonts aren't for documents), by family.
  *

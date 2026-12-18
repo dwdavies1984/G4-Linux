@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The Mac as a whole, for the panels under the table: the processor (/proc/stat,
  * /proc/loadavg), memory (/proc/meminfo, compressed memory from zram, and pressure
  * from /proc/pressure/memory where the kernel has it), the disks (/proc/diskstats),

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Music (g4-music): G4 Linux's music player and internet radio.
 PREFIX ?= /usr
 DESTDIR ?=

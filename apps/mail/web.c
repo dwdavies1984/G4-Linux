@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* web.c: Mail's HTML view (web.h), WebKit's: a module of its own, g4-mail-web.so, loaded
  * the first time an HTML message is shown. JavaScript off (page scripts never run), a
  * private, forgetful web context, and a content filter that blocks everything from the

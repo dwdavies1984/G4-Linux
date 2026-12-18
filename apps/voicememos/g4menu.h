@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4menu.h: a program's menus for the menu bar, from a table. g4-shell shows them, as the Mac's menu bar:
  * GTK exports a GtkApplication's menus over D-Bus (org.gtk.Menus), and g4-settingsd tells GTK the shell
  * shows them (the XSETTINGS Gtk/ShellShowsAppMenu and Gtk/ShellShowsMenubar). Under another desktop,

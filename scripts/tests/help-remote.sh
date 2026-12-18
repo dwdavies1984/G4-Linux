@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # A remote help session end to end, with nothing on the internet: the help service
 # (site/api/help, served by help-server.mjs with stand-ins for Redis and Blob), the
 # Mac's agent (installer/g4-help-agent, run as root in the PowerPC build root) and

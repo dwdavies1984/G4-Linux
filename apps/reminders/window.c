@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Reminders' window, laid out as the Mac's: on the left the search, the four smart
  * lists as tiles (Today, Scheduled, All, Flagged) and My Lists; on the right the list's
  * name, big and in its colour, and its reminders, each with a round checkbox, its

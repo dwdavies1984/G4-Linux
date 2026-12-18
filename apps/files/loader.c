@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Loader: a folder's contents read with GIO into a GtkTreeStore, and kept in step.
  *
  * Reading is g_file_enumerate_children_async in batches of 256, so a folder of

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-text: G4 Linux's Text (GTK 3 and GtkSourceView 4).
 #   make && make DESTDIR=... install
 

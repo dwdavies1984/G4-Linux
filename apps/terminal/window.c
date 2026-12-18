@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Terminal's windows and tabs. */
 #include "terminal.h"
 

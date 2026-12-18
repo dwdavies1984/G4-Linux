@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-videos: G4 Linux's Videos (GTK 3, libmpv).
 #   make && make DESTDIR=... install
 

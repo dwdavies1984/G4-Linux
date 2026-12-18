@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The picture on show: fitted to the window or zoomed, dragged about when it is bigger
  * than the window, turned in quarter turns; a moving GIF plays.
  *

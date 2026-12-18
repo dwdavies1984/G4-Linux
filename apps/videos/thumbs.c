@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Thumbnails of videos, in the freedesktop.org cache that Files and Photos use
  * (~/.cache/thumbnails/normal and large, named by the MD5 of the file's URI, saying its
  * URI and time), so anything that shows thumbnails finds these too.

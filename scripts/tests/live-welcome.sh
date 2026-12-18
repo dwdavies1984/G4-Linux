@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # The live disc's desktop, in the preview: the window that offers to install, the
 # G4 menu's "Install G4 Linux…", and the installer opening from the window's button.
 # Run in the VM, with the preview mounted; look at out/screens/live/.

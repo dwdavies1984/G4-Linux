@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * The Songs list (columns to sort by, rows in white and pale blue, the song playing
  * in bold with a speaker beside it) and the Albums grid (each album's cover, title

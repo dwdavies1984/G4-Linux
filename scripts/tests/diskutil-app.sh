@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Disk Utility (apps/diskutil) in the forge VM (x86-64), on a headless screen, with
 # image files only: never a real disk. "USB sticks" are files in /tmp/g4du/sticks,
 # attached as loop devices through udisks (so they're the test user's); the test builds
@@ -112,5 +113,5 @@ stop)
 log)
 	cat $T/app.log ;;
 *)
-	sed -n '2,20p' "$0" ;;
+	sed -n '3,21p' "$0" ;;
 esac

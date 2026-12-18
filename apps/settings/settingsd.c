@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-settingsd: System Settings' choices that X forgets at logout, applied at each
  * login and kept applied while the session lasts (g4-session starts it):
  *

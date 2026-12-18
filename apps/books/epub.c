@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* An EPUB, read: a zip (libarchive) holding META-INF/container.xml, which names the
  * package (OPF): its metadata (title, author, identifier, cover), its manifest (every
  * file, by id), its spine (the chapters in order), and its table of contents (EPUB 3's

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* talk.h: how g4-polkit-agent and its window, g4-polkit-dialog, talk. In lines, over the
  * dialog's standard input and output (pipes only the two hold): a word, and for some
  * words a value in base64, so that nothing in a value can break a line.

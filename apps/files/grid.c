@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Icons view: a grid drawn here rather than a GtkIconView, which measures every
  * item's text on each change and so slows to a crawl with thousands of files on a
  * G4. The grid has fixed cells: laying it out costs nothing, and only what is on

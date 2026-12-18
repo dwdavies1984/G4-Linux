@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Files: G4 Linux's file browser. Shared types and functions.
  *
  * One GtkTreeStore per folder shown (a column per folder in the Columns view) holds

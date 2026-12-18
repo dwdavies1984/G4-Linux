@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # System Settings' screenshots for out/settings/: each pane on the 12-inch's 1024 x 768,
 # in its g4-wm window, and a few moments (search, the keep question, a refused password).
 # First: settings-app.sh build, root, polkit-on; settings-displays.sh start (for two screens).

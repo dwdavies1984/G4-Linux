@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-polkit-agent: G4 Linux's password prompt for administrators' tasks (polkit), and
 # g4-polkit-dialog, its window: the agent (GLib and polkit-agent-1, no GTK) runs all
 # session; the dialog (GTK) only while someone is being asked.

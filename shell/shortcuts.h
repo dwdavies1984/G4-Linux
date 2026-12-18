@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * shortcuts.h: the keyboard shortcuts (g4-shell). Included by g4-shell.c after capture.h.
  *

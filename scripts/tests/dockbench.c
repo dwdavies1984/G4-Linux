@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* dockbench: what a frame of the Dock's magnification costs g4-shell and the X server,
  * drawn the way g4-shell draws it, and other ways, into a 32-bit X pixmap off the
  * screen (nothing appears, nothing of the desktop is touched):

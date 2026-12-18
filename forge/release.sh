@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Make a G4 Linux release in out/release/VERSION, ready for GitHub: the public
 # CD and its checksums, every package in the public image ready-built and
 # signed (Software Update installs only these), the package settings they

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* screentruth: is what the compositor shows each window's real picture? For SECONDS it
  * reads, again and again, the screen where a window is (the root window's contents:
  * with Composite, only the compositor draws there, so this is what's on the screen)

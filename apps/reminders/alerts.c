@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Reminders' alerts: at each reminder's time, a notification (through
  * org.freedesktop.Notifications, which G4 Linux's menu bar shows) with buttons to mark
  * it done or be reminded in an hour; a click opens Reminders at it.

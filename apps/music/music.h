@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * Music: G4 Linux's music player and internet radio, in the spirit of the iTunes of
  * the G4's day. Shared declarations for its parts:

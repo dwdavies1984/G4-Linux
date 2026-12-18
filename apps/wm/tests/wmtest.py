@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """g4-wm's tests: each starts a fresh Xvfb (:88) and g4-wm, does something a person or
 a program would, and checks the result with the properties the EWMH and ICCCM define
 (as xprop would show them) and the windows' geometry (as xwininfo would). Screenshots

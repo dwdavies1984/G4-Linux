@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Reminders: G4 Linux's reminders, in the spirit of the Mac's: lists with colours, the
  * smart lists (Today, Scheduled, All, Flagged), and reminders with a due date and
  * time, notes, a priority, a flag and subtasks.

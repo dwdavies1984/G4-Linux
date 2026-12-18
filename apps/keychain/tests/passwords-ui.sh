@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Passwords (g4-passwords) on the test desktop in the forge VM (shell-u27.sh's Xvfb :83, g4-wm,
 # g4-shell), with a scratch keychain: the list and its names, search, Show (the login password
 # asked; a stand-in for g4-lock-auth that knows only "pw"), Copy, Delete, the locked bar, Dark,

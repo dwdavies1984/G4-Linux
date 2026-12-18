@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The IMAP protocol (RFC 9051 and 3501), the part a mail program needs: logging in
  * (STARTTLS first where it isn't TLS from the start; AUTHENTICATE PLAIN or LOGIN,
  * only ever inside TLS), LIST with special-use folders and their counts, SELECT with

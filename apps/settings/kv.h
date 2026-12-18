@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* kv.h: key=value settings files that keep their comments and the lines they don't
  * know, for g4-lock's ~/.config/g4linux/lock and System Settings' own. GLib only. */
 #pragma once

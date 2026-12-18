@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Where a partition lies in a disk image with an Apple Partition Map:
 prints "OFFSET SIZE" in bytes for the partition named NAME (for losetup -o and
 --sizelimit), so tests can open the installed system without the host kernel

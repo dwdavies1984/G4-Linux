@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-calculator: G4 Linux's Calculator.
  *
  *   g4-calculator [--basic | --scientific | --programmer]

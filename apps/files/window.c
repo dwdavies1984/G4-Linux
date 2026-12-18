@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The window, as Catalina's Finder: the toolbar (back and forward, the four views,
  * Group By, the action menu, Tags, search), the tab bar, the sidebar (Favourites with
  * Recents, Locations, Tags), the views with the preview pane at their right, the path

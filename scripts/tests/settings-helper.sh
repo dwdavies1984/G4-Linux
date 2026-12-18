@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # System Settings' root helper through real pkexec and polkit, in the forge VM: each
 # action does what it should inside the pretend system, refuses what it shouldn't,
 # and pkexec asks polkit about the right action (the policy's exec.argv1).

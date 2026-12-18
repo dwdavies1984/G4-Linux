@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-setup: apply G4 Linux's settings to this machine.
 #
 #   g4-setup --image             everything, when the system image is made
@@ -242,7 +243,7 @@ update() {
 	say "done"
 }
 
-[ $# -gt 0 ] || { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# -gt 0 ] || { sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [ "$(id -u)" = 0 ] || die "run as root (sudo g4-setup ...)"
 while [ $# -gt 0 ]; do
 	case "$1" in

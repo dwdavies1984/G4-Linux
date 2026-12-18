@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Disk Utility (g4-diskutil) and its root helper (g4-diskutil-helper).
 #   make && make DESTDIR=... install
 # The polkit policy names the helper at /usr/libexec/g4-diskutil-helper: keep

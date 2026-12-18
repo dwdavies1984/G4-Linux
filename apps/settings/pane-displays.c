@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Displays: each screen's size and refresh rate (XRandR), an external screen mirrored
  * or beside the built-in one and where, the built-in screen's brightness, and the
  * night tint.

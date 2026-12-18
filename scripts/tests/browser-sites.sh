@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Open real web sites in G4 Linux's browser and report whether each page came up (its
 # title) or its renderer crashed; out/screens/sites/ has a picture of each.
 # usage: browser-sites.sh [-w SECONDS] URL...   (in the VM, with the preview mounted)
