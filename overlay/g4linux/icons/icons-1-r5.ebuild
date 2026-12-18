@@ -3,7 +3,8 @@
 #             (g4_replace); the build stops if a copy of a replaced picture is left. And
 #             Passwords (a key on its ring) and Sound Mixer (faders) in place of another
 #             program's keyhole-in-a-ring mark and a music note with a gear, the keyhole's
-#             one-colour glyphs too (g4_replace_files).
+#             one-colour glyphs too (g4_replace_files); Passwords' own name shows the key
+#             at every size, its small padlocks and keyhole tile too (g4_own_name).
 # icons-1-r4: G4 Linux's own Files, Browser and Mail (files/make-own-icons.py) in place of
 #             WhiteSur's Finder face, Safari compass and Mail, and their one-colour glyphs
 #             (g4_own_icons); the Dock's
@@ -152,6 +153,23 @@ g4_replace_files() {   # g4_replace_files WS OURS FILE...: as g4_replace, for th
 		G4_REPLACE[${sum%% *}]=${ours}
 	done
 }
+# g4_own_name WS OURS NAME: NAME shows files/OURS.svg at every size, in every folder (its
+# small fixed-size pictures too), where those pictures are other names' as well: each of
+# NAME's files becomes its own copy of ours, and the other names keep theirs. (The build
+# stops if another name links to one of NAME's files: that one would change too.)
+g4_own_name() {
+	local ws=$1 ours=$2 name=$3 f k=0
+	[[ -z $(find "${ws}" -type l \( -lname "${name}.svg" -o -lname "*/${name}.svg" \)) ]] ||
+		die "other names link to ${name}'s pictures now: look again"
+	while IFS= read -r -d '' f; do
+		rm -f "${f}" && cp "${FILESDIR}/${ours}.svg" "${f}" || die
+		k=$((k + 1))
+	done < <(find "${ws}" -name "${name}.svg" ! -path '*/scalable/*' ! -path '*/symbolic/*' -print0)
+	[[ ${k} -gt 0 ]] || die "WhiteSur has no small ${name}"
+	while IFS= read -r -d '' f; do
+		cmp -s "$(readlink -f "${f}")" "${FILESDIR}/${ours}.svg" || die "${f#${ws}/} doesn't show G4 Linux's own ${ours#g4-}"
+	done < <(find "${ws}" -name "${name}.svg" -print0)
+}
 g4_replace_all() {
 	local ws=$1 sum f n ours
 	# One pass over the whole theme: each file that is one of those pictures becomes ours.
@@ -191,6 +209,9 @@ g4_own_icons() {
 	g4_replace_files "${ws}" g4-passwords-symbolic status/symbolic/dialog-password-symbolic.svg apps/symbolic/seahorse-symbolic.svg
 	g4_replace "${ws}" g4-mixer multimedia-volume-control
 	g4_replace_all "${ws}"
+	# Passwords' (and the password prompt's) name at 16-32 pixels: WhiteSur's padlocks, and at
+	# 32 a link to the grey keyhole tile gtk-dialog-authentication shares. Those stay theirs.
+	g4_own_name "${ws}" g4-passwords dialog-password
 	# Files' own name, for anything that asks the theme for it.
 	ln -sf file-manager.svg "${ws}/apps/scalable/g4-files.svg" || die
 	# Files' and Browser's one-colour glyphs (menus, sidebars): the Finder's face and Safari's
