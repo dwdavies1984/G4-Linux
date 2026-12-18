@@ -1,0 +1,43 @@
+On a Mac, GRUB says nothing on the screen before its menu or while Linux loads.
+
+Open Firmware's console is the Mac's screen. "Welcome to GRUB!" stayed there while
+GRUB loaded its modules from the CD, and "Booting `G4 Linux: ...'" while it loaded
+Linux and the initramfs, before Linux's splash. Upstream already leaves the welcome
+out on EFI, for flicker-free boot; this leaves both out on Open Firmware.
+
+--- a/grub-core/kern/main.c
++++ b/grub-core/kern/main.c
+@@ -318,8 +318,9 @@
+ 
+   grub_boot_time ("After machine init.");
+ 
+-  /* This breaks flicker-free boot on EFI systems, so disable it there. */
+-#ifndef GRUB_MACHINE_EFI
++  /* This breaks flicker-free boot on EFI systems, so disable it there; and
++     on Open Firmware, where it stays on a Mac's screen while GRUB loads.  */
++#if !defined (GRUB_MACHINE_EFI) && !defined (GRUB_MACHINE_IEEE1275)
+   /* Hello.  */
+   grub_setcolorstate (GRUB_TERM_COLOR_HIGHLIGHT);
+   grub_printf ("Welcome to GRUB!\n\n");
+--- a/grub-core/normal/menu.c
++++ b/grub-core/normal/menu.c
+@@ -821,12 +821,19 @@
+ {
+   int *notify_boot = userdata;
+ 
++  /* Not on Open Firmware: the line stays on a Mac's screen while Linux loads
++     from the CD or disk, until its kernel takes the screen over.  */
++#ifndef GRUB_MACHINE_IEEE1275
+   if (*notify_boot)
+     {
+       grub_printf ("  ");
+       grub_printf_ (N_("Booting `%s'"), entry->title);
+       grub_printf ("\n\n");
+     }
++#else
++  (void) entry;
++  (void) notify_boot;
++#endif
+ }
+ 
+ /* Callback invoked when a default menu entry executed because of a timeout

@@ -1,0 +1,15 @@
+G4 Linux: the root service doesn't call an empty fstab an error. The live CD has no
+file systems in /etc/fstab (its system is the CD's, in RAM), and the "Remounting
+filesystems" step's fstabinfo said " * fstabinfo: empty fstab" on the screen under
+G4 Linux's quiet boot. With nothing listed there's nothing to remount, as before.
+--- a/init.d/root.in
++++ b/init.d/root.in
+@@ -63,7 +63,7 @@
+ 
+ 	ebegin "Remounting filesystems"
+ 	local mountpoint
+-	for mountpoint in $(fstabinfo); do
++	for mountpoint in $(fstabinfo 2>/dev/null); do
+ 		case "${mountpoint}" in
+ 			/*) # Don't remount swap etc.
+ 				mountinfo -q "${mountpoint}" && \

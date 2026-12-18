@@ -9,8 +9,8 @@
 #
 #   scripts/tests/boot-console.sh NAME --iso FILE [--minutes N]      a live CD
 #   scripts/tests/boot-console.sh NAME --disk FILE [--minutes N]     an installed disk
-#   scripts/tests/boot-console.sh NAME --firmware --iso FILE         the whole way: Open
-#        Firmware and GRUB on the screen (screenshots every 2 s at first), no serial console
+#   scripts/tests/boot-console.sh NAME --firmware --iso FILE|--disk FILE   the whole way:
+#        Open Firmware and GRUB on the screen (screenshots every 2 s at first), no serial console
 #
 # Writes out/boot/NAME/console.log (the console, as written), NAME/lines.txt (each line
 # once, with when it first came, that isn't the kernel's own banner) and NAME/shot-*.png.
@@ -48,7 +48,13 @@ if [ -n "$iso" ]; then
     QEMU+=(-kernel "$T/vmlinux" -initrd "$T/initramfs.xz")
   fi
 fi
-if [ -n "$disk" ]; then
+if [ -n "$disk" ] && [ "$firmware" = 1 ]; then
+  # An installed disk the whole way: Open Firmware starts GRUB from the disk's bootstrap
+  # partition, as scripts/qemu-cd.sh --from-disk does.
+  QEMU+=(-drive "file=$disk,format=raw,if=ide,index=0")
+  bootpart=$(parted -sm "$disk" print 2>/dev/null | awk -F: '$6 == "bootstrap" { print $1 }' | tail -n 1)
+  QEMU+=(-boot c -prom-env "boot-device=hd:${bootpart:-2},\\System\\Library\\CoreServices\\grub.elf")
+elif [ -n "$disk" ]; then
   # An installed disk: its own kernel, initramfs and GRUB's default entry, read from it.
   QEMU+=(-drive "file=$disk,format=raw,if=ide,index=0")
   loop=$(sudo losetup -fP --show -r "$disk")

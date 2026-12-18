@@ -1,0 +1,88 @@
+G4 Linux: prom_init writes nothing to Open Firmware's console under "quiet".
+
+On a Mac, Open Firmware's console is the screen: with "quiet", the kernel's first
+words ("OF stdout device is", "Preparing to boot Linux version ...", the memory
+layout, "Quiescing Open Firmware ...", "Booting Linux via __start() ...") stayed on
+the screen until the graphics driver took over. A panic's reason is still written.
+--- a/arch/powerpc/kernel/prom_init.c
++++ b/arch/powerpc/kernel/prom_init.c
+@@ -202,6 +202,12 @@
+ 
+ static char __prombss prom_cmd_line[COMMAND_LINE_SIZE];
+ 
++/*
++ * "quiet" on the command line: write nothing to Open Firmware's console, which
++ * on a Mac is the screen, but a panic's reason.
++ */
++static bool __prombss prom_quiet;
++
+ static unsigned long __prombss prom_memory_limit;
+ 
+ static unsigned long __prombss alloc_top;
+@@ -448,7 +454,7 @@
+ {
+ 	const char *p, *q;
+ 
+-	if (prom.stdout == 0)
++	if (prom.stdout == 0 || prom_quiet)
+ 		return;
+ 
+ 	for (p = msg; *p != 0; p = q) {
+@@ -510,6 +516,9 @@
+ 	long vs;
+ 	int n = 0;
+ 
++	if (prom_quiet)
++		return;
++
+ 	va_start(args, format);
+ 	for (p = format; *p != 0; p = q) {
+ 		for (q = p; *q != 0 && *q != '\n' && *q != '%'; ++q)
+@@ -631,6 +640,7 @@
+ 
+ static void __init __attribute__((noreturn)) prom_panic(const char *reason)
+ {
++	prom_quiet = false;
+ 	prom_print(reason);
+ 	/* Do not call exit because it clears the screen on pmac
+ 	 * it also causes some sort of double-fault on early pmacs */
+@@ -2294,6 +2304,31 @@
+ #define prom_find_mmu()
+ #endif
+ 
++/*
++ * Look for "quiet" in the boot arguments before anything is written to Open
++ * Firmware's console. (early_cmdline_parse() reads them again, later.)
++ */
++static void __init prom_check_quiet(void)
++{
++	const char *p = prom_cmd_line;
++	int l;
++
++	if (IS_ENABLED(CONFIG_CMDLINE_FORCE) || (long)prom.chosen <= 0)
++		return;
++	l = prom_getprop(prom.chosen, "bootargs", prom_cmd_line, COMMAND_LINE_SIZE - 1);
++	if (l < 0)
++		l = 0;
++	if (l > COMMAND_LINE_SIZE - 1)
++		l = COMMAND_LINE_SIZE - 1;
++	prom_cmd_line[l] = 0;
++	while ((p = prom_strstr(p, "quiet")) != NULL) {
++		if ((p == prom_cmd_line || p[-1] == ' ') && (p[5] == 0 || p[5] == ' '))
++			prom_quiet = true;
++		p += 5;
++	}
++	prom_cmd_line[0] = 0;
++}
++
+ static void __init prom_init_stdout(void)
+ {
+ 	char *path = of_stdout_device;
+@@ -3289,6 +3324,7 @@
+ 	/*
+ 	 * Init prom stdout device
+ 	 */
++	prom_check_quiet();
+ 	prom_init_stdout();
+ 
+ 	prom_printf("Preparing to boot %s", linux_banner);
