@@ -61,6 +61,8 @@
 #include <unistd.h>
 
 #define X_START_SECONDS 60       /* a G4 with a slow disk can take a while */
+#define X_START_MAX_SECONDS 300  /* ...and longer while it is still working (cold caches, a slow G4) */
+#define X_PROGRESS_SECONDS 15    /* past X_START_SECONDS, how often it must have done some work */
 #define X_RESET_SECONDS 30
 #define CHECK_SECONDS 120        /* the longest a password check may take */
 #define FAST_SECONDS 30          /* a failure sooner than this after starting is a quick one */
@@ -155,6 +157,30 @@ static int wait_event(int fd, int ms)
 	int r = poll(p, fd >= 0 ? 2 : 1, ms);
 	handle_signals();
 	return r > 0 && fd >= 0 && (p[1].revents & (POLLIN | POLLHUP | POLLERR));
+}
+
+/* How much work a process has done: its CPU time in clock ticks and its major page faults
+ * (pages read from disk), from /proc; -1 if it's gone. */
+static long long cpu_ticks(pid_t pid)
+{
+	char path[64], buf[1024];
+	snprintf(path, sizeof path, "/proc/%d/stat", (int)pid);
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return -1;
+	ssize_t n = read(fd, buf, sizeof buf - 1);
+	close(fd);
+	if (n <= 0)
+		return -1;
+	buf[n] = 0;
+	char *p = strrchr(buf, ')');      /* the name may hold spaces: count fields after it */
+	if (!p)
+		return -1;
+	unsigned long long maj = 0, ut = 0, st = 0;
+	/* after ")": state(3) ppid pgrp session tty tpgid flags minflt cminflt majflt(12) cmajflt utime(14) stime(15) */
+	if (sscanf(p + 1, " %*c %*d %*d %*d %*d %*d %*u %*u %*u %llu %*u %llu %llu", &maj, &ut, &st) != 3)
+		return -1;
+	return (long long)(ut + st + maj);   /* CPU time, and pages read from disk: work either way */
 }
 
 static int ms_until(double t)
@@ -330,9 +356,35 @@ static bool x_start(void)
 	int len = snprintf(text, sizeof text, "%d\n", (int)pid);
 	if (!write_file(SERVER_PID, text, len, 0600, 0, 0))
 		say("can't write %s: %s", SERVER_PID, strerror(errno));
-	double until = now() + X_START_SECONDS;
+	/* Wait X_START_SECONDS; past that, keep waiting while the server is still working (it
+	 * used the CPU or read from disk in the last X_PROGRESS_SECONDS), up to X_START_MAX_SECONDS. A server
+	 * stuck in a driver uses none and is restarted as before; one starting slowly from
+	 * cold caches, on a slow G4 or under emulation, is no longer killed mid-start. */
+	double start = now(), until = start + X_START_SECONDS - X_PROGRESS_SECONDS;
+	double hard = start + X_START_MAX_SECONDS;
+	/* (a first look X_PROGRESS_SECONDS before the limit, to compare the next with) */
 	while (!x_ready && xsrv.pid && !stopping && now() < until)
 		wait_event(-1, ms_until(until));
+	long long ticks = xsrv.pid ? cpu_ticks(xsrv.pid) : -1;
+	until = start + X_START_SECONDS;
+	bool said = false;
+	for (;;) {
+		while (!x_ready && xsrv.pid && !stopping && now() < until)
+			wait_event(-1, ms_until(until));
+		if (x_ready || !xsrv.pid || stopping || now() >= hard)
+			break;
+		long long t = cpu_ticks(xsrv.pid);
+		if (t < 0 || ticks < 0 || t == ticks)
+			break;                     /* gone, or no work since the last look: stuck */
+		if (!said) {
+			say("the X server isn't ready after %d seconds but is still working: waiting", X_START_SECONDS);
+			said = true;
+		}
+		ticks = t;
+		until = now() + X_PROGRESS_SECONDS;
+		if (until > hard)
+			until = hard;
+	}
 	if (x_ready) {
 		say("the X server is ready (%s on %s)", conf.x_server, conf.display);
 		return true;
@@ -342,7 +394,7 @@ static bool x_start(void)
 		ended_how(how, sizeof how, xsrv.status);
 		say("the X server stopped as it started (%s): see its log, /var/log/Xorg.0.log", how);
 	} else if (!stopping) {
-		say("the X server wasn't ready after %d seconds", X_START_SECONDS);
+		say("the X server wasn't ready after %d seconds", (int)(now() - start + 0.5));
 	}
 	x_stop();
 	return false;
