@@ -65,6 +65,9 @@ done
 # As slow as a G4: its first frame drawn in 0.6 s; and slower than the wait (1.5 s).
 try "a GTK program whose first frame takes 0.6 s" $T/gtkslow 600
 try "a GTK program whose first frame takes 1.5 s" $T/gtkslow 1500
+# 32-bit (an app with a glass sidebar: g4-wm gives it no colour of its own), as slow.
+try "a 32-bit GTK program whose first frame takes 0.6 s" $T/gtkslow 600 rgba
+try "a 32-bit GTK program whose first frame takes 1.5 s" $T/gtkslow 1500 rgba
 command -v xterm >/dev/null && try "xterm (no GTK)" xterm -geometry 70x20+150+120
 NODRAW=1 try "a program that never draws (it must show)" $T/xnodraw 6
 [ -z "$NOCOMP" ] && grep -E "trace [0-9.]+ shown " $T/comp.log | sed 's/^g4-compositor: trace [0-9.]* /   compositor: /' | tail -20

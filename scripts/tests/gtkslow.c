@@ -3,10 +3,11 @@
  * gtkslow: a GTK program whose first frame takes as long as a G4's might (for
  * scripts/tests/compositor-firstframe.sh): its window, then MS milliseconds drawing it.
  * Until that frame is done its window must show the window's colour, never the wallpaper.
- *   gtkslow MS
+ *   gtkslow MS [rgba]     rgba: a 32-bit window, as an app with a glass sidebar has
  */
 #include <gtk/gtk.h>
 #include <stdlib.h>
+#include <string.h>
 
 static int first_ms;
 
@@ -27,6 +28,11 @@ int main(int argc, char **argv)
 	gtk_init(&argc, &argv);
 	first_ms = argc > 1 ? atoi(argv[1]) : 600;
 	GtkWidget *win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	if (argc > 2 && !strcmp(argv[2], "rgba")) {
+		GdkVisual *v = gdk_screen_get_rgba_visual(gdk_screen_get_default());
+		if (v) gtk_widget_set_visual(win, v);
+		gtk_widget_set_app_paintable(win, TRUE);
+	}
 	gtk_window_set_title(GTK_WINDOW(win), "Slow");
 	gtk_window_set_default_size(GTK_WINDOW(win), 520, 380);
 	GtkWidget *da = gtk_drawing_area_new();

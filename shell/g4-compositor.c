@@ -111,6 +111,10 @@ typedef struct Win {
 	double first_until;        /* new: not shown until its program has drawn (or until then at most) */
 	double first_since;        /* ...since it was mapped */
 	XSyncCounter first_frames; /* ...a GTK program's frames, counted (frame_counter): its first drawn when even */
+	int unpainted;             /* shown, its program's first frame not yet drawn: its colour drawn there (backing) */
+	double unpainted_since;
+	int ux, uy, uw, uh;        /* its program's window, in its own picture */
+	float urgb;                /* ...and the window's colour (Light or Dark), grey */
 	int hold_cw, hold_ch;      /* ...and that window's size */
 	long hold_drawn;           /* ...and how much of it it has drawn so far (pixels, summed) */
 	int icon[4];               /* where the Genie goes: the Dock icon */
@@ -1444,7 +1448,24 @@ static void draw_at(Win *w, float x, float y, float scale, float alpha)
 		quad(x, y, ww, hh, 0, 0, w->tw, w->th);
 	}
 	glEnd();
-	if (solid && glass) {
+	if (w->unpainted) {
+		/* Its program hasn't drawn its first frame: the window's own colour there (and the
+		 * frost under its glass), not what X left in it, which was what was behind it. */
+		glDisable(GL_TEXTURE_RECTANGLE_ARB);
+		if (alpha < 0.999f) { glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); }
+		float c = w->urgb * alpha * tint;
+		glColor4f(c, c, c, alpha);
+		glBegin(GL_QUADS);
+		glVertex2f(x + w->ux * scale, y + w->uy * scale);
+		glVertex2f(x + (w->ux + w->uw) * scale, y + w->uy * scale);
+		glVertex2f(x + (w->ux + w->uw) * scale, y + (w->uy + w->uh) * scale);
+		glVertex2f(x + w->ux * scale, y + (w->uy + w->uh) * scale);
+		glEnd();
+		if (glass) draw_frost(w, x, y, scale, alpha, R);
+		textured(w->tex);
+		glColor4f(alpha * tint, alpha * tint, alpha * tint, alpha);
+	}
+	if (solid && glass && !w->unpainted) {
 		/* (Before the corners: they're drawn over the frost, through their masks.) */
 		glDisable(GL_TEXTURE_RECTANGLE_ARB);
 		draw_frost(w, x, y, scale, 1, R);
@@ -3003,7 +3024,7 @@ static int animating(double t)
 {
 	if (cube.on || spin.on || expo.on) return 1;
 	for (Win *w = wins; w; w = w->next)
-		if (w->anim || w->wob || w->hold_until > 0 || w->first_until > 0) return 1;
+		if (w->anim || w->wob || w->hold_until > 0 || w->first_until > 0 || w->unpainted) return 1;
 	(void)t;
 	return 0;
 }
@@ -3414,6 +3435,18 @@ static void start_anim(Win *w, int kind, double dur)
  * they've drawn most of it. At most this long, so a slow program still appears (with
  * g4-wm's window colour in it, not the wallpaper): */
 #define FIRST_WAIT_FRAMES 1.0     /* a GTK program, drawing its first frame */
+static double first_wait_frames(void)
+{
+	static double v = -1;
+	if (v < 0) v = getenv("G4_FIRST_WAIT") ? atof(getenv("G4_FIRST_WAIT")) : FIRST_WAIT_FRAMES;   /* (tests) */
+	return v;
+}
+static int backing_on(void)
+{
+	static int v = -1;
+	if (v < 0) v = !(getenv("G4_FIRST_BACKING") && !strcmp(getenv("G4_FIRST_BACKING"), "0"));   /* (tests) */
+	return v;
+}
 #define FIRST_WAIT 0.25           /* any other */
 static int have_sync;
 
@@ -3504,7 +3537,13 @@ static void on_map(Win *w)
 		w->drawn_at = 0;
 		w->first_frames = frame_counter(w->client);
 		w->first_since = now();
-		w->first_until = w->first_since + (w->first_frames ? FIRST_WAIT_FRAMES : FIRST_WAIT);
+		w->first_until = w->first_since + (w->first_frames ? first_wait_frames() : FIRST_WAIT);
+		w->unpainted = 0;
+		{   /* (Where its program's window is in it, for the backing.) */
+			int cx = 0, cy = 0; Window child;
+			XTranslateCoordinates(dpy, w->client, w->id, 0, 0, &cx, &cy, &child);
+			w->ux = cx; w->uy = cy; w->uw = w->hold_cw; w->uh = w->hold_ch;
+		}
 	} else if (w->managed && !w->shown_once && fx.fade && !cube.on && !was_hidden && here(w)) {
 		start_anim(w, A_OPEN, 0.22);
 	}
@@ -3535,12 +3574,24 @@ static void on_unmap(Win *w)
 static void settle_first(double t)
 {
 	for (Win *w = wins; w; w = w->next) {
+		if (w->unpainted && (first_frame_drawn(w->first_frames) || t - w->unpainted_since > 5 || !w->mapped)) {
+			trace("painted %lx %.0f ms after it was shown", w->id, (t - w->unpainted_since) * 1000);
+			w->unpainted = 0;
+			damage_win(w);
+		}
 		if (w->first_until <= 0) continue;
 		int ready = w->first_frames ? first_frame_drawn(w->first_frames) : (w->drawn_at > 0 && t - w->drawn_at > 0.05);
 		if (t < w->first_until && !ready) continue;
 		w->first_until = 0;
 		trace("shown %lx after %.0f ms (%s)", w->id, (t - w->first_since) * 1000,
 		      !ready ? "waited long enough" : w->first_frames ? "its first frame is drawn" : "its program has drawn");
+		/* A GTK program not yet done with its first frame: shown all the same, with the
+		 * window's own colour where its program's window is till that frame is drawn. */
+		if (!ready && w->first_frames && backing_on() && w->uw > 0 && w->uh > 0) {
+			w->unpainted = 1;
+			w->unpainted_since = t;
+			w->urgb = glass_dark() ? 0x32 / 255.0f : 0xec / 255.0f;
+		}
 		if (w->hold_damage) { XDamageDestroy(dpy, w->hold_damage); w->hold_damage = 0; }
 		if (w->mapped && fx.fade && !cube.on && here(w)) start_anim(w, A_OPEN, 0.22);
 		damage_win(w);
@@ -4490,6 +4541,7 @@ int main(int argc, char **argv)
 			 * (nothing else may come to wake this); a GTK program's count looked at
 			 * meanwhile, as it says nothing when it changes. */
 			if (w->first_until > 0) due = fmin(due, w->first_frames ? fmin(w->first_until, now() + 0.015) : w->first_until + 0.001);
+			if (w->unpainted) due = fmin(due, now() + 0.015);
 			if (w->hold_until > 0) due = fmin(due, w->hold_until + 0.001);
 			/* A window that just stopped moving: its picture is due once it settles. */
 			if (w->dmg && w->moved_at > 0) {
