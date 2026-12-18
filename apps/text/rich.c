@@ -50,6 +50,7 @@ struct Rich {
 	GtkTextView *view;
 	GtkTextBuffer *buf;
 	GtkWidget *bar, *ruler;
+	GtkWidget *holder;                  /* the bar in a clip that asks for none of its width (rich_bar) */
 	GtkWidget *family, *face, *size, *fg_btn, *bg_btn, *fg_swatch, *bg_swatch, *bold, *italic, *underline;
 	GtkWidget *align[4], *spacing_label;
 	GPtrArray *families;            /* the font families in the family pop-up, interned */
@@ -1457,7 +1458,26 @@ Rich *rich_new(GtkTextView *view, void (*changed)(gpointer), gpointer data)
 	return r;
 }
 
-GtkWidget *rich_bar(Rich *r) { return r->bar; }
+/* The format bar, in a holder that asks for its natural width but none as its least: the window may
+ * then be narrower than the whole bar (two windows side by side on a 1024-pixel screen, as g4-wm tiles
+ * them), and the bar's end is cut off rather than the window held wide. */
+GtkWidget *rich_bar(Rich *r)
+{
+	if (!r->holder) {
+		GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
+		gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
+		gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(sw), TRUE);
+		gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(sw), GTK_SHADOW_NONE);
+		gtk_style_context_add_class(gtk_widget_get_style_context(sw), "bar-holder");
+		GtkWidget *vp = gtk_viewport_new(NULL, NULL);
+		gtk_viewport_set_shadow_type(GTK_VIEWPORT(vp), GTK_SHADOW_NONE);
+		gtk_container_add(GTK_CONTAINER(vp), r->bar);
+		gtk_container_add(GTK_CONTAINER(sw), vp);
+		gtk_widget_show_all(sw);
+		r->holder = sw;
+	}
+	return r->holder;
+}
 GtkWidget *rich_ruler(Rich *r) { return r->ruler; }
 
 /* Done with: the window has gone (its bar and ruler with it), or with plain the document
@@ -1474,7 +1494,7 @@ void rich_free(Rich *r, gboolean plain)
 		GtkTextIter s, e;
 		gtk_text_buffer_get_bounds(r->buf, &s, &e);
 		set_kind(r, &s, &e, NULL, NULL);
-		gtk_widget_destroy(r->bar);
+		gtk_widget_destroy(r->holder ? r->holder : r->bar);
 		gtk_widget_destroy(r->ruler);
 	}
 	g_ptr_array_free(r->families, TRUE);

@@ -997,6 +997,15 @@ static void rich_on(Doc *d)
 		g_printerr("g4-text: the format bar and ruler made in %d ms\n", (int)((g_get_monotonic_time() - t0) / 1000));
 	gtk_box_pack_start(GTK_BOX(d->top), rich_bar(d->rich), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(d->top), rich_ruler(d->rich), FALSE, FALSE, 0);
+	/* A new window opens wide enough for the whole format bar; it may still be made narrower (the bar
+	 * then cut off at its end, rich_bar), as when g4-wm tiles two windows side by side. */
+	if (!gtk_widget_get_mapped(GTK_WIDGET(d->win))) {
+		int min, nat, w, h;
+		gtk_widget_get_preferred_width(rich_bar(d->rich), &min, &nat);
+		gtk_window_get_default_size(d->win, &w, &h);
+		if (nat > w)
+			gtk_window_set_default_size(d->win, nat, h);
+	}
 	gtk_widget_set_visible(rich_ruler(d->rich), d->ruler);
 	frame_style(d);
 	doc_apply(d);
@@ -2282,6 +2291,7 @@ static const char base_css[] =
 	".g4text .status { padding: 2px 10px 3px; }\n"
 	/* the ruler, under the format bar */
 	".g4text .ruler { background-color: @g4_toolbar; border-bottom: 1px solid @g4_toolbar_line; }\n"
+	".g4text .bar-holder, .g4text .bar-holder viewport { background: none; border: none; box-shadow: none; }\n"
 	".g4text .format-bar { padding: 0 8px; }\n"
 	".g4text .format-bar button { padding: 0 6px; }\n"
 	".g4text .format-bar combobox button.combo { padding: 0 4px 0 8px; }\n"
