@@ -1,5 +1,8 @@
 # 7.3.9: Linux 7.3.9 (511 fixes upstream, FireWire's build_tree use-after-free among them),
 #     with G4 Linux's patches 0001-0009 (0009 is upstream's 91b0c2dc7d3b, not yet in a stable).
+# 7.3.9-r1 (G4 Linux 27): the desktops' drivers as modules (35-desktops.config), file
+#     capabilities kept (EXT4_FS_SECURITY, SQUASHFS_XATTR), and a second flavour,
+#     g4linux-kernel-smp, for the dual Power Macs.
 # r7: the root cause of r6's oops: a fence found already passed let go of its channel (0009).
 #     And each revision is now its own kernel (7.3.8-g4linux-r7) in its own slot, so an
 #     update keeps the one before in GRUB's menu, as a new version always did.
