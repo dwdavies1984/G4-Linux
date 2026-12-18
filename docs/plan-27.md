@@ -138,6 +138,8 @@ Dylan wants G4 Linux 27 to look and work like macOS 10.15 Catalina, "a nice vers
 
 **Where Tasman stands (18 December):** the desktop and about thirty apps of G4 Linux's own are built and committed, every effect runs at or near 30 fps on the 12-inch, and the disc is about 470 MB. Left: tests with Dylan at the PowerBook (keychain and login, lock screen, sleep, the vblank kernel), the full disc built and installed (emulated, then real), the update from 2026.12.5, other G4s through testers, the platform items above, and the launch (website, notes, film).
 
+**How people get Tasman (Dylan, 18 December):** a fresh install from the CD only. There is no in-place update from 2026.12.x and no keep-my-files installer path; in-place updates through Software Update start from 27 onward. G4 Linux's own code is GPL-2.0-or-later (kernel patches GPL-2.0-only).
+
 ## 4. The performance pass: a release gate (the user's call, 17 December)
 
 Before Tasman is released, once everything is built and working, every app and every part of the desktop gets measured and trimmed. A fast desktop is the sum of every small program, applet and daemon that runs, so the whole set is checked. This runs on the 12" PowerBook (1 GHz, 1.25 GB): the slowest common G4, so others only do better. A Mac mini with a Radeon 9200 is checked too, for the graphics.
