@@ -82,8 +82,21 @@ if [ -z "$LIB" ] || [ -z "$CHECK" ]; then echo "     (no GRUB tools here: skippe
 	[ "$(echo "$out" | grep -c 'menuentry ')" = 3 ] && echo "$out" | grep -q "g4linux.graphics=nogl" && echo "$out" | grep -q "g4linux.graphics=noeffects" &&
 		ok "three entries: safe, nogl, noeffects" || no "entries: $(echo "$out" | grep -c 'menuentry ')"
 	echo "$out" | grep -q "search --no-floppy" && ok "each finds its disk first" || no "no search line"
+	# A Mac mini (its device tree's model): a fourth entry, for a DVI screen that stays dark.
+	mkdir -p "$T/dt-mini"; printf 'PowerMac10,1\0' > "$T/dt-mini/model"
+	mini=$(pkgdatadir="$T/lib" G4_BOOT="$T/boot" G4_DT="$T/dt-mini" GRUB_DEVICE=/dev/sda3 GRUB_DEVICE_BOOT=/dev/sda3 \
+		GRUB_CMDLINE_LINUX_DEFAULT="quiet splash logo.nologo radeon.agpmode=-1 vt.global_cursor_default=0" sh branding/system/41_g4linux)
+	echo "$mini" > "$T/41-mini.cfg"
+	"$CHECK" "$T/41-mini.cfg" && [ "$(echo "$mini" | grep -c 'menuentry ')" = 4 ] &&
+		echo "$mini" | grep -q "linux /boot/vmlinux-7.3.9-g4linux root=/dev/sda3 ro .* video=DVI-I-1:D radeon.tv=0" &&
+		ok "a Mac mini: a fourth entry, the DVI port's digital output forced" || no "the Mac mini's entry: $(echo "$mini" | grep -c 'menuentry ')"
+	mkdir -p "$T/dt-pb"; printf 'PowerBook6,2\0' > "$T/dt-pb/model"
+	pb=$(pkgdatadir="$T/lib" G4_BOOT="$T/boot" G4_DT="$T/dt-pb" GRUB_DEVICE=/dev/sda3 GRUB_DEVICE_BOOT=/dev/sda3 \
+		GRUB_CMDLINE_LINUX_DEFAULT="quiet splash logo.nologo radeon.agpmode=-1 vt.global_cursor_default=0" sh branding/system/41_g4linux)
+	[ "$pb" = "$out" ] && ok "the 12-inch PowerBook: the same three entries as before" || no "the 12-inch's submenu changed"
 	"$CHECK" live/cd/grub.cfg && ok "the CD's menu is GRUB script GRUB reads" || no "the CD's grub.cfg doesn't check"
 	[ "$(grep -c 'g4linux.graphics=' live/cd/grub.cfg)" -ge 4 ] && ok "the CD's Graphics submenu: safe (twice), nogl, noeffects" || no "the CD's entries"
+	grep -q 'video=DVI-I-1:D radeon.tv=0' live/cd/grub.cfg && ok "the CD's Graphics submenu: the Mac mini's DVI entry" || no "the CD has no Mac mini DVI entry"
 fi
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

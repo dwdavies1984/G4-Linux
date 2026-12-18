@@ -11,6 +11,13 @@
 #                        no effects (nouveau.modeset=0 radeon.modeset=0 =safe)
 #   Without 3D           the chip's driver for 2D only, no effects (=nogl)
 #   Without effects      the desktop without the compositor's effects (=noeffects)
+#
+# and on a Mac mini only:
+#
+#   Mac mini: a DVI screen that stays dark
+#                        the DVI port's digital output turned on whatever the screen
+#                        says (video=DVI-I-1:D), no TV output sharing the port's analog
+#                        converter (radeon.tv=0)
 set -e
 prefix="/usr"
 exec_prefix="/usr"
@@ -42,4 +49,7 @@ echo "submenu 'Graphics (if the screen goes wrong)' \$menuentry_id_option 'g4lin
 entry "Safe graphics: Open Firmware's screen, no 3D, no effects" safe "nouveau.modeset=0 radeon.modeset=0 g4linux.graphics=safe"
 entry "Without 3D: the graphics chip for 2D only, no effects" nogl "g4linux.graphics=nogl"
 entry "Without effects" noeffects "g4linux.graphics=noeffects"
+case "$({ tr -d '\0' < "${G4_DT:-/proc/device-tree}/model"; } 2>/dev/null)" in
+	PowerMac10,*) entry "Mac mini: a DVI screen that stays dark" dvi "video=DVI-I-1:D radeon.tv=0" ;;
+esac
 echo "}"

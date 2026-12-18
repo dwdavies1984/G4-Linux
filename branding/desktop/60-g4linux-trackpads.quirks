@@ -1,0 +1,37 @@
+# G4 Linux: libinput's settings for the trackpads of the 2005 PowerBooks and iBook G4
+# (USB, the kernel's appletouch driver), installed as
+# /usr/share/libinput/60-g4linux-trackpads.quirks. docs/models.md has the matrix.
+#
+# Every earlier G4 laptop's trackpad is an ADB one, which libinput sees as a plain
+# mouse: nothing here can match it, and the 12-inch PowerBook of 2003 (PowerBook6,2)
+# has neither of the devices below.
+#
+# Mac OS X's "Ignore accidental trackpad input" is libinput's disable-while-typing,
+# which pairs a trackpad only with a keyboard it knows to be built in. libinput's own
+# entry for Apple's internal keyboards goes by a later Mac's name for it, so the 2005
+# PowerBooks' USB keyboard counted as an external one and typing never paused the
+# trackpad (palms on it moved the pointer, and tapped). Match it by its USB ids:
+# 05ac:020e and 020f (February 2005), 0214 to 0216 (October 2005).
+
+[G4 Linux: the 2005 PowerBooks' internal USB keyboard]
+MatchUdevType=keyboard
+MatchBus=usb
+MatchVendor=0x05AC
+MatchProduct=0x020E;0x020F;0x0214;0x0215;0x0216
+AttrKeyboardIntegration=internal
+
+# A trackpad-only USB device (05ac:030a or 030b, "Internal Trackpad") goes with an
+# ADB keyboard: on the iBook G4 of mid 2005 and, if its trackpad is one of these, the
+# 12-inch PowerBook of 2005, that ADB keyboard is the built-in one.
+
+[G4 Linux: the ADB keyboard of the iBook G4, mid 2005]
+MatchUdevType=keyboard
+MatchName=ADB keyboard
+MatchDeviceTree=PowerBook6,7
+AttrKeyboardIntegration=internal
+
+[G4 Linux: the ADB keyboard of the 12-inch PowerBook G4, 2005]
+MatchUdevType=keyboard
+MatchName=ADB keyboard
+MatchDeviceTree=PowerBook6,8
+AttrKeyboardIntegration=internal

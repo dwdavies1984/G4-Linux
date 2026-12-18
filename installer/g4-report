@@ -10,14 +10,22 @@
 #                             with ANSWERS (a file of "check=answer" lines) from Help
 #                             Improve G4 Linux's checks
 #
+#   g4-report --facts         only this Mac's model facts (docs/models.md's matrix: chip,
+#                             screen, trackpad, fans, keyboard light, sound, Wi-Fi,
+#                             FireWire, sleep), on the screen; nothing is written
+#
+# Everything it does is read: nothing is loaded, set or started. (With i2c-dev loaded,
+# --facts also reads the fan chip's own settings, Apple's, over I2C.)
+#
 # It leaves out what is the owner's: the computer's name, hardware (MAC)
 # addresses, Wi-Fi network names and passwords, home folders, browsing.
 set -u
-send=""; web=""; answers=""
+send=""; web=""; answers=""; facts_only=""
 case "${1:-}" in
 	--send) send="${2:?--send needs a URL}" ;;
 	--web) web=yes; answers="${2:-}" ;;
-	-h|--help) sed -n '3,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	--facts) facts_only=yes ;;
+	-h|--help) sed -n '3,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 	"") ;;
 	*) echo "g4-report: unknown option $1 (try --help)" >&2; exit 2 ;;
 esac
@@ -28,6 +36,178 @@ host="$(hostname 2>/dev/null)"
 section() { printf '\n===== %s =====\n' "$1"; }
 run() { printf '$ %s\n' "$*"; "$@" 2>&1; }
 
+# ---- The model facts: what docs/models.md's matrix records for each G4 ----
+DT="${G4_DT:-/proc/device-tree}"
+dtval() { { tr '\0' ' ' < "$1" | tr -cd '[:print:]' | sed 's/ *$//'; } 2>/dev/null; }
+kmsg() { dmesg 2>/dev/null | grep -E "$1" | head -n "${2:-20}"; }
+model_facts() {
+	local model name d drv gpu="" f c n
+	section "model facts"
+	model=$(dtval "$DT/model")
+	name=$(awk -F'|' -v m="$model" '$1 == m { print $3 ", " $4 }' /usr/share/g4linux/models.txt 2>/dev/null)
+	printf 'model: %s%s\n' "$model" "${name:+ ($name)}"
+	printf 'compatible: %s\n' "$(dtval "$DT/compatible")"
+	printf 'Open Firmware: %s\n' "$(dtval "$DT/openprom/model")"
+	for f in "$DT"/rom*/boot-rom*/BootROM-version "$DT"/rom*/boot-rom*/BootROM-build-date; do
+		[ -r "$f" ] && printf '%s: %s\n' "${f##*/}" "$(dtval "$f")"
+	done
+	grep -m4 -E '^(cpu|clock|revision|motherboard)' /proc/cpuinfo
+	grep -m1 MemTotal /proc/meminfo
+	printf 'cpufreq: %s kHz (%s)\n' "$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_available_frequencies 2>/dev/null)" \
+		"$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null)"
+
+	echo "--- graphics: the chip, its driver, video memory, the screens"
+	for d in /sys/bus/pci/devices/*; do
+		case "$(cat "$d/class" 2>/dev/null)" in 0x03*) ;; *) continue ;; esac
+		drv=none; [ -L "$d/driver" ] && drv=$(basename "$(readlink "$d/driver")")
+		printf 'chip: %s:%s (subsystem %s:%s) at %s, driver %s\n' "$(cat "$d/vendor")" "$(cat "$d/device")" \
+			"$(cat "$d/subsystem_vendor" 2>/dev/null)" "$(cat "$d/subsystem_device" 2>/dev/null)" "${d##*/}" "$drv"
+		[ -z "$gpu" ] && gpu=$d
+	done
+	kmsg 'initializing kernel modesetting|NVIDIA NV[0-9A-F]|VRAM|aty128fb|Connector Table|Connector [0-9]|\[drm\] +(DVI|VGA|LVDS|SVIDEO|DDC|DFP|CRT|LCD|TV)|TMDS|EDID|agp|AGP' 40
+	for c in /sys/class/drm/card*-*; do
+		[ -e "$c/status" ] || continue
+		printf 'connector %s: %s, %s, modes: %s\n' "${c##*/}" "$(cat "$c/status")" "$(cat "$c/enabled" 2>/dev/null)" \
+			"$(head -n 3 "$c/modes" 2>/dev/null | tr '\n' ' ')"
+		[ -s "$c/edid" ] && edid_facts "EDID of ${c##*/}" "$c/edid"
+	done
+	# The screens Open Firmware found (and their EDID, which it keeps), before Linux's driver.
+	find "$DT" -maxdepth 6 \( -name EDID -o -name '*,EDID' -o -name display-type \) 2>/dev/null | while read -r f; do
+		case "${f##*/}" in display-type) printf 'Open Firmware %s: %s\n' "${f#$DT/}" "$(dtval "$f")" ;;
+		*) edid_facts "Open Firmware ${f#$DT/}" "$f" ;; esac
+	done
+	[ -r /etc/X11/xorg.conf.d/10-g4-graphics.conf ] && grep -E 'Driver|Option' /etc/X11/xorg.conf.d/10-g4-graphics.conf
+	[ -n "$gpu" ] && [ "$(cat "$gpu/vendor")" = 0x1002 ] && radeon_regs "$gpu"
+
+	echo "--- trackpad and keyboard"
+	awk 'BEGIN { RS = ""; FS = "\n" } /appletouch|ADB|Apple|[Tt]rackpad|[Kk]eyboard/ {
+		for (i = 1; i <= NF; i++) if ($i ~ /^[NPHI]:/ || $i ~ /^B: (ABS|KEY)=/) print $i; print "" }' /proc/bus/input/devices 2>/dev/null
+	for d in /sys/bus/usb/devices/*; do
+		[ "$(cat "$d/idVendor" 2>/dev/null)" = 05ac ] &&
+			printf 'USB 05ac:%s %s %s\n' "$(cat "$d/idProduct")" "$(cat "$d/manufacturer" 2>/dev/null)" "$(cat "$d/product" 2>/dev/null)"
+	done
+	[ -d /sys/module/appletouch/parameters ] && for f in /sys/module/appletouch/parameters/*; do
+		printf 'appletouch %s: %s\n' "${f##*/}" "$(cat "$f")"; done
+	kmsg 'appletouch|ADB (keyboard|mouse)|adb: |[Tt]rackpad' 12
+	grep -E '^(TPMode|NoTapTyping|KBDMode)=' /etc/pbbuttonsd.cnf 2>/dev/null
+	command -v libinput >/dev/null && libinput list-devices 2>/dev/null | awk 'BEGIN { RS = "" } /appletouch|ADB|Apple|[Tt]ouchpad/'
+
+	echo "--- fans and temperatures"
+	for f in "$(find "$DT" -name hwsensor-params-version 2>/dev/null | head -n 1)"; do
+		[ -n "$f" ] || { echo "no fan controller in the device tree (hwsensor-params-version)"; break; }
+		d=${f%/*}
+		printf 'fan controller node: %s, compatible %s, sensors: %s\n' "${d#$DT/}" "$(dtval "$d/compatible")" "$(dtval "$d/hwsensor-location")"
+	done
+	kmsg 'adt746x|sensor [0-9]:|therm' 10
+	if [ -d /sys/devices/platform/temperatures ]; then
+		for f in /sys/devices/platform/temperatures/*; do
+			[ -f "$f" ] && [ -r "$f" ] && printf '%s: %s\n' "${f##*/}" "$(cat "$f" 2>/dev/null)"
+		done
+	fi
+	for c in /sys/bus/i2c/drivers/therm_adt746x/*-*; do [ -e "$c" ] && fan_chip "${c##*/}"; done
+
+	echo "--- keyboard light, motion sensor"
+	n=$(find "$DT" \( -name 'lmu-controller*' -o -name 'lmu-micro*' \) 2>/dev/null | head -n 1)
+	printf 'keyboard light controller (LMU): %s\n' "${n:+${n#$DT/}}${n:-none}"
+	printf 'i2c-dev (pbbuttonsd reaches the LMU through it): %s\n' "$(lsmod 2>/dev/null | grep -q '^i2c_dev' && echo loaded || echo 'not loaded')"
+	kmsg 'ams:|motion sensor' 4
+
+	echo "--- sound"
+	kmsg 'snd-aoa|aoa|onyx|tas|toonie|topaz|snd-powermac|awacs|screamer|tumbler|snapper|i2sbus' 12
+	cat /proc/asound/cards 2>/dev/null
+
+	echo "--- Wi-Fi, Bluetooth, Ethernet, FireWire"
+	lspci -nn 2>/dev/null | grep -iE 'network|wireless|ethernet|1394|firewire|bluetooth|usb'
+	kmsg 'b43|Broadcom 43|ssb:|bcma|sungem|firewire_ohci|ohci1394|Bluetooth' 16
+
+	echo "--- sleep and battery"
+	printf 'sleep states: %s; mem_sleep: %s\n' "$(cat /sys/power/state 2>/dev/null)" "$(cat /sys/power/mem_sleep 2>/dev/null)"
+	tr ' ' '\n' < /proc/cmdline | grep -E 'pmac_sleep|agpmode|modeset|video=|g4linux\.graphics' | tr '\n' ' '; echo
+	cat /proc/pmu/info 2>/dev/null
+	cat /proc/pmu/battery_0 2>/dev/null
+}
+# EDID: the screen's name, whether it is digital, and its first (preferred) mode.
+edid_facts() {
+	python3 - "$1" "$2" <<'PY'
+import sys
+label, path = sys.argv[1:]
+e = open(path, "rb").read()
+if len(e) < 128:
+    print(f"{label}: {len(e)} bytes"); sys.exit()
+name = ""
+for o in (54, 72, 90, 108):
+    d = e[o:o + 18]
+    if d[0:3] == b"\0\0\0" and d[3] == 0xfc:
+        name = d[5:18].decode("ascii", "replace").strip()
+d = e[54:72]
+clock = (d[0] | d[1] << 8) * 10
+w = d[2] | (d[4] & 0xf0) << 4
+h = d[5] | (d[7] & 0xf0) << 4
+print(f"{label}: {name or '(no name)'}, {'digital' if e[20] & 0x80 else 'analog'}, preferred {w}x{h} at {clock / 1000:.2f} MHz, {len(e)} bytes")
+PY
+}
+# A Radeon's display registers (read, never written): which outputs are on, and the
+# TMDS transmitter's set-up, for the Mac mini's DVI. Under Safe graphics these are Open
+# Firmware's own.
+radeon_regs() {
+	python3 - "$1" <<'PY'
+import mmap, os, struct, sys
+dev = sys.argv[1]
+regs = [("CRTC_GEN_CNTL", 0x50), ("CRTC_EXT_CNTL", 0x54), ("DAC_CNTL", 0x58), ("DAC_CNTL2", 0x7c),
+        ("FP_GEN_CNTL", 0x284), ("FP2_GEN_CNTL", 0x288), ("TMDS_TRANSMITTER_CNTL", 0x2a4),
+        ("TMDS_PLL_CNTL", 0x2a8), ("LVDS_GEN_CNTL", 0x2d0), ("CRTC2_GEN_CNTL", 0x3f8),
+        ("TV_DAC_CNTL", 0x88c), ("DISP_OUTPUT_CNTL", 0xd64), ("CONFIG_MEMSIZE", 0xf8)]
+try:
+    lines = open(dev + "/resource").read().split("\n")
+    bar = None
+    for i, l in enumerate(lines[:6]):
+        f = l.split()
+        if len(f) == 3 and int(f[1], 16) - int(f[0], 16) + 1 == 0x10000 and int(f[2], 16) & 0x200:
+            bar = i
+    if bar is None:
+        sys.exit("radeon registers: no 64 KiB register aperture found")
+    fd = os.open(f"{dev}/resource{bar}", os.O_RDONLY | os.O_SYNC)
+    m = mmap.mmap(fd, 0x10000, mmap.MAP_SHARED, mmap.PROT_READ)
+    print("radeon registers (read only, resource%d): " % bar + ", ".join(
+        f"{n} {struct.unpack_from('<I', m, o)[0]:#010x}" for n, o in regs))
+except Exception as x:
+    print(f"radeon registers: not readable ({x})")
+PY
+}
+# The fan chip's own settings (Apple's, from Open Firmware), read over I2C when i2c-dev
+# is loaded: start temperatures (Tmin), ranges, last-resort (THERM) limits, the PWM set-up.
+fan_chip() {   # BUS-ADDRESS, as the kernel names the device (1-002e)
+	local bus=${1%%-*} addr=0x${1#*-}
+	[ -e "/dev/i2c-$bus" ] || { echo "fan chip $1: load i2c-dev to read its own settings (modprobe i2c-dev)"; return; }
+	python3 - "$bus" "$addr" <<'PY'
+import ctypes, fcntl, os, sys
+bus, addr = int(sys.argv[1]), int(sys.argv[2], 16)
+class Data(ctypes.Union):
+    _fields_ = [("byte", ctypes.c_uint8), ("block", ctypes.c_uint8 * 34)]
+class Args(ctypes.Structure):
+    _fields_ = [("read_write", ctypes.c_uint8), ("command", ctypes.c_uint8),
+                ("size", ctypes.c_uint32), ("data", ctypes.POINTER(Data))]
+I2C_SLAVE_FORCE, I2C_SMBUS, READ, BYTE_DATA = 0x0706, 0x0720, 1, 2
+fd = os.open(f"/dev/i2c-{bus}", os.O_RDWR)
+fcntl.ioctl(fd, I2C_SLAVE_FORCE, addr)
+def rd(reg):
+    d = Data(); a = Args(READ, reg, BYTE_DATA, ctypes.pointer(d))
+    fcntl.ioctl(fd, I2C_SMBUS, a)
+    return d.byte
+names = [("temps local/remote1/remote2", (0x26, 0x25, 0x27)), ("PWM duty now", (0x30, 0x31, 0x32)),
+         ("PWM config", (0x5c, 0x5d, 0x5e)), ("Trange/frequency", (0x5f, 0x60, 0x61)),
+         ("PWM minimum duty", (0x64, 0x65, 0x66)), ("Tmin remote1/local/remote2", (0x67, 0x68, 0x69)),
+         ("THERM limits", (0x6a, 0x6b, 0x6c)), ("hysteresis", (0x6d, 0x6e)), ("config 1", (0x40,))]
+try:
+    print(f"fan chip {bus}-{addr:04x} (read only): " + "; ".join(
+        f"{n} " + " ".join(f"{rd(r):#04x}" for r in regs) for n, regs in names))
+except OSError as x:
+    print(f"fan chip {bus}-{addr:04x}: not readable ({x})")
+PY
+}
+
+if [ -n "$facts_only" ]; then model_facts; exit 0; fi
+
 {
 	section "machine"
 	printf 'model: %s\n' "$(tr -d '\0' < /proc/device-tree/model 2>/dev/null)"
@@ -37,6 +217,8 @@ run() { printf '$ %s\n' "$*"; "$@" 2>&1; }
 	run cat /proc/cpuinfo
 	run cat /proc/cmdline
 	run free -m
+
+	model_facts
 
 	section "PCI and USB devices"
 	run lspci -nnk

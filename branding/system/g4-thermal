@@ -1,0 +1,54 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# g4-thermal: the fan controller's limits for this model, nearer Mac OS X's, set once
+# at start-up (g4-power's service runs it first). On most G4s it does nothing.
+#
+# therm_adt746x drives the fans of the aluminium PowerBooks, the 12-inch and the iBook
+# G4 itself: they start (at a quarter speed) at its limit for the first sensor, 50°C,
+# and are at full speed 8°C above it; the second sensor's limit is 70°C. It also sets
+# the chip's own last-resort limits 15°C (first sensor) and 10°C (the others) higher.
+# Mac OS X left the chip as Open Firmware set it up: on the 15- and 17-inch aluminium
+# PowerBooks the fans stay off until about 60°C (iStat Menus on a 15-inch 1.67 GHz),
+# and G4FanControl reads Apple's full-speed points there as 75°C (CPU, underside),
+# 76°C (CPU, top) and 82°C (power supply) on a 15-inch 1.5 GHz. The driver's
+# limit_adjust moves all of its limits, the chip's with them, by N degrees.
+#
+# The aluminium 15- and 17-inch Radeon models: 5 degrees later (fans from 55°C, full
+# speed by 63°C; the chip's own limit for the CPU then 70°C, still under Apple's 80).
+# Nearer Mac OS X still (10) would also lift the chip's limit for its own sensor to
+# 90°C, where Open Firmware had set 73°C on the Mac that was read, so not until a
+# tester's Mac shows Apple's own settings (g4-report --facts). The 12-inch PowerBooks and the iBook G4 keep the driver's own: a 12-inch
+# 1.5 GHz has been seen to stop outright after a while at 70-72°C, so it gets no less
+# cooling, and the 12-inch PowerBook6,2 is left exactly as it is.
+#
+#   g4-thermal          set this Mac's limits
+#   g4-thermal --show   say what it would set
+#
+# /etc/g4linux/fans can say LIMIT_ADJUST=N for one Mac (0: the driver's own).
+set -u
+T="${G4_THERM:-/sys/devices/platform/temperatures}"
+model=$({ tr -d '\0' < "${G4_DT:-/proc/device-tree}/model"; } 2>/dev/null)
+
+case "$model" in
+	PowerBook5,[2-9]) adjust=5 ;;   # 15- and 17-inch aluminium, Radeon 9600/9700
+	*) adjust= ;;
+esac
+if [ -r "${G4_FANS:-/etc/g4linux/fans}" ]; then
+	LIMIT_ADJUST=
+	. "${G4_FANS:-/etc/g4linux/fans}"
+	[ -n "$LIMIT_ADJUST" ] && adjust=$LIMIT_ADJUST
+fi
+case "$adjust" in
+	""|0) [ "${1:-}" = --show ] && echo "${model:-this Mac}: the fan driver's own limits"; exit 0 ;;
+	-[0-9]|-[0-9][0-9]|[0-9]|[0-9][0-9]) ;;
+	*) echo "g4-thermal: LIMIT_ADJUST=$adjust is not a number of degrees" >&2; exit 1 ;;
+esac
+if [ "${1:-}" = --show ]; then echo "$model: limit_adjust $adjust"; exit 0; fi
+
+# The driver (a module) may still be finding the chip as the service starts.
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+	[ -w "$T/limit_adjust" ] && break
+	sleep 0.5
+done
+[ -w "$T/limit_adjust" ] || exit 0   # no fan controller the driver knows on this Mac
+echo "$adjust" > "$T/limit_adjust"

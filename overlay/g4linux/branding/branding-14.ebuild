@@ -93,6 +93,8 @@ src_install() {
 	newinitd system/g4-power.initd g4-power
 	exeinto /usr/libexec/g4linux
 	doexe fetch/fetch-info system/g4-setup system/g4-graphics system/g4-applications-sync system/g4-macos-boot
+	# The fan controller's limits per model, run by g4-power's service (docs/models.md).
+	doexe system/g4-thermal
 	# Portage runs g4-applications-sync after each install and removal.
 	insinto /etc/portage
 	newins system/portage-bashrc bashrc
@@ -114,6 +116,10 @@ src_install() {
 	doins desktop/settings.ini
 	insinto /etc/X11/xorg.conf.d
 	doins desktop/20-g4-input.conf desktop/30-g4-fonts.conf
+	# The 2005 PowerBooks' and iBook's USB trackpads: their built-in keyboard known as
+	# such, so typing pauses the trackpad (docs/models.md).
+	insinto /usr/share/libinput
+	doins desktop/60-g4linux-trackpads.quirks
 	# Text drawn as Mac OS X drew it on an LCD, and the desktop's fonts for any
 	# program that asks for sans-serif or monospace.
 	insinto /etc/fonts/conf.d

@@ -37,5 +37,25 @@ machine qemu-vga bochs-drm 0x1234 0x1111;      expect qemu-vga ""
 mkdir -p "$T/qemu-vga/xorg"; echo stale > "$T/qemu-vga/xorg/10-g4-graphics.conf"; expect qemu-vga ""
 grep -q 'Option "fbdev" "/dev/fb0"' "$T/ti-rage128/xorg/10-g4-graphics.conf" &&
 	{ echo "ok   ti-rage128: on /dev/fb0"; pass=$((pass + 1)); } || { echo "FAIL ti-rage128: no framebuffer"; fail=$((fail + 1)); }
+# The 3D each chip gets: Mesa Amber over DRI2 for the Radeons before the 9500, from the
+# kernel's family line or, when that has left the log, the chip's PCI id; today's Mesa
+# over DRI3 for the others, the 12-inch's GeForce FX among them, as before.
+mkdir -p "$T/root/usr/lib"; touch "$T/root/usr/lib/libGLX_amber.so.0"
+gl() {   # NAME KERNEL-LOG-LINE: the DRI and GLX vendor options written
+	printf '%s\n' "$2" > "$T/$1/dmesg"
+	G4_SYSFS="$T/$1/sys" G4_XORG_DIR="$T/$1/xorg" G4_ROOT="$T/root" G4_DMESG="cat $T/$1/dmesg" branding/system/g4-graphics
+	sed -n 's/^\tOption "DRI" "\(.\)"/DRI\1/p; s/^\tOption "GlxVendorLibrary" "\(.*\)"/\1/p' "$T/$1/xorg/10-g4-graphics.conf" | tr '\n' ' '
+}
+check() {   # WHAT GOT WANTED
+	if [ "$2" = "$3" ]; then echo "ok   $1"; pass=$((pass + 1));
+	else echo "FAIL $1: wanted '$3', got '$2'"; fail=$((fail + 1)); fi
+}
+check "ibook-9200, the kernel's line: Amber, DRI2" "$(gl ibook-9200 '[drm] initializing kernel modesetting (RV280 0x1002:0x5C63 0x106B:0x0000 0x01).')" "DRI2 amber "
+check "ibook-9200, no line in the log: Amber, DRI2, by its PCI id" "$(gl ibook-9200 '')" "DRI2 amber "
+machine ti-9000 radeon 0x1002 0x4c66
+check "ti-9000 (RV250), no line in the log: Amber, DRI2" "$(gl ti-9000 '')" "DRI2 amber "
+check "pb15-9700, no line in the log: today's Mesa, DRI3" "$(gl pb15-9700 '')" "DRI3 "
+check "pb12-fx5200, the kernel's line: today's Mesa, DRI3" "$(gl pb12-fx5200 'nouveau 0000:00:10.0: NVIDIA NV34 (034900a1)')" "DRI3 "
+check "pb12-fx5200, no line in the log: the same" "$(gl pb12-fx5200 '')" "DRI3 "
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

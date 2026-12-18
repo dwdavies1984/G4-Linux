@@ -14,6 +14,13 @@ GRUB already avoids the memory below 1.5 MiB where firmware has trouble with it
 (GRUB_IEEE1275_FLAG_NO_PRE1_5M_CLAIM, for QEMU): set it on Macs too. A Mac has
 memory enough above it, and nothing else of GRUB's or Linux's is placed there.
 
+Tried in QEMU's mac99 (OpenBIOS, which GRUB also takes for a MacRISC machine), GRUB
+2.16 built twice, with and without this: at the menu, without it GRUB's heap had a
+2 MiB region from 0x4000 up to its own image at 0x200000 (the page at 0x100000 in
+it); with it, the lowest region starts at 0x180000 and the largest grows to make up
+the difference. Both loaded the kernel and initramfs and started Linux, also with
+256 and 512 MB of memory.
+
 --- a/grub-core/kern/ieee1275/cmain.c
 +++ b/grub-core/kern/ieee1275/cmain.c
 @@ -120,6 +120,10 @@

@@ -81,7 +81,27 @@ family() {
 		-e 's/.*initializing kernel modesetting (\([A-Z0-9]*\) .*/\1/p' \
 		-e 's/.*NVIDIA \(NV[0-9A-F][0-9A-F]\) .*/\1/p' | head -n 1
 }
+# The family of a Radeon before the 9500 from its PCI id (the kernel's drm_pciids.h),
+# for when the line above isn't in the kernel's log any more (g4-graphics run long
+# after start-up, the log rotated by a chatty driver): without it such a chip would
+# be handed today's Mesa, which has no driver for it, and draw in software. The Macs'
+# ones: the Radeon Mobility M6 (RV100, PowerBook3,3), 7500 (RV200, 3,4),
+# 9000 (RV250, 3,5), 9200 (RV280: the iBook G4 to 2004, the Mac mini).
+radeon_family() {
+	case "$1" in
+		0x5144|0x5145|0x5146|0x5147) echo R100 ;;
+		0x4c59|0x4c5a|0x5159|0x515a|0x515e|0x5969) echo RV100 ;;
+		0x4136|0x4336) echo RS100 ;;
+		0x4c57|0x4c58|0x5157|0x5158) echo RV200 ;;
+		0x4137|0x4237|0x4337|0x4437) echo RS200 ;;
+		0x4242|0x5148|0x514c|0x514d) echo R200 ;;
+		0x4966|0x4967|0x4c64|0x4c66|0x4c67) echo RV250 ;;
+		0x5960|0x5961|0x5962|0x5964|0x5965|0x5c61|0x5c63) echo RV280 ;;
+		0x5834|0x5835|0x7834|0x7835) echo RS300 ;;
+	esac
+}
 fam=$(family)
+[ -z "$fam" ] && [ "$driver" = radeon ] && fam=$(radeon_family "${ids#*:}")
 gl=mesa
 case "$driver:$fam" in
 	nouveau:NV1?|nouveau:NV2?) gl=amber ;;
