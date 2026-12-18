@@ -5,6 +5,8 @@ display on its left), Launchpad, Search, a stack from the Dock and the screensho
 (with its picking window) must each open on the main display, not at the screen's top left.
    python3 shell_popups.py SHELL WM          (run by scripts/tests/dual-display.sh)"""
 import os, subprocess, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from own_procs import start, stop_all
 from Xlib import display, X, Xatom
 from Xlib.ext import shape
 
@@ -68,7 +70,7 @@ def g4_open(what):
 
 
 conf = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dummy.conf')
-procs = [subprocess.Popen(['Xorg', dpy_n, '-config', conf, '-noreset', '-nolisten', 'tcp', '-novtswitch', '-sharevts',
+procs = [start(['Xorg', dpy_n, '-config', conf, '-noreset', '-nolisten', 'tcp', '-novtswitch', '-sharevts',
                            '-logfile', T + '/xorg-popups.log'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
 time.sleep(3)
 try:
@@ -77,10 +79,10 @@ try:
     xr('--addmode', 'DUMMY0', '1280x1024_d'); xr('--addmode', 'DUMMY1', '1024x768_d')
     xr('--fb', '2304x1024', '--output', 'DUMMY0', '--mode', '1280x1024_d', '--pos', '0x0',
        '--output', 'DUMMY1', '--mode', '1024x768_d', '--pos', '1280x0', '--primary')
-    procs.append(subprocess.Popen(['dbus-run-session', '--', SHELL], env=env, stdout=open(T + '/shell-popups.log', 'w'),
+    procs.append(start(['dbus-run-session', '--', SHELL], env=env, stdout=open(T + '/shell-popups.log', 'w'),
                                   stderr=subprocess.STDOUT))
     time.sleep(6)
-    procs.append(subprocess.Popen([WM], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    procs.append(start([WM], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     time.sleep(3)
     d = display.Display(dpy_n)
     xdo = lambda *a: subprocess.run(['xdotool'] + [str(v) for v in a], env=env)
@@ -123,8 +125,7 @@ try:
 except Exception as e:
     check(False, 'the test itself: %r' % (e,))
 finally:
-    for p in reversed(procs):
-        p.terminate()
+    stop_all(procs)
     time.sleep(1)
 print('%d failed' % fails)
 sys.exit(1 if fails else 0)

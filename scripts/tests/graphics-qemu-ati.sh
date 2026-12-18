@@ -22,7 +22,9 @@ WORK="${G4_WORK:-$HOME/work}"
 which=${1:-both}
 ISO="${2:-$ROOT/out/g4linux-public.iso}"
 SHOTS="$ROOT/out/screens/graphics-qemu"
-T=$(mktemp -d); trap 'pkill -f "qemu-system-ppc.*$T" 2>/dev/null; rm -rf "$T"' EXIT
+. "$ROOT/scripts/tests/own-procs.sh"     # (the emulator stopped through its own process group only)
+QEMU_PG=
+T=$(mktemp -d); trap 'group_stop "$QEMU_PG"; rm -rf "$T"' EXIT
 mkdir -p "$SHOTS"
 
 # What runs in the emulated Mac, as the CD's system starts (in place of its init).
@@ -71,12 +73,13 @@ one() {   # MODEL
 	local model=$1 log="$T/serial-$1.log" mon="$T/monitor-$1"
 	echo "===== ati-vga model=$model"
 	: > "$log"
-	nice -n 5 qemu-system-ppc -M mac99,via=pmu -cpu 7450 -m 1280 \
+	setsid nice -n 5 qemu-system-ppc -M mac99,via=pmu -cpu 7450 -m 1280 \
 		-vga none -device "ati-vga,model=$model" \
 		-drive "file=$ISO,format=raw,if=ide,index=2,media=cdrom,readonly=on" \
 		-kernel "${G4_KERNEL:-$ROOT/out/kernel/current/vmlinux}" -initrd "$T/initrd.xz" \
 		-append "g4linux.live console=ttyS0 loglevel=${G4_LOGLEVEL:-4}" -display none \
 		-serial "file:$log" -monitor "unix:$mon,server,nowait" > "$T/qemu-$model.log" 2>&1 &
+	QEMU_PG=$!
 	local n=0
 	while ! grep -q "== X-UP" "$log" 2>/dev/null && [ $n -lt 300 ]; do sleep 6; n=$((n + 1)); done
 	tr -d '\r' < "$log" | sed -n '/^== the chip/,/^== X-UP/p'
@@ -88,7 +91,7 @@ one() {   # MODEL
 	else
 		echo "FAIL $model: X didn't come up in 30 minutes; the serial port's last lines:"; tail -20 "$log"; fail=1
 	fi
-	pkill -f "qemu-system-ppc.*$mon" 2>/dev/null
+	group_stop "$QEMU_PG"; QEMU_PG=
 }
 case "$which" in
 	both) one rage128p; one rv100 ;;

@@ -7,6 +7,8 @@ display, and g4-wm's zoom must fill the main display between them. Cases: one di
 before), the main display on the left, the main display on the right.
    python3 shell_dualhead.py SHELL WM            """
 import os, subprocess, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from own_procs import start, stop_all
 from Xlib import display, X, Xatom
 
 SHELL, WM = sys.argv[1], sys.argv[2]
@@ -32,7 +34,7 @@ def run_case(name, size, monitors):
     # Xorg's dummy driver: real RandR outputs and CRTCs (DUMMY0, DUMMY1), as KMS gives a
     # Mac with two displays. (Xvfb takes no RandR monitors; GTK has no Xinerama.)
     conf = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dummy.conf')
-    procs.append(subprocess.Popen(['Xorg', dpy_n, '-config', conf, '-noreset', '-nolisten', 'tcp', '-novtswitch', '-sharevts',
+    procs.append(start(['Xorg', dpy_n, '-config', conf, '-noreset', '-nolisten', 'tcp', '-novtswitch', '-sharevts',
                                    '-logfile', T + '/xorg-%s.log' % name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     time.sleep(3)
     try:
@@ -48,10 +50,10 @@ def run_case(name, size, monitors):
             cmd += ['--output', 'DUMMY1', '--off']
         x(*cmd)
         print('== %s: %s' % (name, subprocess.run(['xrandr', '--listmonitors'], env=env, capture_output=True, text=True).stdout.replace('\n', ' | ')))
-        sh = subprocess.Popen(['dbus-run-session', '--', SHELL], env=env, stdout=open(T + '/shell-%s.log' % name, 'w'), stderr=subprocess.STDOUT)
+        sh = start(['dbus-run-session', '--', SHELL], env=env, stdout=open(T + '/shell-%s.log' % name, 'w'), stderr=subprocess.STDOUT)
         procs.append(sh)
         time.sleep(6)
-        wm = subprocess.Popen([WM], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        wm = start([WM], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         procs.append(wm)
         time.sleep(4)
         d = display.Display(dpy_n)
@@ -88,7 +90,7 @@ def run_case(name, size, monitors):
             check((g.width, g.height) == (d.screen().width_in_pixels, d.screen().height_in_pixels),
                   '%s: the wallpaper covers the whole screen: %dx%d' % (name, g.width, g.height))
         # g4-wm's zoom on the main display: between the menu bar and Dock.
-        z = subprocess.Popen(['xterm', '-title', 'Zoomed', '-geometry', '40x10+%d+%d' % (mx + 100, my + 100)], env=env)
+        z = start(['xterm', '-title', 'Zoomed', '-geometry', '40x10+%d+%d' % (mx + 100, my + 100)], env=env)
         procs.append(z)
         time.sleep(2.5)
         subprocess.run(['wmctrl', '-r', 'Zoomed', '-b', 'add,maximized_vert,maximized_horz'], env=env)
@@ -99,8 +101,7 @@ def run_case(name, size, monitors):
         print('     picture:', T + '/%s.png' % name)
         d.close()
     finally:
-        for p in reversed(procs):
-            p.terminate()
+        stop_all(procs)
         time.sleep(1)
 
 

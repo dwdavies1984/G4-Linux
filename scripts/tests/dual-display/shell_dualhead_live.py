@@ -5,6 +5,8 @@ dragged to another display), then the displays swapped round with the screen the
 The menu bar and the Dock must follow each time. Then Settings' Displays pane, for a picture.
    python3 shell_dualhead_live.py SHELL WM SETTINGS"""
 import os, subprocess, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from own_procs import start, stop_all
 from Xlib import display, Xatom
 
 SHELL, WM, SETTINGS = sys.argv[1:4]
@@ -42,7 +44,7 @@ def bars(d):
 
 
 conf = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dummy.conf')
-procs = [subprocess.Popen(['Xorg', dpy_n, '-config', conf, '-noreset', '-nolisten', 'tcp', '-novtswitch', '-sharevts',
+procs = [start(['Xorg', dpy_n, '-config', conf, '-noreset', '-nolisten', 'tcp', '-novtswitch', '-sharevts',
                            '-logfile', T + '/xorg-live.log'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
 time.sleep(3)
 try:
@@ -51,9 +53,9 @@ try:
     xr('--addmode', 'DUMMY0', '1024x768_d'); xr('--addmode', 'DUMMY1', '1280x1024_d')
     xr('--fb', '2304x1024', '--output', 'DUMMY0', '--mode', '1024x768_d', '--pos', '0x0', '--primary',
        '--output', 'DUMMY1', '--mode', '1280x1024_d', '--pos', '1024x0')
-    procs.append(subprocess.Popen(['dbus-run-session', '--', SHELL], env=env, stdout=open(T + '/shell-live.log', 'w'), stderr=subprocess.STDOUT))
+    procs.append(start(['dbus-run-session', '--', SHELL], env=env, stdout=open(T + '/shell-live.log', 'w'), stderr=subprocess.STDOUT))
     time.sleep(6)
-    procs.append(subprocess.Popen([WM], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    procs.append(start([WM], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     time.sleep(3)
     d = display.Display(dpy_n)
     b = bars(d)
@@ -72,7 +74,7 @@ try:
     # g4-wm too: a window zoomed on the main display (now the left one, 1280x1024) fills it
     # between the menu bar and the Dock, not the old left display's 1024x768.
     subprocess.run(['xdotool', 'mousemove', '640', '500'], env=env)
-    procs.append(subprocess.Popen(['xterm', '-title', 'ZoomMain', '-geometry', '40x10'], env=env))
+    procs.append(start(['xterm', '-title', 'ZoomMain', '-geometry', '40x10'], env=env))
     time.sleep(2.5)
     subprocess.run(['wmctrl', '-r', 'ZoomMain', '-b', 'add,maximized_vert,maximized_horz'], env=env)
     time.sleep(1.5)
@@ -88,15 +90,14 @@ try:
           'g4-wm zooms on the main display as it now is: %r' % ((gx, gy, gw, gh),))
     subprocess.run(['import', '-window', 'root', T + '/live-after.png'], env=env)
     # Settings' Displays pane: the white bar on the main display's picture.
-    procs.append(subprocess.Popen(['dbus-run-session', '--', SETTINGS, 'displays'], env=env,
+    procs.append(start(['dbus-run-session', '--', SETTINGS, 'displays'], env=env,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     time.sleep(8)
     subprocess.run(['import', '-window', 'root', T + '/live-settings.png'], env=env)
     print('pictures:', T + '/live-after.png', T + '/live-settings.png')
     check(open(T + '/shell-live.log').read().count('CRITICAL') == 0, 'no GTK criticals from g4-shell')
 finally:
-    for p in reversed(procs):
-        p.terminate()
+    stop_all(procs)
     time.sleep(1)
 print('%d failed' % fails)
 sys.exit(1 if fails else 0)
