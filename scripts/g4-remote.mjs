@@ -7,6 +7,7 @@
 //   g4-remote use ID                       work with session ID from now on
 //   g4-remote run [ID] [--timeout S] 'COMMAND'  run it on the Mac, as root (3 minutes, or S
 //                                          seconds); prints its output
+//   Long jobs: setsid -f nohup CMD > FILE 2>&1, then poll FILE (a running command holds the session).
 //   g4-remote note [ID] found|fixed|info TEXT    show TEXT to the Mac's owner
 //   g4-remote put [ID] FILE DEST [MODE]    copy FILE to DEST on the Mac
 //   g4-remote get [ID] PATH FILE           copy PATH on the Mac to FILE here
