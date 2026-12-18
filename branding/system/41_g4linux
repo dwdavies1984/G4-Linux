@@ -1,0 +1,44 @@
+#!/bin/sh
+# /etc/grub.d/41_g4linux (G4 Linux): GRUB's Graphics submenu on an installed Mac, for
+# when the screen goes wrong. grub-mkconfig runs it after 10_linux, so the usual entry
+# stays first and starts by itself; the menu shows for 3 seconds as the Mac starts
+# (GRUB_TIMEOUT in /etc/default/grub): press an arrow key to stop it, choose
+# "Graphics", then one of these. Each starts the newest kernel with
+# g4linux.graphics= (g4-graphics and g4-session read it):
+#
+#   Safe graphics        Open Firmware's screen: the chip's driver kept off, no 3D,
+#                        no effects (nouveau.modeset=0 radeon.modeset=0 =safe)
+#   Without 3D           the chip's driver for 2D only, no effects (=nogl)
+#   Without effects      the desktop without the compositor's effects (=noeffects)
+set -e
+prefix="/usr"
+exec_prefix="/usr"
+datarootdir="/usr/share"
+. "${pkgdatadir:-/usr/share/grub}/grub-mkconfig_lib"
+
+# The newest kernel in /boot, as 10_linux finds it. (G4_BOOT: another /boot, for the tests.)
+list=
+for f in "${G4_BOOT:-/boot}"/vmlinux-*; do
+	case "$f" in *.old) continue ;; esac
+	[ -f "$f" ] && list="$list $f"
+done
+[ -n "$list" ] || exit 0
+linux=$(echo $list | tr ' ' '\n' | version_sort -r | head -n 1)
+version=${linux##*/vmlinux-}
+path=$(make_system_path_relative_to_its_root "$linux")
+args="root=${GRUB_DEVICE} ro ${GRUB_CMDLINE_LINUX:-} ${GRUB_CMDLINE_LINUX_DEFAULT:-}"
+prep=$(prepare_grub_to_access_device "${GRUB_DEVICE_BOOT}" | sed 's/^/\t\t/')
+
+entry() {   # title, id, more of the kernel's arguments
+	echo "	menuentry '$(echo "$1" | grub_quote)' --class gnu-linux --class os \$menuentry_id_option 'g4linux-graphics-$2' {"
+	[ -n "$prep" ] && printf '%s\n' "$prep"
+	echo "		echo '$(echo "Loading Linux $version ($1) ..." | grub_quote)'"
+	echo "		linux $path $args $3"
+	echo "	}"
+}
+
+echo "submenu 'Graphics (if the screen goes wrong)' \$menuentry_id_option 'g4linux-graphics' {"
+entry "Safe graphics: Open Firmware's screen, no 3D, no effects" safe "nouveau.modeset=0 radeon.modeset=0 g4linux.graphics=safe"
+entry "Without 3D: the graphics chip for 2D only, no effects" nogl "g4linux.graphics=nogl"
+entry "Without effects" noeffects "g4linux.graphics=noeffects"
+echo "}"

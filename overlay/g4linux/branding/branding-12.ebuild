@@ -84,6 +84,9 @@ src_install() {
 	newinitd system/g4-sound.initd g4-sound
 	# X's graphics driver for this Mac's chip: nouveau, radeon or fbdev (g4-graphics).
 	newinitd system/g4-graphics.initd g4-graphics
+	# GRUB's Graphics submenu (Safe graphics, Without 3D, Without effects) on installed Macs.
+	exeinto /etc/grub.d
+	doexe system/41_g4linux
 	newinitd system/g4-power.initd g4-power
 	exeinto /usr/libexec/g4linux
 	doexe fetch/fetch-info system/g4-setup system/g4-graphics system/g4-applications-sync

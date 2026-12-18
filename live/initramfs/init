@@ -26,11 +26,23 @@ quiet=0
 grep -qw quiet /proc/cmdline && quiet=1
 say() { [ "$quiet" = 1 ] || echo "g4linux: $*"; }
 
+# An ISO 9660 image on the device: its first volume descriptor (sector 16) says CD001.
+# Looked at before mounting: a drive still spinning up, or a disk of another kind, is
+# passed over quietly. Mounting each one in turn made the kernel say so on the screen,
+# boot after boot, quiet or not ("/dev/sr0: Can't open blockdev", "ISOFS: Unable to
+# identify CD-ROM format"), a line a second while the drive got going. Opening the
+# drive with no disc ready fails without a word; so does a read of a disk that's there.
+iso() {
+	{ : < "$1"; } 2>/dev/null || return 1
+	dd if="$1" bs=2048 skip=16 count=1 2>/dev/null | dd bs=1 skip=1 count=5 2>/dev/null | grep -q CD001
+}
+
 say "looking for the G4 Linux CD"
 found=
 for try in $(seq 1 30); do
 	for dev in /dev/sr* /dev/sd* /dev/hd* /dev/vd*; do
 		[ -b "$dev" ] || continue
+		iso "$dev" || continue
 		mount -t iso9660 -o ro "$dev" /mnt/cdrom 2>/dev/null || continue
 		if [ -f /mnt/cdrom/g4linux/root.sfs ]; then
 			found="$dev"

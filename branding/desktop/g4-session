@@ -119,7 +119,11 @@ gpu_proven() {
 	done
 	return 1
 }
-if [ ! -e "/run/g4linux/basic-session-$(id -un)" ] && [ ! -e "$HOME/.config/g4linux/no-effects" ] &&
+# Nor when the Mac was started from GRUB's Graphics menu without them
+# (g4linux.graphics=safe, nogl or noeffects: g4-graphics has the details).
+graphics=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^g4linux\.graphics=//p' | tail -n 1)
+case "$graphics" in safe|nogl|noeffects) effects_off=1 ;; *) effects_off= ;; esac
+if [ -z "$effects_off" ] && [ ! -e "/run/g4linux/basic-session-$(id -un)" ] && [ ! -e "$HOME/.config/g4linux/no-effects" ] &&
 	command -v g4-compositor >/dev/null && { gpu_proven || [ -e "$HOME/.config/g4linux/effects-on" ]; }; then
 	g4-compositor &
 fi

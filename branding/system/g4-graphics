@@ -14,11 +14,28 @@
 # screen, 1024x768 to 1680x1050, is used at its native resolution. Anything else
 # (an emulator's display, say) is left to X's own choice.
 #
+# When the screen goes wrong, GRUB's Graphics menu starts the Mac another way, with
+# g4linux.graphics= on the kernel's command line (the last one counts):
+#
+#   auto       as above: the chip's driver, its 3D, and the desktop's effects
+#   noeffects  as above, but no effects (g4-session doesn't start g4-compositor)
+#   nogl       the chip's driver for 2D only: no OpenGL at all (GLX off), no effects
+#   safe       Open Firmware's screen: GRUB's entry keeps the kernel's driver off
+#              (nouveau.modeset=0 radeon.modeset=0), and X draws on the framebuffer
+#              Open Firmware left (fbdev, /dev/fb0), no OpenGL, no effects
+#
 #   g4-graphics          write /etc/X11/xorg.conf.d/10-g4-graphics.conf (at start-up)
 #   g4-graphics --show   say what it would write
 set -u
 SYS="${G4_SYSFS:-/sys}"
 OUT="${G4_XORG_DIR:-/etc/X11/xorg.conf.d}/10-g4-graphics.conf"
+mode=$(tr ' ' '\n' < "${G4_CMDLINE:-/proc/cmdline}" 2>/dev/null | sed -n 's/^g4linux\.graphics=//p' | tail -n 1)
+case "$mode" in safe|nogl|noeffects|auto) ;; *) mode=auto ;; esac
+# No OpenGL: X without its GLX extension, so nothing reaches the chip's 3D.
+noglx='
+Section "Extensions"
+	Option "GLX" "Disable"
+EndSection'
 
 # The display controller (PCI class 03) the kernel has a driver for: "driver vendor:device".
 chip() {
@@ -36,8 +53,11 @@ chip() {
 }
 
 # The kernel's drivers can still be arriving as this runs: wait a moment for them.
+# (Not for Safe graphics: the chip's driver is kept off, and won't come.)
 found=""
+[ "$mode" = safe ] && found=$(chip)
 for _ in 1 2 3 4 5 6 7 8 9 10; do
+	[ "$mode" = safe ] && break
 	found=$(chip) || found=""
 	case "$found" in none\ *|"") sleep 0.5 ;; *) break ;; esac
 done
@@ -69,6 +89,19 @@ esac
 # Without Amber installed, such a chip draws 3D in software, as it always has.
 [ "$gl" = amber ] && [ ! -e "${G4_ROOT:-}/usr/lib/libGLX_amber.so.0" ] && gl=software
 
+if [ "$mode" = safe ]; then
+	conf="# Written by g4-graphics at start-up, for g4linux.graphics=safe (GRUB's Safe graphics):
+# Open Firmware's screen, not the chip's driver (${found:-no display controller}), and no OpenGL.
+Section \"Device\"
+	Identifier \"G4 graphics\"
+	Driver \"fbdev\"
+	Option \"fbdev\" \"/dev/fb0\"
+EndSection$noglx"
+	if [ "${1:-}" = --show ]; then printf '%s\n' "$conf"; exit 0; fi
+	mkdir -p "$(dirname "$OUT")"
+	printf '%s\n' "$conf" > "$OUT.new" && mv "$OUT.new" "$OUT"
+	exit 0
+fi
 if [ -z "$driver" ]; then
 	[ "${1:-}" = --show ] && echo "graphics: ${found:-no display controller}: left to X"
 	rm -f "$OUT"
@@ -99,6 +132,9 @@ case "$driver" in nouveau) conf="$conf
 	Option \"PageFlip\" \"off\"" ;; esac
 conf="$conf
 EndSection"
+# (g4linux.graphics=nogl: the driver's 2D, and no OpenGL.)
+[ "$mode" = nogl ] && conf="# g4linux.graphics=nogl: no OpenGL.
+$conf$noglx"
 if [ "${1:-}" = --show ]; then
 	printf '%s\n' "$conf"
 	exit 0
