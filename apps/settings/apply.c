@@ -255,10 +255,74 @@ static gboolean props_find(Display *dpy, Props *p)
 	return p->tap || p->accel || p->natural;
 }
 
+/* The ADB trackpad of every G4 laptop before 2005: to libinput a plain mouse (no
+ * tapping property), its tapping is set inside the trackpad, which pbbuttonsd does
+ * (TPMode: 0 no tapping, 1 tap, 2 tap and drag, as /etc/pbbuttonsd.cnf has it, 3 drag
+ * lock). Any user may change it through pbbcmd (pbbuttonsd guards only what could give
+ * root); it lasts until pbbuttonsd starts again, and g4-settingsd sets it at each
+ * login. Looked for only where the kernel has an ADB mouse, and taken for a trackpad
+ * only where pbbuttonsd says it is one (not SYSINFO_PB_USB_TPAD). */
+#define PBB_USB_TRACKPAD 0x100
+
+static gboolean have_adb_mouse(void)
+{
+	g_autofree char *path = g4_system_path("/proc/bus/input/devices"), *text = NULL;
+	return g_file_get_contents(path, &text, NULL, NULL) && strstr(text, "N: Name=\"ADB mouse\"");
+}
+
+static gboolean pbbcmd(const char *const *args, char **out)
+{
+	int status = 0;
+	return g_spawn_sync(NULL, (char **)args, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL | (out ? 0 : G_SPAWN_STDOUT_TO_DEV_NULL),
+			    NULL, NULL, out, NULL, &status, NULL) &&
+	       g_spawn_check_wait_status(status, NULL);
+}
+
+/* What pbbuttonsd last said, kept for a second: the pane asks twice as it opens, and
+ * each answer takes pbbuttonsd a tenth of a second or so. */
+static struct { gint64 at; int mode; gboolean notap; } adb_asked;
+
+/* The ADB trackpad's TPMode, or -1: none, or pbbuttonsd not there to ask; and whether
+ * pbbuttonsd ignores taps while keys are typed (NoTapTyping). */
+static int adb_trackpad_mode(gboolean *no_taps_typing)
+{
+	gint64 now = g_get_monotonic_time();
+	if (!adb_asked.at || now - adb_asked.at > G_USEC_PER_SEC) {
+		const char *args[] = {"pbbcmd", "query", "SYSINFO", "TPMode", "NoTapTyping", NULL};
+		g_autofree char *out = NULL;
+		long info, mode, notap = 0;
+		adb_asked.mode = -1;
+		adb_asked.notap = FALSE;
+		if (have_adb_mouse() && pbbcmd(args, &out) && out &&
+		    sscanf(out, "%ld %ld %ld", &info, &mode, &notap) >= 2 && !(info & PBB_USB_TRACKPAD) && mode >= 0) {
+			adb_asked.mode = (int)mode;
+			adb_asked.notap = notap != 0;
+		}
+		adb_asked.at = now;
+	}
+	if (no_taps_typing)
+		*no_taps_typing = adb_asked.notap;
+	return adb_asked.mode;
+}
+
+static void adb_trackpad_tap(gboolean tap)
+{
+	const char *args[] = {"pbbcmd", "config", "TPMode", tap ? "2" : "0", NULL};
+	pbbcmd(args, NULL);
+	adb_asked.at = 0;       /* ask again next time */
+}
+
 void apply_pointers(Display *dpy, const InputPrefs *p, PointerReport *report)
 {
 	PointerReport r = {0};
 	Props a;
+	int adb = adb_trackpad_mode(&r.adb_no_taps_typing);
+	if (adb >= 0) {
+		r.adb_trackpad = TRUE;
+		/* Only a change: tap, tap and drag, or drag lock all count as tapping on. */
+		if ((p->set & PREF_TAP) && (adb != 0) != (p->tap_to_click != 0))
+			adb_trackpad_tap(p->tap_to_click);
+	}
 	if (!have_xi2(dpy) || !props_find(dpy, &a)) {
 		if (report)
 			*report = r;
@@ -304,6 +368,10 @@ void input_current(Display *dpy, InputPrefs *p)
 			p->repeat = (xkb->ctrls->enabled_ctrls & XkbRepeatKeysMask) != 0;
 		XkbFreeKeyboard(xkb, 0, True);
 	}
+	/* An ADB trackpad's tapping, from pbbuttonsd (a USB one's, from libinput, below). */
+	int adb = adb_trackpad_mode(NULL);
+	if (adb >= 0)
+		p->tap_to_click = adb != 0;
 	Props a;
 	if (!have_xi2(dpy) || !props_find(dpy, &a))
 		return;

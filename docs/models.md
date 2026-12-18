@@ -13,8 +13,10 @@ Processors, video memory and screens are as Apple sold each model. A cell marked
 what the model should have but no G4 Linux tester has shown yet:
 `g4-report --facts` (section 7) prints it on the Mac itself. Proposed changes are patches
 against HEAD in `out/models/patches/`, one set per model family (section 8); none is
-applied. None changes how the 12-inch PowerBook6,2 runs, each says why; the one thing it
-would notice is GRUB keeping its heap higher when it starts a new CD (section 6).
+applied. Patches 00 to 50 don't change how the 12-inch PowerBook6,2 runs, each says why
+(the one thing it would notice is GRUB keeping its heap higher when it starts a new CD,
+section 6). Patches 60 and 61 change its ADB trackpad on purpose, as a Mac behaves (decided
+18 December); section 8 says what its owner confirms.
 
 ## 1. The matrix
 
@@ -90,7 +92,8 @@ Notes on the columns:
   Titaniums' fans are believed to be run by the PMU alone.
 - **Keyboard light.** The 15- and 17-inch aluminium PowerBooks light their keyboard
   through the LMU (`lmu-controller` or `lmu-micro` on I2C), which pbbuttonsd drives through
-  `/dev/i2c-*`: it needs the i2c-dev module, which nothing loads today (section 9).
+  `/dev/i2c-*`: it needs the i2c-dev module, which nothing loaded. Patch 62 loads it as
+  pbbuttonsd starts, only where Open Firmware describes an LMU.
 - **Sound.** From snd-aoa's layout table, and g4-sound.initd for snd-powermac. The 12-inch
   6,2's TAS3004 is the one taken by snd-powermac.
 - **Wi-Fi.** The Titaniums' original AirPort card (Lucent, 802.11b) has had no driver since
@@ -105,7 +108,7 @@ Notes on the columns:
 
 | Trackpads | Driver | libinput sees | Tap to click | Scrolling | Typing pauses it |
 |---|---|---|---|---|---|
-| ADB (all before 2005) | adbhid | a mouse (relative) | inside the pad: pbbuttonsd `TPMode` (its own default, `drag`) | none (one button, no scroll) | pbbuttonsd `NoTapTyping` (off) |
+| ADB (all before 2005) | adbhid | a mouse (relative) | inside the pad: pbbuttonsd `TPMode` (its own default, `drag`); System Settings sets it (patch 60) | none (one button, no scroll) | pbbuttonsd `NoTapTyping` (on with patch 61) |
 | Fountain, Geyser 1 (Feb 2005) | appletouch | a touchpad (single position, finger count) | libinput `Tapping` (on, 20-g4-input.conf) | two fingers | libinput disable-while-typing, **if it knows the keyboard is built in** |
 | Geyser 2 (Oct 2005) | appletouch | the same | the same | the same | the same |
 
@@ -127,13 +130,27 @@ is Mac OS X's "Ignore accidental trackpad input". Checked with libinput's own va
 in it can match the 12-inch 6,2: it has no USB keyboard or pad, and the ADB sections are
 limited to 6,7 and 6,8.
 
-**The ADB pads (not patched: it would change the 12-inch 6,2).** System Settings' "Tap to
-click" sets libinput's property, which an ADB pad doesn't have: on every pre-2005 G4 it
-does nothing, and tapping is whatever pbbuttonsd's `TPMode=drag` says (tap, and drag
-after a tap). Two proposals for Dylan's decision:
-- Settings writes pbbuttonsd's `TPMode` (`notap` or `tap`/`drag`) through pbbcmd when the
-  trackpad is ADB, so the switch works on them;
-- `NoTapTyping=true`: taps ignored while typing, the ADB pads' "Ignore accidental input".
+**The ADB pads (patches 60 and 61; they change the 12-inch 6,2, as decided on 18
+December).** System Settings' "Tap to click" set libinput's property, which an ADB pad
+doesn't have: on every pre-2005 G4 the switch was greyed out, and tapping was whatever
+pbbuttonsd's `TPMode=drag` said (tap, and drag after a tap).
+- **Patch 60:** where the kernel has an ADB mouse and pbbuttonsd says its trackpad isn't
+  USB (`pbbcmd query SYSINFO TPMode NoTapTyping`), Settings and g4-settingsd read and set
+  `TPMode` through pbbcmd: off is `notap` (0), on is `drag` (2, tap and drag, pbbuttonsd's
+  own default and libinput's tapping's equal). Only a change is sent (tap, drag and drag
+  lock all count as on), and nothing at all until someone has used the switch, so a Mac
+  whose owner never touched it keeps pbbuttonsd's own. pbbuttonsd takes these from any
+  user (it guards only what could give root); they last until it restarts, and
+  g4-settingsd sets them again at each login. The pane's switch is usable on ADB pads, and
+  its note says when taps are ignored while typing. Tested in the VM with a stand-in
+  pbbcmd: scripts/tests/settings-adb-trackpad.sh 8/8 (HEAD's build fails the two changes).
+- **Patch 61:** `NoTapTyping=true` in /etc/pbbuttonsd.cnf (g4-setup, at install and each
+  update): pbbuttonsd turns tapping off at a key and back on when the pointer next moves,
+  Mac OS X's "Ignore accidental trackpad input" for these pads.
+- **To confirm on the 12-inch:** the switch turns tapping off and on at once; with it on,
+  a tap still clicks and tap-and-drag still drags; after typing, a stray tap is ignored and
+  the next pointer movement brings tapping back; nothing lags as keys are typed (each
+  first key after a pause sends one ADB write to the trackpad).
 
 ### Retro Mike's jitter (12-inch 1.5 GHz, PowerBook6,8)
 
@@ -417,8 +434,9 @@ sensor names, an Open Firmware EDID decoded).
 
 ## 8. The patches
 
-All in `out/models/patches/`, each against HEAD (89e9e49), each checked with
-`git apply --check` alone and all together. None committed.
+All in `out/models/patches/`. Patches 00 to 90 were made against 89e9e49 and are in
+7e69f64; 60 to 62 and 69 (this file's update) are against 7e69f64. Each was checked with
+`git apply --check` alone and all together.
 
 | Patch | Models | What | 12-inch 6,2 | Tested |
 |---|---|---|---|---|
@@ -431,9 +449,13 @@ All in `out/models/patches/`, each against HEAD (89e9e49), each checked with
 | 40-radeon-family-from-pci-id | every Radeon before the 9500 | g4-graphics' fallback to the PCI id | runs only for radeon | graphics-detect.sh 14/14 (HEAD 12/14) |
 | 50-g4-report-model-facts | every Mac | g4-report --facts, and the section in every report | a longer report; nothing changed | VM and pretend device tree |
 | 90-plan-27-status | (plan) | the plan's rows for trackpads, fans, mini DVI, and the Boot ROM row | | |
+| 60-adb-trackpads-tap-to-click | every pre-2005 laptop (ADB trackpad) | System Settings' Tap to click through pbbuttonsd (pbbcmd) | **changes it** (only once the switch is used); confirm | VM: settings-adb-trackpad.sh 8/8, HEAD 6/8; builds without warnings; the pane itself not seen (its window would not map on a bare Xvfb) |
+| 61-adb-trackpads-no-taps-while-typing | every pre-2005 laptop | NoTapTyping=true in pbbuttonsd.cnf | **changes it**; confirm the feel | the edit on the build root's own pbbuttonsd.cnf |
+| 62-keyboard-light-i2c-dev | 15" and 17" aluminium (where Open Firmware has an LMU) | /etc/conf.d/pbbuttonsd loads i2c-dev before pbbuttonsd starts | nothing loaded (no LMU), tested | pretend device trees: lmu-controller, lmu-micro, a 12-inch's, none |
 
-Patches 20 and 30 add a line each to overlay/g4linux/branding/branding-13.ebuild (the
-quirks file and g4-thermal): bump the branding package's revision when applying them.
+Patches 20 and 30 added a line each to the branding ebuild (branding-14 in 7e69f64).
+Patch 62 adds pbbuttonsd.confd to branding-14's list: bump it to branding-15. Patch 60
+changes System Settings and g4-settingsd: bump g4linux/settings.
 Patches 11 and 21 each add a paragraph to kernel/patches/to-test/README (21 at its top, 11
 at its end), so they apply in either order. Kernel patches are GPL-2.0-only,
 everything else GPL-2.0-or-later.
@@ -448,14 +470,13 @@ everything else GPL-2.0-or-later.
 | axizhe | PowerBook6,5 (iBook G4 14", Boot ROM 4.8.7f1) | the next test CD with patch 00 starts without the Open Firmware workaround |
 | Smithwick's | iBook G4 2004 (installed) | Boot ROM version (did it need the workaround?); RV280 effects at 1024x768 |
 | anyone | Titanium, 17-inch, 2005 15", iBook mid 2005, late mini | the † cells, by `g4-report --facts` in ten minutes |
-| Dylan | PowerBook6,2 | one start from a Tasman test CD with patch 00 (GRUB's heap moved) |
+| Dylan | PowerBook6,2 | one start from a Tasman test CD with patch 00 (GRUB's heap moved); patches 60 and 61 on his trackpad (section 2's list); that i2c-dev stays unloaded (`lsmod`) |
 
-Also proposed, not patched (each changes every Mac or the 12-inch, so Dylan decides):
-- System Settings' "Tap to click" for ADB trackpads through pbbuttonsd, and
-  `NoTapTyping=true` (section 2).
-- Load i2c-dev on the 15- and 17-inch aluminium models (where Open Firmware has an LMU), so
-  pbbuttonsd's keyboard light and ambient light work: a modules-load line gated by model,
-  or by the LMU's node in the device tree.
+Decided on 18 December, as a Mac does it, and now patches 60 to 62: System Settings' Tap
+to click on ADB trackpads through pbbuttonsd; taps ignored while typing on them; and i2c-dev
+loaded where Open Firmware has an LMU, so pbbuttonsd's keyboard light and ambient light
+work on the 15- and 17-inch (a tester's 15- or 17-inch confirms the light keys; on the
+October 2005 models pbbuttonsd reads the ambient light from the PMU instead).
 
 ## Sources
 

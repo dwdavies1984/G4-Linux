@@ -156,10 +156,12 @@ void input_shown(void)
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tap_switch), prefs.tap_to_click);
 	gtk_range_set_value(GTK_RANGE(speed_scale), prefs.tracking_speed);
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(natural_switch), prefs.natural_scrolling);
-	gtk_widget_set_sensitive(tap_switch, r.touchpads > 0);
+	gtk_widget_set_sensitive(tap_switch, r.touchpads > 0 || r.adb_trackpad);
 	gtk_widget_set_sensitive(speed_scale, r.pointers > 0);
 	gtk_widget_set_sensitive(natural_switch, r.pointers > 0);
 	g_autofree char *say = r.touchpads ? g_strdup_printf("Trackpad: %s.", r.touchpad_name)
+			       : r.adb_trackpad ? g_strdup_printf("Trackpad: built in.%s Tracking speed and scrolling apply to it "
+								  "and to any mouse.", r.adb_no_taps_typing ? " Taps are ignored while you type." : "")
 			       : r.pointers ? g_strdup("This Mac's trackpad taps by itself (it isn't one libinput can set); "
 						       "tracking speed and scrolling apply to it and to any mouse.")
 					    : g_strdup("No trackpad or mouse that G4 Linux can set was found. "

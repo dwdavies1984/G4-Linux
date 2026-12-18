@@ -49,7 +49,7 @@ src_install() {
 		doins art/wallpapers/g4/large/*.jpg
 	fi
 	insinto /usr/share/g4linux/system
-	doins system/{os-release,nftables.rules,sudoers,zram-init.conf,dhcpcd.conf,iwd.conf,iwd.confd}
+	doins system/{os-release,nftables.rules,sudoers,zram-init.conf,dhcpcd.conf,iwd.conf,iwd.confd,pbbuttonsd.confd}
 	# Mesa's settings (branding-10): glxgears without waiting for the refresh.
 	insinto /usr/share/drirc.d
 	newins desktop/drirc 90-g4linux.conf

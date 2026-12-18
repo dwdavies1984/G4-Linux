@@ -1,0 +1,12 @@
+# G4 Linux (/etc/conf.d/pbbuttonsd, put by g4-setup): the keyboard light of the 15- and
+# 17-inch aluminium PowerBooks, and their ambient light sensor, are the LMU's, a small
+# controller on an I2C bus that pbbuttonsd reaches through /dev/i2c-* (the i2c-dev
+# module), which nothing loaded, so pbbuttonsd found no LMU. Loaded only where Open
+# Firmware describes an LMU (lmu-controller or lmu-micro); other Macs, the 12-inch
+# among them, are left as they are.
+start_pre() {
+	if find "${G4_DT:-/sys/firmware/devicetree/base}" \( -name 'lmu-controller*' -o -name 'lmu-micro*' \) 2>/dev/null | grep -q .; then
+		modprobe -q i2c-dev
+	fi
+	return 0
+}

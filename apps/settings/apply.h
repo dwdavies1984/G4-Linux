@@ -11,7 +11,7 @@
  *             repeat=yes             keys repeat when held
  *             repeat-delay=500       ms before they start
  *             repeat-rate=30         keys a second
- *             tap-to-click=yes       trackpads
+ *             tap-to-click=yes       trackpads (an ADB one through pbbuttonsd)
  *             tracking-speed=0       -100 (slow) to 100 (fast): libinput's Accel Speed
  *             natural-scrolling=no   content moves with the fingers
  *
@@ -70,6 +70,8 @@ typedef struct {
 	int touchpads;          /* devices with libinput's tapping */
 	int pointers;           /* devices with libinput's acceleration */
 	char touchpad_name[64];
+	gboolean adb_trackpad;  /* a G4 laptop's ADB trackpad, whose tapping pbbuttonsd sets */
+	gboolean adb_no_taps_typing; /* ...and pbbuttonsd ignores its taps while keys are typed */
 } PointerReport;
 void apply_pointers(Display *dpy, const InputPrefs *p, PointerReport *report);
 

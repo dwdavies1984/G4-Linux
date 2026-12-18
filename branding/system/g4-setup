@@ -155,6 +155,7 @@ settings() {
 	put system/nftables.rules /var/lib/nftables/rules-save 0600
 	put system/iwd.conf /etc/iwd/main.conf
 	put system/iwd.confd /etc/conf.d/iwd
+	put system/pbbuttonsd.confd /etc/conf.d/pbbuttonsd
 	if [ -f "$R/etc/dhcpcd.conf" ] && ! grep -q '^# ---- G4 Linux ----' "$R/etc/dhcpcd.conf"; then
 		cat "$S/system/dhcpcd.conf" >> "$R/etc/dhcpcd.conf"
 	fi
@@ -185,6 +186,12 @@ settings() {
 	# Energy Saver (g4-power) sets the processor's speed for the power source: pbbuttonsd
 	# leaves its policy as it is, so only one of them does.
 	[ -f "$R/etc/pbbuttonsd.cnf" ] && sed -i 's/^\(onAC_Policy\|onBattery_Policy\)=.*/\1=nochange/' "$R/etc/pbbuttonsd.cnf"
+	# The ADB trackpads (every G4 laptop before 2005) ignore taps while keys are typed, as
+	# Mac OS X's "Ignore accidental trackpad input" did: pbbuttonsd turns tapping off at a
+	# key and back on when the pointer next moves. (System Settings' Tap to click sets the
+	# tapping itself, through pbbuttonsd; the 2005 models' USB trackpads pause the same
+	# way in libinput.)
+	[ -f "$R/etc/pbbuttonsd.cnf" ] && sed -i 's/^NoTapTyping=.*/NoTapTyping=true/' "$R/etc/pbbuttonsd.cnf"
 	# No daily rebuild of the manual pages' index (man-db's cron job, which anacron
 	# also runs soon after a G4 starts): a quarter of an hour of a G4's processor,
 	# fans howling, for apropos. man itself works without it.
