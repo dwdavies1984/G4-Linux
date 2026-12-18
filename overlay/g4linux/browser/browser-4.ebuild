@@ -12,10 +12,12 @@ SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror test"
 
-# libsoup is WebKit's own (for the public suffix list: a site's registered name).
+# libsoup is WebKit's own (the public suffix list; Reader's fetches); libxml2 is WebKit's
+# too, and Calendar's and Contacts' (Reader parses pages with it).
 DEPEND="
 	net-libs/webkit-gtk:4.1
 	net-libs/libsoup:3.0
+	dev-libs/libxml2
 	x11-libs/gtk+:3
 "
 # The plug-ins play the web's sound and video: MP3, AAC, H.264, VP9 and the rest.

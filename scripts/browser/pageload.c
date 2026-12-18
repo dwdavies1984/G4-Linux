@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * pageload: load one page the way G4 Linux's browser does, and say what it cost.
  *
@@ -17,6 +18,7 @@
  *     --size WxH          window size (default 1024x768, the 12-inch PowerBook's)
  *     --old-memory        the browser's memory-pressure points before December 2026
  *     --reload            then reload it, in the same process, and settle again (t_reload)
+ *     --snapshot FILE     a picture of the whole page (PNG) when it has settled
  *
  * Prints one line of JSON: load time, CPU time of the web, network and UI processes
  * (when the page had loaded, and at the end), and the web process's memory (PSS).
@@ -39,6 +41,7 @@
 static gint64 t0, t_loaded, t_reload;
 static double settle = 10;
 static gboolean scroll, loaded, reload_too;
+static const char *snapshot_file;
 static int pending_lists;
 static WebKitWebView *view;
 static const char *url;
@@ -147,10 +150,31 @@ static gboolean poll_cpu(gpointer data)
 }
 
 static Cpu at_load;
+static gboolean finish(gpointer data);
+
+static void on_snapshot(GObject *v, GAsyncResult *res, gpointer data)
+{
+	g_autoptr(GError) err = NULL;
+	cairo_surface_t *s = webkit_web_view_get_snapshot_finish(WEBKIT_WEB_VIEW(v), res, &err);
+	if (s) {
+		cairo_surface_write_to_png(s, snapshot_file);
+		cairo_surface_destroy(s);
+	} else {
+		fprintf(stderr, "pageload: no snapshot: %s\n", err->message);
+	}
+	snapshot_file = NULL;
+	finish(data);
+}
 
 static gboolean finish(gpointer data)
 {
 	const char *why = data;
+	/* --snapshot: the whole page as a picture first. */
+	if (snapshot_file && !strcmp(why, "ok")) {
+		webkit_web_view_get_snapshot(view, WEBKIT_SNAPSHOT_REGION_FULL_DOCUMENT, WEBKIT_SNAPSHOT_OPTIONS_NONE,
+					     NULL, on_snapshot, data);
+		return G_SOURCE_REMOVE;
+	}
 	/* --reload: once more in the same page's process, where JavaScriptCore has the
 	 * scripts' bytecode from the first time (its CodeCache): the difference is what a
 	 * bytecode cache would save. Times on CLOCK_MONOTONIC, for perf record -k. */
@@ -255,6 +279,7 @@ int main(int argc, char **argv)
 		else if (ARG("--timeout")) timeout = atof(next);
 		else if (ARG("--feature")) g_ptr_array_add(features, (char *)next);
 		else if (ARG("--size")) sscanf(next, "%dx%d", &width, &height);
+		else if (ARG("--snapshot")) snapshot_file = next;
 		else if (!strcmp(a, "--no-js")) js = FALSE;
 		else if (!strcmp(a, "--scroll")) scroll = TRUE;
 		else if (!strcmp(a, "--no-animations")) no_anim = TRUE;

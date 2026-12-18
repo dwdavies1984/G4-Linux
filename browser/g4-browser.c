@@ -1,24 +1,26 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * g4-browser: G4 Linux's web browser, WebKitGTK in a small GTK 3 window.
  *
  * Tabs, one box for addresses and searches (with the pages you've been to),
  * bookmarks, find in page, zoom, an ad and tracker blocker (EasyList and
  * EasyPrivacy, compiled when the package is built; it can be turned off for a
- * site), a lighter version of a site on request (the phone's), and a switch for
- * JavaScript. Tuned for a 1 GHz G4 with 1.25 GB: pages draw in software (no GPU
+ * site), a lighter version of a site on request (the phone's), Reader (an article on
+ * its own, with none of its page's scripts: reader.c), and a switch for JavaScript. Tuned for a 1 GHz G4 with 1.25 GB: pages draw in software (no GPU
  * compositing), no WebGL, no autoplaying video, and each page's process tidies up
  * against half the Mac's memory. Per-site choices are kept in ~/.config/g4-browser/sites.ini.
  *
  *   g4-browser [URL...]     open the URLs (or the start page) in tabs
  *
  * Keys (Ctrl, or the Command key): T new tab, W close tab, L address box, D bookmark,
- * R reload, F find, +/-/0 zoom, Tab next tab, Q quit; Alt+Left/Right back
+ * R reload, Shift+R Reader, F find, +/-/0 zoom, Tab next tab, Q quit; Alt+Left/Right back
  * and forward; Esc stops loading or closes the find bar.
  */
 #include <gtk/gtk.h>
 #include <webkit2/webkit2.h>
 #include <libsoup/soup.h>
 #include <string.h>
+#include "reader.h"
 #include <glib/gstdio.h>
 #include <unistd.h>
 
@@ -49,10 +51,12 @@ static WebKitWebContext *context;
 static WebKitSettings *settings, *lighter;   /* lighter: the same, with the phone's User-Agent */
 static GPtrArray *filters;                   /* the blocker's lists, compiled */
 static GList *views;                         /* every tab, for lists that arrive late */
+static WebKitCookieManager *cookie_manager;
 static gboolean javascript = TRUE;
 static char *START_PAGE;   /* the person's own start page, or ours */
 
 static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *related, gboolean focus);
+static void update_chrome(Browser *b);
 
 static WebKitWebView *current_view(Browser *b)
 {
@@ -81,6 +85,42 @@ static char *to_uri(const char *text)
 		return g_strconcat(here ? "http://" : "https://", t, NULL);
 	g_autofree char *q = g_uri_escape_string(t, NULL, TRUE);
 	return g_strconcat(SEARCH, q, NULL);
+}
+
+/* ---- The scripts' bytecode cache (WebKit patch 0025) ---- */
+
+static void remove_tree(const char *path)
+{
+	if (!g_file_test(path, G_FILE_TEST_IS_DIR) || g_file_test(path, G_FILE_TEST_IS_SYMLINK)) {
+		g_unlink(path);
+		return;
+	}
+	GDir *d = g_dir_open(path, 0, NULL);
+	if (d) {
+		const char *name;
+		while ((name = g_dir_read_name(d))) {
+			g_autofree char *child = g_build_filename(path, name, NULL);
+			remove_tree(child);
+		}
+		g_dir_close(d);
+	}
+	g_rmdir(path);
+}
+
+/* Emptied when a page's process crashes, so a damaged file can't crash the same page twice.
+ * The folder itself stays: the sandbox binds it. */
+static void empty_script_cache(void)
+{
+	const char *dir = g_getenv("WEBKIT_SCRIPT_CACHE_DIR");
+	GDir *d = dir ? g_dir_open(dir, 0, NULL) : NULL;
+	if (!d)
+		return;
+	const char *name;
+	while ((name = g_dir_read_name(d))) {
+		g_autofree char *child = g_build_filename(dir, name, NULL);
+		remove_tree(child);
+	}
+	g_dir_close(d);
 }
 
 /* ---- History and bookmarks: two small text files beside the browser's other data ---- */
@@ -311,8 +351,17 @@ static gboolean load_again(gpointer data)
 
 /* The site's choices for a tab about to show it. A page already on its way with the
  * other User-Agent is asked for again (not a form's reply: that would send it twice). */
+static gboolean reading(const char *uri);
+static WebKitSettings *reader_settings;
+
 static void apply_site(WebKitWebView *v, const char *uri, gboolean asked_already)
 {
+	if (reading(uri)) {   /* Reader's own page: scripts off, whatever the site's choices */
+		if (webkit_web_view_get_settings(v) != reader_settings)
+			webkit_web_view_set_settings(v, reader_settings);
+		set_blocking(v, TRUE);
+		return;
+	}
 	g_autofree char *site = site_of(uri);
 	set_blocking(v, site_says(site, "blocking", TRUE));
 	WebKitSettings *want = site_says(site, "lighter", FALSE) ? lighter : settings;
@@ -329,6 +378,303 @@ static void load_in(WebKitWebView *v, const char *uri)
 {
 	apply_site(v, uri, FALSE);
 	webkit_web_view_load_uri(v, uri);
+}
+
+/* ---- Reader: the article alone, with none of the page's scripts ---- */
+
+/* g4-reader:https://example.com/story is Reader's page for that story (reader.c finds the
+ * article). Its text comes from the page's own HTML, as the server sent it, kept when the
+ * page was loaded; or, opened on a link, fetched here: the page's scripts never run. */
+#define READER "g4-reader:"
+#define KEEP_PAGES 4                      /* readable pages whose HTML is kept, the latest */
+static SoupSession *fetcher;
+static GHashTable *kept;                  /* address -> GBytes */
+static GQueue kept_order = G_QUEUE_INIT;
+
+static gboolean reading(const char *uri)
+{
+	return uri && g_str_has_prefix(uri, READER);
+}
+
+static char *page_key(const char *uri)   /* an address without its #part */
+{
+	const char *hash = strchr(uri, '#');
+	return hash ? g_strndup(uri, hash - uri) : g_strdup(uri);
+}
+
+static void keep_page(const char *uri, GBytes *html)
+{
+	char *key = page_key(uri);
+	if (g_hash_table_contains(kept, key)) {
+		g_free(key);
+		return;
+	}
+	g_hash_table_insert(kept, key, g_bytes_ref(html));
+	g_queue_push_tail(&kept_order, key);
+	while (g_queue_get_length(&kept_order) > KEEP_PAGES)
+		g_hash_table_remove(kept, g_queue_pop_head(&kept_order));
+}
+
+/* Light or dark, as the person chose in Settings (_G4_APPEARANCE on the root window,
+ * "dark accent=... mode=..."); GTK's own preference elsewhere. */
+static gboolean appearance_dark(void)
+{
+	GdkAtom type;
+	gint format, len = 0;
+	guchar *data = NULL;
+	if (gdk_property_get(gdk_get_default_root_window(), gdk_atom_intern_static_string("_G4_APPEARANCE"),
+			     GDK_NONE, 0, 64, FALSE, &type, &format, &len, &data) && data) {
+		gboolean dark = len >= 4 && !strncmp((const char *)data, "dark", 4);
+		g_free(data);
+		return dark;
+	}
+	gboolean prefer = FALSE;
+	g_object_get(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", &prefer, NULL);
+	return prefer;
+}
+
+/* -- Whether to offer Reader: a quick look at each page's HTML, away from the window -- */
+
+typedef struct {
+	WebKitWebView *v;
+	char *uri;
+	GBytes *html;
+} Look;
+
+static void look_free(Look *l)
+{
+	g_object_unref(l->v);
+	g_free(l->uri);
+	if (l->html)
+		g_bytes_unref(l->html);
+	g_free(l);
+}
+
+static void look_thread(GTask *t, gpointer src, gpointer data, GCancellable *c)
+{
+	(void)src; (void)c;
+	Look *l = data;
+	gsize n;
+	const char *html = g_bytes_get_data(l->html, &n);
+	g_task_return_boolean(t, reader_probably_article(html, n, l->uri));
+}
+
+static void on_looked(GObject *src, GAsyncResult *res, gpointer data)
+{
+	(void)src; (void)data;
+	Look *l = g_task_get_task_data(G_TASK(res));
+	gboolean yes = g_task_propagate_boolean(G_TASK(res), NULL);
+	if (yes)
+		keep_page(l->uri, l->html);
+	if (!g_strcmp0(webkit_web_view_get_uri(l->v), l->uri)) {
+		g_object_set_data(G_OBJECT(l->v), "readable", GINT_TO_POINTER(yes));
+		Browser *b = g_object_get_data(G_OBJECT(l->v), "browser");
+		if (b && l->v == current_view(b))
+			update_chrome(b);
+	}
+}
+
+static void on_page_html(GObject *res_obj, GAsyncResult *res, gpointer data)
+{
+	Look *l = data;
+	gsize n = 0;
+	guchar *bytes = webkit_web_resource_get_data_finish(WEBKIT_WEB_RESOURCE(res_obj), res, &n, NULL);
+	if (!bytes || n > 8 * 1024 * 1024) {
+		g_free(bytes);
+		look_free(l);
+		return;
+	}
+	l->html = g_bytes_new_take(bytes, n);
+	GTask *t = g_task_new(NULL, NULL, on_looked, NULL);
+	g_task_set_task_data(t, l, (GDestroyNotify)look_free);
+	g_task_run_in_thread(t, look_thread);
+	g_object_unref(t);
+}
+
+/* The page's HTML, once it has all come (which, on a heavy page, is long before its
+ * scripts and pictures are done: Reader can be chosen before they've cost much). */
+static void look_at(WebKitWebView *v, WebKitWebResource *r)
+{
+	const char *uri = webkit_web_view_get_uri(v);
+	WebKitURIResponse *resp = webkit_web_resource_get_response(r);
+	const char *mime = resp ? webkit_uri_response_get_mime_type(resp) : NULL;
+	if (!uri || !(g_str_has_prefix(uri, "http://") || g_str_has_prefix(uri, "https://")) ||
+	    (mime && !strstr(mime, "html")) || !g_strcmp0(g_object_get_data(G_OBJECT(v), "looked"), uri))
+		return;
+	g_object_set_data_full(G_OBJECT(v), "looked", g_strdup(uri), g_free);
+	Look *l = g_new0(Look, 1);
+	l->v = g_object_ref(v);
+	l->uri = g_strdup(uri);
+	webkit_web_resource_get_data(r, NULL, on_page_html, l);
+}
+
+static void on_page_finished(WebKitWebResource *r, WebKitWebView *v)
+{
+	look_at(v, r);
+}
+
+/* -- Reader's pages -- */
+
+typedef struct {
+	WebKitURISchemeRequest *req;
+	char *uri;
+	GBytes *html;
+	SoupMessage *msg;
+	gboolean dark;
+} Read;
+
+static void read_free(Read *r)
+{
+	g_object_unref(r->req);
+	g_free(r->uri);
+	if (r->html)
+		g_bytes_unref(r->html);
+	if (r->msg)
+		g_object_unref(r->msg);
+	g_free(r);
+}
+
+static void extract_thread(GTask *t, gpointer src, gpointer data, GCancellable *c)
+{
+	(void)src; (void)c;
+	Read *r = data;
+	gsize n = 0;
+	const char *html = r->html ? g_bytes_get_data(r->html, &n) : NULL;
+	ReaderArticle *a = n ? reader_extract(html, n, r->uri) : NULL;
+	g_task_return_pointer(t, reader_page(a, r->uri, r->dark), g_free);
+	reader_article_free(a);
+}
+
+static void on_extracted(GObject *src, GAsyncResult *res, gpointer data)
+{
+	(void)src; (void)data;
+	Read *r = g_task_get_task_data(G_TASK(res));
+	char *page = g_task_propagate_pointer(G_TASK(res), NULL);
+	gsize n = strlen(page);
+	g_autoptr(GInputStream) in = g_memory_input_stream_new_from_data(page, n, g_free);
+	webkit_uri_scheme_request_finish(r->req, in, n, "text/html");
+}
+
+static void extract(Read *r)
+{
+	GTask *t = g_task_new(NULL, NULL, on_extracted, NULL);
+	g_task_set_task_data(t, r, (GDestroyNotify)read_free);
+	g_task_run_in_thread(t, extract_thread);
+	g_object_unref(t);
+}
+
+static void on_fetched(GObject *src, GAsyncResult *res, gpointer data)
+{
+	Read *r = data;
+	GBytes *body = soup_session_send_and_read_finish(SOUP_SESSION(src), res, NULL);
+	if (body && SOUP_STATUS_IS_SUCCESSFUL(soup_message_get_status(r->msg))) {
+		g_free(r->uri);
+		r->uri = g_uri_to_string(soup_message_get_uri(r->msg));   /* where it ended up */
+		r->html = body;
+	} else if (body) {
+		g_bytes_unref(body);
+	}
+	extract(r);
+}
+
+/* A page not loaded: asked for here, as the browser would (its User-Agent for the site,
+ * the person's cookies for it, so a site they're signed in to sends what it sends them). */
+static void on_cookies(GObject *src, GAsyncResult *res, gpointer data)
+{
+	Read *r = data;
+	GList *cookies = webkit_cookie_manager_get_cookies_finish(WEBKIT_COOKIE_MANAGER(src), res, NULL);
+	r->msg = soup_message_new("GET", r->uri);
+	if (!r->msg) {
+		g_list_free_full(cookies, (GDestroyNotify)soup_cookie_free);
+		extract(r);
+		return;
+	}
+	SoupMessageHeaders *h = soup_message_get_request_headers(r->msg);
+	g_autofree char *site = site_of(r->uri);
+	soup_message_headers_replace(h, "User-Agent", webkit_settings_get_user_agent(
+		site_says(site, "lighter", FALSE) ? lighter : settings));
+	soup_message_headers_replace(h, "Accept", "text/html,application/xhtml+xml");
+	if (cookies) {
+		GSList *list = NULL;   /* (WebKit gives a GList, libsoup wants a GSList) */
+		for (GList *l = g_list_last(cookies); l; l = l->prev)
+			list = g_slist_prepend(list, l->data);
+		g_autofree char *c = soup_cookies_to_cookie_header(list);
+		soup_message_headers_replace(h, "Cookie", c);
+		g_slist_free(list);
+		g_list_free_full(cookies, (GDestroyNotify)soup_cookie_free);
+	}
+	soup_session_send_and_read_async(fetcher, r->msg, G_PRIORITY_DEFAULT, NULL, on_fetched, r);
+}
+
+static void on_reader_request(WebKitURISchemeRequest *req, gpointer data)
+{
+	(void)data;
+	Read *r = g_new0(Read, 1);
+	r->req = g_object_ref(req);
+	r->uri = page_key(webkit_uri_scheme_request_get_uri(req) + strlen(READER));
+	r->dark = appearance_dark();
+	if (!g_str_has_prefix(r->uri, "http://") && !g_str_has_prefix(r->uri, "https://")) {
+		extract(r);
+		return;
+	}
+	GBytes *html = g_hash_table_lookup(kept, r->uri);
+	if (html) {
+		r->html = g_bytes_ref(html);
+		extract(r);
+		return;
+	}
+	if (!fetcher)
+		fetcher = soup_session_new_with_options("timeout", 40, NULL);
+	webkit_cookie_manager_get_cookies(cookie_manager, r->uri, NULL, on_cookies, r);
+}
+
+/* Reader on, or off again (back to the page, kept for Back, or loaded again). */
+static void toggle_reader(Browser *b)
+{
+	WebKitWebView *v = current_view(b);
+	const char *uri = v ? webkit_web_view_get_uri(v) : NULL;
+	if (!uri)
+		return;
+	if (reading(uri)) {
+		const char *page = uri + strlen(READER);
+		WebKitBackForwardListItem *back = webkit_back_forward_list_get_back_item(webkit_web_view_get_back_forward_list(v));
+		if (back && !g_strcmp0(webkit_back_forward_list_item_get_uri(back), page))
+			webkit_web_view_go_back(v);
+		else
+			load_in(v, page);
+		return;
+	}
+	if (!g_object_get_data(G_OBJECT(v), "readable"))
+		return;
+	g_autofree char *r = g_strconcat(READER, uri, NULL);
+	load_in(v, r);
+}
+
+static void on_reader_icon(GtkEntry *e, GtkEntryIconPosition pos, GdkEvent *ev, Browser *b)
+{
+	(void)e; (void)ev;
+	if (pos == GTK_ENTRY_ICON_PRIMARY)
+		toggle_reader(b);
+}
+
+/* "Open Link in Reader": the story without ever loading its page. */
+static void on_open_in_reader(GSimpleAction *act, GVariant *param, Browser *b)
+{
+	(void)act;
+	g_autofree char *r = g_strconcat(READER, g_variant_get_string(param, NULL), NULL);
+	new_tab(b, r, NULL, TRUE);
+}
+
+static gboolean on_context_menu(WebKitWebView *v, WebKitContextMenu *menu, WebKitHitTestResult *hit, Browser *b)
+{
+	(void)v;
+	const char *link = webkit_hit_test_result_context_is_link(hit) ? webkit_hit_test_result_get_link_uri(hit) : NULL;
+	if (!link || !(g_str_has_prefix(link, "http://") || g_str_has_prefix(link, "https://")))
+		return FALSE;
+	GAction *act = g_object_get_data(G_OBJECT(b->window), "open-in-reader");
+	webkit_context_menu_insert(menu, webkit_context_menu_item_new_from_gaction(act, "Open Link in Reader",
+				   g_variant_new_string(link)), 1);
+	return FALSE;
 }
 
 /* ---- Keeping the window in step with the current tab ---- */
@@ -382,8 +728,21 @@ static void update_chrome(Browser *b)
 	if (!v)
 		return;
 	const char *uri = webkit_web_view_get_uri(v);
+	gboolean in_reader = reading(uri);
+	const char *shown = in_reader ? uri + strlen(READER) : uri;
 	if (!gtk_widget_has_focus(GTK_WIDGET(b->address)))
-		gtk_entry_set_text(b->address, uri && strcmp(uri, START_PAGE) ? uri : "");
+		gtk_entry_set_text(b->address, shown && strcmp(shown, START_PAGE) ? shown : "");
+	/* Reader's button, where the page looks like an article (lit while Reader shows it). */
+	gboolean offer = in_reader || g_object_get_data(G_OBJECT(v), "readable");
+	gtk_entry_set_icon_from_icon_name(b->address, GTK_ENTRY_ICON_PRIMARY, offer ? "format-justify-left-symbolic" : NULL);
+	if (offer)
+		gtk_entry_set_icon_tooltip_text(b->address, GTK_ENTRY_ICON_PRIMARY,
+			in_reader ? "Leave Reader (Ctrl+Shift+R)" : "Reader: just the article, without the page's scripts (Ctrl+Shift+R)");
+	GtkStyleContext *sc = gtk_widget_get_style_context(GTK_WIDGET(b->address));
+	if (in_reader)
+		gtk_style_context_add_class(sc, "reading");
+	else
+		gtk_style_context_remove_class(sc, "reading");
 	gtk_widget_set_sensitive(GTK_WIDGET(b->back), webkit_web_view_can_go_back(v));
 	gtk_widget_set_sensitive(GTK_WIDGET(b->forward), webkit_web_view_can_go_forward(v));
 	gboolean loading = webkit_web_view_is_loading(v);
@@ -426,6 +785,14 @@ static void on_load_changed(WebKitWebView *v, WebKitLoadEvent ev, Browser *b)
 		g_object_set_data_full(G_OBJECT(v), "wanted", g_strdup(uri), g_free);
 	if (ev != WEBKIT_LOAD_FINISHED)
 		apply_site(v, uri, ev != WEBKIT_LOAD_COMMITTED);
+	if (ev == WEBKIT_LOAD_STARTED)
+		g_object_set_data(G_OBJECT(v), "readable", NULL);
+	WebKitWebResource *page = ev == WEBKIT_LOAD_COMMITTED || ev == WEBKIT_LOAD_FINISHED ?
+		webkit_web_view_get_main_resource(v) : NULL;
+	if (page && ev == WEBKIT_LOAD_COMMITTED)
+		g_signal_connect_object(page, "finished", G_CALLBACK(on_page_finished), v, 0);
+	else if (page)
+		look_at(v, page);   /* (if it had all come before the signal was connected) */
 	if (ev == WEBKIT_LOAD_FINISHED)
 		remember(uri, webkit_web_view_get_title(v));
 	if (v == current_view(b))
@@ -506,6 +873,8 @@ static gboolean on_load_failed(WebKitWebView *v, WebKitLoadEvent ev, char *uri, 
 static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, Browser *b)
 {
 	(void)b;
+	if (why == WEBKIT_WEB_PROCESS_CRASHED)
+		empty_script_cache();
 	const char *now = webkit_web_view_get_uri(v), *wanted = g_object_get_data(G_OBJECT(v), "wanted");
 	g_autofree char *uri = g_strdup(now && *now ? now : wanted ? wanted : START_PAGE);
 	notice(v, uri, "This page stopped working", "#e4e6ea", "This page stopped working",
@@ -624,6 +993,7 @@ static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *relate
 					     "website-policies", policies, NULL));
 	views = g_list_prepend(views, v);
 	g_object_weak_ref(G_OBJECT(v), on_view_gone, NULL);
+	g_object_set_data(G_OBJECT(v), "browser", b);
 	set_blocking(v, TRUE);
 
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
@@ -650,6 +1020,7 @@ static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *relate
 	g_signal_connect(v, "load-failed-with-tls-errors", G_CALLBACK(on_tls_error), b);
 	g_signal_connect(v, "web-process-terminated", G_CALLBACK(on_crashed), b);
 	g_signal_connect(v, "decide-policy", G_CALLBACK(on_decide_policy), b);
+	g_signal_connect(v, "context-menu", G_CALLBACK(on_context_menu), b);
 
 	gtk_widget_show(GTK_WIDGET(v));
 	int n = gtk_notebook_append_page(b->tabs, GTK_WIDGET(v), box);
@@ -731,6 +1102,9 @@ static void on_menu_show(GtkWidget *menu, Browser *b)
 	gtk_menu_item_set_label(GTK_MENU_ITEM(light), site_says(site, "lighter", FALSE) ?
 				"Request full version" : "Request lighter version");
 	gtk_widget_set_sensitive(block, site && filters->len);
+	GtkWidget *rd = g_object_get_data(G_OBJECT(menu), "reader-item");
+	gtk_menu_item_set_label(GTK_MENU_ITEM(rd), reading(uri) ? "Hide Reader" : "Show Reader");
+	gtk_widget_set_sensitive(rd, reading(uri) || (v && g_object_get_data(G_OBJECT(v), "readable")));
 	gtk_widget_set_sensitive(light, site != NULL);
 	kids = gtk_container_get_children(GTK_CONTAINER(menu));
 	int pos = g_list_index(kids, mark) + 1;
@@ -865,6 +1239,10 @@ static GtkWidget *build_menu(Browser *b)
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mark);
 	g_object_set_data(G_OBJECT(menu), "mark-item", mark);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+	GtkWidget *rd = gtk_menu_item_new_with_label("Show Reader");
+	g_signal_connect_swapped(rd, "activate", G_CALLBACK(toggle_reader), b);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), rd);
+	g_object_set_data(G_OBJECT(menu), "reader-item", rd);
 	GtkWidget *block = gtk_menu_item_new_with_label("Turn off blocking for this site");
 	g_signal_connect(block, "activate", G_CALLBACK(on_blocking), b);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), block);
@@ -935,7 +1313,12 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *ev, Browser *b)
 		case GDK_KEY_d: toggle_mark(b); return TRUE;
 		case GDK_KEY_w: if (v) webkit_web_view_try_close(v); return TRUE;
 		case GDK_KEY_l: gtk_widget_grab_focus(GTK_WIDGET(b->address)); return TRUE;
-		case GDK_KEY_r: if (v) webkit_web_view_reload(v); return TRUE;
+		case GDK_KEY_r:
+			if (ev->state & GDK_SHIFT_MASK)
+				toggle_reader(b);
+			else if (v)
+				webkit_web_view_reload(v);
+			return TRUE;
 		case GDK_KEY_f:
 			gtk_search_bar_set_search_mode(b->findbar, TRUE);
 			gtk_widget_grab_focus(GTK_WIDGET(b->find));
@@ -1033,6 +1416,10 @@ static Browser *new_window(GtkApplication *app)
 	gtk_container_add(GTK_CONTAINER(b->window), vbox);
 
 	g_signal_connect(b->address, "activate", G_CALLBACK(go), b);
+	g_signal_connect(b->address, "icon-press", G_CALLBACK(on_reader_icon), b);
+	GSimpleAction *open_reader = g_simple_action_new("open-in-reader", G_VARIANT_TYPE_STRING);
+	g_signal_connect(open_reader, "activate", G_CALLBACK(on_open_in_reader), b);
+	g_object_set_data_full(G_OBJECT(b->window), "open-in-reader", open_reader, g_object_unref);
 	g_signal_connect(b->back, "clicked", G_CALLBACK(on_back), b);
 	g_signal_connect(b->forward, "clicked", G_CALLBACK(on_forward), b);
 	g_signal_connect(b->reload, "clicked", G_CALLBACK(on_reload), b);
@@ -1227,20 +1614,41 @@ static void setup(GApplication *app, gpointer data)
 	webkit_memory_pressure_settings_set_conservative_threshold(mem, 0.6);
 	webkit_memory_pressure_settings_set_strict_threshold(mem, 0.8);
 
+	/* Big scripts' compiled bytecode is kept between visits (WebKit patch 0025): a script the
+	 * browser has run before skips parsing, most of its start-up cost on a G4. A WebKit
+	 * without the patch ignores the variable. (The browser has no private browsing yet;
+	 * a private window, when it has one, would leave this unset.) */
+	g_autofree char *scripts_dir = g_build_filename(cache_dir, "scripts", NULL);
+	g_mkdir_with_parents(scripts_dir, 0700);
+	g_setenv("WEBKIT_SCRIPT_CACHE_DIR", scripts_dir, TRUE);
+
 	context = WEBKIT_WEB_CONTEXT(g_object_new(WEBKIT_TYPE_WEB_CONTEXT,
 		"website-data-manager", data_mgr, "memory-pressure-settings", mem, NULL));
 	webkit_memory_pressure_settings_free(mem);
-	if (sandbox_works())
+	if (sandbox_works()) {
 		webkit_web_context_set_sandbox_enabled(context, TRUE);
-	else
+		webkit_web_context_add_path_to_sandbox(context, scripts_dir, FALSE);   /* read-write */
+	} else {
 		g_warning("no sandbox here: pages run with the browser's own permissions");
+	}
 	g_signal_connect(context, "download-started", G_CALLBACK(on_download_started), NULL);
 
 	g_autofree char *cookies = g_build_filename(data_dir, "cookies.sqlite", NULL);
 	WebKitCookieManager *cm = webkit_website_data_manager_get_cookie_manager(data_mgr);
 	webkit_cookie_manager_set_persistent_storage(cm, cookies, WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
 	webkit_cookie_manager_set_accept_policy(cm, WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY);
+	cookie_manager = cm;   /* (the context keeps the data manager, and it its cookie manager) */
 	g_object_unref(data_mgr);
+
+	/* Reader's pages, g4-reader:ADDRESS; no web page may show or open one. */
+	webkit_web_context_register_uri_scheme(context, "g4-reader", on_reader_request, NULL, NULL);
+	webkit_security_manager_register_uri_scheme_as_display_isolated(
+		webkit_web_context_get_security_manager(context), "g4-reader");
+	kept = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)g_bytes_unref);
+	g_autoptr(GtkCssProvider) css = gtk_css_provider_new();
+	gtk_css_provider_load_from_data(css, "entry.reading image.left { color: @theme_selected_bg_color; }", -1, NULL);
+	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
+						  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 
 	/* WebKit's cache model stays "web browser": for 1 to 1.5 GB of memory that's a 64 MB
 	 * memory cache (32 MB below 1 GB) and two pages kept for Back, and a disk cache of up
@@ -1256,6 +1664,8 @@ static void setup(GApplication *app, gpointer data)
 	webkit_settings_set_monospace_font_family(settings, "DejaVu Sans Mono");
 	lighter = copy_settings(settings);
 	webkit_settings_set_user_agent(lighter, LIGHTER_UA);
+	reader_settings = copy_settings(settings);
+	webkit_settings_set_enable_javascript(reader_settings, FALSE);   /* Reader: no scripts at all */
 	load_history();
 	load_marks();
 	load_sites();

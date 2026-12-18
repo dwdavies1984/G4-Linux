@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * compile-blocklists: turn the browser's content-rule lists (JSON) into WebKit's compiled
  * form, once, when the package is built, so a G4 never has to at first launch.

@@ -4,11 +4,11 @@
 # ("SPDX-License-Identifier: GPL-2.0-or-later", in the file's own comment style, after any #!).
 #
 # Ours: C and headers, Python, shell scripts (by name, or by their #! line, OpenRC's services
-# included) and Makefiles under apps/, shell/, help/, installer/, branding/system/, scripts/,
-# forge/ and live/. Not: browser/ (to do once its builder is done there), kernel/ (its patches
-# are GPL-2.0-only, as the kernel is), forge/portage/patches/ (upstream's licences), overlay/
-# (ebuilds carry Gentoo's header), nor anything NOT_OURS names (third-party copies, generated
-# files). Lists each file without the line; exit status 1 if there's any.
+# included) and Makefiles under apps/, shell/, help/, installer/, branding/system/, browser/,
+# scripts/, forge/ and live/. Not: kernel/ (its patches are GPL-2.0-only, as the kernel is),
+# forge/portage/patches/ (upstream's licences), overlay/ (ebuilds carry Gentoo's header), nor
+# anything NOT_OURS names (third-party copies, generated files). Lists each file without the
+# line; exit status 1 if there's any.
 #   scripts/check-spdx.sh
 cd "$(dirname "$0")/.." || exit 2
 
@@ -35,7 +35,7 @@ while IFS= read -r f; do
 	head -n 5 "$f" | grep -q 'SPDX-License-Identifier: GPL-2.0-or-later' && continue
 	echo "$f"
 	missing=$((missing + 1))
-done < <(git ls-files apps shell help installer branding/system scripts forge live)
+done < <(git ls-files apps shell help installer branding/system browser scripts forge live)
 
 if [ "$missing" = 0 ]; then
 	echo "check-spdx: every file of ours has its SPDX line" >&2

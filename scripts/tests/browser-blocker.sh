@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # The browser's blocker and per-site choices, checked in the forge VM (x86, its own
 # WebKitGTK) against a local page:
 #   bin/forge run scripts/tests/browser-blocker.sh

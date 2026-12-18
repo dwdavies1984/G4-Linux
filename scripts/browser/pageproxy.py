@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """pageproxy: record a web page as the browser loads it, then serve it again offline.
 
 For repeatable browser measurements (scripts/browser/pageload.c): every request the

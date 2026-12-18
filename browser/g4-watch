@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # g4-watch: watch a web video (YouTube, and the many sites yt-dlp knows) in mpv,
 # at a size a G4 plays smoothly: H.264 up to 480p with AAC sound, drawn through
 # XVideo, so the graphics chip scales it and converts its colours.
