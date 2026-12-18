@@ -1,0 +1,43 @@
+An installed Mac's GRUB entry that starts Linux with "quiet" says nothing on the screen.
+
+grub-mkconfig's 10_linux puts "echo 'Loading Linux 7.3.9-g4linux-r1 ...'" (and
+"Loading initial ramdisk ..." with an initramfs) in every entry, and on a Mac those
+lines stay on Open Firmware's screen while Linux loads. Entries without "quiet" (the
+recovery ones) still say them.
+
+--- a/util/grub.d/10_linux.in
++++ b/util/grub.d/10_linux.in
+@@ -153,9 +153,18 @@
+     fi
+     printf '%s\n' "${prepare_boot_cache}" | sed "s/^/$submenu_indentation/"
+   fi
++  # An entry that starts Linux with "quiet" says nothing on the screen either.
++  case " ${args} " in
++    *" quiet "*) say=false ;;
++    *) say=true ;;
++  esac
+   message="$(gettext_printf "Loading Linux %s ..." ${version})"
+-  sed "s/^/$submenu_indentation/" << EOF
++  if $say; then
++    sed "s/^/$submenu_indentation/" << EOF
+ 	echo	'$(echo "$message" | grub_quote)'
++EOF
++  fi
++  sed "s/^/$submenu_indentation/" << EOF
+ 	linux	${rel_dirname}/${basename} root=${linux_root_device_thisversion} ro ${args}
+ EOF
+   if test -n "${initrd}" ; then
+@@ -165,8 +174,12 @@
+     for i in ${initrd}; do
+       initrd_path="${initrd_path} ${rel_dirname}/${i}"
+     done
+-    sed "s/^/$submenu_indentation/" << EOF
++    if $say; then
++      sed "s/^/$submenu_indentation/" << EOF
+ 	echo	'$(echo "$message" | grub_quote)'
++EOF
++    fi
++    sed "s/^/$submenu_indentation/" << EOF
+ 	initrd	$(echo $initrd_path)
+ EOF
+   fi
