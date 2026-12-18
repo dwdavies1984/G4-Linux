@@ -5,3 +5,31 @@ takes kernel/patches/linux/ only; a patch moves there once it has been tested on
 to 800x600 and back) the 12" PowerBook's GeForce FX stopped raising refresh interrupts,
 so everything composited crawled. Test kernel: out/kernel-test/7.3.9-vblank. To test:
 boot it, run a game that switches mode, and check the refresh interrupts stay near 60/s.
+
+0013-appledisplay-adc-studio-displays.patch: the brightness of Apple's ADC Studio
+Displays (15" 05ac:9215, 17" 05ac:9217) and the 20" Cinema Display's other id
+(05ac:921b) through appledisplay, as the later Cinema Displays already have it: a
+/sys/class/backlight/appledisplay0 that System Settings' Displays pane uses, and the
+display's own brightness buttons followed. Compiled against 7.3.9 with G4 Linux's
+configuration (W=1, as modules). To test: a desktop G4 with one of these on its ADC
+port; lsusb shows the id; the backlight device appears; writing 0 to 255 to its
+brightness changes the display's; the display's buttons change actual_brightness.
+
+0014-radeon-mac-9600-card-in-every-power-mac.patch: Apple's Radeon 9600 AGP card (ADC
+and DVI) gets its own connector table (the G5 tower's) in a G4 Power Mac too, where it
+got the generic one and an ADC flat panel or a digital DVI screen stayed dark.
+Compiled against 7.3.9 with G4 Linux's configuration (W=1). To test: dmesg says
+"Connector Table: 12 (mac g5 9600)"; ADC and DVI screens each light. Before it,
+radeon.connector_table=12 on the kernel's command line is the same table (and the
+check for the other ADC+DVI Mac Radeons: the MDD's 9000 Pro, the 9800 Pro Mac).
+
+0015-aty128fb-requested-region-is-zero.patch: aty128fb took pcim_request_region()'s 0
+(success) for failure, so on 7.3.9 it never binds: every Rage 128 Mac (the first
+Titanium, the Cube, the early Power Mac G4s, the Xserve G4) is left on offb, Open
+Firmware's frame buffer, without aty128fb's mode setting, backlight or sleep. Found in
+QEMU's mac99 with ati-vga's Rage 128 Pro (scripts/tests/graphics-qemu-ati.sh); with the fix
+(built as a module and loaded on the same emulated Mac) it binds there. To test on
+a Rage 128 Mac: dmesg has no "cannot reserve frame buffer memory"; /sys/class/graphics/
+fb0/name is "ATY Rage128" (not "OFfb ..."); g4-graphics writes Driver "fbdev"; on the
+Titanium 3,2 the brightness keys work (aty128fb's backlight). The text console comes up
+at 8 bits per pixel, aty128fb's own default: not a fault (X sets its own depth, 24).

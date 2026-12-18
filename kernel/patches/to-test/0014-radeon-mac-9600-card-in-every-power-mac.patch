@@ -1,0 +1,51 @@
+radeon: Apple's Radeon 9600 card's connectors in every Power Mac, not only the G5
+
+Macs have no PC BIOS for radeon to read its connector table from, so
+radeon_get_legacy_connector_info_from_table() picks one by the Mac's model id,
+and for Apple's Radeon 9600 AGP card (1002:4150, subsystem 1002:4150: one ADC
+port and one DVI port) only when the model is a G5 tower (PowerMac7,2/7,3):
+CT_MAC_G5_9600, the ADC port on the primary DAC and the internal TMDS, the DVI
+port on the TV DAC and the DVO (external TMDS). The same card is the common
+graphics upgrade for the G4 Power Macs (the AGP Graphics, Gigabit Ethernet,
+Digital Audio, QuickSilver and Mirrored Drive Doors towers). There the model id
+matches nothing and the card gets CT_GENERIC: a DVI-I on the TV DAC and the
+internal TMDS, which isn't wired to the DVI port, and a VGA on the primary DAC,
+so an ADC flat panel (digital) stays dark and so does a digital screen on DVI.
+
+Match the card by its ids alone, as the Mac X800 and the SAM440ep boards
+already are.
+
+Needs a tester: a G4 Power Mac with the Radeon 9600 Mac card. dmesg says
+"Connector Table: 12 (mac g5 9600)"; an Apple ADC display and a DVI screen each
+light, alone and together (xrandr shows DVI-I-1 and DVI-I-2 connected). Before
+this kernel, booting with radeon.connector_table=12 on the GRUB line gives the
+same table and is the quick check. The other Mac Radeons with ADC and DVI
+(the Radeon 9000 Pro dual-display card of the Mirrored Drive Doors G4, the
+9800 Pro Mac Special Edition) may well be wired the same: try
+radeon.connector_table=12 on those too, and if it lights both, their ids
+(lspci -nn and the subsystem id) go into the same test.
+
+diff -ru a/drivers/gpu/drm/radeon/radeon_combios.c b/drivers/gpu/drm/radeon/radeon_combios.c
+--- a/drivers/gpu/drm/radeon/radeon_combios.c	2026-12-18 19:52:18
++++ b/drivers/gpu/drm/radeon/radeon_combios.c	2026-12-18 19:52:18
+@@ -1493,12 +1493,16 @@
+ 			   (rdev->pdev->subsystem_device == 0x4a48)) {
+ 			/* Mac X800 */
+ 			rdev->mode_info.connector_table = CT_MAC_X800;
+-		} else if ((of_machine_is_compatible("PowerMac7,2") ||
+-			    of_machine_is_compatible("PowerMac7,3")) &&
+-			   (rdev->pdev->device == 0x4150) &&
++		} else if ((rdev->pdev->device == 0x4150) &&
+ 			   (rdev->pdev->subsystem_vendor == 0x1002) &&
+ 			   (rdev->pdev->subsystem_device == 0x4150)) {
+-			/* Mac G5 tower 9600 */
++			/*
++			 * Apple's Radeon 9600 card (ADC and DVI): the G5 tower's, and the
++			 * same AGP card as an upgrade in a G4 Power Mac, whose model id
++			 * matches nothing above and which otherwise got the generic table
++			 * (its ADC port on the primary DAC only, its DVI on the internal
++			 * TMDS that isn't wired to it).
++			 */
+ 			rdev->mode_info.connector_table = CT_MAC_G5_9600;
+ 		} else if ((rdev->pdev->device == 0x4c66) &&
+ 			   (rdev->pdev->subsystem_vendor == 0x1002) &&

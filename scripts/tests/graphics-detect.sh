@@ -57,5 +57,31 @@ check "ti-9000 (RV250), no line in the log: Amber, DRI2" "$(gl ti-9000 '')" "DRI
 check "pb15-9700, no line in the log: today's Mesa, DRI3" "$(gl pb15-9700 '')" "DRI3 "
 check "pb12-fx5200, the kernel's line: today's Mesa, DRI3" "$(gl pb12-fx5200 'nouveau 0000:00:10.0: NVIDIA NV34 (034900a1)')" "DRI3 "
 check "pb12-fx5200, no line in the log: the same" "$(gl pb12-fx5200 '')" "DRI3 "
+# The desktop G4s and the GeForce4 Go PowerBooks: the X driver for each card, and
+# its 3D from the kernel's line or, without it, the card's PCI id.
+machine imac15-gf2mx nouveau 0x10de 0x0110;    expect imac15-gf2mx nouveau
+machine imac17-gf4mx nouveau 0x10de 0x0189;    expect imac17-gf4mx nouveau
+machine pb12-gf4-420 nouveau 0x10de 0x0179;    expect pb12-gf4-420 nouveau
+machine pm-gf3 nouveau 0x10de 0x0202;          expect pm-gf3 nouveau
+machine pm-gf4ti nouveau 0x10de 0x0253;        expect pm-gf4ti nouveau
+machine imac20-fx5200u nouveau 0x10de 0x0322;  expect imac20-fx5200u nouveau
+machine cube-rage128pro aty128fb 0x1002 0x5046; expect cube-rage128pro fbdev
+machine pci-g4-rage128 aty128fb 0x1002 0x5246; expect pci-g4-rage128 fbdev
+machine cube-offb none 0x1002 0x5046;          expect cube-offb fbdev
+machine radeon-unbound none 0x1002 0x5157;     expect radeon-unbound ""
+machine qs-radeon7500 radeon 0x1002 0x5157;    expect qs-radeon7500 radeon
+machine mdd-9000pro radeon 0x1002 0x4966;      expect mdd-9000pro radeon
+machine pm-9800pro radeon 0x1002 0x4e48;       expect pm-9800pro radeon
+check "imac15-gf2mx (NV11), the kernel's line: Amber, DRI2" "$(gl imac15-gf2mx 'nouveau 0000:00:10.0: NVIDIA NV11 (011000b2)')" "DRI2 amber "
+check "imac15-gf2mx (NV11), no line in the log: Amber, DRI2, by its PCI id" "$(gl imac15-gf2mx '')" "DRI2 amber "
+check "imac17-gf4mx (NV18), no line in the log: Amber, DRI2" "$(gl imac17-gf4mx '')" "DRI2 amber "
+check "pb12-gf4-420 (NV17), no line in the log: Amber, DRI2" "$(gl pb12-gf4-420 '')" "DRI2 amber "
+check "pm-gf3 (NV20), no line in the log: Amber, DRI2" "$(gl pm-gf3 '')" "DRI2 amber "
+check "pm-gf4ti (NV25), the kernel's line: Amber, DRI2" "$(gl pm-gf4ti 'nouveau 0000:00:10.0: NVIDIA NV25 (025000a2)')" "DRI2 amber "
+check "imac20-fx5200u (NV34), no line in the log: today's Mesa, DRI3" "$(gl imac20-fx5200u '')" "DRI3 "
+check "qs-radeon7500 (RV200), no line in the log: Amber, DRI2" "$(gl qs-radeon7500 '')" "DRI2 amber "
+check "mdd-9000pro (RV250), no line in the log: Amber, DRI2" "$(gl mdd-9000pro '')" "DRI2 amber "
+check "pm-9800pro (R350), no line in the log: today's Mesa, DRI3" "$(gl pm-9800pro '')" "DRI3 "
+check "cube-rage128pro: fbdev, no DRI" "$(gl cube-rage128pro '')" ""
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

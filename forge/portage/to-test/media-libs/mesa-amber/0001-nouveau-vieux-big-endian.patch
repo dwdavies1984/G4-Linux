@@ -1,0 +1,144 @@
+nouveau_vieux (Mesa Amber 21.3.9): right colours and textures on big-endian GeForce2 to 4
+
+The GeForce2 MX to GeForce4 Ti (NV11 to NV28) are drawn by Mesa Amber's classic
+nouveau driver, nouveau_vieux, which has no big-endian code at all. On PowerPC the
+kernel binds every graphics object big-endian, and the GPU then fetches vertex data
+a 32-bit word at a time, byte-swapped: right for floats (positions, texture
+coordinates), reversed for bytes and shorts packed into a word. That is what Mesa's
+nv30 driver showed on the GeForce FX (its "narrow" attributes, our Mesa 0001, measured
+pixel-exact on a PowerBook G4), and what r200 handles by sending colours as ABGR and
+setting its vertex fetch to swap. In nouveau_vieux:
+
+- software TnL (every NV1x/NV2x falls back to it for some states) sent each vertex
+  colour as four unsigned bytes: RGBA arriving as ABGR, wrong colours. On big-endian
+  they go as floats, as the positions do.
+- hardware vertex arrays of unsigned bytes or shorts (glColorPointer with
+  GL_UNSIGNED_BYTE, the commonest colour array in games) were fetched as they are.
+  On big-endian such draws go through the immediate path instead, where the CPU reads
+  each element and sends floats (the same path the driver already takes for lighting
+  with per-vertex materials). Float-only arrays still go to the GPU.
+- 16-bit texels (internal formats 3, GL_RGB4/5, GL_R3_G3_B2, GL_RGB5_A1) pack two to a
+  word, so the swap would trade neighbouring texels; on big-endian they are stored as
+  32-bit texels instead, which cost twice the memory and are fetched right. 8-bit
+  (luminance, alpha, intensity) and 32-bit texels are unchanged.
+
+Needs a tester with an NV1x/NV2x Mac (iMac G4, eMac 2002, a GeForce Power Mac G4, the
+12-inch PowerBook6,1 or 17-inch PowerBook5,1). Checked so far only by compiling the
+changed files for PowerPC (big-endian) against the build root's headers: no warnings,
+and the big-endian branches taken. To try: put this file in
+forge/portage/patches/media-libs/mesa-amber/, rebuild mesa-amber, and on the Mac
+compare glxgears' colours (red, green and blue gears), a game with coloured vertices
+(Neverball, Chromium B.S.U.) and scripts/tests/gl/g4gltest's pictures against the
+same with LIBGL_ALWAYS_SOFTWARE=1.
+
+Only in amber-b: amber.patch
+diff -ru a/src/mesa/drivers/dri/nouveau/nouveau_swtnl_t.c b/src/mesa/drivers/dri/nouveau/nouveau_swtnl_t.c
+--- a/src/mesa/drivers/dri/nouveau/nouveau_swtnl_t.c	2026-12-18 19:36:09
++++ b/src/mesa/drivers/dri/nouveau/nouveau_swtnl_t.c	2026-12-18 19:36:54
+@@ -70,7 +70,24 @@
+ 		.type = GL_FLOAT,
+ 		.fields = -1,
+ 	},
++#if UTIL_ARCH_BIG_ENDIAN
++	/* G4 Linux: on big-endian the 3D object is bound big-endian and the GPU
++	 * fetches each 32-bit word of a vertex byte-swapped. That is right for a
++	 * float, but four unsigned bytes packed in one word arrive reversed (RGBA
++	 * as ABGR: wrong colours in everything drawn through software TnL). The
++	 * colours go as floats instead, as positions and texture coordinates
++	 * already do. (The same rule as Mesa's nv30 driver, measured on a
++	 * PowerBook G4's GeForce FX; r200 swaps the bytes itself, ABGR.) */
+ 	[VERT_ATTRIB_COLOR0] = {
++		.type = GL_FLOAT,
++		.fields = 4,
++	},
++	[VERT_ATTRIB_COLOR1] = {
++		.type = GL_FLOAT,
++		.fields = 3,
++	},
++#else
++	[VERT_ATTRIB_COLOR0] = {
+ 		.type = GL_UNSIGNED_BYTE,
+ 		.fields = 4,
+ 	},
+@@ -78,6 +95,7 @@
+ 		.type = GL_UNSIGNED_BYTE,
+ 		.fields = 4,
+ 	},
++#endif
+ 	[VERT_ATTRIB_FOG] = {
+ 		.type = GL_FLOAT,
+ 		.fields = 1,
+diff -ru a/src/mesa/drivers/dri/nouveau/nouveau_texture.c b/src/mesa/drivers/dri/nouveau/nouveau_texture.c
+--- a/src/mesa/drivers/dri/nouveau/nouveau_texture.c	2026-12-18 19:36:09
++++ b/src/mesa/drivers/dri/nouveau/nouveau_texture.c	2026-12-18 19:37:19
+@@ -42,6 +42,7 @@
+ #include "drivers/common/meta.h"
+ #include "swrast/s_texfetch.h"
+ #include "util/macros.h"
++#include "util/u_endian.h"
+ 
+ 
+ static struct gl_texture_object *
+@@ -180,7 +181,14 @@
+ 	case GL_COMPRESSED_RGBA:
+ 		return MESA_FORMAT_B8G8R8A8_UNORM;
+ 	case GL_RGB5_A1:
++#if UTIL_ARCH_BIG_ENDIAN
++		/* G4 Linux: on big-endian, no 16-bit texels: two of them share
++		 * a 32-bit word, and the GPU swaps words (see nouveau_vbo_t.c).
++		 * 32-bit texels are fetched right; these cost twice the memory. */
++		return MESA_FORMAT_B8G8R8A8_UNORM;
++#else
+ 		return MESA_FORMAT_B5G5R5A1_UNORM;
++#endif
+ 
+ 	case GL_RGB:
+ 	case GL_RGB8:
+@@ -193,7 +201,11 @@
+ 	case GL_R3_G3_B2:
+ 	case GL_RGB4:
+ 	case GL_RGB5:
++#if UTIL_ARCH_BIG_ENDIAN
++		return MESA_FORMAT_B8G8R8X8_UNORM;	/* (as GL_RGB5_A1) */
++#else
+ 		return MESA_FORMAT_B5G6R5_UNORM;
++#endif
+ 
+ 	case 2:
+ 	case GL_LUMINANCE_ALPHA:
+diff -ru a/src/mesa/drivers/dri/nouveau/nouveau_vbo_t.c b/src/mesa/drivers/dri/nouveau/nouveau_vbo_t.c
+--- a/src/mesa/drivers/dri/nouveau/nouveau_vbo_t.c	2026-12-18 19:36:09
++++ b/src/mesa/drivers/dri/nouveau/nouveau_vbo_t.c	2026-12-18 19:37:19
+@@ -27,6 +27,7 @@
+ #include "nouveau_driver.h"
+ #include "nouveau_bufferobj.h"
+ #include "nouveau_util.h"
++#include "util/u_endian.h"
+ 
+ #include "main/bufferobj.h"
+ #include "main/glformats.h"
+@@ -124,6 +125,24 @@
+ 	int i;
+ 
+ 	render->mode = VBO;
++
++#if UTIL_ARCH_BIG_ENDIAN
++	/* G4 Linux: the GPU fetches vertex arrays a 32-bit word at a time,
++	 * byte-swapped (the 3D object is bound big-endian). Floats come out
++	 * right; bytes and shorts packed into a word come out reversed (an
++	 * unsigned-byte RGBA colour as ABGR, two shorts swapped). Arrays of
++	 * those are read by the CPU and sent as floats (the immediate path,
++	 * which every attribute has) instead of fetched by the GPU. */
++	for (i = 0; i < VERT_ATTRIB_MAX; i++) {
++		if (i >= VERT_ATTRIB_MAT(0) || !TAG(vertex_attrs)[i].imm_method)
++			continue;
++		if (arrays[i].BufferBinding->Stride &&
++		    arrays[i].VertexAttrib->Format.Type != GL_FLOAT) {
++			render->mode = IMM;
++			return;
++		}
++	}
++#endif
+ 
+ 	if (ctx->Light.Enabled) {
+ 		for (i = 0; i < VERT_ATTRIB_MAT_MAX; i++) {

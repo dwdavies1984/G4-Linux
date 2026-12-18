@@ -1,0 +1,10 @@
+Patches to Gentoo packages written but not yet tried on a real G4, as
+kernel/patches/to-test is for the kernel. The build (forge/image.sh, buildroot.sh)
+takes forge/portage/patches/ only; a patch moves there, under the same
+category/package folder, once a tester's Mac has shown it right.
+
+media-libs/mesa-amber/0001-nouveau-vieux-big-endian.patch: Mesa Amber's GeForce2 to
+GeForce4 driver (nouveau_vieux) on big-endian: vertex colours as floats in software
+TnL, byte and short vertex arrays through the CPU, no 16-bit texels. For the iMac G4s,
+the first eMac, the GeForce Power Mac G4s and the GeForce4 Go PowerBooks (6,1 and 5,1).
+The patch's own header says how to try it.

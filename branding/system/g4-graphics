@@ -4,12 +4,17 @@
 # the kernel chose for it, so X neither guesses nor tries the others:
 #
 #   nouveau    NVIDIA: the 12-inch PowerBooks (GeForce4 420 Go, GeForce FX Go5200)
-#              and the first 17-inch (GeForce4 440 Go)
+#              and the first 17-inch (GeForce4 440 Go); the iMac G4s (GeForce2 MX,
+#              GeForce4 MX, GeForce FX 5200 Ultra), the first eMac (GeForce2 MX) and
+#              the Power Mac G4s' GeForce cards (2 MX, 3, 4 MX, 4 Ti, FX 5200)
 #   radeon     ATI Radeon: the Titaniums from 2001's Gigabit on (Mobility M6, 7500,
 #              9000), the 15- and 17-inch aluminium PowerBooks (Mobility 9600, 9700)
-#              and the iBook G4s (Mobility 9200, 9550)
-#   fbdev      ATI Rage 128 (the first Titanium), on the kernel's aty128fb; and any
-#              other chip with only a framebuffer
+#              and the iBook G4s (Mobility 9200, 9550); the later eMacs (7500, 9200,
+#              9600), the Mac minis (9200) and the Power Mac G4s' Radeon cards (7000,
+#              7500, 8500, 9000, and the 9600 and 9800 upgrades)
+#   fbdev      ATI Rage 128 and Rage 128 Pro (the first Titanium; the Cube, the AGP
+#              and PCI Graphics Power Mac G4s), on the kernel's aty128fb: 2D only,
+#              never composited; and any other chip with only a framebuffer
 #
 # The screen's own size comes from the chip and the panel (KMS), so every G4's
 # screen, 1024x768 to 1680x1050, is used at its native resolution. Anything else
@@ -70,6 +75,15 @@ case "$drv" in
 	aty128fb|atyfb|radeonfb|offb|nvidiafb|rivafb) driver=fbdev ;;
 	*) driver="" ;;
 esac
+# A Rage 128 that aty128fb didn't take (the kernels to 7.3.9 took its claim on the
+# chip's memory for a failure: kernel/patches/to-test/0015) is still on Open Firmware's
+# frame buffer (offb): X draws there too, rather than guessing at the chip by itself.
+if [ "$drv" = none ]; then
+	case "$ids" in
+		0x1002:0x4c45|0x1002:0x4c46|0x1002:0x4d46|0x1002:0x4d4c|0x1002:0x50[45]?|0x1002:0x52[45]?|0x1002:0x53[45]?|0x1002:0x54[45]?)
+			driver=fbdev ;;
+	esac
+fi
 
 # Which Mesa draws in 3D for it. Today's Mesa has no 3D driver for the chips before
 # the Radeon 9500 and the GeForce FX (it dropped r100, r200 and nouveau_vieux in 2022);
@@ -100,8 +114,28 @@ radeon_family() {
 		0x5834|0x5835|0x7834|0x7835) echo RS300 ;;
 	esac
 }
+# The same for NVIDIA's chips before the GeForce FX (nouveau's names for them, from
+# its own table): the GeForce2 MX (NV11: the 15-inch iMac G4, eMac and Power Mac G4
+# cards), GeForce4 MX and 420/440 Go (NV17, NV18: the 17-inch iMac G4, the first
+# 12- and 17-inch PowerBooks, Power Mac G4s), GeForce3 (NV20) and GeForce4 Ti (NV25,
+# NV28: Power Mac G4 cards). Only Amber draws them in 3D (nouveau_vieux).
+nvidia_family() {
+	case "$1" in
+		0x010[0-3]) echo NV10 ;;
+		0x011?) echo NV11 ;;
+		0x015?) echo NV15 ;;
+		0x017?) echo NV17 ;;
+		0x018?) echo NV18 ;;
+		0x01a0) echo NV1A ;;
+		0x01f0) echo NV1F ;;
+		0x020?) echo NV20 ;;
+		0x025?) echo NV25 ;;
+		0x028?) echo NV28 ;;
+	esac
+}
 fam=$(family)
 [ -z "$fam" ] && [ "$driver" = radeon ] && fam=$(radeon_family "${ids#*:}")
+[ -z "$fam" ] && [ "$driver" = nouveau ] && fam=$(nvidia_family "${ids#*:}")
 gl=mesa
 case "$driver:$fam" in
 	nouveau:NV1?|nouveau:NV2?) gl=amber ;;

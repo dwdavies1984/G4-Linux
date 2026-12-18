@@ -1,0 +1,45 @@
+aty128fb: a requested region is 0, not an error
+
+pcim_request_region() returns 0 on success and a negative error code on
+failure, but aty128fb takes its result as a pointer (!result = failure), as
+the old request_mem_region() was. So every successful request is reported as
+"aty128fb: cannot reserve frame buffer memory", the probe gives up with
+-ENODEV, devres hands the region back, and the Mac is left on offb, Open
+Firmware's frame buffer: no mode setting, no acceleration, and none of
+aty128fb's backlight ("ati" backlight-control: the Titanium PowerBook3,2 and
+the Pismo and Lombard) or sleep support. Every Rage 128 Mac is hit: the first
+Titanium, the Cube, the AGP Graphics, PCI Graphics and Yikes Power Mac G4s,
+the Xserve G4, the G3 PowerBooks.
+
+Seen in QEMU's mac99 with ati-vga model=rage128p: the message at 1.2 s,
+before offb has started, and afterwards /proc/iomem shows offb alone inside
+the chip's BAR 0 and no driver bound to the PCI device.
+
+With the fix, built as a module and loaded over the same emulated Mac, the
+driver binds: offb is removed, /proc/iomem shows "aty128fb FB" and "aty128fb
+MMIO" across both BARs, and fb0 is "ATY Rage128" at 1024x768 (8 bpp, its
+console default; X sets its own depth).
+
+Test the result as it means. (atyfb_base.c has the same inverted test; G4
+Linux doesn't build atyfb.)
+
+diff -ru a/drivers/video/fbdev/aty/aty128fb.c b/drivers/video/fbdev/aty/aty128fb.c
+--- a/drivers/video/fbdev/aty/aty128fb.c	2026-12-18 20:21:51
++++ b/drivers/video/fbdev/aty/aty128fb.c	2026-12-18 20:29:06
+@@ -2017,14 +2017,14 @@
+ 	}
+ 
+ 	fb_addr = pci_resource_start(pdev, 0);
+-	if (!pcim_request_region(pdev, 0, "aty128fb FB")) {
++	if (pcim_request_region(pdev, 0, "aty128fb FB")) {
+ 		printk(KERN_ERR "aty128fb: cannot reserve frame "
+ 				"buffer memory\n");
+ 		return -ENODEV;
+ 	}
+ 
+ 	reg_addr = pci_resource_start(pdev, 2);
+-	if (!pcim_request_region(pdev, 2, "aty128fb MMIO")) {
++	if (pcim_request_region(pdev, 2, "aty128fb MMIO")) {
+ 		printk(KERN_ERR "aty128fb: cannot reserve MMIO region\n");
+ 		return -ENODEV;
+ 	}

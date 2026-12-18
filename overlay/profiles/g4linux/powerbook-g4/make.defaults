@@ -4,9 +4,11 @@
 
 CPU_FLAGS_PPC="altivec"
 # Profiles add to their parents' lists (ppc32 adds mga, r128 and radeon), so
-# start from nothing, then name the G4 laptops' chips: NVIDIA (12-inch
-# PowerBooks), ATI Radeon (15- and 17-inch PowerBooks, iBook G4, later
-# Titaniums) and ATI Rage 128 (the first Titaniums).
+# start from nothing, then name the chips of every G4 Mac: NVIDIA (12- and the
+# first 17-inch PowerBooks, iMac G4s, the first eMac, GeForce Power Macs), ATI
+# Radeon (15- and 17-inch PowerBooks, iBook G4s, later Titaniums, later eMacs,
+# Mac minis, Radeon Power Macs) and ATI Rage 128 (the first Titanium, the Cube,
+# the early Power Mac G4s, the Xserve G4).
 VIDEO_CARDS="-* nouveau radeon r128 fbdev"
 INPUT_DEVICES="libinput"
 GRUB_PLATFORMS="ieee1275"
