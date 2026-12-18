@@ -30,6 +30,7 @@
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
 #include <glob.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include "g4menu.h"
@@ -102,6 +103,27 @@ static const char *pkgdb(void)
 {
 	const char *d = g_getenv("G4_STORE_PKGDB");
 	return d && *d ? d : "/var/db/pkg";
+}
+
+/* This system's release, as os-release's VERSION_ID gives it: 2026 for 2026.12.x, 2027 for
+ * G4 Linux 27 (0 if unknown). An app with before=N shows only where this is below N. */
+static int release_year(void)
+{
+	static int year = -1;
+	if (year < 0) {
+		g_autofree char *text = NULL;
+		year = 0;
+		if (g_file_get_contents("/etc/os-release", &text, NULL, NULL)) {
+			const char *v = strstr(text, "\nVERSION_ID=");
+			if (v) {
+				v += strlen("\nVERSION_ID=");
+				if (*v == '"')
+					v++;
+				year = atoi(v);
+			}
+		}
+	}
+	return year;
 }
 
 static char *cache_path(const char *name)
@@ -182,6 +204,11 @@ static void load_store(void)
 		a->screens = g_key_file_get_string_list(k, *g, "screenshots", NULL, NULL);
 		a->featured = g_key_file_get_boolean(k, *g, "featured", NULL);
 		a->curated = TRUE;
+		int before = g_key_file_get_integer(k, *g, "before", NULL);
+		if (before > 0 && release_year() >= before) {   /* for earlier releases only */
+			app_free(a);
+			continue;
+		}
 		if (a->package)
 			g_ptr_array_add(apps, a);
 		else
