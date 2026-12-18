@@ -69,7 +69,7 @@ Dylan wants G4 Linux 27 to look and work like macOS 10.15 Catalina, "a nice vers
 | Notification Center with Today widgets | Our notifications get a Today view: date, calendar, weather, stocks, world clock, Night Shift and Do Not Disturb. Replaces the Dashboard idea. |
 | Mission Control with the Spaces bar | All Windows plus a bar of workspaces along the top, with thumbnails and + to add one. |
 | Launchpad | A full-screen grid of programs, with folders and pages. |
-| Spotlight (the bar) | done | Search (search.h), with Dictionary definitions.  
+| Spotlight (the bar) | Search: done |
 | Command-Tab switcher, Force Quit window, Fast User Switching | Command-Tab and Force Quit done in g4-wm; Fast User Switching not in Tasman |
 | Split View, full-screen apps | Snapping in g4-wm: done |
 | Screenshot toolbar with screen recording | Done, with the microphone (Dylan's ask) |
@@ -92,7 +92,7 @@ Dylan wants G4 Linux 27 to look and work like macOS 10.15 Catalina, "a nice vers
 | TextEdit | Text |
 | Notes, Reminders, Stickies, Voice Memos | New, local first |
 | Calendar, Contacts | New, local plus CalDAV/CardDAV |
-| Mail | done | apps/mail; WebKit only for HTML messages (ca6f7ec); passwords in the keychain.  
+| Mail | Done |
 | Books | An EPUB reader (light) |
 | Photos | Light albums over Pictures |
 | Calculator, Activity Monitor, Disk Utility | Done |
@@ -107,13 +107,13 @@ Dylan wants G4 Linux 27 to look and work like macOS 10.15 Catalina, "a nice vers
 | Work | Status | Notes |
 |---|---|---|
 | Screenshots | done | In g4-shell (capture.h), with recording and the microphone. Cmd+Shift+3 (the screen), Cmd+Shift+4 (a region, or Space for a window), Cmd+Shift+5 (options); a camera sound, files on the Desktop named by date, a floating thumbnail. In g4-shell. |
-| Spotlight | planned | Cmd+Space: programs, files (names, searched as you type, no nightly indexer), settings panes, quick sums and conversions, the web. In g4-shell. |
+| Spotlight | done | Search (search.h), with Dictionary definitions. Cmd+Space: programs, files (names, searched as you type, no nightly indexer), settings panes, quick sums and conversions, the web. In g4-shell. |
 | Stacks in the Dock | done | stacks.h. Downloads and Documents (and any folder dropped on the Dock) fanning out or as a grid, as Leopard's. In g4-shell. |
 | Disk Utility | done | apps/diskutil. Erase and format (FAT32, exFAT, HFS+, ext4), partition, check, eject; burn an ISO to CD or DVD at a chosen (slow) speed; make a USB start-up stick from an ISO. Through udisks and a narrow helper. |
 | Activity Monitor | done | apps/activity. Every process: CPU, memory, energy, disk and network; Force Quit; graphs. |
-| Calculator | planned | Basic, scientific and programmer, with a paper tape. |
+| Calculator | done | apps/calculator. Basic, scientific and programmer, with a paper tape. |
 | Archive Utility | planned | Open and make .zip, .tar(.gz/.xz/.bz2), .7z, .sit and .sitx (old Mac files), .dmg where possible. |
-| Mail | planned | IMAP and SMTP (TLS), a light G4 Linux client: three panes, threads, search, attachments opened in our apps. |
+| Mail | done | apps/mail; WebKit only for HTML messages (ca6f7ec); passwords in the keychain. IMAP and SMTP (TLS), a light G4 Linux client: three panes, threads, search, attachments opened in our apps. |
 | Calendar and Contacts | done | apps/calendar, apps/contacts, apps/dav. Local, with CalDAV and CardDAV (iCloud, Fastmail, Google): month, week and day; people with pictures. |
 | Dashboard and Stickies | done | Today panel (apps/today) in place of Dashboard; apps/stickies. Widgets over a dimmed desktop on a key (clock, weather, calculator, dictionary, unit converter), and Stickies notes. |
 | Printing and Bluetooth | not in Tasman | Recommended out of Tasman (CUPS and BlueZ are large new stacks; the disc fits a CD): later, as App Store add-ons. Awaiting Dylan. CUPS with a Printers pane; Bluetooth (BlueZ) for mice, keyboards and headphones on PowerBooks that have it, with a menu-bar item. |
