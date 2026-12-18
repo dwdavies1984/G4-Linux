@@ -18,8 +18,8 @@
  *                                     program that paints its own sidebar with cairo: the
  *                                     theme's g4_sidebar_glass then, else g4_sidebar).
  *
- * How it works. g4-compositor sets _G4_GLASS (CARDINAL 1) on the root window while it draws
- * glass. Each glass window says where its glass is: _G4_GLASS_REGION (CARDINAL x y w h radius,
+ * How it works. While g4-compositor draws glass, the window that holds its selection
+ * (_NET_WM_CM_Sn) has _G4_GLASS (CARDINAL 1), and so has the root window (2: ask the owner). Each glass window says where its glass is: _G4_GLASS_REGION (CARDINAL x y w h radius,
  * once for each part, in the window's own coordinates). The compositor draws a frosted copy of
  * the wallpaper under those parts: made once for each wallpaper, so a window costs the G4
  * nothing more to move. Windows behind don't show through, only the desktop.
@@ -69,25 +69,43 @@ static Display *g4_glass_xdpy(void)
 	return d && GDK_IS_X11_DISPLAY(d) ? GDK_DISPLAY_XDISPLAY(d) : NULL;
 }
 
-/* _G4_GLASS on the root window, and a compositor running (if it ended without taking the
- * property away, the screen isn't composited any more). */
+/* A CARDINAL property's value (0 if none, or the window has gone). */
+static long g4_glass_card(Display *x, Window w, Atom a)
+{
+	Atom type = None;
+	int fmt = 0;
+	unsigned long n = 0, after = 0;
+	unsigned char *data = NULL;
+	long v = 0;
+	GdkDisplay *d = gdk_display_get_default();
+	gdk_x11_display_error_trap_push(d);
+	if (XGetWindowProperty(x, w, a, 0, 1, False, XA_CARDINAL, &type, &fmt, &n, &after, &data) == Success && data && fmt == 32 &&
+	    n == 1)
+		v = *(long *)data;
+	if (data)
+		XFree(data);
+	gdk_x11_display_error_trap_pop_ignored(d);
+	return v;
+}
+
+/* _G4_GLASS on the root window: 2, glass is on if the window that holds the compositor's
+ * selection (_NET_WM_CM_Sn) has _G4_GLASS 1 too. That goes with the compositor however it ends
+ * (killed, crashed), where a property on the root window outlives it. (1 on the root window:
+ * a compositor from before, which said it only there.) */
 static int g4_glass_ask(void)
 {
 	Display *x = g4_glass_xdpy();
 	GdkScreen *s = gdk_screen_get_default();
 	if (!x || !s || !gdk_screen_is_composited(s) || !gdk_screen_get_rgba_visual(s))
 		return 0;
-	Atom type = None;
-	int fmt = 0;
-	unsigned long n = 0, after = 0;
-	unsigned char *data = NULL;
-	long v = 0;
-	if (XGetWindowProperty(x, GDK_ROOT_WINDOW(), gdk_x11_get_xatom_by_name("_G4_GLASS"), 0, 1, False, XA_CARDINAL, &type,
-			       &fmt, &n, &after, &data) == Success && data && fmt == 32 && n == 1)
-		v = *(long *)data;
-	if (data)
-		XFree(data);
-	return v == 1;
+	Atom a = gdk_x11_get_xatom_by_name("_G4_GLASS");
+	long v = g4_glass_card(x, GDK_ROOT_WINDOW(), a);
+	if (v != 2)
+		return v == 1;
+	char name[32];
+	g_snprintf(name, sizeof name, "_NET_WM_CM_S%d", gdk_x11_screen_get_screen_number(s));
+	Window owner = XGetSelectionOwner(x, gdk_x11_get_xatom_by_name(name));
+	return owner != None && g4_glass_card(x, owner, a) == 1;
 }
 
 /* This window is drawn as glass now: glass is on, and its window has transparency. */
