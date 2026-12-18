@@ -14,6 +14,11 @@
  *    then only the items in trash:///. Items that can't go to the Trash stay put.
  *  - A move that can't be a simple rename (another disk) copies and leaves the
  *    original, and says so.
+ *  - Put Back, and dragging out of the Trash, move the item's file out of the Trash
+ *    folder on the disk and remove its .trashinfo here, as gvfs would, rather than
+ *    through trash:///. gvfs (1.60.3, trash_item_restore) drops an item it moves out
+ *    from its list of items but not from its list of names, so while nothing watches
+ *    trash:/// an item trashed again under that name is never listed or emptied.
  *  - A file's AppleDouble companion, "._NAME" beside it (the classic Mac's resource
  *    fork and Finder details, as macOS and Archive Utility write them), goes where
  *    the file goes: moved, copied, duplicated, renamed, sent to the Trash and put
@@ -328,6 +333,63 @@ static GFile *trashed_companion(const char *want, char **info)
 	return f;
 }
 
+/* The file on the disk behind ITEM, an item at the top of trash:///, with INFO set to
+ * its .trashinfo; NULL for anything else. gvfs names an item in the home Trash after
+ * its file there ("`" first if the name starts with "\" or "`"), and one in a disk's
+ * own Trash by its file:// URI's path with each "/" as "\" ("`" before a "\" or "`"
+ * of its own): trashlib's trash_item_escape_name. */
+static GFile *trash_item_on_disk(GFile *item, char **info)
+{
+	*info = NULL;
+	if (!file_is_trash(item))
+		return NULL;
+	GFile *parent = g_file_get_parent(item);
+	char *puri = parent ? g_file_get_uri(parent) : NULL;
+	gboolean top = puri && !strcmp(puri, "trash:///");
+	g_free(puri);
+	g_clear_object(&parent);
+	char *name = top ? g_file_get_basename(item) : NULL;
+	if (!name || !name[0]) {
+		g_free(name);
+		return NULL;
+	}
+	char *path;
+	if (name[0] == '\\') {
+		GString *p = g_string_new(NULL);
+		for (const char *c = name; *c; c++) {
+			if (*c == '`' && (c[1] == '\\' || c[1] == '`'))
+				g_string_append_c(p, *++c);
+			else
+				g_string_append_c(p, *c == '\\' ? '/' : *c);
+		}
+		path = g_uri_unescape_string(p->str, NULL);   /* NULL if it isn't a URI's path */
+		g_string_free(p, TRUE);
+	} else
+		path = g_build_filename(g_get_user_data_dir(), "Trash", "files", name[0] == '`' ? name + 1 : name, NULL);
+	g_free(name);
+	if (!path)
+		return NULL;
+	/* .../files/NAME, with .../info/NAME.trashinfo beside it. */
+	char *files = g_path_get_dirname(path), *base = g_path_get_basename(path);
+	char *trashdir = g_path_get_dirname(files), *fbase = g_path_get_basename(files);
+	char *iname = g_strconcat(base, ".trashinfo", NULL);
+	char *ipath = g_build_filename(trashdir, "info", iname, NULL);
+	struct stat st;
+	GFile *f = NULL;
+	if (!strcmp(fbase, "files") && !lstat(path, &st) && !lstat(ipath, &st) && S_ISREG(st.st_mode)) {
+		f = g_file_new_for_path(path);
+		*info = g_steal_pointer(&ipath);
+	}
+	g_free(ipath);
+	g_free(iname);
+	g_free(fbase);
+	g_free(trashdir);
+	g_free(base);
+	g_free(files);
+	g_free(path);
+	return f;
+}
+
 /* SRC's companion: beside it, or (for an item in the Trash) the one trashed from
  * beside where it came from, with INFO set to its .trashinfo. */
 static GFile *companion_of_source(GFile *src, GCancellable *cancel, char **info)
@@ -550,6 +612,12 @@ static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move, gbool
 	 * from, which is forgotten once the item is out. */
 	char *ad_info;
 	GFile *ad = companion_of_source(src, j->cancel, &ad_info);
+	/* Out of the Trash: its file on the disk, and the .trashinfo to remove after. */
+	char *src_info = NULL;
+	GFile *disk = move ? trash_item_on_disk(src, &src_info) : NULL;
+	GFile *const orig_src = src;
+	if (disk)
+		src = disk;
 	for (;;) {
 		GError *err = NULL;
 		gboolean ok;
@@ -581,6 +649,8 @@ static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move, gbool
 			j->created = g_list_append(j->created, g_object_ref(dst));
 			g_mutex_unlock(&j->lock);
 			carry_appledouble(j, ad, ad_info, dst, move && !copied);
+			if (src_info && !copied)
+				g_unlink(src_info);
 			result = TRUE;
 			break;
 		}
@@ -590,7 +660,7 @@ static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move, gbool
 		}
 		if (g_error_matches(err, G_IO_ERROR, G_IO_ERROR_EXISTS) && !overwrite) {
 			g_error_free(err);
-			Answer a = ask(j, src, dst);
+			Answer a = ask(j, orig_src, dst);
 			if (a == ASK_STOP) {
 				g_cancellable_cancel(j->cancel);
 				break;
@@ -642,6 +712,8 @@ static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move, gbool
 	g_free(name);
 	g_clear_object(&ad);
 	g_free(ad_info);
+	g_clear_object(&disk);
+	g_free(src_info);
 	g_object_unref(dst);
 	return result || !g_cancellable_is_cancelled(j->cancel);
 }

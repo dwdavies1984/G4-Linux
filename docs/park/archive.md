@@ -133,10 +133,36 @@ without forks:
   the resource fork's size, and the Finder's invisible flag.
 - A trashed companion is found on disk, from the Trash folders' .trashinfo files
   (freedesktop.org Trash spec), not through gvfs's trash:///.
-  - gvfs 1.57 never lists an item trashed again under a name gvfs itself once moved out
-    of the Trash.
-  - This happens with plain `gio trash` / `gio move` too, so it is not Files' doing. It
-    hides a re-trashed item from the Trash window until gvfsd-trash restarts.
+- Put Back and dragging out of the Trash move the item's own file out of the Trash folder
+  on disk, and remove its .trashinfo, as gvfs's trash_item_restore does. Files no longer
+  moves it through trash:///.
+  - The reason is a gvfs bug, still in 1.60.3 (Gentoo's) and in upstream master.
+    trash_item_restore drops the item from the root's item table, but not from its
+    TrashDir's list of names.
+  - If nothing watches trash:///, nothing corrects that. A later rescan sees the name
+    in both the old list and the new one, so the next item trashed under that name is
+    never listed, Put Back can't find it, and Empty Trash leaves it on disk.
+  - In a session this rarely shows. Files' first window puts a monitor on trash:/// and
+    keeps it, and gvfs 1.60.3 keeps watching from then on, so a Put Back from the Trash
+    window is seen.
+  - It does show for anything that runs without a window: scripts, `gio`, `g4-files --op`.
+    Upstream master (2026) also stops watching once the last monitor is gone
+    (trash_watcher_unwatch), which makes it easier to reach. Files no longer depends on
+    either.
+  - The root fix belongs upstream: trash_item_restore should drop the name from its
+    TrashDir as well, or leave the removal to the rescan.
+
+scripts/tests/files-trash.sh tests the Trash with no Files window open:
+- trash, Put Back and trash again, three times over, then Empty Trash
+- dragging out of the Trash
+- Keep Both on Put Back
+- names gvfs escapes (` and \)
+- a disk's own .Trash-UID, on an ext4 image it mounts
+- the Trash window listing the item afterwards
+
+It passes 8/8. Files at 242ae47 fails all 8.
+- The test checks Put Back on disk rather than by listing trash:///. A listing makes
+  gvfs rescan, and that repairs its lists and hides the bug.
 
 scripts/tests/files-appledouble.sh runs every one of these with companions macarc made
 from macfiles.py's archives, through `g4-files --op`: 16/16 in the forge VM.
