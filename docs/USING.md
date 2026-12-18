@@ -17,8 +17,20 @@ A short guide to G4 Linux on a PowerBook G4 or iBook G4.
   X), your name, login and password, the keyboard and the time zone. Nothing
   changes until you confirm. A disc from a newer release **upgrades** an
   installed G4 Linux instead, keeping everyone's files and settings.
-- **After installing,** the Mac starts G4 Linux at its login window. To choose
-  between G4 Linux and Mac OS X, hold **Option** as it chimes.
+- **After installing,** G4 Linux is the Mac's startup disk: it starts at G4 Linux's
+  login window. **Mac OS X stays one choice away** if it's on the same disk: a line at
+  the top of the screen says "Press X for Mac OS X" for three seconds as the Mac starts
+  (Open Firmware's own menu, which the installer writes; Mac OS 9 gets a 9 on the
+  Titanium PowerBooks, which can start it). Holding **Option** as it chimes still shows
+  every disk, as on any Mac. GRUB's menu lists Mac OS X too, but GRUB can't start it on
+  these Macs: its entry stops at Open Firmware's prompt with the command to type.
+- **Mac OS X every time instead,** or if its choice ever goes: in Mac OS X, **System
+  Preferences > Startup Disk**, or at Open Firmware's prompt (hold **⌘⌥OF** as it
+  chimes) `setenv boot-device hd:3,\\:tbxi` then `reset-all`, with Mac OS X's partition
+  number for 3 (Mac OS X's Disk Utility shows it as disk0s3). G4 Linux is then started
+  with Option. To have the firmware's own picker at every start, as some G4 owners do:
+  `setenv boot-command multi-boot`, then `reset-all` (and `setenv boot-command mac-boot`
+  to undo it).
 - **Safe graphics:** if the screen stays dark, start the disc again and choose
   **safe graphics**, which uses Open Firmware's own screen.
 

@@ -87,9 +87,12 @@ src_install() {
 	# GRUB's Graphics submenu (Safe graphics, Without 3D, Without effects) on installed Macs.
 	exeinto /etc/grub.d
 	doexe system/41_g4linux
+	# Mac OS X and Mac OS 9 beside G4 Linux: in GRUB's menu, and Open Firmware's own menu
+	# before GRUB, which is what starts them (g4-macos-boot).
+	doexe system/42_macos
 	newinitd system/g4-power.initd g4-power
 	exeinto /usr/libexec/g4linux
-	doexe fetch/fetch-info system/g4-setup system/g4-graphics system/g4-applications-sync
+	doexe fetch/fetch-info system/g4-setup system/g4-graphics system/g4-applications-sync system/g4-macos-boot
 	# Portage runs g4-applications-sync after each install and removal.
 	insinto /etc/portage
 	newins system/portage-bashrc bashrc

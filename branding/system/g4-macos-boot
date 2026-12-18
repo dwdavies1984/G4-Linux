@@ -1,0 +1,219 @@
+#!/bin/sh
+# g4-macos-boot: Mac OS X and Mac OS 9 beside G4 Linux, and the choice of them as the Mac
+# starts.
+#
+# GRUB on these Macs (powerpc-ieee1275) can start Linux and nothing else: it has no way
+# to hand another partition to Open Firmware (no chainloader, no Forth, no NVRAM), only
+# `suspend`, which drops to Open Firmware's prompt. Open Firmware itself can, from a boot
+# script: a <CHRP-BOOT> file, as GRUB's own BootX is, and as yaboot's ofboot was. So when
+# a Mac OS is found on the disk, the bootstrap partition's BootX becomes a short menu and
+# the firmware's boot-device points at it, not at grub.elf:
+#
+#     G4 Linux starts in 3 seconds.
+#     Press X for Mac OS X 10.5.8 (Leopard), or Return for G4 Linux now.
+#
+# With no Mac OS on the disk, nothing changes: the firmware starts grub.elf straight away.
+# Holding Option at the chime (the firmware's own picker) works either way.
+#
+#   g4-macos-boot --detect [DISK]        each Mac OS found on DISK (default: the disk G4 Linux
+#                                        starts from): "macosx|macos9 DEVICE PARTITION NAME"
+#   g4-macos-boot --script N [DISK]      the boot script for bootstrap partition N
+#   g4-macos-boot --install BOOTPART     write it to BOOTPART's BootX (hfsutils, nothing mounted)
+#                                        and point the firmware at it; GRUB's own if no Mac OS
+#
+# Tests: G4_MACOS_ROOTS="DEVICE=DIR ..." stands for mounted volumes; G4_MODEL for the
+# Mac's model; G4_NO_FIRMWARE=1 leaves the firmware's settings alone.
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+model() {
+	[ -n "${G4_MODEL:-}" ] && { echo "$G4_MODEL"; return; }
+	tr -d '\0' < /proc/device-tree/model 2>/dev/null
+}
+
+# Mac OS 9 starts natively on the Titanium PowerBooks (PowerBook3,x) and the Macs before
+# them; not on the aluminium PowerBooks, the iBook G4s or the Mac mini (2003 on).
+boots_os9() {
+	case "$(model)" in PowerBook3,*|PowerBook2,*|PowerBook1,*|PowerMac3,*|PowerMac4,1|PowerMac4,2|PowerMac5,*|PowerMac2,*) return 0 ;; esac
+	return 1
+}
+
+# The disk G4 Linux starts from: the one holding / (sda3 -> sda).
+own_disk() {
+	local dev
+	dev=$(findmnt -no SOURCE / 2>/dev/null)
+	case "$dev" in /dev/sd[a-z][0-9]*|/dev/hd[a-z][0-9]*) echo "${dev%%[0-9]*}" ;; *) echo /dev/sda ;; esac
+}
+
+# A volume's contents: mounted read-only for a moment (or a test's directory).
+look() {   # DEVICE FSTYPE DIR: sets $root
+	local d
+	for d in ${G4_MACOS_ROOTS:-}; do
+		[ "${d%%=*}" = "$1" ] && { root="${d#*=}"; return 0; }
+	done
+	[ -n "${G4_MACOS_ROOTS:-}" ] && return 1
+	for t in $2; do
+		mount -t "$t" -o ro "$1" "$3" 2>/dev/null && { root=$3; return 0; }
+	done
+	return 1
+}
+unlook() { [ -n "${G4_MACOS_ROOTS:-}" ] || umount "$1" 2>/dev/null; }
+
+# "Mac OS X 10.5.8 (Leopard)", from the volume's SystemVersion.plist.
+osx_name() {
+	local v
+	v=$(sed -n '/<key>ProductVersion<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' \
+		"$1/System/Library/CoreServices/SystemVersion.plist" 2>/dev/null | head -n 1)
+	case "$v" in
+		10.0*) echo "Mac OS X $v (Cheetah)" ;;
+		10.1*) echo "Mac OS X $v (Puma)" ;;
+		10.2*) echo "Mac OS X $v (Jaguar)" ;;
+		10.3*) echo "Mac OS X $v (Panther)" ;;
+		10.4*) echo "Mac OS X $v (Tiger)" ;;
+		10.5*) echo "Mac OS X $v (Leopard)" ;;
+		"") echo "Mac OS X" ;;
+		*) echo "Mac OS X $v" ;;
+	esac
+}
+
+detect() {   # DISK
+	local disk="$1" part n type mnt root
+	mnt=$(mktemp -d) || return 1
+	local parts="$disk"[0-9]*
+	if [ -n "${G4_MACOS_ROOTS:-}" ]; then
+		parts=$(for d in $G4_MACOS_ROOTS; do echo "${d%%=*}"; done | grep "^$disk[0-9]")
+	fi
+	for part in $parts; do
+		[ -b "$part" ] || [ -n "${G4_MACOS_ROOTS:-}" ] || continue
+		n=${part##*[!0-9]}
+		[ "$n" -ge 2 ] 2>/dev/null || continue           # (1 is the partition map)
+		if [ -n "${G4_MACOS_ROOTS:-}" ]; then type=hfsplus
+		elif command -v blkid >/dev/null; then type=$(blkid -o value -s TYPE "$part" 2>/dev/null)
+		else type="hfsplus hfs"; fi              # (no blkid: each tried in turn)
+		case "$type" in *hfsplus*|*hfs*) ;; *) continue ;; esac
+		root=
+		look "$part" "$type" "$mnt" || continue
+		if [ -e "$root/System/Library/CoreServices/grub.elf" ] || [ -e "$root/yaboot" ] || [ -e "$root/ofboot.b" ]; then
+			:   # (a Linux bootstrap partition: G4 Linux's own, or another's)
+		elif [ -e "$root/System/Library/CoreServices/BootX" ] && [ -e "$root/System/Library/CoreServices/SystemVersion.plist" ]; then
+			echo "macosx $part $n $(osx_name "$root")"
+		elif [ -e "$root/System Folder/Mac OS ROM" ] && boots_os9; then
+			echo "macos9 $part $n Mac OS 9"
+		fi
+		unlook "$mnt"
+	done
+	rmdir "$mnt" 2>/dev/null
+	return 0
+}
+
+# Open Firmware's boot script: a short menu, then G4 Linux. Plain ASCII: the firmware's
+# font has no more. "hd" is the firmware's name for the internal disk (the installer
+# points it at G4 Linux the same way); "\\:tbxi" is the blessed folder's startup file,
+# BootX for Mac OS X, the Mac OS ROM for Mac OS 9.
+script() {   # BOOT-PARTITION-NUMBER, then the detect lines on stdin
+	local boot="$1" kind dev n name x="" nine="" xname="" ninename=""
+	while read -r kind dev n name; do
+		case "$kind" in
+			macosx) [ -z "$x" ] && { x=$n; xname=$name; } ;;
+			macos9) [ -z "$nine" ] && { nine=$n; ninename=$name; } ;;
+		esac
+	done
+	grub="hd:$boot,\\System\\Library\\CoreServices\\grub.elf"
+	cat <<-EOF
+	<CHRP-BOOT>
+	<COMPATIBLE>
+	MacRISC MacRISC3 MacRISC4
+	</COMPATIBLE>
+	<DESCRIPTION>
+	G4 Linux
+	</DESCRIPTION>
+	<BOOT-SCRIPT>
+	" screen" output
+	cr cr
+	" G4 Linux starts in 3 seconds." type cr
+	EOF
+	[ -n "$x" ] && echo "\" Press X for $xname.\" type cr"
+	[ -n "$nine" ] && echo "\" Press 9 for $ninename.\" type cr"
+	cat <<-EOF
+	" Press Return for G4 Linux now, or hold Option as the Mac chimes for every disk." type cr
+	get-msecs d# 3000 +
+	begin
+	key? if
+	key case
+	EOF
+	[ -n "$x" ] && printf 'ascii x of " Starting %s..." type cr " hd:%s,\\\\:tbxi" $boot endof\n' "$xname" "$x" &&
+		printf 'ascii X of " Starting %s..." type cr " hd:%s,\\\\:tbxi" $boot endof\n' "$xname" "$x"
+	[ -n "$nine" ] && printf 'ascii 9 of " Starting %s..." type cr " hd:%s,\\\\:tbxi" $boot endof\n' "$ninename" "$nine"
+	cat <<-EOF
+	d# 13 of " $grub" \$boot endof
+	endcase
+	then
+	dup get-msecs <
+	until
+	drop
+	" $grub" \$boot
+	</BOOT-SCRIPT>
+	EOF
+	# (GRUB's picture of itself for the firmware's picker, kept: ICONS, from its BootX.)
+	[ -n "${ICONS:-}" ] && printf '%s\n' "$ICONS"
+	echo "</CHRP-BOOT>"
+}
+
+# GRUB's own BootX, as grub-install writes it (with no Mac OS: no menu, no wait).
+grub_bootx() {
+	printf '<chrp-boot>\n<description>G4 Linux</description>\n<os-name>G4 Linux</os-name>\n<boot-script>boot &device;:\\System\\Library\\CoreServices\\grub.elf</boot-script>\n</chrp-boot>\n'
+}
+
+install_menu() {   # BOOTPART
+	local bootpart="$1" n disk found tmp old target write=1 ok
+	n=${bootpart##*[!0-9]}; disk=${bootpart%%[0-9]*}
+	found=$(detect "$disk")
+	# (hfsutils, with nothing mounted: the kernel's HFS writes back the volume's header as
+	# it unmounts and undoes the blessing; see g4-install's bless_boot. Its working state
+	# goes in a HOME of its own: / may be read-only, as early in start-up.)
+	local h; h=$(mktemp -d) || return 1
+	tmp="$h/new"; old="$h/old"
+	HOME=$h hmount "$bootpart" >/dev/null || { rm -rf "$h"; return 1; }
+	HOME=$h hcopy -r :System:Library:CoreServices:BootX "$old" 2>/dev/null || : > "$old"
+	if [ -n "$found" ]; then
+		ICONS=$(sed -n '/<OS-BADGE-ICONS>/,/<\/OS-BADGE-ICONS>/p' "$old")
+		printf '%s\n' "$found" | script "$n" > "$tmp"
+		target="hd:$n,\\System\\Library\\CoreServices\\BootX"
+	else
+		# No Mac OS (any more): GRUB's own BootX back if ours is there, else left as it is.
+		if grep -q "G4 Linux starts in" "$old"; then
+			if [ -f "${G4_GRUB_CHRP:-/usr/lib/grub/powerpc-ieee1275/grub.chrp}" ]; then
+				cp "${G4_GRUB_CHRP:-/usr/lib/grub/powerpc-ieee1275/grub.chrp}" "$tmp"
+			else grub_bootx > "$tmp"; fi
+		else write=0; fi
+		target="hd:$n,\\System\\Library\\CoreServices\\grub.elf"
+	fi
+	ok=0
+	if [ "$write" = 1 ]; then
+		HOME=$h hcopy -r "$tmp" :System:Library:CoreServices:BootX &&
+			HOME=$h hattrib -t tbxi -c chrp :System:Library:CoreServices:BootX &&
+			HOME=$h hattrib -b :System:Library:CoreServices
+		ok=$?
+	fi
+	HOME=$h humount >/dev/null
+	rm -rf "$h"
+	[ "$ok" = 0 ] || return 1
+	# The firmware pointed at the menu (or back at grub.elf), but only if it starts from
+	# this bootstrap partition already ("hd:N,..."): the installer decides that.
+	if [ -z "${G4_NO_FIRMWARE:-}" ]; then
+		case "$(nvsetenv boot-device 2>/dev/null)" in
+			*"hd:$n,"*) nvsetenv boot-device "$target" ;;
+		esac
+	fi
+	[ -n "$found" ] && printf '%s\n' "$found"
+	return 0
+}
+
+case "${1:-}" in
+	--detect) detect "${2:-$(own_disk)}" ;;
+	--script) [ -n "${2:-}" ] || { echo "usage: g4-macos-boot --script N [DISK]" >&2; exit 2; }
+		detect "${3:-$(own_disk)}" | script "$2" ;;
+	--install) [ -n "${2:-}" ] || { echo "usage: g4-macos-boot --install BOOTPART" >&2; exit 2; }
+		install_menu "$2" ;;
+	*) sed -n '2,/^set -u/p' "$0" | sed -n 's/^# \{0,1\}//p'; exit 2 ;;
+esac

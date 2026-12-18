@@ -1,0 +1,25 @@
+#!/bin/sh
+# /etc/grub.d/42_macos (G4 Linux): Mac OS X and Mac OS 9 in GRUB's menu, if they're on the
+# disk G4 Linux starts from (g4-macos-boot --detect).
+#
+# GRUB can't start them itself on these Macs: it has no way to hand a partition to Open
+# Firmware. The way in is before GRUB, at Open Firmware's own menu (press X as G4 Linux
+# starts: g4-macos-boot writes it), or the firmware's picker (hold Option at the chime).
+# These entries are for when GRUB's menu is already up: they stop at Open Firmware's
+# prompt with the command to type, which starts it.
+set -e
+detect=/usr/libexec/g4linux/g4-macos-boot
+[ -x "$detect" ] || exit 0
+. "${pkgdatadir:-/usr/share/grub}/grub-mkconfig_lib"
+"$detect" --detect | while read -r kind dev n name; do
+	cmd="boot hd:$n,\\\\:tbxi"
+	echo "menuentry '$(echo "$name" | grub_quote)' --class macosx --class os \$menuentry_id_option 'g4linux-$kind-$n' {"
+	echo "	echo '$(echo "$name is started by Open Firmware, not GRUB. At its prompt (0 >), type:" | grub_quote)'"
+	echo "	echo ''"
+	printf "\techo '    %s'\n" "$cmd"     # (printf: echo would take \\ for one)
+	echo "	echo ''"
+	echo "	echo '$(echo "and press Return. (Next time: press X as G4 Linux starts, or hold Option at the chime.)" | grub_quote)'"
+	echo "	sleep 8"
+	echo "	suspend"
+	echo "}"
+done

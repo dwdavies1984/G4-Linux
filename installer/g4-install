@@ -209,9 +209,16 @@ confirm() {
 		free)   what="use the free space on $DISK (the rest is kept)" ;;
 		manual) what="erase $ROOTPART (system) and $BOOTPART (boot)" ;;
 	esac
+	# Mac OS X (or 9) staying on this disk: said plainly that G4 Linux becomes the startup
+	# disk, and how to start the Mac OS (testers lost their way back to Leopard).
+	local stays="" macos
+	if [ "$LAYOUT" != erase ]; then
+		macos=$(/usr/libexec/g4linux/g4-macos-boot --detect "$DISK" 2>/dev/null | cut -d' ' -f4- | head -n 1)
+		[ -n "$macos" ] && stays="\n  - become this ${MAC:-Mac}'s startup disk. $macos stays one choice away: press X as G4 Linux starts, or hold Option as the ${MAC:-Mac} chimes and pick it"
+	fi
 	[ "$auto" = 1 ] && return
 	dialog --backtitle "$TITLE" --title "Ready to install" --defaultno --yes-label "Install" --no-label "Stop" \
-		--yesno "G4 Linux will:\n\n  - $what\n  - create the account \"$USERNAME\" ($FULLNAME), whose password is also root's\n  - name this computer \"$HOST\"\n  - use the $KEYBOARD keyboard and the $TZONE time zone\n\nInstall now?" 0 0 >/dev/tty || exit 0
+		--yesno "G4 Linux will:\n\n  - $what$stays\n  - create the account \"$USERNAME\" ($FULLNAME), whose password is also root's\n  - name this computer \"$HOST\"\n  - use the $KEYBOARD keyboard and the $TZONE time zone\n\nInstall now?" 0 0 >/dev/tty || exit 0
 }
 
 # ---- Upgrading a G4 Linux already on this machine ----
@@ -467,6 +474,15 @@ bootloader() {
 		local how="${BOOT_DEVICE:-hd:${BOOTPART##*[!0-9]},\\System\\Library\\CoreServices\\grub.elf}"
 		NVRAM_NOTE="\n\nThe $MAC could not be set to start from this disk by itself. If it shows a flashing folder, hold Cmd-Option-O-F as it chimes, then type:\n\n  setenv boot-device $how\n  reset-all"
 	fi
+	# Mac OS X or Mac OS 9 on this disk: Open Firmware's own menu before GRUB (GRUB can't
+	# start them), and the firmware pointed at it (g4-macos-boot).
+	local found
+	found=$(/usr/libexec/g4linux/g4-macos-boot --install "$BOOTPART" 2>&3) || note "(could not write the startup menu for Mac OS)"
+	MACOS=$(printf '%s\n' "$found" | sed -n '1s/^[^ ]* [^ ]* [^ ]* //p')
+	if [ -n "$MACOS" ]; then
+		note "Mac OS on this disk: $MACOS: Open Firmware's menu written"
+		MACOS_NOTE="\n\nThis ${MAC:-Mac} now starts G4 Linux. $MACOS is still here: press X as G4 Linux starts (a line at the top of the screen says so), or hold Option as it chimes and pick it."
+	fi
 }
 
 # The boot partition as a Mac's firmware looks for it: GRUB's BootX script, of
@@ -583,6 +599,6 @@ exec 4> >(dialog --backtitle "$TITLE" --title "Installing" --gauge "Starting" 8 
 install_all
 exec 4>&-; sleep 1
 if D --title "G4 Linux is installed" --yes-label "Restart" --no-label "Not yet" --yesno \
-	"G4 Linux is on $DISK. Your login is \"$USERNAME\".$NVRAM_NOTE\n\nRestart now? Hold the trackpad button as the $MAC chimes and the CD comes out." 0 0 >/dev/null; then
+	"G4 Linux is on $DISK. Your login is \"$USERNAME\".${MACOS_NOTE:-}$NVRAM_NOTE\n\nRestart now? Hold the trackpad button as the $MAC chimes and the CD comes out." 0 0 >/dev/null; then
 	reboot
 fi
