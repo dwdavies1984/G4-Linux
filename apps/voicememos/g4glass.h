@@ -11,6 +11,9 @@
  *                                     those showing count). The window must have been given one
  *                                     before it was shown: g4_glass_add(window, NULL) does just
  *                                     that, for a window whose sidebars come later.
+ *   g4_glass_whole(window, radius)    a window that paints itself (a banner, a panel): all of it
+ *                                     glass, its corners of that radius. It paints its own tint
+ *                                     (see-through) while g4_glass_on says so, solid otherwise.
  *   g4_glass_on(widget)               whether widget's window is drawn as glass now (for a
  *                                     program that paints its own sidebar with cairo: the
  *                                     theme's g4_sidebar_glass then, else g4_sidebar).
@@ -28,8 +31,9 @@
  * mistake. Glass comes and goes with the compositor (a menu, or the window, is drawn solid
  * again at once); a window made while there was none stays solid until it's made again.
  * Only the window in front shows its glass, as on the Mac: a window behind (GTK's backdrop
- * state) has its sidebar drawn solid by the theme, and says it has no glass a moment after
- * it's redrawn, so the compositor has nothing more to draw for it. Menus get it the same way: GTK already gives a menu a window with transparency under a
+ * state) has its sidebar drawn solid by the theme, and says it has no glass (an empty
+ * _G4_GLASS_REGION) a moment after it's redrawn: the compositor then draws it as an opaque
+ * window, nothing blended. Menus get it the same way: GTK already gives a menu a window with transparency under a
  * compositor, and its region is the menu inside the window's shadow, with the menu's own
  * rounded corners. Popovers and tooltips stay solid (GTK draws popovers inside the window:
  * there's no desktop behind them). */
@@ -48,7 +52,8 @@ typedef struct {
 	GtkWindow *win;
 	GtkWidget *parts[G4_GLASS_PARTS];
 	int n;
-	gboolean menu;          /* a menu's own window: its one part is the menu */
+	gboolean menu;          /* a menu's own window, or one that paints itself: drawn by itself, never behind */
+	int radius;             /* its corners' radius; -1: the part's own (the theme's, for a menu) */
 	guint idle;             /* the region to be said again */
 	guint later;            /* ...or that there's none, once the window has drawn itself solid */
 	long said[G4_GLASS_RECTS * 5];
@@ -117,8 +122,8 @@ static int g4_glass_rects(G4Glass *g, long *out)
 		y = MAX(y, 0);
 		if (x1 <= x || y1 <= y)
 			continue;
-		int r = 0;
-		if (g->menu) {
+		int r = g->radius > 0 ? g->radius : 0;
+		if (g->menu && g->radius < 0) {
 			/* The menu's own rounded corners (the theme's .csd menu). */
 			GtkStyleContext *c = gtk_widget_get_style_context(p);
 			gtk_style_context_get(c, gtk_style_context_get_state(c), GTK_STYLE_PROPERTY_BORDER_RADIUS, &r, NULL);
@@ -161,7 +166,10 @@ static void g4_glass_say_now(G4Glass *g, gboolean now)
 		return;
 	}
 	Atom a = gdk_x11_get_xatom_by_name("_G4_GLASS_REGION");
-	if (n)
+	GdkVisual *v = gtk_widget_get_visual(GTK_WIDGET(g->win));
+	if (n || (!g->menu && v && gdk_visual_get_depth(v) == 32))
+		/* (A window with none just now still says so, empty: then the compositor knows it's
+		 * opaque everywhere, and draws it without blending, as it would a 24-bit window.) */
 		XChangeProperty(x, GDK_WINDOW_XID(gw), a, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)r, 5 * n);
 	else
 		XDeleteProperty(x, GDK_WINDOW_XID(gw), a);
@@ -305,6 +313,7 @@ static G4Glass *g4_glass_new(GtkWindow *win, gboolean menu)
 	G4Glass *g = g_new0(G4Glass, 1);
 	g->win = win;
 	g->menu = menu;
+	g->radius = -1;
 	g->nsaid = -1;
 	g_object_set_data_full(G_OBJECT(win), "g4-glass", g, g4_glass_gone);
 	g4_glass_all = g_slist_prepend(g4_glass_all, g);
@@ -386,6 +395,20 @@ G_GNUC_UNUSED static void g4_glass_add(GtkWindow *win, GtkWidget *widget)
 	}
 	if (widget)
 		g4_glass_part(g, widget);
+	g4_glass_apply(g);
+}
+
+G_GNUC_UNUSED static void g4_glass_whole(GtkWidget *win, int radius)
+{
+	g4_glass_start();
+	if (!g4_glass_xdpy() || !GTK_IS_WINDOW(win) || g_object_get_data(G_OBJECT(win), "g4-glass"))
+		return;
+	GdkVisual *rgba = gdk_screen_get_rgba_visual(gtk_widget_get_screen(win));
+	if (g4_glass_state == 1 && rgba && !gtk_widget_get_realized(win))
+		gtk_widget_set_visual(win, rgba);
+	G4Glass *g = g4_glass_new(GTK_WINDOW(win), TRUE);
+	g->radius = radius;
+	g4_glass_part(g, win);
 	g4_glass_apply(g);
 }
 

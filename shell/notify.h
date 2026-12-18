@@ -432,7 +432,8 @@ static gboolean note_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	cairo_paint(cr);
 	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 	rounded(cr, .5, .5, W - 1, H - 1, 12);
-	set_look(cr, 0xf6f6f8, 0x2c2c2e, glass ? .90 : 1);
+	/* Over the frosted desktop (g4glass.h: the compositor draws it under the banner), a thinner tint. */
+	set_look(cr, 0xf6f6f8, 0x2c2c2e, g4_glass_on(w) ? .66 : glass ? .90 : 1);
 	cairo_fill_preserve(cr);
 	cairo_set_source_rgba(cr, 0, 0, 0, look_dark ? .5 : glass ? .12 : .17);
 	cairo_set_line_width(cr, 1);
@@ -592,6 +593,7 @@ static void note_banner(Note *n)
 	GdkScreen *s = gtk_widget_get_screen(w);
 	if (gdk_screen_is_composited(s) && gdk_screen_get_rgba_visual(s))
 		gtk_widget_set_visual(w, gdk_screen_get_rgba_visual(s));
+	g4_glass_whole(w, 12);       /* (glass: the frosted desktop under all of it, corners of 12) */
 	gtk_widget_set_size_request(w, NOTE_W, -1);
 	gtk_widget_add_events(w, GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK);
 	g_signal_connect(w, "draw", G_CALLBACK(note_draw), NULL);

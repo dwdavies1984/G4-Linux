@@ -324,6 +324,7 @@ static GKeyFile *settings(const char *name)
 /* ------------------------------------------------- Wallpaper and glass -- */
 
 #include "glass.h"
+#include "g4glass.h"
 
 static char *wall_file;
 
@@ -4112,8 +4113,8 @@ static void set_sound(double v, int mute)
 
 /* As on the Mac: a dark rounded square low in the middle of the screen, a
  * speaker and sixteen blocks for the level, gone a moment after the last
- * press. No compositor needed: what is under it is copied as it appears, and
- * darkened. */
+ * press. With the compositor's glass, the frosted desktop under it, darkened;
+ * without, what is under it is copied as it appears, and darkened. */
 #define BEZEL 200
 static GtkWidget *bezel;
 static cairo_surface_t *bezel_under;
@@ -4150,13 +4151,19 @@ static void speaker(cairo_t *cr, double cx, double cy, int waves)
 
 static gboolean on_bezel_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 {
-	(void)w; (void)u;
-	if (bezel_under) {
+	(void)u;
+	gboolean glass = g4_glass_on(w);
+	if (glass) {
+		cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+		cairo_set_source_rgba(cr, 0, 0, 0, 0);
+		cairo_paint(cr);
+		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+	} else if (bezel_under) {
 		cairo_set_source_surface(cr, bezel_under, 0, 0);
 		cairo_paint(cr);
 	}
 	rounded(cr, 0, 0, BEZEL, BEZEL, 22);
-	cairo_set_source_rgba(cr, 0, 0, 0, .5);
+	cairo_set_source_rgba(cr, 0, 0, 0, glass ? .45 : .5);
 	cairo_fill(cr);
 	double level = muted ? 0 : CLAMP(volume, 0, 1);
 	int waves = level <= 0 ? 0 : level < .34 ? 1 : level < .67 ? 2 : 3;
@@ -4178,13 +4185,14 @@ static void show_bezel(void)
 		bezel = gtk_window_new(GTK_WINDOW_POPUP);
 		gtk_window_set_default_size(GTK_WINDOW(bezel), BEZEL, BEZEL);
 		gtk_widget_set_app_paintable(bezel, TRUE);
+		g4_glass_whole(bezel, 22);      /* (glass: the frosted desktop under it, corners of 22) */
 		g_signal_connect(bezel, "draw", G_CALLBACK(on_bezel_draw), NULL);
 		gtk_window_move(GTK_WINDOW(bezel), x, y);
 		gtk_widget_realize(bezel);
 		cut(gtk_widget_get_window(bezel), BEZEL, BEZEL, 22);
 	}
 	if (!gtk_widget_get_visible(bezel)) {
-		GdkPixbuf *under = gdk_pixbuf_get_from_window(gdk_get_default_root_window(), x, y, BEZEL, BEZEL);
+		GdkPixbuf *under = g4_glass_on(bezel) ? NULL : gdk_pixbuf_get_from_window(gdk_get_default_root_window(), x, y, BEZEL, BEZEL);
 		if (under) {
 			bezel_under = gdk_cairo_surface_create_from_pixbuf(under, 1, NULL);
 			g_object_unref(under);
@@ -5371,6 +5379,8 @@ static const char *CSS =
 	".g4-bar menubar.g4-right > menuitem { padding: 0 8px; }"
 	".g4-bar menubar.g4-right > menuitem.g4-clock { padding-right: 7px; }"   /* (the last letter's own space) */
 	"menu { background: @g4_menu; border: 1px solid @g4_menu_border; border-radius: 7px; padding: 5px; margin: 0; }"
+	/* (Frosted glass while the compositor draws it: g4glass.h gives the menu's window .g4-glass.) */
+	"window.g4-glass.popup menu { background: @g4_menu_glass; border-color: @g4_menu_glass_border; }"
 	"menu menuitem { color: @g4_text; font-family: Inter; font-size: 13px; font-weight: 400; padding: 3px 11px;"
 	"  min-height: 17px; border-radius: 5px; text-shadow: none; }"
 	"menu menuitem:hover { background: @g4_accent; color: #fff; }"
@@ -5457,6 +5467,7 @@ int main(int argc, char **argv)
 	}
 	gtk_init(&argc, &argv);
 	gdk_set_program_class("G4 Linux");
+	g4_glass_attach(NULL, NULL);    /* (the menus: the menu bar's, the Dock's, the status items') */
 	g_unix_signal_add(SIGHUP, on_reload, NULL);
 	hardware_test = g_getenv("G4_SHELL_TEST") != NULL;
 	{
