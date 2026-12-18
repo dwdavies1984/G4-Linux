@@ -1,0 +1,171 @@
+{
+ "_about": "The welcome film's timing (shell/g4-welcome.c), beat by beat in milliseconds from the first note, for its music (welcome-music.json, welcome.wav) to be cut to. The film follows the music as it is heard (ALSA's count of what it has played), so a slow frame never puts them out of step, and they end together. The backdrop is the person's own wallpaper, frosted (on a new Mac, Aoraki at sunset); the frost clears into the desktop at the end. Each greeting comes out of the distance, is sharp at its beat, and passes as the next arrives. Change a time here and in g4-welcome.c's plan together.",
+ "length_ms": 33000,
+ "sections": [
+  {
+   "name": "Intro",
+   "from_ms": 0,
+   "to_ms": 8000,
+   "music": "a quiet glassy intro",
+   "film": "the desktop frosts over; the first seven greetings, unhurried (0.9 s apart): Welcome, then Croeso"
+  },
+  {
+   "name": "Rise",
+   "from_ms": 8000,
+   "to_ms": 19000,
+   "music": "the pulse builds",
+   "film": "the other eleven greetings, quicker (0.745 s apart); Kia ora to the front, then Croeso again, held"
+  },
+  {
+   "name": "The G4",
+   "from_ms": 19000,
+   "to_ms": 24000,
+   "music": "a crystalline shimmer and riser",
+   "film": "the rainbow G4 rises in glass as Croeso goes; light runs across it up the riser"
+  },
+  {
+   "name": "Title",
+   "from_ms": 24000,
+   "to_ms": 30000,
+   "music": "the big, bright arrival",
+   "film": "a bloom of light; G4 Linux 27, then Tasman and Minerale, held"
+  },
+  {
+   "name": "Fade",
+   "from_ms": 30000,
+   "to_ms": 33000,
+   "music": "the fade",
+   "film": "the title goes; the frost clears into the desktop, the same wallpaper"
+  }
+ ],
+ "beats": [
+  {
+   "at_ms": 0,
+   "what": "the desktop frosts over (1.0 s)"
+  },
+  {
+   "at_ms": 1900,
+   "what": "greeting: Welcome"
+  },
+  {
+   "at_ms": 2800,
+   "what": "greeting: Croeso"
+  },
+  {
+   "at_ms": 3700,
+   "what": "greeting: Bienvenue"
+  },
+  {
+   "at_ms": 4600,
+   "what": "greeting: Willkommen"
+  },
+  {
+   "at_ms": 5500,
+   "what": "greeting: Benvenuto"
+  },
+  {
+   "at_ms": 6400,
+   "what": "greeting: Bienvenido"
+  },
+  {
+   "at_ms": 7300,
+   "what": "greeting: Bem-vindo"
+  },
+  {
+   "at_ms": 8000,
+   "what": "greeting: Welkom"
+  },
+  {
+   "at_ms": 8745,
+   "what": "greeting: Välkommen"
+  },
+  {
+   "at_ms": 9490,
+   "what": "greeting: Velkommen"
+  },
+  {
+   "at_ms": 10235,
+   "what": "greeting: Tervetuloa"
+  },
+  {
+   "at_ms": 10980,
+   "what": "greeting: Witamy"
+  },
+  {
+   "at_ms": 11725,
+   "what": "greeting: Добро пожаловать"
+  },
+  {
+   "at_ms": 12470,
+   "what": "greeting: Καλώς ήρθατε"
+  },
+  {
+   "at_ms": 13215,
+   "what": "greeting: Hoş geldiniz"
+  },
+  {
+   "at_ms": 13960,
+   "what": "greeting: Fáilte"
+  },
+  {
+   "at_ms": 14705,
+   "what": "greeting: Aloha"
+  },
+  {
+   "at_ms": 15450,
+   "what": "greeting: Haere mai"
+  },
+  {
+   "at_ms": 16200,
+   "what": "Kia ora, to the front (sharp about 17.0 s; past you from 17.45 s)"
+  },
+  {
+   "at_ms": 17700,
+   "what": "Croeso again, the closing greeting: to the front by 18.5 s, held, light running over it"
+  },
+  {
+   "at_ms": 19000,
+   "what": "the G4 appears, in glass, as Croeso goes (gone by 19.4 s)"
+  },
+  {
+   "at_ms": 22800,
+   "what": "light runs across the G4, arriving with the title"
+  },
+  {
+   "at_ms": 24000,
+   "what": "the arrival: G4 Linux 27"
+  },
+  {
+   "at_ms": 26000,
+   "what": "the G4 draws back to a small mark"
+  },
+  {
+   "at_ms": 26200,
+   "what": "Tasman"
+  },
+  {
+   "at_ms": 27300,
+   "what": "Minerale; the title held"
+  },
+  {
+   "at_ms": 29500,
+   "what": "the frosted wallpaper comes to rest exactly where the desktop has it"
+  },
+  {
+   "at_ms": 30000,
+   "what": "the title, the G4 and the lights go (0.55 s)"
+  },
+  {
+   "at_ms": 30600,
+   "what": "the frost begins to clear into the desktop"
+  },
+  {
+   "at_ms": 32800,
+   "what": "the desktop, whole"
+  },
+  {
+   "at_ms": 33000,
+   "what": "the end, with the music's last sound"
+  }
+ ]
+}
