@@ -4,8 +4,10 @@
 square, radius 13, on a 64-pixel canvas, a soft shadow under it), so they sit with the
 rest of the Dock, and Files' and Browser's one-colour (symbolic) glyphs; and Photos (a stack
 of photographs). Written here as SVG: g4-files.svg, g4-browser.svg, g4-mail.svg,
-g4-files-symbolic.svg, g4-browser-symbolic.svg, g4-photos.svg. (App Store is G4 Linux's own
-already: branding/art/apps/store.svg, copied here as g4-store.svg.)
+g4-files-symbolic.svg, g4-browser-symbolic.svg, g4-photos.svg; and Passwords (a key on a
+keyring, and a key as its one-colour glyph) and Sound Mixer (faders): g4-passwords.svg,
+g4-passwords-symbolic.svg, g4-mixer.svg. (App Store is G4 Linux's own already:
+branding/art/apps/store.svg, copied here as g4-store.svg.)
 The G4 rainbow is G4 Linux's mark's (branding/art/menu-g4.svg)."""
 import math
 
@@ -100,6 +102,37 @@ def photos():
     return tile("#eaf4fd", "#c7def3", body, defs)
 
 
+def passwords():
+    # A key on a keyring, gold on deep blue: G4 Linux's Passwords (its login keychain).
+    defs = '''<linearGradient id="gold" x1="0" y1="20" x2="0" y2="44" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ffe08a"/><stop offset=".5" stop-color="#f2bd3c"/><stop offset="1" stop-color="#c98b14"/></linearGradient>
+<filter id="keyshadow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation=".9"/></filter>'''
+    key = ('<path fill-rule="evenodd" d="M20 23a9 9 0 1 1 0 18 9 9 0 0 1 0-18zm0 5.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6z"/>'
+           '<path d="M27.6 30h22a1.6 1.6 0 0 1 1.6 1.6v1.6a1.6 1.6 0 0 1-1.6 1.6H49v4.4h-3.4v-4.4h-2.2v6.2H40v-6.2H27.6z"/>')
+    # the ring goes through the key's bow: drawn behind the key, so it shows in the hole and outside it
+    ring = '<circle cx="13.5" cy="27.3" r="7" fill="none" stroke="#dfe3ea" stroke-width="1.7"/>'
+    body = (f'<g transform="translate(3 -1) rotate(-28 32 33)">{ring}'
+            f'<g fill="#000" opacity=".35" transform="translate(.6 1.6)" filter="url(#keyshadow)">{key}</g>'
+            f'<g fill="url(#gold)">{key}</g>'
+            f'<path d="M28 30.6h21.4" stroke="#fff6d6" stroke-opacity=".7" stroke-width=".8"/></g>')
+    return tile("#3f6aa6", "#1d3762", body, defs)
+
+
+def mixer():
+    # Three faders, each set differently, their marks in the G4 rainbow: G4 Linux's Sound Mixer.
+    defs = '''<linearGradient id="knob" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9ced6"/></linearGradient>
+<filter id="knobshadow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation=".6"/></filter>'''
+    body = []
+    for i, (x, y, c) in enumerate(((20.5, 37.5, "#61bb46"), (32, 24.5, "#f5821f"), (43.5, 31, "#009ddc"))):
+        body.append(f'<rect x="{x - 1.7}" y="15" width="3.4" height="34" rx="1.7" fill="#131519"/>')
+        body.append(f'<rect x="{x - .6}" y="15.6" width="1.2" height="32.8" rx=".6" fill="#fff" opacity=".07"/>')
+        for t in range(6):
+            body.append(f'<rect x="{x + 3.6}" y="{17.5 + t * 6:.1f}" width="2.4" height=".7" fill="#fff" opacity=".22"/>')
+        body.append(f'<rect x="{x - 6}" y="{y - 2.6}" width="12" height="7" rx="1.8" fill="#000" opacity=".45" filter="url(#knobshadow)"/>')
+        body.append(f'<rect x="{x - 6}" y="{y - 3.5}" width="12" height="7" rx="1.8" fill="url(#knob)"/>')
+        body.append(f'<rect x="{x - 4.4}" y="{y - .6}" width="8.8" height="1.2" rx=".6" fill="{c}"/>')
+    return tile("#4d525c", "#212429", "".join(body), defs)
+
+
 def symbolic(body):
     # One colour, filled shapes only (GTK colours symbolic icons by filling their paths).
     return f'''<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
@@ -116,6 +149,14 @@ def files_symbolic():
 <rect x="6" y="8.2" width="4" height="1.3" rx=".65"/>''')
 
 
+def passwords_symbolic():
+    # A key, its bow open: in place of a password manager's keyhole-in-a-ring mark.
+    return symbolic('''<g transform="rotate(-45 8 8)">
+<path fill-rule="evenodd" d="M4.7 3.8a4.2 4.2 0 1 1 0 8.4 4.2 4.2 0 0 1 0-8.4zm0 2.5a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 0 0 0-3.4z"/>
+<path d="M8.4 6.9h7.1v2.2h-1.1v2.5h-1.8V9.1h-.9v1.7h-1.8V9.1H8.4z"/>
+</g>''')
+
+
 def browser_symbolic():
     # The globe and its orbit: not a compass.
     ring = lambda rx, ry, w: (f'<path fill-rule="evenodd" d="M{8 - rx} 8a{rx} {ry} 0 1 0 {2 * rx} 0a{rx} {ry} 0 1 0 {-2 * rx} 0z'
@@ -126,7 +167,8 @@ def browser_symbolic():
 
 for name, svg in (("g4-files", files()), ("g4-browser", browser()), ("g4-mail", mail()),
                   ("g4-files-symbolic", files_symbolic()), ("g4-browser-symbolic", browser_symbolic()),
-                  ("g4-photos", photos())):
+                  ("g4-photos", photos()), ("g4-passwords", passwords()), ("g4-mixer", mixer()),
+                  ("g4-passwords-symbolic", passwords_symbolic())):
     with open(f"{name}.svg", "w") as f:
         f.write(svg)
     print(name)

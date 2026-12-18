@@ -1,6 +1,9 @@
 # icons-1-r5: the App Store's "A" (and Software Update's) and Photos' petals go too: G4 Linux's
 #             own App Store, Software Update and Photos, matched by picture, not only by name
-#             (g4_replace); the build stops if a copy of a replaced picture is left.
+#             (g4_replace); the build stops if a copy of a replaced picture is left. And
+#             Passwords (a key on its ring) and Sound Mixer (faders) in place of another
+#             program's keyhole-in-a-ring mark and a music note with a gear, the keyhole's
+#             one-colour glyphs too (g4_replace_files).
 # icons-1-r4: G4 Linux's own Files, Browser and Mail (files/make-own-icons.py) in place of
 #             WhiteSur's Finder face, Safari compass and Mail, and their one-colour glyphs
 #             (g4_own_icons); the Dock's
@@ -104,10 +107,11 @@ g4_no_apple_logo() {
 	einfo "WhiteSur's icons with Apple's logo made neutral"
 }
 
-# G4 Linux's own pictures in place of WhiteSur's look-alikes of Apple's app designs: the
-# Finder's face, Safari's compass and Mail (r4), and the App Store's "A" and Photos' petals
-# (r5). Files, Browser, Mail and Photos are drawn by files/make-own-icons.py in WhiteSur's
-# tile; App Store and Software Update are G4 Linux's own already (branding/art/apps).
+# G4 Linux's own pictures in place of WhiteSur's look-alikes of other companies' designs: the
+# Finder's face, Safari's compass and Mail (r4), the App Store's "A" and Photos' petals (r5),
+# and the password manager's keyhole mark and Sound Mixer's music note (r5, later). Files,
+# Browser, Mail, Photos, Passwords and Sound Mixer are drawn by files/make-own-icons.py in
+# WhiteSur's tile; App Store and Software Update are G4 Linux's own already (branding/art/apps).
 #
 # g4_replace WS OURS NAME...: the pictures these names show in WhiteSur (each name's file in
 # its app folders, or the file it links to) are to become files/OURS.svg, and so is every
@@ -117,6 +121,7 @@ g4_no_apple_logo() {
 # every size. The build stops if a copy of any of them is left, or if a name doesn't show ours.
 declare -gA G4_REPLACE=()        # a picture's sha256 -> the file of ours that replaces it
 declare -ga G4_REPLACE_NAMES=()  # NAME:OURS, to check afterwards
+declare -ga G4_REPLACE_FILES=()  # FILE:OURS, to check afterwards
 g4_app_svgs() {   # g4_app_svgs WS NAME: NAME.svg in WhiteSur's app (and preferences) folders, NUL-separated
 	find "$1" \( -path '*/apps/scalable/*' -o -path '*/apps@2x/scalable/*' -o -path '*/preferences/*' \) -name "$2.svg" -print0
 }
@@ -136,6 +141,17 @@ g4_replace() {
 	done
 	[[ ${found} = 1 ]] || die "WhiteSur has none of: $*"
 }
+g4_replace_files() {   # g4_replace_files WS OURS FILE...: as g4_replace, for these files of the theme (glyphs)
+	local ws=$1 ours=$2 f t sum
+	shift 2
+	for f in "$@"; do
+		G4_REPLACE_FILES+=("${f}:${ours}")
+		t=$(readlink -f "${ws}/${f}") && [[ -f ${t} ]] || die "WhiteSur has no ${f}"
+		cmp -s "${t}" "${FILESDIR}/${ours}.svg" && continue    # (ours already)
+		sum=$(sha256sum < "${t}") || die
+		G4_REPLACE[${sum%% *}]=${ours}
+	done
+}
 g4_replace_all() {
 	local ws=$1 sum f n ours
 	# One pass over the whole theme: each file that is one of those pictures becomes ours.
@@ -153,6 +169,10 @@ g4_replace_all() {
 			cmp -s "$(readlink -f "${f}")" "${FILESDIR}/${ours}.svg" || die "${f#${ws}/} doesn't show G4 Linux's own ${ours#g4-}"
 		done < <(g4_app_svgs "${ws}" "${n}")
 	done
+	for f in "${G4_REPLACE_FILES[@]}"; do
+		ours=${f##*:}; f=${f%:*}
+		cmp -s "$(readlink -f "${ws}/${f}")" "${FILESDIR}/${ours}.svg" || die "${f} doesn't show G4 Linux's own ${ours#g4-}"
+	done
 }
 
 g4_own_icons() {
@@ -163,6 +183,13 @@ g4_own_icons() {
 	g4_replace "${ws}" g4-store system-software-install softwarecenter softwarecenter-debian softwarecenter-ubuntu software-properties
 	g4_replace "${ws}" g4-update system-software-update
 	g4_replace "${ws}" g4-photos multimedia-photo-manager shotwell
+	# Passwords' keyhole (1password, seahorse, keyring-manager and the rest link to it) and its
+	# one-colour glyphs (Passwords' sidebar asks for dialog-password-symbolic); Sound Mixer's
+	# note (pavucontrol, kmix, preferences-sound and the rest). Its 16-24 pixel speakers are
+# generic and stay.
+	g4_replace "${ws}" g4-passwords dialog-password
+	g4_replace_files "${ws}" g4-passwords-symbolic status/symbolic/dialog-password-symbolic.svg apps/symbolic/seahorse-symbolic.svg
+	g4_replace "${ws}" g4-mixer multimedia-volume-control
 	g4_replace_all "${ws}"
 	# Files' own name, for anything that asks the theme for it.
 	ln -sf file-manager.svg "${ws}/apps/scalable/g4-files.svg" || die
@@ -179,7 +206,7 @@ g4_own_icons() {
 		cmp -s "$(readlink -f "${ws}/apps/symbolic/${n}.svg")" "${FILESDIR}/${want}.svg" ||
 			die "${n} doesn't show G4 Linux's own ${want#g4-}"
 	done
-	einfo "G4 Linux's own Files, Browser, Mail, App Store, Software Update and Photos in place of WhiteSur's"
+	einfo "G4 Linux's own Files, Browser, Mail, App Store, Software Update, Photos, Passwords and Sound Mixer in place of WhiteSur's"
 }
 
 src_install() {
