@@ -51,6 +51,30 @@ for t in 123 99999999999 1e9 -1800000000 18000000x0 4102444800; do
 	run set-time "$t"; [ $st != 0 ] && pass "set-time refuses '$t'" || fail "set-time took '$t'"
 done
 
+echo "== date-time: the three under one action (the Date & Time pane's lock)"
+run date-time timezone Europe/Paris
+[ $st = 0 ] && [ "$(cat $R/etc/timezone)" = Europe/Paris ] && pass "date-time timezone Europe/Paris" || fail "date-time timezone: st=$st $msg"
+[ "$(asked)" = org.g4linux.settings.date-time ] && pass "action org.g4linux.settings.date-time" || fail "action: $(asked)"
+for z in ../etc/passwd Etc/../../x /Europe/Paris posix/Europe/Paris "Not/A/Zone/Here" "Europe/Paris;id"; do
+	run date-time timezone "$z"; [ $st != 0 ] && pass "date-time timezone refuses '$z'" || fail "date-time timezone took '$z'"
+done
+[ "$(cat $R/etc/timezone)" = Europe/Paris ] && pass "still Europe/Paris after the refusals" || fail "zone changed"
+run date-time timezone Pacific/Auckland
+sudo rm -f $R/ran; run date-time network-time off
+[ $st = 0 ] && [ "$(ran)" = "rc-update del chronyd default" ] && pass "date-time network-time off" || fail "date-time ntp off: st=$st $msg"
+sudo touch $R/etc/runlevels/default/chronyd
+for v in maybe 1 "" "on off"; do
+	run date-time network-time "$v"; [ $st != 0 ] && pass "date-time network-time refuses '$v'" || fail "date-time network-time took '$v'"
+done
+run date-time set-time 1800000001
+[ $st = 0 ] && [ "$(cat $R/set-time)" = 1800000001 ] && pass "date-time set-time 1800000001 noted" || fail "date-time set-time: st=$st $msg"
+for t in 123 4102444800 1e9 x; do
+	run date-time set-time "$t"; [ $st != 0 ] && pass "date-time set-time refuses '$t'" || fail "date-time set-time took '$t'"
+done
+for wrong in "autologin on" "picture x" "timezone"; do
+	run date-time $wrong; [ $st != 0 ] && pass "date-time refuses '$wrong'" || fail "date-time took '$wrong'"
+done
+
 echo "== autologin"
 orig=$(grep -v '^autologin=' $R/etc/g4linux/login.conf)
 run autologin on

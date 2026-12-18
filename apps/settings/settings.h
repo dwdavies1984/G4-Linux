@@ -65,6 +65,7 @@ struct Pane {
 extern GtkWidget *settings_window;
 void settings_show_pane(const char *id);
 void settings_fit(void);        /* the window to the pane's new height (rows shown or hidden) */
+void settings_lock_refresh(void);   /* the footer's lock again (after a change through the helper) */
 
 /* ---- Each pane: pane-*.c ---- */
 

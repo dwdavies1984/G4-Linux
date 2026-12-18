@@ -51,6 +51,26 @@
     <annotate key="org.freedesktop.policykit.exec.argv1">set-time</annotate>
   </action>
 
+  <!-- The Date & Time pane's lock: its three changes (the time zone, network time and the clock)
+       under one action, so one administrator's password covers the pane for a few minutes
+       (auth_admin_keep), as the Mac's lock does. Only an administrator can give it: polkit's
+       admin identities, the wheel group. The helper checks each argument as it does for the
+       three actions above (a zone among the zone files, on or off, a time from 2020 to 2100),
+       and starts nothing through a shell. Those three stay, for anything that still asks for
+       them by name. -->
+  <action id="org.g4linux.settings.date-time">
+    <description>Change the date, time or time zone</description>
+    <message>System Settings needs an administrator's password to change the date, time or time zone.</message>
+    <icon_name>preferences-system-time</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">date-time</annotate>
+  </action>
+
   <action id="org.g4linux.settings.autologin">
     <description>Turn automatic login on or off</description>
     <message>System Settings needs an administrator's password to change automatic login.</message>

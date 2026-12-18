@@ -34,6 +34,13 @@ static const char *CSS =
 	"  background-color: @g4_accent; border-color: @g4_accent_border; }"
 	".g4s-tabs.g4-segmented > button:checked + button { border-left-color: @g4_accent_border; }"
 	".g4s-row { padding: 4px 14px; min-height: 24px; }"
+	/* (the footer: the lock and its words at the left, "?" at the right) */
+	".g4s-footer { padding: 2px 16px 10px 14px; }"
+	".g4s-footer button.g4s-lock { padding: 2px; min-height: 0; min-width: 0; color: @g4_text_secondary; }"
+	".g4s-lock-words { font-size: 12px; color: @g4_text_secondary; }"
+	".g4s-footer button.g4s-help-button { min-width: 20px; min-height: 20px; padding: 0; border-radius: 11px; font-weight: 600; font-size: 13px; }"
+	".g4s-help { font-size: 12px; }"
+	"button.g4s-help-link { padding: 0; min-height: 0; } button.g4s-help-link label { color: @g4_link; font-size: 12px; }"
 	".g4s-line { min-height: 0; background: none; }"
 	".g4s-caption { color: @g4_text; }"
 	".g4s-note { color: @g4_text_secondary; font-size: 12px; }"

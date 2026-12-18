@@ -24,6 +24,9 @@ static const char CSS[] =
 	/* The toolbar, its segments, the search and the sidebar are the theme's (.g4-toolbar, .g4-segmented, .g4-sidebar) */
 	".g4-fontbook .g4-toolbar button.wide { min-width: 40px; font-size: 15px; }"
 	".g4-fontbook .g4-sidebar row:first-child { margin-top: 6px; }"
+	".g4-fontbook .coll-glyph { color: @g4_glyph; }"
+	".g4-fontbook .g4-sidebar-footer button { font-size: 16px; min-width: 22px; }"
+	".g4-fontbook .g4-sidebar row entry { min-height: 18px; padding: 0 4px; }"
 	".g4-fontbook .families, .g4-fontbook .families treeview { background: @g4_content; }"
 	".g4-fontbook .families { border-right: 1px solid @g4_separator; }"
 	".g4-fontbook .families treeview { font-size: 13px; -GtkTreeView-vertical-separator: 0; }"

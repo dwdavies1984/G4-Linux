@@ -34,7 +34,7 @@ enum { C_ID, C_KIND, C_NAME, C_ACCOUNT, C_WHERE, C_DATE, C_MODIFIED, C_SERVICE, 
 typedef struct {
 	GtkApplication *app;
 	GtkWidget *win, *side, *search, *view, *bar, *bar_label, *bar_button, *empty;
-	GtkWidget *detail, *d_name, *d_account, *d_where, *d_pw, *d_show, *d_copy, *d_delete;
+	GtkWidget *detail, *d_name, *d_account, *d_where, *d_pw, *d_show, *d_copy, *d_delete, *padlock;
 	GtkListStore *store;
 	GtkTreeModel *filter, *sorted;   /* the view shows sorted, made from filter, made from store */
 	const char *section;         /* NULL: all; else a kind */
@@ -139,17 +139,25 @@ static void update_bar(void)
 	int st = kc_state();
 	const char *msg = NULL, *btn = NULL;
 	if (st == KC_NOSERVICE)
-		msg = "The login keychain isn't running in this session: only Wi-Fi passwords can be shown.";
+		msg = "Your login passwords aren't open in this session: only Wi-Fi passwords can be shown.";
 	else if (st == KC_STATE_LOCKED || st == KC_STATE_NONE)
-		msg = "Your login keychain is locked.", btn = "Unlock…";
+		msg = "Your login passwords are locked.", btn = "Unlock…";
 	else if (st == KC_STATE_MISMATCH)
-		msg = "Your login keychain's password isn't your login password.", btn = "Update…";
+		msg = "Your login passwords are still locked with your old login password.", btn = "Update…";
 	gtk_label_set_text(GTK_LABEL(p.bar_label), msg ? msg : "");
 	gtk_button_set_label(GTK_BUTTON(p.bar_button), btn ? btn : "");
 	gtk_widget_set_visible(p.bar_button, btn != NULL);
 	gtk_widget_set_visible(p.bar, msg != NULL);
 	GAction *lock = g_action_map_lookup_action(G_ACTION_MAP(p.app), "lock");
 	g_simple_action_set_enabled(G_SIMPLE_ACTION(lock), st == KC_STATE_UNLOCKED);
+	/* The toolbar's padlock: the login passwords' state, open or shut; a click changes it */
+	if (p.padlock) {
+		gboolean open = st == KC_STATE_UNLOCKED;
+		gtk_widget_set_visible(p.padlock, st != KC_NOSERVICE);
+		gtk_image_set_from_icon_name(GTK_IMAGE(gtk_button_get_image(GTK_BUTTON(p.padlock))),
+					     open ? "changes-allow-symbolic" : "changes-prevent-symbolic", GTK_ICON_SIZE_BUTTON);
+		gtk_widget_set_tooltip_text(p.padlock, open ? "Lock your login passwords" : "Unlock your login passwords");
+	}
 }
 
 static void reload(void)
@@ -437,22 +445,22 @@ static void unlock_or_update(void)
 {
 	int st = kc_state();
 	if (st == KC_STATE_MISMATCH) {
-		char *old = ask_password("Update your keychain's password",
-					 "Enter the password you used to log in before, to change the keychain's to your current one.",
+		char *old = ask_password("Lock your passwords with your new login password",
+					 "Enter the password you used to log in before, to lock your login passwords with your current one instead.",
 					 "Update");
 		if (old) {
 			int r = kc_update(old);
 			free_pw(old);
 			if (r != KC_OK)
-				say_error("The keychain's password wasn't updated.", kc_strerror(r));
+				say_error("Your login passwords weren't moved to your new login password.", kc_strerror(r));
 		}
 	} else if (st == KC_STATE_LOCKED || st == KC_STATE_NONE) {
-		char *pw = ask_password("Unlock your login keychain", "Enter your login password.", "Unlock");
+		char *pw = ask_password("Unlock your login passwords", "Enter your login password.", "Unlock");
 		if (pw) {
 			int r = kc_unlock(pw);
 			free_pw(pw);
 			if (r != KC_OK)
-				say_error("The keychain wasn't unlocked.", kc_strerror(r));
+				say_error("Your login passwords weren't unlocked.", kc_strerror(r));
 		}
 	}
 	reload();
@@ -595,6 +603,16 @@ static void on_realize(GtkWidget *w, gpointer u)
 			    gdk_atom_intern_static_string("UTF8_STRING"), 8, GDK_PROP_MODE_REPLACE, (const guchar *)"unified", 7);
 }
 
+static void on_padlock(GtkButton *b, gpointer u)
+{
+	(void)b; (void)u;
+	if (kc_state() == KC_STATE_UNLOCKED) {
+		kc_lock();
+		reload();
+	} else
+		unlock_or_update();
+}
+
 static GtkWidget *tool_button(const char *icon, const char *tip, const char *action)
 {
 	GtkWidget *b = gtk_button_new_from_icon_name(icon, GTK_ICON_SIZE_BUTTON);
@@ -624,10 +642,16 @@ static void build_window(void)
 	/* The toolbar: Copy Password and Delete, the search field at the right (as Keychain Access's) */
 	GtkWidget *tb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	gtk_style_context_add_class(gtk_widget_get_style_context(tb), "g4-toolbar");
+	p.padlock = gtk_button_new_from_icon_name("changes-prevent-symbolic", GTK_ICON_SIZE_BUTTON);
+	gtk_widget_set_focus_on_click(p.padlock, FALSE);
+	gtk_widget_set_valign(p.padlock, GTK_ALIGN_CENTER);
+	gtk_widget_set_no_show_all(p.padlock, TRUE);
+	g_signal_connect(p.padlock, "clicked", G_CALLBACK(on_padlock), NULL);
 	p.d_copy = tool_button("edit-copy-symbolic", "Copy Password (Cmd-C)", "app.copy-password");
 	p.d_delete = tool_button("user-trash-symbolic", "Delete…", "app.delete");
 	gtk_box_pack_start(GTK_BOX(tb), p.d_copy, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(tb), p.d_delete, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(tb), p.padlock, FALSE, FALSE, 10);
 	p.search = gtk_search_entry_new();
 	gtk_entry_set_placeholder_text(GTK_ENTRY(p.search), "Search");
 	gtk_entry_set_width_chars(GTK_ENTRY(p.search), 20);
@@ -778,11 +802,11 @@ static void build_menus(void)
 		{"Edit", "Copy Password", "app.copy-password", "<Primary><Shift>c"},
 		{"Edit", "Delete…", "app.delete", NULL},
 		{"Edit", "Find", "app.find", "<Primary>f"},
-		{"Keychain", "Lock Keychain", "app.lock", NULL},   /* (⌃⌘Q is the shell's Lock Screen) */
-		{"Keychain", "Unlock Keychain…", "app.unlock", NULL},
+		{"File", "Lock Login Passwords", "app.lock", NULL},   /* (⌃⌘Q is the shell's Lock Screen) */
+		{"File", "Unlock Login Passwords…", "app.unlock", NULL},
 	};
 	GMenu *bar = g_menu_new();
-	const char *menus[] = {"File", "Edit", "Keychain"};
+	const char *menus[] = {"File", "Edit"};
 	for (size_t m = 0; m < G_N_ELEMENTS(menus); m++) {
 		GMenu *sub = g_menu_new();
 		for (size_t i = 0; i < G_N_ELEMENTS(items); i++) {
@@ -831,14 +855,14 @@ static int check_keychain(void)
 	gtk_init(NULL, NULL);
 	for (;;) {
 		GtkWidget *d = gtk_message_dialog_new(NULL, 0, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
-						      "Your login keychain couldn't be unlocked.");
+						      "Your login passwords couldn't be unlocked.");
 		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s",
-			"Your login password has changed since the keychain was last used. Update the keychain's password "
-			"to your login password (you'll need the old one), or make a new keychain: the old one is kept aside.");
+			"Your login password has changed since your saved passwords were last opened. Lock them with your new "
+			"login password (you'll need the old one), or start again with none: the old ones are kept aside.");
 		gtk_window_set_title(GTK_WINDOW(d), "Passwords");
 		gtk_window_set_keep_above(GTK_WINDOW(d), TRUE);
-		gtk_dialog_add_buttons(GTK_DIALOG(d), "Continue", GTK_RESPONSE_CANCEL, "Make New Keychain", 1,
-				       "Update Keychain Password", GTK_RESPONSE_OK, NULL);
+		gtk_dialog_add_buttons(GTK_DIALOG(d), "Continue", GTK_RESPONSE_CANCEL, "Start Again", 1,
+				       "Update", GTK_RESPONSE_OK, NULL);
 		gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
 		GtkWidget *e = gtk_entry_new(), *el = gtk_label_new("Your old login password:");
 		gtk_label_set_xalign(GTK_LABEL(el), 0);

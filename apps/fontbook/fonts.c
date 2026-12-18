@@ -313,7 +313,158 @@ gboolean fonts_in(Family *f, int c)
 	case COL_ENGLISH: return f->english;
 	case COL_MONO: return f->mono;
 	}
-	return TRUE;
+	return c < COL_N || collection_has(c, f->name);
+}
+
+/* ---- Your own collections: a group for each in ~/.config/g4linux/font-collections, in order,
+ *   [1]  Name=Headings  Families=Inter;Lato;
+ * read once, written whole at each change (a few lines). ---- */
+
+typedef struct {
+	char *name;
+	GPtrArray *families;       /* char*: family names */
+} Collection;
+static GPtrArray *collections;    /* Collection* */
+
+static char *collections_file(void)
+{
+	return g_build_filename(g_get_user_config_dir(), "g4linux", "font-collections", NULL);
+}
+
+static void collection_free(gpointer p)
+{
+	Collection *c = p;
+	g_free(c->name);
+	g_ptr_array_unref(c->families);
+	g_free(c);
+}
+
+static void collections_load(void)
+{
+	if (collections)
+		return;
+	collections = g_ptr_array_new_with_free_func(collection_free);
+	g_autofree char *path = collections_file();
+	g_autoptr(GKeyFile) k = g_key_file_new();
+	if (!g_key_file_load_from_file(k, path, G_KEY_FILE_NONE, NULL))
+		return;
+	g_auto(GStrv) groups = g_key_file_get_groups(k, NULL);
+	for (char **g = groups; *g; g++) {
+		g_autofree char *name = g_key_file_get_string(k, *g, "Name", NULL);
+		if (!name || !*name)
+			continue;
+		Collection *c = g_new0(Collection, 1);
+		c->name = g_steal_pointer(&name);
+		c->families = g_ptr_array_new_with_free_func(g_free);
+		g_auto(GStrv) fams = g_key_file_get_string_list(k, *g, "Families", NULL, NULL);
+		for (char **f = fams; f && *f; f++)
+			if (**f)
+				g_ptr_array_add(c->families, g_strdup(*f));
+		g_ptr_array_add(collections, c);
+	}
+}
+
+static void collections_save(void)
+{
+	g_autoptr(GKeyFile) k = g_key_file_new();
+	for (guint i = 0; i < collections->len; i++) {
+		Collection *c = collections->pdata[i];
+		char g[16];
+		g_snprintf(g, sizeof g, "%u", i + 1);
+		g_key_file_set_string(k, g, "Name", c->name);
+		g_key_file_set_string_list(k, g, "Families", (const char *const *)c->families->pdata, c->families->len);
+	}
+	g_autofree char *path = collections_file(), *dir = g_path_get_dirname(path);
+	g_mkdir_with_parents(dir, 0700);
+	g_key_file_save_to_file(k, path, NULL);
+}
+
+static Collection *coll(int c)
+{
+	collections_load();
+	return c >= COL_N && (guint)(c - COL_N) < collections->len ? collections->pdata[c - COL_N] : NULL;
+}
+
+int collections_count(void)
+{
+	collections_load();
+	return (int)collections->len;
+}
+
+const char *collection_name(int c)
+{
+	if (c >= 0 && c < COL_N)
+		return collection_names[c];
+	Collection *k = coll(c);
+	return k ? k->name : "";
+}
+
+int collection_new(void)
+{
+	collections_load();
+	g_autofree char *name = NULL;
+	for (int n = 1;; n++) {
+		g_free(name);
+		name = n == 1 ? g_strdup("New Collection") : g_strdup_printf("New Collection %d", n);
+		gboolean taken = FALSE;
+		for (guint i = 0; i < collections->len && !taken; i++)
+			taken = !g_strcmp0(((Collection *)collections->pdata[i])->name, name);
+		if (!taken)
+			break;
+	}
+	Collection *c = g_new0(Collection, 1);
+	c->name = g_steal_pointer(&name);
+	c->families = g_ptr_array_new_with_free_func(g_free);
+	g_ptr_array_add(collections, c);
+	collections_save();
+	return COL_N + (int)collections->len - 1;
+}
+
+gboolean collection_has(int c, const char *family)
+{
+	Collection *k = coll(c);
+	for (guint i = 0; k && i < k->families->len; i++)
+		if (!strcmp(k->families->pdata[i], family))
+			return TRUE;
+	return FALSE;
+}
+
+void collection_add(int c, const char *family)
+{
+	Collection *k = coll(c);
+	if (!k || collection_has(c, family))
+		return;
+	g_ptr_array_add(k->families, g_strdup(family));
+	collections_save();
+}
+
+void collection_remove(int c, const char *family)
+{
+	Collection *k = coll(c);
+	for (guint i = 0; k && i < k->families->len; i++)
+		if (!strcmp(k->families->pdata[i], family)) {
+			g_ptr_array_remove_index(k->families, i);
+			collections_save();
+			return;
+		}
+}
+
+void collection_rename(int c, const char *name)
+{
+	Collection *k = coll(c);
+	if (!k || !name || !*name)
+		return;
+	g_free(k->name);
+	k->name = g_strdup(name);
+	collections_save();
+}
+
+void collection_delete(int c)
+{
+	if (!coll(c))
+		return;
+	g_ptr_array_remove_index(collections, (guint)(c - COL_N));
+	collections_save();
 }
 
 int fonts_count(int c)

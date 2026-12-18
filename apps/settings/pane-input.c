@@ -268,7 +268,7 @@ GtkWidget *input_build(void)
 	g = group_new(page, "Shortcuts");
 	gboolean lit = keyboard_light();
 	shortcut_row(g, "Launchpad", "launchpad", lit ? sc_launchpad_lit : sc_launchpad);
-	shortcut_row(g, "Mission Control", "mission-control", lit ? sc_mission_lit : sc_mission);
+	shortcut_row(g, "All Windows", "mission-control", lit ? sc_mission_lit : sc_mission);
 	shortcut_row(g, "Application windows", "application-windows", lit ? sc_app_lit : sc_app);
 	shortcut_row(g, "Show Desktop", "show-desktop", sc_desktop);
 	shortcut_row(g, "Look Up in Dictionary", "look-up", sc_look_up);

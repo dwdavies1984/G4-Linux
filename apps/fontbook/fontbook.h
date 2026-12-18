@@ -28,6 +28,16 @@ struct Family {
 
 enum { COL_ALL, COL_COMPUTER, COL_USER, COL_ENGLISH, COL_MONO, COL_N };
 extern const char *const collection_names[COL_N];
+/* Your own collections (fonts.c): numbered from COL_N, in the order made; kept in
+ * ~/.config/g4linux/font-collections */
+int collections_count(void);
+const char *collection_name(int c);             /* any collection's name */
+int collection_new(void);                       /* "New Collection" (2, 3...): its number */
+gboolean collection_has(int c, const char *family);
+void collection_add(int c, const char *family);
+void collection_remove(int c, const char *family);
+void collection_rename(int c, const char *name);
+void collection_delete(int c);
 
 extern GtkApplication *app;
 extern gint64 started;     /* (G4_FONTBOOK_TIMING: the time to the first sample, printed) */

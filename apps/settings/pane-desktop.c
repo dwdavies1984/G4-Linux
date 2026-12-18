@@ -623,7 +623,7 @@ static void on_processor(GObject *o, GParamSpec *ps, gpointer key)
 static const char *const hc_corners[4] = {"top-left", "top-right", "bottom-left", "bottom-right"};
 static const char *const hc_ids[] = {"none", "mission-control", "application-windows", "desktop", "launchpad",
 				     "notification-center", "lock-screen"};
-static const char *const hc_labels[] = {"–", "Mission Control", "Application Windows", "Desktop", "Launchpad",
+static const char *const hc_labels[] = {"–", "All Windows", "Application Windows", "Desktop", "Launchpad",
 					"Notification Center", "Lock Screen"};
 
 static void on_corner(GtkComboBox *c, gpointer corner)

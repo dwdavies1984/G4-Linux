@@ -33,35 +33,35 @@ kd pw
 echo "kiwi-42" | $K set web https://www.trademe.co.nz dylan@example.co.nz "Trade Me"
 echo "mailpw" | $K set mail acct1 "" "Mail account"
 echo "davpw" | $K set account icloud-1a2b3c "" "Calendar and Contacts account"
-app() { pkill -f "^$T/passwords/g4-passwords" 2>/dev/null; sleep .3; $E ${1:-} setsid $T/passwords/g4-passwords > $T/app.log 2>&1 & sleep 3; W=$(xdotool search --onlyvisible --name '^Passwords$' | head -1); xdotool windowactivate --sync $W 2>/dev/null; xdotool windowmove $W 80 60; sleep .8; }
+app() { pkill -f "^$T/passwords/g4-passwords" 2>/dev/null; sleep .3; $E ${1:-} setsid $T/passwords/g4-passwords > $T/app.log 2>&1 & W=; for _ in $(seq 1 40); do W=$(xdotool search --onlyvisible --name '^Passwords$' | head -1); [ -n "$W" ] && break; sleep .5; done; sleep 1; xdotool windowactivate --sync $W 2>/dev/null; xdotool windowmove $W 80 60; sleep .8; }
 app
 shot list
 check "the window opened" '[ -n "$W" ]'
 # search: the iCloud row only
-xdotool mousemove 756 104 click 1; sleep .2; $XD type icloud; sleep .8; shot search
+xdotool mousemove 764 131 click 1; sleep .2; $XD type icloud; sleep .8; shot search
 press ctrl+a; press BackSpace; sleep .5
 # the first row (sorted by name: iCloud, Trade Me... "Work" last), Show password
-# (places from the first picture: the window's frame at 80,60; the toolbar's Copy and Delete at y 104, the
-# chosen one's Show password at the top, rows from y 261, 21 apart)
-xdotool mousemove 356 261 click 1; sleep .6; shot selected
-xdotool mousemove 648 202 click 1; sleep 1.2; shot show-asks
+# (places from the first picture: the window's frame at 80,60, its own menu bar under the title on this desktop;
+# the toolbar's Copy and Delete at y 131, the chosen one's Show password at the top, rows from y 288, 21 apart)
+xdotool mousemove 358 288 click 1; sleep .6; shot selected
+xdotool mousemove 655 229 click 1; sleep 1.2; shot show-asks
 $XD type wrong; press Return; sleep 1.5; shot show-wrong; press Return; sleep .5
-xdotool mousemove 648 202 click 1; sleep 1.2; $XD type pw; press Return; sleep 1.5; shot shown
+xdotool mousemove 655 229 click 1; sleep 1.2; $XD type pw; press Return; sleep 1.5; shot shown
 # Copy, then the clipboard holds it
-xdotool mousemove 103 104 click 1; sleep 1; $XD type pw; press Return; sleep 1
+xdotool mousemove 103 131 click 1; sleep 1; $XD type pw; press Return; sleep 1
 CLIP=$(timeout 3 xclip -o -selection clipboard 2>/dev/null || timeout 3 xsel -ob 2>/dev/null)
 check "Copy: after the login password, the first row's password (iCloud's) on the clipboard" '[ "$CLIP" = davpw ]'
 echo "      (clipboard: ${CLIP:+a password, $(echo -n "$CLIP" | wc -c) characters})"
 # Delete…
 n0=$($K list | wc -l)
-xdotool mousemove 141 104 click 1; sleep 1; shot delete-asks; press Return; sleep 1.5
+xdotool mousemove 141 131 click 1; sleep 1; shot delete-asks; press Return; sleep 1.5
 check "Delete: one fewer in the keychain" '[ $($K list | wc -l) = $((n0 - 1)) ]'
 shot after-delete
 # locked: the bar
 $K lock; app; shot locked
 check "locked: the bar says so" 'true'
 # Dark
-$K unlock <<< pw; app "GTK_THEME=G4:dark"; xdotool mousemove 356 261 click 1; sleep .6; shot dark
+$K unlock <<< pw; app "GTK_THEME=G4:dark"; xdotool mousemove 358 288 click 1; sleep .6; shot dark
 # the login password changed elsewhere: at login, the offer to update
 kd newpw
 check "a changed login password: mismatch" '[ "$($K status)" = mismatch ]'

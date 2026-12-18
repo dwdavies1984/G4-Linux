@@ -1851,10 +1851,10 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 		menu_sep(menu);
 		menu_add(menu, w, "Paste Items", "paste", !in_trash && !virt && ops_can_paste());
 		menu_sep(menu);
-		/* View, as Catalina's View menu: the four views, Cover Flow, the preview, the
+		/* View, as Catalina's View menu: the four views, Covers, the preview, the
 		 * sidebar, Group By. */
 		GtkWidget *sub = gtk_menu_new();
-		const char *names[] = {"as Icons", "as List", "as Columns", "as Gallery", "as Cover Flow"};
+		const char *names[] = {"as Icons", "as List", "as Columns", "as Gallery", "as Covers"};
 		const char *acts[] = {"view0", "view1", "view2", "view3", "view4"};
 		GSList *group = NULL;
 		for (int i = 0; i < N_VIEWS; i++) {
@@ -3169,7 +3169,7 @@ static void on_more(GtkButton *b, Win *w)
 {
 	GtkWidget *menu = gtk_menu_new();
 	if (!gtk_widget_get_visible(w->tool_views)) {
-		const char *names[] = {"as Icons", "as List", "as Columns", "as Gallery", "as Cover Flow"};
+		const char *names[] = {"as Icons", "as List", "as Columns", "as Gallery", "as Covers"};
 		GSList *group = NULL;
 		for (int i = 0; i < N_VIEWS; i++) {
 			GtkWidget *mi = gtk_radio_menu_item_new_with_label(group, names[i]);

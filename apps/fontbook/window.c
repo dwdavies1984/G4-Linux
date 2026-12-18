@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Font Book's window, as the Mac's: the collections down the left (All Fonts, the
- * computer's and yours, English, Fixed Width), the families in the middle (each opens to
+ * computer's and yours, English, Fixed Width, then your own collections, made with + at the
+ * sidebar's foot and filled from a family's menu), the families in the middle (each opens to
  * its styles; those turned off in grey), and the one chosen on the right in one of four
  * views: Sample, Repertoire (every character), Custom (your own words) and Info. The
  * toolbar: the views, + (add fonts), the tick (turn the font off or on), and Search. Fonts
@@ -20,18 +21,21 @@ typedef struct {
 	Family *family;
 	Face *face;
 	char *keep_family, *keep_style;   /* (to choose again after the list is made again) */
-	gboolean quiet;
+	gboolean quiet, quiet_side;
 } Win;
 
 static GList *wins;
 static const int SIZES[] = {9, 10, 11, 12, 14, 18, 24, 36, 48, 64, 72, 96, 144, 288};
 
 static void show(Win *w);
+static GtkWidget *side_row(const char *label, int c);
+static void on_add_to_item(GtkMenuItem *mi, Win *w);
+static void on_take_out_item(GtkMenuItem *mi, Win *w);
 
 static void set_title(Win *w)
 {
 	int n = fonts_count(w->collection);
-	char *t = g_strdup_printf("%s (%d Font%s)", collection_names[w->collection], n, n == 1 ? "" : "s");
+	char *t = g_strdup_printf("%s (%d Font%s)", collection_name(w->collection), n, n == 1 ? "" : "s");
 	gtk_window_set_title(GTK_WINDOW(w->win), t);
 	g_free(t);
 }
@@ -494,6 +498,32 @@ static gboolean on_tree_press(GtkWidget *t, GdkEventButton *e, Win *w)
 	g_signal_connect(mi, "activate", G_CALLBACK(on_remove_item), w);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+	/* Your own collections */
+	GtkWidget *sub = gtk_menu_new();
+	for (int c = COL_N; c < COL_N + collections_count(); c++) {
+		GtkWidget *ci = gtk_menu_item_new_with_label(collection_name(c));
+		g_object_set_data(G_OBJECT(ci), "c", GINT_TO_POINTER(c));
+		gtk_widget_set_sensitive(ci, !collection_has(c, w->family->name));
+		g_signal_connect(ci, "activate", G_CALLBACK(on_add_to_item), w);
+		gtk_menu_shell_append(GTK_MENU_SHELL(sub), ci);
+	}
+	if (collections_count())
+		gtk_menu_shell_append(GTK_MENU_SHELL(sub), gtk_separator_menu_item_new());
+	GtkWidget *ni = gtk_menu_item_new_with_label("New Collection");
+	g_object_set_data(G_OBJECT(ni), "c", GINT_TO_POINTER(-1));
+	g_signal_connect(ni, "activate", G_CALLBACK(on_add_to_item), w);
+	gtk_menu_shell_append(GTK_MENU_SHELL(sub), ni);
+	mi = gtk_menu_item_new_with_label("Add to Collection");
+	gtk_menu_item_set_submenu(GTK_MENU_ITEM(mi), sub);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
+	if (w->collection >= COL_N) {
+		l = g_strdup_printf("Remove from \xe2\x80\x9c%s\xe2\x80\x9d", collection_name(w->collection));
+		mi = gtk_menu_item_new_with_label(l);
+		g_free(l);
+		g_signal_connect(mi, "activate", G_CALLBACK(on_take_out_item), w);
+		gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
+	}
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 	mi = gtk_menu_item_new_with_label("Show in Files");
 	g_signal_connect(mi, "activate", G_CALLBACK(on_show_item), w);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
@@ -546,10 +576,167 @@ static void on_search(GtkSearchEntry *e, Win *w)
 static void on_side(GtkListBox *lb, GtkListBoxRow *row, Win *w)
 {
 	(void)lb;
-	if (!row)
+	if (!row || w->quiet_side)
 		return;
 	w->collection = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), "c"));
 	fill(w);
+}
+
+/* ---- Your own collections ---- */
+
+/* The sidebar's rows again (a collection made, renamed or deleted), the window's choice kept */
+static void side_fill(Win *w)
+{
+	w->quiet_side = TRUE;
+	GList *kids = gtk_container_get_children(GTK_CONTAINER(w->side));
+	for (GList *k = kids; k; k = k->next)
+		gtk_widget_destroy(k->data);
+	g_list_free(kids);
+	int n = COL_N + collections_count();
+	if (w->collection >= n)
+		w->collection = COL_ALL;
+	for (int c = 0; c < n; c++) {
+		GtkWidget *row = side_row(collection_name(c), c);
+		gtk_widget_show_all(row);
+		gtk_list_box_insert(GTK_LIST_BOX(w->side), row, -1);
+		if (c == w->collection)
+			gtk_list_box_select_row(GTK_LIST_BOX(w->side), GTK_LIST_BOX_ROW(row));
+	}
+	w->quiet_side = FALSE;
+}
+
+static void sides_refresh(void)
+{
+	for (GList *l = wins; l; l = l->next) {
+		Win *w = l->data;
+		int was = w->collection;
+		side_fill(w);
+		if (w->collection != was || w->collection >= COL_N)
+			fill(w);   /* (its collection gone, or its fonts changed) */
+		set_title(w);
+	}
+}
+
+static GtkListBoxRow *side_row_for(Win *w, int c)
+{
+	for (int i = 0;; i++) {
+		GtkListBoxRow *r = gtk_list_box_get_row_at_index(GTK_LIST_BOX(w->side), i);
+		if (!r || GPOINTER_TO_INT(g_object_get_data(G_OBJECT(r), "c")) == c)
+			return r;
+	}
+}
+
+/* Renaming in place: the row's name becomes a field until Return, Escape or a click elsewhere */
+static void rename_done(GtkWidget *e, gboolean keep)
+{
+	if (g_object_get_data(G_OBJECT(e), "done"))
+		return;
+	g_object_set_data(G_OBJECT(e), "done", GINT_TO_POINTER(1));
+	int c = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(e), "c"));
+	g_autofree char *name = g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(e))));
+	if (keep && *name)
+		collection_rename(c, name);
+	sides_refresh();
+}
+
+static void on_rename_activate(GtkEntry *e, gpointer u) { (void)u; rename_done(GTK_WIDGET(e), TRUE); }
+static gboolean on_rename_focus_out(GtkWidget *e, GdkEvent *ev, gpointer u) { (void)ev; (void)u; rename_done(e, TRUE); return FALSE; }
+static gboolean on_rename_key(GtkWidget *e, GdkEventKey *ev, gpointer u)
+{
+	(void)u;
+	if (ev->keyval != GDK_KEY_Escape)
+		return FALSE;
+	rename_done(e, FALSE);
+	return TRUE;
+}
+
+static void rename_start(Win *w, int c)
+{
+	GtkListBoxRow *row = side_row_for(w, c);
+	if (!row)
+		return;
+	GtkWidget *box = g_object_get_data(G_OBJECT(row), "box"), *l = g_object_get_data(G_OBJECT(row), "label");
+	GtkWidget *e = gtk_entry_new();
+	gtk_entry_set_text(GTK_ENTRY(e), collection_name(c));
+	gtk_entry_set_width_chars(GTK_ENTRY(e), 8);
+	g_object_set_data(G_OBJECT(e), "c", GINT_TO_POINTER(c));
+	g_signal_connect(e, "activate", G_CALLBACK(on_rename_activate), NULL);
+	g_signal_connect(e, "focus-out-event", G_CALLBACK(on_rename_focus_out), NULL);
+	g_signal_connect(e, "key-press-event", G_CALLBACK(on_rename_key), NULL);
+	gtk_widget_hide(l);
+	gtk_box_pack_start(GTK_BOX(box), e, TRUE, TRUE, 0);
+	gtk_widget_show(e);
+	gtk_widget_grab_focus(e);
+	gtk_editable_select_region(GTK_EDITABLE(e), 0, -1);
+}
+
+static void on_new_collection(GtkButton *b, Win *w)
+{
+	(void)b;
+	int c = collection_new();
+	w->collection = c;
+	sides_refresh();
+	rename_start(w, c);
+}
+
+static void on_rename_item(GtkMenuItem *mi, Win *w)
+{
+	rename_start(w, GPOINTER_TO_INT(g_object_get_data(G_OBJECT(mi), "c")));
+}
+
+static void on_delete_item(GtkMenuItem *mi, Win *w)
+{
+	(void)w;
+	collection_delete(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(mi), "c")));
+	sides_refresh();
+}
+
+/* A collection of your own, right-clicked: Rename, Delete */
+static gboolean on_side_press(GtkWidget *lb, GdkEventButton *e, Win *w)
+{
+	if (e->button != 3 || e->type != GDK_BUTTON_PRESS)
+		return FALSE;
+	GtkListBoxRow *row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(lb), (int)e->y);
+	int c = row ? GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), "c")) : -1;
+	if (c < COL_N)
+		return FALSE;
+	GtkWidget *menu = gtk_menu_new();
+	GtkWidget *mi = gtk_menu_item_new_with_label("Rename Collection");
+	g_object_set_data(G_OBJECT(mi), "c", GINT_TO_POINTER(c));
+	g_signal_connect(mi, "activate", G_CALLBACK(on_rename_item), w);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
+	g_autofree char *l = g_strdup_printf("Delete \xe2\x80\x9c%s\xe2\x80\x9d", collection_name(c));
+	mi = gtk_menu_item_new_with_label(l);
+	g_object_set_data(G_OBJECT(mi), "c", GINT_TO_POINTER(c));
+	g_signal_connect(mi, "activate", G_CALLBACK(on_delete_item), w);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
+	gtk_widget_show_all(menu);
+	gtk_menu_attach_to_widget(GTK_MENU(menu), lb, NULL);
+	g_signal_connect(menu, "deactivate", G_CALLBACK(on_menu_done), NULL);
+	gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent *)e);
+	return TRUE;
+}
+
+/* A family's menu: into a collection of yours, or out of the one shown */
+static void on_add_to_item(GtkMenuItem *mi, Win *w)
+{
+	int c = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(mi), "c"));
+	if (c < 0) {   /* New Collection: made, the family put in, named in place */
+		c = collection_new();
+		collection_add(c, w->family->name);
+		sides_refresh();
+		rename_start(w, c);
+		return;
+	}
+	collection_add(c, w->family->name);
+	sides_refresh();
+}
+
+static void on_take_out_item(GtkMenuItem *mi, Win *w)
+{
+	(void)mi;
+	collection_remove(w->collection, w->family->name);
+	sides_refresh();
 }
 
 static void refill_all(void)
@@ -651,12 +838,67 @@ static gboolean draw_tick(GtkWidget *a, cairo_t *cr, gpointer u)
 	return TRUE;
 }
 
+/* A collection's glyph, as the Mac's: a letter in a rounded square ("F" for the fonts you have, "A" for a
+ * collection of your own), a gear for a smart collection; in the sidebar's glyph colour. */
+static gboolean draw_coll_glyph(GtkWidget *a, cairo_t *cr, gpointer kind)
+{
+	int k = GPOINTER_TO_INT(kind);
+	GdkRGBA c;
+	gtk_style_context_get_color(gtk_widget_get_style_context(a), gtk_widget_get_state_flags(a), &c);
+	gdk_cairo_set_source_rgba(cr, &c);
+	double w = gtk_widget_get_allocated_width(a), h = gtk_widget_get_allocated_height(a);
+	double cx = w / 2, cy = h / 2;
+	if (k == 'G') {   /* a gear: eight teeth round a ring */
+		cairo_set_line_width(cr, 1.6);
+		static const double dir[8][2] = {{1, 0}, {.7071, .7071}, {0, 1}, {-.7071, .7071}, {-1, 0}, {-.7071, -.7071}, {0, -1}, {.7071, -.7071}};
+		for (int i = 0; i < 8; i++) {
+			cairo_move_to(cr, cx + 4.2 * dir[i][0], cy + 4.2 * dir[i][1]);
+			cairo_line_to(cr, cx + 6.3 * dir[i][0], cy + 6.3 * dir[i][1]);
+		}
+		cairo_stroke(cr);
+		cairo_arc(cr, cx, cy, 4.2, 0, 2 * G_PI);
+		cairo_stroke(cr);
+		cairo_arc(cr, cx, cy, 1.6, 0, 2 * G_PI);
+		cairo_fill(cr);
+		return TRUE;
+	}
+	double x = cx - 6.5, y = cy - 6.5, s = 13, r = 2.5;
+	cairo_set_line_width(cr, 1.1);
+	cairo_new_sub_path(cr);
+	cairo_arc(cr, x + s - r, y + r, r, -G_PI / 2, 0);
+	cairo_arc(cr, x + s - r, y + s - r, r, 0, G_PI / 2);
+	cairo_arc(cr, x + r, y + s - r, r, G_PI / 2, G_PI);
+	cairo_arc(cr, x + r, y + r, r, G_PI, 3 * G_PI / 2);
+	cairo_close_path(cr);
+	cairo_stroke(cr);
+	PangoLayout *l = gtk_widget_create_pango_layout(a, k == 'A' ? "A" : "F");
+	PangoFontDescription *fd = pango_font_description_from_string("Inter Bold 7.5");
+	pango_layout_set_font_description(l, fd);
+	pango_font_description_free(fd);
+	int lw, lh;
+	pango_layout_get_pixel_size(l, &lw, &lh);
+	cairo_move_to(cr, cx - lw / 2.0, cy - lh / 2.0);
+	pango_cairo_show_layout(cr, l);
+	g_object_unref(l);
+	return TRUE;
+}
+
 static GtkWidget *side_row(const char *label, int c)
 {
-	GtkWidget *row = gtk_list_box_row_new(), *l = gtk_label_new(label);
+	GtkWidget *row = gtk_list_box_row_new(), *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 7), *l = gtk_label_new(label);
+	GtkWidget *g = gtk_drawing_area_new();
+	gtk_widget_set_size_request(g, 16, 16);
+	gtk_widget_set_valign(g, GTK_ALIGN_CENTER);
+	add_class(g, "coll-glyph");
+	g_signal_connect(g, "draw", G_CALLBACK(draw_coll_glyph), GINT_TO_POINTER(c >= COL_N ? 'A' : c == COL_ENGLISH || c == COL_MONO ? 'G' : 'F'));
+	gtk_box_pack_start(GTK_BOX(box), g, FALSE, FALSE, 0);
 	gtk_label_set_xalign(GTK_LABEL(l), 0);
-	gtk_container_add(GTK_CONTAINER(row), l);
+	gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
+	gtk_box_pack_start(GTK_BOX(box), l, TRUE, TRUE, 0);
+	gtk_container_add(GTK_CONTAINER(row), box);
 	g_object_set_data(G_OBJECT(row), "c", GINT_TO_POINTER(c));
+	g_object_set_data(G_OBJECT(row), "box", box);
+	g_object_set_data(G_OBJECT(row), "label", l);
 	return row;
 }
 
@@ -665,7 +907,7 @@ static void side_header(GtkListBoxRow *row, GtkListBoxRow *before, gpointer u)
 	(void)before;
 	(void)u;
 	int c = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), "c"));
-	const char *h = c == COL_COMPUTER ? "Library" : c == COL_ENGLISH ? "Smart Collection" : NULL;
+	const char *h = c == COL_COMPUTER ? "Library" : c == COL_ENGLISH ? "Smart Collection" : c == COL_N ? "Collection" : NULL;
 	if (h && !gtk_list_box_row_get_header(row)) {
 		GtkWidget *l = gtk_label_new(h);
 		add_class(l, "g4-sidebar-heading");
@@ -822,14 +1064,28 @@ GtkWidget *fontbook_window(void)
 
 	GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_box_pack_start(GTK_BOX(v), h, TRUE, TRUE, 0);
+	/* The sidebar: the collections, + at its foot for one of your own */
+	GtkWidget *sidebar = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	add_class(sidebar, "g4-sidebar");
+	gtk_widget_set_size_request(sidebar, 170, -1);
+	GtkWidget *ssw = gtk_scrolled_window_new(NULL, NULL);
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(ssw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	w->side = gtk_list_box_new();
-	add_class(w->side, "g4-sidebar");
-	gtk_widget_set_size_request(w->side, 170, -1);
 	gtk_list_box_set_header_func(GTK_LIST_BOX(w->side), side_header, NULL, NULL);
-	for (int c = 0; c < COL_N; c++)
-		gtk_list_box_insert(GTK_LIST_BOX(w->side), side_row(collection_names[c], c), -1);
 	g_signal_connect(w->side, "row-selected", G_CALLBACK(on_side), w);
-	gtk_box_pack_start(GTK_BOX(h), w->side, FALSE, FALSE, 0);
+	g_signal_connect(w->side, "button-press-event", G_CALLBACK(on_side_press), w);
+	gtk_container_add(GTK_CONTAINER(ssw), w->side);
+	gtk_box_pack_start(GTK_BOX(sidebar), ssw, TRUE, TRUE, 0);
+	GtkWidget *foot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	add_class(foot, "g4-sidebar-footer");
+	GtkWidget *plus = gtk_button_new_with_label("+");
+	gtk_widget_set_tooltip_text(plus, "New Collection");
+	gtk_widget_set_focus_on_click(plus, FALSE);
+	g_signal_connect(plus, "clicked", G_CALLBACK(on_new_collection), w);
+	gtk_box_pack_start(GTK_BOX(foot), plus, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(sidebar), foot, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(h), sidebar, FALSE, FALSE, 0);
+	side_fill(w);
 
 	w->store = gtk_tree_store_new(C_N, G_TYPE_STRING, G_TYPE_POINTER, G_TYPE_POINTER, G_TYPE_BOOLEAN);
 	w->tree = gtk_tree_view_new_with_model(GTK_TREE_MODEL(w->store));
@@ -915,7 +1171,7 @@ GtkWidget *fontbook_window(void)
 
 	wins = g_list_append(wins, w);
 	gtk_widget_show_all(w->win);
-	gtk_list_box_select_row(GTK_LIST_BOX(w->side), gtk_list_box_get_row_at_index(GTK_LIST_BOX(w->side), 0));
+	fill(w);   /* (All Fonts, chosen already by side_fill) */
 	gtk_widget_grab_focus(w->tree);
 	return w->win;
 }

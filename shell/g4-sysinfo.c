@@ -1649,7 +1649,7 @@ static void cpu_build(GtkWidget *page)
 		g_autofree char *n = g_strdup_printf("%d", cpu.count);
 		row(g, "Processors", n);
 	}
-	row(g, "AltiVec", cpu.altivec ? "Yes (Velocity Engine)" : "No");
+	row(g, "AltiVec", cpu.altivec ? "Yes" : "No");
 	row_opt(g, "Revision", cpu.revision);
 	g_autofree char *bus = cpu.bus_mhz ? g_strdup_printf("%.0f MHz", cpu.bus_mhz) : NULL;
 	row_opt(g, "Bus Speed", bus);

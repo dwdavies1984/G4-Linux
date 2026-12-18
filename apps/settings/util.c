@@ -100,6 +100,7 @@ static void on_finished(GObject *o, GAsyncResult *res, gpointer u)
 {
 	Job *job = u;
 	GSubprocess *p = G_SUBPROCESS(o);
+	settings_lock_refresh();   /* (polkit may now keep a password given for the pane: its lock opens) */
 	g_autoptr(GBytes) out = NULL, errb = NULL;
 	g_autoptr(GError) e = NULL;
 	gboolean ran = g_subprocess_communicate_finish(p, res, &out, &errb, &e);

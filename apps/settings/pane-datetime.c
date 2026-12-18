@@ -186,7 +186,7 @@ static void on_ntp(GObject *o, GParamSpec *ps, gpointer u)
 	(void)ps; (void)u;
 	if (filling)
 		return;
-	const char *args[] = {"network-time", gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(o)) ? "on" : "off", NULL};
+	const char *args[] = {"date-time", "network-time", gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(o)) ? "on" : "off", NULL};
 	run_helper(args, NULL, on_ntp_done, NULL);
 }
 
@@ -232,7 +232,7 @@ static void on_set_time(GtkButton *b, gpointer u)
 		if (t) {
 			char secs[24];
 			g_snprintf(secs, sizeof secs, "%" G_GINT64_FORMAT, g_date_time_to_unix(t));
-			const char *args[] = {"set-time", secs, NULL};
+			const char *args[] = {"date-time", "set-time", secs, NULL};
 			run_helper(args, NULL, on_set_done, NULL);
 		}
 	}
@@ -269,7 +269,7 @@ static gboolean city_apply(gpointer u)
 	const char *z = gtk_combo_box_get_active_id(GTK_COMBO_BOX(city_combo));
 	if (!z || !strcmp(z, zone))
 		return G_SOURCE_REMOVE;
-	const char *args[] = {"timezone", z, NULL};
+	const char *args[] = {"date-time", "timezone", z, NULL};
 	run_helper(args, NULL, on_zone_done, g_strdup(z));
 	return G_SOURCE_REMOVE;
 }
@@ -415,7 +415,7 @@ GtkWidget *datetime_build(void)
 	city_combo = gtk_combo_box_text_new();
 	g_signal_connect(city_combo, "changed", G_CALLBACK(on_city), NULL);
 	group_row(g, "Closest city", city_combo);
-	row_note(page, "Changing the time zone needs an administrator's password.");
+	row_note(page, "Changing the date, time or time zone needs an administrator's password: the lock below asks for it once.");
 	gtk_widget_show_all(page);
 	datetime_shown();
 	return page;

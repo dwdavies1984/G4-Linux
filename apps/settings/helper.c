@@ -6,6 +6,9 @@
  *   timezone ZONE              /etc/timezone and /etc/localtime (as g4-setup --timezone)
  *   network-time on|off        chronyd at start-up and now, or neither
  *   set-time SECONDS           the clock, by hand (only while network time is off)
+ *   date-time timezone ZONE | network-time on|off | set-time SECONDS
+ *                              any of those three, under one action (org.g4linux.settings.date-time):
+ *                              the Date & Time pane's lock, one administrator's password for the pane
  *   autologin on|off           /etc/g4linux/login.conf's autologin= (the one asking, or no one)
  *   real-name NAME             the full name of the account asking
  *   picture                    the picture of the account asking, for the login window:
@@ -95,7 +98,8 @@ static __attribute__((noreturn)) void usage(void)
 	      "         autologin on|off | real-name NAME | picture < PNG | picture-remove |\n"
 	      "         login-wallpaper < PNG | login-wallpaper-remove |\n"
 	      "         brightness DEVICE LEVEL | keyboard LAYOUT | auto-update on|off |\n"
-	      "         wifi-password NAME\n", stderr);
+	      "         wifi-password NAME |\n"
+	      "         date-time timezone ZONE | date-time network-time on|off | date-time set-time SECONDS\n", stderr);
 	exit(2);
 }
 
@@ -722,7 +726,7 @@ int main(int argc, char **argv)
 	struct { const char *op; int args; } ops[] = {
 		{"timezone", 1}, {"network-time", 1}, {"set-time", 1}, {"autologin", 1}, {"real-name", 1},
 		{"picture", 0}, {"picture-remove", 0}, {"brightness", 2}, {"keyboard", 1}, {"auto-update", 1},
-		{"login-wallpaper", 0}, {"login-wallpaper-remove", 0}, {"wifi-password", 1},
+		{"login-wallpaper", 0}, {"login-wallpaper-remove", 0}, {"wifi-password", 1}, {"date-time", 2},
 	};
 	int want = -1;
 	for (size_t i = 0; i < sizeof ops / sizeof *ops; i++)
@@ -734,6 +738,19 @@ int main(int argc, char **argv)
 	bool on = !strcmp(a, "on");
 	if ((!strcmp(op, "network-time") || !strcmp(op, "autologin") || !strcmp(op, "auto-update")) && !on && strcmp(a, "off"))
 		usage();
+	if (!strcmp(op, "date-time")) {
+		/* The same three tasks, each argument checked exactly as when asked for on its own. */
+		const char *b = argv[3];
+		if (!strcmp(a, "timezone"))
+			set_timezone(b);
+		else if (!strcmp(a, "network-time") && (!strcmp(b, "on") || !strcmp(b, "off")))
+			network_time(!strcmp(b, "on"));
+		else if (!strcmp(a, "set-time"))
+			set_time(b);
+		else
+			usage();
+		return 0;
+	}
 	if (!strcmp(op, "timezone"))
 		set_timezone(a);
 	else if (!strcmp(op, "network-time"))
