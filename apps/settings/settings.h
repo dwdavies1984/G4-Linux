@@ -16,6 +16,8 @@
  *   Wi-Fi               the menu bar's own Wi-Fi window
  *   Date & Time         the time zone, network time (chronyd), ~/.config/g4linux/clock
  *   Software Update     g4-update: up to date or not, Update Now; AUTO_UPDATE= in /etc/g4linux/update.conf
+ *   Printers & Scanners CUPS's printers, and those nearby; ~/.cups/lpoptions; /etc/papersize (a module of its
+ *                       own, pane-printers.c, loaded when it's first opened: printers-module.c)
  *
  * What needs root goes through pkexec to one small helper, g4-settings-helper
  * (helper.c), whose polkit actions (org.g4linux.settings.policy) are one per task.
@@ -23,7 +25,7 @@
  * applied again at login by g4-settingsd (settingsd.c, apply.c).
  *
  *   g4-settings [PANE]    open System Settings (at PANE: general, desktop, displays, sound,
- *                         keyboard, energy, lock, users, wifi, datetime, update)
+ *                         keyboard, energy, lock, users, wifi, datetime, update, printers)
  *   g4-settings --apply   apply the session's settings once (g4-settingsd --once)
  */
 #pragma once
@@ -101,6 +103,9 @@ void datetime_shown(void);
 void datetime_hidden(void);
 GtkWidget *update_build(void);
 void update_shown(void);
+GtkWidget *printers_build(void);
+void printers_shown(void);
+void printers_hidden(void);
 
 /* g4-lock's settings, ~/.config/g4linux/lock (pane-lock.c): shared by Energy Saver. */
 KvFile *lock_file(void);

@@ -16,10 +16,12 @@ CFLAGS ?= -O2 -pipe
 LDFLAGS ?=
 # Kept apart from CFLAGS, so a CFLAGS given on the command line keeps them.
 WARN = -std=gnu11 -Wall -Wextra
+PRINTERS_DIR = $(LIBDIR)/g4-settings
 DEFS = -DHELPER='"$(LIBEXECDIR)/g4-settings-helper"' -DSETTINGSD='"$(LIBEXECDIR)/g4-settingsd"' \
-	-DGTK_MODULE='"$(GTK_MODULE_DIR)/libg4-appearance.so"'
+	-DGTK_MODULE='"$(GTK_MODULE_DIR)/libg4-appearance.so"' -DPRINTERS_MODULE='"$(PRINTERS_DIR)/g4-settings-printers.so"'
 
-APP_PKGS = gtk+-3.0 alsa x11 xrandr xi xkbfile
+# (gmodule-export: the Printers & Scanners module uses the window's own parts, ui.c's and util.c's)
+APP_PKGS = gtk+-3.0 alsa x11 xrandr xi xkbfile gmodule-export-2.0
 DAEMON_PKGS = glib-2.0 x11 xrandr xi xkbfile
 APP_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(APP_PKGS))
 APP_LIBS := $(shell $(PKG_CONFIG) --libs $(APP_PKGS)) -lutil -lm
@@ -35,11 +37,14 @@ endif
 
 SHARED = apply.c kv.c appearance.c
 APP_SRC = main.c ui.c util.c passwd.c pane-general.c pane-desktop.c pane-displays.c pane-sound.c pane-input.c \
-	pane-energy.c pane-lock.c pane-users.c pane-wifi.c pane-datetime.c pane-update.c
+	pane-energy.c pane-lock.c pane-users.c pane-wifi.c pane-datetime.c pane-update.c printers-module.c
 APP_OBJ = $(APP_SRC:.c=.o)
 SHARED_OBJ = $(SHARED:.c=.o)
 
-all: g4-settings g4-settingsd g4-settings-helper libg4-appearance.so
+# Printers & Scanners, with CUPS's library (cups.pc), when CUPS is there to build it with.
+PRINTERS ?= $(shell $(PKG_CONFIG) --exists cups && echo g4-settings-printers.so)
+
+all: g4-settings g4-settingsd g4-settings-helper libg4-appearance.so $(PRINTERS)
 
 $(APP_OBJ) $(SHARED_OBJ) settingsd.o: %.o: %.c settings.h apply.h kv.h volume.h appearance.h Makefile
 	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) $(DEFS) $(APP_CFLAGS) -c -o $@ $<
@@ -58,6 +63,11 @@ libg4-appearance.so: appearance-module.c Makefile
 	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) -fPIC -shared $(LDFLAGS) -o $@ appearance-module.c \
 		$(shell $(PKG_CONFIG) --cflags --libs gtk+-3.0)
 
+# Printers & Scanners: a module the window loads the first time the pane is opened (printers-module.c).
+g4-settings-printers.so: pane-printers.c settings.h kv.h Makefile
+	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) $(DEFS) -fPIC -shared $(LDFLAGS) -o $@ pane-printers.c \
+		$(shell $(PKG_CONFIG) --cflags --libs gtk+-3.0 gmodule-2.0 cups)
+
 # libc only: nothing more runs as root than must.
 g4-settings-helper: helper.c Makefile
 	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) $(LDFLAGS) -o $@ helper.c
@@ -68,7 +78,9 @@ TEST_ROOT ?= /tmp/g4-settings-test/root
 test-helper: helper.c Makefile
 	$(CC) $(WARN) $(CFLAGS) -DROOT='"$(TEST_ROOT)"' -DFIRST_UID=500 -DG4_SETUP='"$(TEST_ROOT)/bin/g4-setup"' \
 		-DUSERMOD='"$(TEST_ROOT)/bin/usermod"' -DRC_SERVICE='"$(TEST_ROOT)/bin/rc-service"' \
-		-DRC_UPDATE='"$(TEST_ROOT)/bin/rc-update"' -o g4-settings-helper-test helper.c
+		-DRC_UPDATE='"$(TEST_ROOT)/bin/rc-update"' -DLPADMIN='"$(TEST_ROOT)/bin/lpadmin"' \
+		-DCUPSENABLE='"$(TEST_ROOT)/bin/cupsenable"' -DCUPSDISABLE='"$(TEST_ROOT)/bin/cupsdisable"' \
+		-o g4-settings-helper-test helper.c
 
 install: all
 	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(LIBEXECDIR) $(DESTDIR)$(PREFIX)/share/applications \
@@ -78,12 +90,15 @@ install: all
 	install -m 755 g4-settings-helper $(DESTDIR)$(LIBEXECDIR)/g4-settings-helper
 	install -d $(DESTDIR)$(GTK_MODULE_DIR)
 	install -m 755 libg4-appearance.so $(DESTDIR)$(GTK_MODULE_DIR)/libg4-appearance.so
+	if [ -n "$(PRINTERS)" ]; then install -d $(DESTDIR)$(PRINTERS_DIR) && \
+		install -m 755 g4-settings-printers.so $(DESTDIR)$(PRINTERS_DIR)/g4-settings-printers.so; fi
 	install -m 644 g4-settings.desktop $(DESTDIR)$(PREFIX)/share/applications/g4-settings.desktop
 	install -m 644 org.g4linux.settings.policy $(DESTDIR)$(PREFIX)/share/polkit-1/actions/org.g4linux.settings.policy
 	install -d $(DESTDIR)/etc/cron.daily
 	install -m 755 g4-auto-update.cron $(DESTDIR)/etc/cron.daily/g4-auto-update
 
 clean:
-	rm -f g4-settings g4-settingsd g4-settings-helper g4-settings-helper-test libg4-appearance.so *.o
+	rm -f g4-settings g4-settingsd g4-settings-helper g4-settings-helper-test libg4-appearance.so \
+		g4-settings-printers.so *.o
 
 .PHONY: all install clean test-helper

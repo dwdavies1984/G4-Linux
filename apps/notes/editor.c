@@ -1683,8 +1683,11 @@ GtkWidget *editor_new(void)
 
 /* ---- Out of Notes: plain text, and a web page ---- */
 
-static void line_words(GString *g, Line *l, gboolean html)
+/* how: 0 plain text, 1 a web page's (pictures in it), 2 Pango's markup for printing (the same inline tags,
+ * pictures left out) */
+static void line_words(GString *g, Line *l, int how)
 {
+	gboolean html = how != 0;
 	for (guint k = 0; k < l->items->len; k++) {
 		Item *it = l->items->pdata[k];
 		if (it->table) {
@@ -1711,7 +1714,7 @@ static void line_words(GString *g, Line *l, gboolean html)
 			continue;
 		}
 		if (it->picture) {
-			if (!html)
+			if (how != 1)
 				continue;
 			g_autofree char *path = store_picture_path(it->picture);
 			gchar *data = NULL;
@@ -1777,7 +1780,53 @@ char *export_text(const char *body)
 		}
 		default: break;
 		}
-		line_words(g, l, FALSE);
+		line_words(g, l, 0);
+		g_string_append_c(g, '\n');
+	}
+	return g_string_free(g, FALSE);
+}
+
+/* The note as Pango's markup, for printing: the title, headings and monostyled lines as the note shows
+ * them, lists with their bullets, dashes, numbers and checkboxes, bold, italic, underline and strikethrough.
+ * (Pictures aren't printed.) */
+char *export_markup(const char *body)
+{
+	g_autoptr(GPtrArray) lines = read_body(body);
+	GString *g = g_string_new("");
+	for (guint i = 0; i < lines->len; i++) {
+		Line *l = lines->pdata[i];
+		static const char *open[] = {[P_TITLE] = "<span size=\"x-large\" weight=\"bold\">",
+					     [P_HEADING] = "<span size=\"large\" weight=\"bold\">",
+					     [P_SUBHEADING] = "<span weight=\"bold\">", [P_MONO] = "<tt>"};
+		const char *o = l->s.p < (int)G_N_ELEMENTS(open) ? open[l->s.p] : NULL;
+		if (o)
+			g_string_append(g, o);
+		for (int k = 0; P_IS_LIST(l->s.p) && k < l->s.level; k++)
+			g_string_append(g, "\xe2\x80\x83\xe2\x80\x83");     /* two em spaces a level */
+		switch (l->s.p) {
+		case P_BULLET: g_string_append(g, "\xe2\x80\xa2 "); break;
+		case P_DASH: g_string_append(g, "\xe2\x80\x93 "); break;
+		case P_CHECK: g_string_append(g, l->s.done ? "\xe2\x98\x91 " : "\xe2\x98\x90 "); break;
+		case P_NUMBER: {
+			int n = 1;
+			for (int j = (int)i - 1; j >= 0; j--) {
+				Line *b = lines->pdata[j];
+				if (!P_IS_LIST(b->s.p) || b->s.level < l->s.level)
+					break;
+				if (b->s.level > l->s.level)
+					continue;
+				if (b->s.p != P_NUMBER)
+					break;
+				n++;
+			}
+			g_string_append_printf(g, "%d. ", n);
+			break;
+		}
+		default: break;
+		}
+		line_words(g, l, 2);
+		if (o)
+			g_string_append(g, l->s.p == P_MONO ? "</tt>" : "</span>");
 		g_string_append_c(g, '\n');
 	}
 	return g_string_free(g, FALSE);
@@ -1829,7 +1878,7 @@ char *export_html(const char *body, const char *title)
 			if (l->s.p == P_CHECK)
 				g_string_append(g, l->s.done ? "<input type=\"checkbox\" checked disabled>"
 							     : "<input type=\"checkbox\" disabled>");
-			line_words(g, l, TRUE);
+			line_words(g, l, 1);
 			g_string_append(g, "</li>\n");
 			continue;
 		}
@@ -1838,7 +1887,7 @@ char *export_html(const char *body, const char *title)
 			if (!in_pre)
 				g_string_append(g, "<pre>");
 			in_pre = TRUE;
-			line_words(g, l, TRUE);
+			line_words(g, l, 1);
 			g_string_append_c(g, '\n');
 			continue;
 		}

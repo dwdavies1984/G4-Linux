@@ -7,6 +7,7 @@
 #define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
 #include "g4menu.h"
 #include "g4glass.h"
+#include "g4print.h"
 
 #include <stdarg.h>
 #include <stdlib.h>
@@ -1398,6 +1399,46 @@ static void cmd_revert(Doc *d)
 		reload(d);
 }
 
+/* ---- Printing: the text in the window's font, wrapped to the paper, over as many pages as it needs, with
+ * its line numbers if the window shows them and its syntax colours if they're on and light enough for
+ * paper (a rich document: its styles and colours); through GTK's print dialog (g4print.h), whose Print to
+ * File makes a PDF with no printer ---- */
+
+static void print_begin(GtkPrintOperation *op, GtkPrintContext *pc, GtkSourcePrintCompositor *c)
+{
+	while (!gtk_source_print_compositor_paginate(c, pc))
+		;
+	gtk_print_operation_set_n_pages(op, gtk_source_print_compositor_get_n_pages(c));
+}
+
+static void print_page(GtkPrintOperation *op, GtkPrintContext *pc, int page, GtkSourcePrintCompositor *c)
+{
+	(void)op;
+	gtk_source_print_compositor_draw_page(c, pc, page);
+}
+
+static void cmd_print(Doc *d)
+{
+	if (d->loading)
+		return;
+	GtkSourcePrintCompositor *c = gtk_source_print_compositor_new_from_view(d->view);
+	gboolean light = scheme && strcmp(gtk_source_style_scheme_get_id(scheme), "g4linux-dark") != 0;
+	/* (a rich document's bold, italic, underlining and colours are tags, which the compositor prints
+	 * only with "syntax" on; its fonts, sizes and alignment it doesn't print: the body font throughout) */
+	gtk_source_print_compositor_set_highlight_syntax(c, d->rich || (settings.colours && light && !d->big));
+	gtk_source_print_compositor_set_print_line_numbers(c, settings.line_numbers && !d->big ? 1 : 0);
+	gtk_source_print_compositor_set_wrap_mode(c, GTK_WRAP_WORD_CHAR);
+	gtk_source_print_compositor_set_print_footer(c, TRUE);
+	gtk_source_print_compositor_set_footer_format(c, FALSE, NULL, "%N of %Q", NULL);
+	GtkPrintOperation *op = gtk_print_operation_new();
+	g4_print_prepare(op, d->name);
+	g_signal_connect(op, "begin-print", G_CALLBACK(print_begin), c);
+	g_signal_connect(op, "draw-page", G_CALLBACK(print_page), c);
+	g4_print_run(op, d->win);
+	g_object_unref(op);
+	g_object_unref(c);
+}
+
 /* Quit: every document with changes asks first; Cancel stops quitting. */
 static void cmd_quit(Doc *d)
 {
@@ -1658,6 +1699,7 @@ DOC_ACTION(close, cmd_close)
 DOC_ACTION(save, cmd_save)
 DOC_ACTION(save_as, cmd_save_as)
 DOC_ACTION(revert, cmd_revert)
+DOC_ACTION(print, cmd_print)
 DOC_ACTION(undo, cmd_undo)
 DOC_ACTION(redo, cmd_redo)
 DOC_ACTION(cut, cmd_cut)
@@ -1687,6 +1729,7 @@ static const GActionEntry doc_actions[] = {
 	{"new", act_new, NULL, NULL, NULL, {0}}, {"open", act_open, NULL, NULL, NULL, {0}},
 	{"close", act_close, NULL, NULL, NULL, {0}}, {"save", act_save, NULL, NULL, NULL, {0}},
 	{"save-as", act_save_as, NULL, NULL, NULL, {0}}, {"revert", act_revert, NULL, NULL, NULL, {0}},
+	{"print", act_print, NULL, NULL, NULL, {0}},
 	{"undo", act_undo, NULL, NULL, NULL, {0}}, {"redo", act_redo, NULL, NULL, NULL, {0}},
 	{"cut", act_cut, NULL, NULL, NULL, {0}}, {"copy", act_copy, NULL, NULL, NULL, {0}},
 	{"paste", act_paste, NULL, NULL, NULL, {0}}, {"select-all", act_select_all, NULL, NULL, NULL, {0}},
@@ -1725,6 +1768,7 @@ static const G4Menu menu[] = {
 	{"-", NULL, NULL},
 	{"Close", "win.close", "<Primary>w"}, {"Save", "win.save", "<Primary>s"},
 	{"Save As…", "win.save-as", "<Primary><Shift>s"}, {"Revert to Saved", "win.revert", NULL},
+	{"-", NULL, NULL}, {"Print…", "win.print", "<Primary>p"},
 	{"Edit", NULL, NULL},
 	{"Undo", "win.undo", "<Primary>z"}, {"Redo", "win.redo", "<Primary><Shift>z"}, {"-", NULL, NULL},
 	{"Cut", "win.cut", "<Primary>x"}, {"Copy", "win.copy", "<Primary>c"}, {"Paste", "win.paste", "<Primary>v"},

@@ -1025,6 +1025,7 @@ static void reply(ComposeKind k)
 static void act_reply(void) { reply(C_REPLY); }
 static void act_reply_all(void) { reply(C_REPLY_ALL); }
 static void act_forward(void) { reply(C_FORWARD); }
+static void act_print(void) { if (viewer) viewer_print(viewer, main_window); }
 
 static gboolean all_have(GArray *ids, int flag)
 {
@@ -2011,6 +2012,7 @@ ACTION(add_account, act_add_account)
 ACTION(reply, act_reply)
 ACTION(reply_all, act_reply_all)
 ACTION(forward, act_forward)
+ACTION(print, act_print)
 ACTION(junk, act_junk)
 ACTION(archive, act_archive)
 ACTION(toggle_read, act_toggle_read)
@@ -2041,6 +2043,7 @@ static const GActionEntry win_actions[] = {
 	{"mark-all-read", a_mark_all_read, NULL, NULL, NULL, {0}}, {"go", a_go, "s", NULL, NULL, {0}},
 	{"reply", a_reply, NULL, NULL, NULL, {0}}, {"reply-all", a_reply_all, NULL, NULL, NULL, {0}},
 	{"forward", a_forward, NULL, NULL, NULL, {0}}, {"junk", a_junk, NULL, NULL, NULL, {0}},
+	{"print", a_print, NULL, NULL, NULL, {0}},
 	{"archive", a_archive, NULL, NULL, NULL, {0}}, {"read", a_toggle_read, NULL, NULL, NULL, {0}},
 	{"flag", a_flag, NULL, NULL, NULL, {0}},
 };
@@ -2053,7 +2056,8 @@ static const G4Menu menu[] = {
 	{"New Message", "app.new-message", "<Primary>n"}, {"-", NULL, NULL},
 	{"Close Window", "win.close", "<Primary>w"}, {"Save", "win.save-draft", "<Primary>s"}, {"-", NULL, NULL},
 	{"Attach Files…", "win.attach", "<Primary><Shift>a"}, {"-", NULL, NULL},
-	{"Add Account…", "app.add-account", NULL},
+	{"Add Account…", "app.add-account", NULL}, {"-", NULL, NULL},
+	{"Print…", "win.print", "<Primary>p"},
 	{"Edit", NULL, NULL},
 	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
 	{"Delete", "win.delete", NULL}, {"Select All", "app.select-all", "<Primary>a"}, {"-", NULL, NULL},

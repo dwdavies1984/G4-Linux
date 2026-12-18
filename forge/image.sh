@@ -324,6 +324,14 @@ if sudo test -d "$IMG/usr/share/fonts/urw-fonts"; then
     -o -name 'NimbusRoman-*.otf' \) -delete
   in_chroot "$IMG" "cd /usr/share/fonts/urw-fonts && mkfontscale && mkfontdir && fc-cache -f ." > /dev/null 2>&1 || true
 fi
+# Printing's tools for those who make printers and drivers, not those who print (4.6 MB of the
+# disc's 7.4 MB for printing): CUPS's test documents for ipptool (an IPP Everywhere printer's
+# self-test) and its pretend printer, its manual as web pages (the web pages themselves stay,
+# at localhost:631), the PPD compiler's tools, QPDF's command-line programs (pdftopdf uses its
+# library), and the banner pages in languages other than English.
+sudo rm -rf "$IMG/usr/share/cups/ipptool" "$IMG/usr/share/cups/html/help" "$IMG/usr/libexec/cups/command"
+sudo rm -f "$IMG"/usr/bin/{ippeveprinter,ppdc,ppdhtml,ppdi,ppdmerge,ppdpo,fix-qdf,zlib-flate,qpdf}
+sudo find "$IMG/usr/share/cups/data" -name 'form_*.pdf' ! -name form_english.pdf -delete 2>/dev/null || true
 
 # The AirPort Extreme's firmware active from the start, as on the personal edition
 # (Gentoo's b43-firmware puts it in /lib/firmware/b43): the same Broadcom files the

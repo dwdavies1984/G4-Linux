@@ -9,6 +9,7 @@
 #include "g4menu.h"
 #include "g4glass.h"
 #include "g4frame.h"
+#include "g4print.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -693,6 +694,21 @@ static void export_note(gboolean html)
 	note_info_free(n);
 }
 
+/* Print: the note as it reads, through GTK's print dialog (g4print.h): Print to File makes a PDF. */
+static void cmd_print(void)
+{
+	if (!w.note)
+		return;
+	save_now();
+	NoteInfo *n = store_note_info(w.note);
+	if (!n)
+		return;
+	g_autofree char *body = store_note_body(w.note);
+	g_autofree char *markup = export_markup(body ? body : "");
+	g4_print_markup(w.win, *n->title ? n->title : "Note", markup);
+	note_info_free(n);
+}
+
 static void cmd_export_text(void) { export_note(FALSE); }
 static void cmd_export_html(void) { export_note(TRUE); }
 
@@ -1101,6 +1117,7 @@ ACTION(new_folder, cmd_new_folder)
 ACTION(pin, cmd_pin)
 ACTION(export_text, cmd_export_text)
 ACTION(export_html, cmd_export_html)
+ACTION(print, cmd_print)
 ACTION(close, cmd_close)
 ACTION(quit, cmd_quit)
 ACTION(undo, cmd_undo)
@@ -1147,6 +1164,7 @@ static const GActionEntry actions[] = {
 	{"new-note", act_new_note, NULL, NULL, NULL, {0}}, {"new-folder", act_new_folder, NULL, NULL, NULL, {0}},
 	{"pin", act_pin, NULL, NULL, NULL, {0}}, {"export-text", act_export_text, NULL, NULL, NULL, {0}},
 	{"export-html", act_export_html, NULL, NULL, NULL, {0}}, {"close", act_close, NULL, NULL, NULL, {0}},
+	{"print", act_print, NULL, NULL, NULL, {0}},
 	{"quit", act_quit, NULL, NULL, NULL, {0}},
 	{"undo", act_undo, NULL, NULL, NULL, {0}}, {"redo", act_redo, NULL, NULL, NULL, {0}},
 	{"cut", act_cut, NULL, NULL, NULL, {0}}, {"copy", act_copy, NULL, NULL, NULL, {0}},
@@ -1175,6 +1193,7 @@ static const G4Menu menu[] = {
 	{"-", NULL, NULL}, {"Close", "app.close", "<Primary>w"}, {"-", NULL, NULL},
 	{"Export as Text…", "app.export-text", NULL}, {"Export as Web Page…", "app.export-html", NULL},
 	{"Send in a Message", "app.mail-note", NULL},
+	{"-", NULL, NULL}, {"Print…", "app.print", "<Primary>p"},
 	{"-", NULL, NULL}, {"=", "pin", NULL},
 	{"Edit", NULL, NULL},
 	{"Undo", "app.undo", "<Primary>z"}, {"Redo", "app.redo", "<Primary><Shift>z"}, {"-", NULL, NULL},
@@ -1334,6 +1353,7 @@ static gboolean on_notes_press(GtkWidget *lb, GdkEventButton *e, gpointer u)
 		line(m);
 		item(m, "Export as Text…", 0, 0, cmd_export_text);
 		item(m, "Export as Web Page…", 0, 0, cmd_export_html);
+		item(m, "Print…", 0, 0, cmd_print);
 		line(m);
 		item(m, "Delete", 0, 0, cmd_delete_note);
 	}

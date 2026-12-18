@@ -1,0 +1,8 @@
+# G4 Linux keeps its own copies of these (overlay/net-print): they render with MuPDF and
+# need neither Ghostscript nor Poppler. Every other version is masked, Gentoo's included, so
+# an update never brings theirs (and both back) in their place: a new version comes as a
+# copy of ours.
+<net-print/libppd-2.1.1-r400
+>net-print/libppd-2.1.1-r400
+<net-print/cups-filters-2.0.1-r400
+>net-print/cups-filters-2.0.1-r400

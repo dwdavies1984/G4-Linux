@@ -9,6 +9,7 @@
 #include "g4menu.h"
 #include "g4glass.h"
 #include "g4frame.h"
+#include "g4print.h"
 
 #include <glib/gstdio.h>
 #include <string.h>
@@ -662,6 +663,20 @@ static void share_mail(void)
 	g_ptr_array_unref(argv);
 }
 
+/* Print: the photo shown, or those chosen, one to a page, as large as the paper allows (g4print.h: GTK's
+ * print dialog, whose Print to File makes a PDF). */
+static void print_photos(void)
+{
+	g_autoptr(GPtrArray) t = targets();
+	if (!t->len)
+		return;
+	g_autoptr(GPtrArray) files = g_ptr_array_new();
+	for (guint i = 0; i < t->len; i++)
+		g_ptr_array_add(files, ((Photo *)t->pdata[i])->path);
+	g_autofree char *name = t->len == 1 ? g_strdup(photo_name(t->pdata[0])) : g_strdup_printf("%u Photos", t->len);
+	g4_print_pictures(GTK_WINDOW(main_window), name, files);
+}
+
 static void edit_in_pictures(void)
 {
 	g_autoptr(GPtrArray) t = targets();
@@ -885,6 +900,8 @@ static void act(GtkMenuItem *m, gpointer u)
 		edit_in_pictures();
 	else if (!strcmp(what, "mail"))
 		share_mail();
+	else if (!strcmp(what, "print"))
+		print_photos();
 	else if (!strcmp(what, "delete"))
 		delete_photos();
 	else if (!strcmp(what, "remove"))
@@ -951,6 +968,7 @@ static void on_menu(Grid *g, GdkEventButton *e)
 		item(menu, "Rotate Left", "rotate", rot);
 		item(menu, "Edit in Pictures", "edit", t->len == 1);
 		item(menu, "Share in Mail", "mail", any);
+		item(menu, "Print…", "print", any);
 		GtkWidget *add = gtk_menu_item_new_with_label("Add to Album");
 		gtk_widget_set_sensitive(add, any);
 		gtk_menu_item_set_submenu(GTK_MENU_ITEM(add), album_menu());
@@ -1401,7 +1419,7 @@ static const G4Menu menu[] = {
 	{"File", NULL, NULL},
 	{"New Album…", "app.new-album", "<Primary>n"}, {"-", NULL, NULL},
 	{"Play Slideshow", "app.do::slides", NULL}, {"Share in Mail", "app.do::mail", NULL}, {"-", NULL, NULL},
-	{"Close", "app.close", "<Primary>w"},
+	{"Close", "app.close", "<Primary>w"}, {"-", NULL, NULL}, {"Print…", "app.do::print", "<Primary>p"},
 	{"Edit", NULL, NULL},
 	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
 	{"Delete Photo…", "app.do::delete", "BackSpace"}, {"Select All", "app.select-all", "<Primary>a"},

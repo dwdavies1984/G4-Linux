@@ -15,6 +15,7 @@
  * Opening an attachment writes it to a folder only you can read and hands it to the
  * program G4 Linux uses for its type; programs and scripts are only ever saved. */
 #include "mail.h"
+#include "g4print.h"
 #include <glib/gstdio.h>
 #ifdef HAVE_WEBKIT
 #include "web.h"
@@ -47,6 +48,38 @@ static void add_class(GtkWidget *w, const char *c)
 }
 
 GtkWidget *viewer_widget(Viewer *v) { return v->root; }
+
+/* Print: the message's From, To, Cc, Date and Subject, then its words (an HTML message's as text, its links
+ * kept), through GTK's print dialog (g4print.h), whose Print to File makes a PDF. */
+void viewer_print(Viewer *v, GtkWindow *parent)
+{
+	Message *m = v->parsed;
+	if (!v->msg || !m)
+		return;
+	GString *g = g_string_new("");
+	const char *names[] = {"From", "To", "Cc", "Date"};
+	const char *values[] = {m->from, m->to, m->cc, m->date_s};
+	for (guint i = 0; i < G_N_ELEMENTS(names); i++)
+		if (values[i] && *values[i]) {
+			g_autofree char *e = g_markup_escape_text(values[i], -1);
+			g_string_append_printf(g, "<span foreground=\"#666666\">%s:</span> %s\n", names[i], e);
+		}
+	g_autofree char *subject = g_markup_escape_text(m->subject && *m->subject ? m->subject : "(no subject)", -1);
+	g_string_append_printf(g, "<span size=\"large\" weight=\"bold\">%s</span>\n\n", subject);
+	g_autofree char *text = NULL;
+	if (v->html && gtk_stack_get_visible_child_name(GTK_STACK(v->body_stack)) &&
+	    !g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(v->body_stack)), "html"))
+		text = html_to_text(v->html, strlen(v->html));
+	else {
+		GtkTextIter a, b;
+		gtk_text_buffer_get_bounds(v->buf, &a, &b);
+		text = gtk_text_buffer_get_text(v->buf, &a, &b, FALSE);
+	}
+	g_autofree char *body = g_markup_escape_text(text ? text : "", -1);
+	g_string_append(g, body);
+	g_autofree char *markup = g_string_free(g, FALSE);
+	g4_print_markup(parent, m->subject && *m->subject ? m->subject : "Message", markup);
+}
 gint64 viewer_msg(Viewer *v) { return v->msg; }
 Message *viewer_message(Viewer *v) { return v->parsed; }
 

@@ -7,6 +7,12 @@
 # g4-settings-helper, whose polkit actions are one for each task. libg4-appearance, a
 # GTK 3 module g4-settingsd names in Gtk/Modules, switches Light and Dark in every GTK
 # program without it reading its theme again.
+# r4: Printers & Scanners, CUPS's printers and those nearby, in a module of its own
+# (g4-settings-printers.so) so CUPS's library loads only when the pane is opened.
+# r4 also: a Bluetooth pane (on and off, the devices paired and those nearby: pair, connect,
+# disconnect, remove, their batteries; pairing's questions as sheets, through its own BlueZ agent
+# in GLib's D-Bus), and Sound lists Bluetooth headphones and speakers, the output following them
+# as they connect (g4-settingsd, over bluez-alsa's D-Bus). Nothing new to link: GIO is GLib's.
 EAPI=8
 inherit toolchain-funcs xdg
 
@@ -21,6 +27,7 @@ RESTRICT="fetch mirror"
 DEPEND="
 	dev-libs/glib:2
 	media-libs/alsa-lib
+	net-print/cups
 	x11-libs/gtk+:3[X]
 	x11-libs/libX11
 	x11-libs/libXi

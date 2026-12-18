@@ -199,4 +199,66 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">wifi-password</annotate>
   </action>
+  <!-- Printers (Printers & Scanners): an administrator at the Mac needs no password for these, as on the
+       Mac (branding/system/polkit.rules); anyone else is asked for an administrator's. -->
+  <action id="org.g4linux.settings.printer-add">
+    <description>Add a printer</description>
+    <message>System Settings needs an administrator's password to add a printer.</message>
+    <icon_name>printer</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">printer-add</annotate>
+  </action>
+  <action id="org.g4linux.settings.printer-remove">
+    <description>Delete a printer</description>
+    <message>System Settings needs an administrator's password to delete a printer.</message>
+    <icon_name>printer</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">printer-remove</annotate>
+  </action>
+  <action id="org.g4linux.settings.printer-pause">
+    <description>Pause a printer</description>
+    <message>System Settings needs an administrator's password to pause a printer.</message>
+    <icon_name>printer</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">printer-pause</annotate>
+  </action>
+  <action id="org.g4linux.settings.printer-resume">
+    <description>Resume a printer</description>
+    <message>System Settings needs an administrator's password to resume a printer.</message>
+    <icon_name>printer</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">printer-resume</annotate>
+  </action>
+  <action id="org.g4linux.settings.paper-size">
+    <description>Change the default paper size</description>
+    <message>System Settings needs an administrator's password to change the default paper size.</message>
+    <icon_name>printer</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">paper-size</annotate>
+  </action>
 </policyconfig>

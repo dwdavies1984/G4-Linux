@@ -1204,6 +1204,57 @@ static void on_about(GtkMenuItem *i, Browser *b)
 	gtk_widget_destroy(d);
 }
 
+/* ---- Printing: the page as WebKit lays it out for paper, through GTK's print dialog (CUPS's printers, and
+ * Print to File, a PDF named after the page, in Documents, with no printer at all). What was chosen is kept
+ * for the next page. ---- */
+
+static GtkPrintSettings *print_settings;
+
+static void on_print_failed(WebKitPrintOperation *op, GError *e, Browser *b)
+{
+	(void)op;
+	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(b->window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+					      GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "This page couldn’t be printed.");
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", e ? e->message : "The printer didn’t say why.");
+	gtk_dialog_run(GTK_DIALOG(d));
+	gtk_widget_destroy(d);
+}
+
+static void on_print_finished(WebKitPrintOperation *op, gpointer u) { (void)u; g_object_unref(op); }
+
+static void print_page(Browser *b)
+{
+	WebKitWebView *v = current_view(b);
+	if (!v)
+		return;
+	WebKitPrintOperation *op = webkit_print_operation_new(v);
+	GtkPrintSettings *s = print_settings ? gtk_print_settings_copy(print_settings) : gtk_print_settings_new();
+	const char *title = webkit_web_view_get_title(v);
+	g_autofree char *base = g_strdup(title && *title ? title : "Web Page");
+	g_strdelimit(base, "/", '-');
+	gtk_print_settings_set(s, GTK_PRINT_SETTINGS_OUTPUT_BASENAME, base);
+	gtk_print_settings_set(s, GTK_PRINT_SETTINGS_OUTPUT_FILE_FORMAT, "pdf");
+	if (!gtk_print_settings_get(s, GTK_PRINT_SETTINGS_OUTPUT_DIR)) {
+		const char *docs = g_get_user_special_dir(G_USER_DIRECTORY_DOCUMENTS);
+		g_autofree char *dir = g_filename_to_uri(docs && g_file_test(docs, G_FILE_TEST_IS_DIR) ? docs : g_get_home_dir(),
+							 NULL, NULL);
+		if (dir)
+			gtk_print_settings_set(s, GTK_PRINT_SETTINGS_OUTPUT_DIR, dir);
+	}
+	webkit_print_operation_set_print_settings(op, s);
+	g_object_unref(s);
+	g_signal_connect(op, "failed", G_CALLBACK(on_print_failed), b);
+	if (webkit_print_operation_run_dialog(op, GTK_WINDOW(b->window)) == WEBKIT_PRINT_OPERATION_RESPONSE_PRINT) {
+		g_clear_object(&print_settings);
+		print_settings = gtk_print_settings_copy(webkit_print_operation_get_print_settings(op));
+		/* (WebKit prints after the dialog has gone: the operation goes when it's done) */
+		g_signal_connect(op, "finished", G_CALLBACK(on_print_finished), NULL);
+	} else {
+		g_object_unref(op);
+	}
+}
+
+static void on_print(GtkMenuItem *i, Browser *b) { (void)i; print_page(b); }
 static void on_new_tab(GtkMenuItem *i, Browser *b) { (void)i; new_tab(b, NULL, NULL, TRUE); }
 static void on_zoom_in(GtkMenuItem *i, Browser *b) { (void)i; zoom(b, 1.1); }
 static void on_zoom_out(GtkMenuItem *i, Browser *b) { (void)i; zoom(b, 1 / 1.1); }
@@ -1227,6 +1278,7 @@ static GtkWidget *build_menu(Browser *b)
 		{"Zoom out", G_CALLBACK(on_zoom_out)},
 		{"Actual size", G_CALLBACK(on_zoom_reset)},
 		{"Downloads folder", G_CALLBACK(on_downloads)},
+		{"Print…", G_CALLBACK(on_print)},
 	};
 	for (size_t k = 0; k < G_N_ELEMENTS(items); k++) {
 		GtkWidget *it = gtk_menu_item_new_with_label(items[k].label);
@@ -1311,6 +1363,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *ev, Browser *b)
 		switch (gdk_keyval_to_lower(ev->keyval)) {
 		case GDK_KEY_t: new_tab(b, NULL, NULL, TRUE); return TRUE;
 		case GDK_KEY_d: toggle_mark(b); return TRUE;
+		case GDK_KEY_p: print_page(b); return TRUE;
 		case GDK_KEY_w: if (v) webkit_web_view_try_close(v); return TRUE;
 		case GDK_KEY_l: gtk_widget_grab_focus(GTK_WIDGET(b->address)); return TRUE;
 		case GDK_KEY_r:

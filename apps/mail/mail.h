@@ -515,6 +515,7 @@ GtkWidget *viewer_widget(Viewer *v);
 void viewer_show(Viewer *v, gint64 msg, GArray *thread);   /* 0: nothing */
 void viewer_body_arrived(Viewer *v, gint64 msg, GBytes *raw, const char *error);
 gint64 viewer_msg(Viewer *v);
+void viewer_print(Viewer *v, GtkWindow *parent);            /* File › Print */
 Message *viewer_message(Viewer *v);                         /* the parsed message, if loaded */
 void viewer_restyle(Viewer *v);
 void open_attachment(GtkWindow *parent, const Part *p, gboolean save);

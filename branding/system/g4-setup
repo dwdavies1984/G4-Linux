@@ -104,6 +104,60 @@ put() {
 	install -m "${3:-0644}" "$S/$1" "$R$2"
 }
 
+# Printing, as on the Mac: printers on the network turn up by themselves (DNS-SD), with
+# no drivers (IPP Everywhere, AirPrint), and an administrator adds or removes them without
+# a password (System Settings' Printers & Scanners). Safe to run again.
+printing() {
+	# Avahi looks for printers and .local names, and says nothing about this Mac: it
+	# publishes no name or services (a laptop in a cafe announces nothing), and its
+	# answers come in through the firewall's one opening for them (nftables.rules).
+	local a="$R/etc/avahi/avahi-daemon.conf"
+	if [ -f "$a" ]; then
+		sed -i -e 's/^#\?disable-publishing=.*/disable-publishing=yes/' \
+		       -e 's/^#\?publish-workstation=.*/publish-workstation=no/' "$a"
+		grep -q '^disable-publishing=yes' "$a" || sed -i 's/^\[publish\]$/[publish]\ndisable-publishing=yes/' "$a"
+	fi
+	# .local names (a printer's, another Mac's) through Avahi, before DNS.
+	if [ -e "$R/usr/lib/libnss_mdns4_minimal.so.2" ] && [ -f "$R/etc/nsswitch.conf" ]; then
+		sed -i 's/^hosts:.*/hosts:      files mdns4_minimal [NOTFOUND=return] dns/' "$R/etc/nsswitch.conf"
+	fi
+	[ -d "$R/etc/cups" ] || return 0
+	# Administrators (wheel) manage printers through CUPS itself, with no password, as
+	# a Mac's administrators do; anyone else is asked for one (g4-settings-helper's
+	# printer actions, through polkit).
+	local f="$R/etc/cups/cups-files.conf"
+	if [ -f "$f" ]; then
+		sed -i '/^SystemGroup /d' "$f"
+		echo 'SystemGroup root lpadmin wheel' >> "$f"
+	fi
+	# This Mac's printers aren't shared or announced (Browsing); the web pages stay at
+	# localhost:631 for what System Settings doesn't show. Jobs are kept a day, not for
+	# ever: a G4's disk and CUPS's start-up thank it. (IdleExitTimeout is for a CUPS started
+	# on demand, which OpenRC's isn't: cupsd logs it as an error at each start.)
+	f="$R/etc/cups/cupsd.conf"
+	if [ -f "$f" ]; then
+		sed -i -e 's/^Browsing .*/Browsing No/' -e '/^PreserveJobFiles /d' -e '/^PreserveJobHistory /d' \
+		       -e '/^IdleExitTimeout /d' "$f"
+		grep -q '^Browsing ' "$f" || echo 'Browsing No' >> "$f"
+		printf 'PreserveJobFiles No\nPreserveJobHistory 1d\n' >> "$f"
+	fi
+	# A4, New Zealand's paper, unless one was chosen (System Settings writes it; libpaper,
+	# CUPS and printed text read it).
+	[ -s "$R/etc/papersize" ] || echo a4 > "$R/etc/papersize"
+	# CUPS reaches a USB printer through libusb, not the kernel's usblp.
+	mkdir -p "$R/etc/modprobe.d"
+	echo "blacklist usblp   # G4 Linux: CUPS talks to USB printers itself (libusb)" > "$R/etc/modprobe.d/g4linux-printing.conf"
+	# Both start after the login screen has: neither is on the way to it (every service
+	# costs a G4 about half a second).
+	local s
+	for s in avahi-daemon cupsd; do
+		service "$s" default
+		[ -e "$R/etc/init.d/$s" ] || continue
+		sed -i '/# G4 Linux$/d' "$R/etc/conf.d/$s" 2>/dev/null
+		echo 'rc_after="display-manager"   # G4 Linux' >> "$R/etc/conf.d/$s"
+	done
+}
+
 # What every G4 Linux has, whatever machine it is on: safe to apply again
 # after an update.
 settings() {
@@ -162,6 +216,9 @@ settings() {
 		cat "$S/system/dhcpcd.conf" >> "$R/etc/dhcpcd.conf"
 	fi
 	put system/zram-init.conf /etc/conf.d/zram-init
+
+	# ---- Printing (CUPS) and finding printers (Avahi) ----
+	printing
 
 	# ---- Accounts ----
 	put system/sudoers /etc/sudoers.d/10-g4-wheel 0440

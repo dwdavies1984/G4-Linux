@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="project">
+		<email>printing@gentoo.org</email>
+		<name>Gentoo Printing Project</name>
+	</maintainer>
+	<use>
+		<flag name="foomatic">Build the included foomatic-rip printer driver.</flag>
+		<flag name="mupdf">Render PDF to PWG raster with <pkg>app-text/mupdf</pkg> (mutool)</flag>
+		<flag name="poppler">Build the pdftoraster filter, which runs <pkg>app-text/poppler</pkg></flag>
+	</use>
+	<upstream>
+		<remote-id type="github">OpenPrinting/cups-filters</remote-id>
+	</upstream>
+</pkgmetadata>

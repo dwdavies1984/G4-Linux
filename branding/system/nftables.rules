@@ -13,6 +13,9 @@ table inet filter {
 		# Addresses from the network: DHCPv4 and DHCPv6 replies.
 		udp dport 68 accept
 		ip6 saddr fe80::/10 udp dport 546 accept
+		# Answers to Avahi's questions on the local network (printers, .local names):
+		# multicast DNS, from and to port 5353. Avahi publishes nothing of this Mac's.
+		udp sport 5353 udp dport 5353 accept
 	}
 	chain forward {
 		type filter hook forward priority filter; policy drop;

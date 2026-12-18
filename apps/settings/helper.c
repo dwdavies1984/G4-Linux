@@ -24,6 +24,14 @@
  *                              Mac up to date by itself: /etc/cron.daily/g4-auto-update reads it)
  *   wifi-password NAME         a Wi-Fi network's password as iwd keeps it, to standard output,
  *                              for Passwords' Show (an administrator's password asked each time)
+ *   printer-add NAME URI MODEL a printer, through CUPS's lpadmin: MODEL "everywhere" (a driverless
+ *                              printer, which CUPS asks what it can do) or a driver CUPS has; not shared,
+ *                              and the paper size in /etc/papersize its default
+ *   printer-remove NAME        and taking it away
+ *   printer-pause NAME         a printer paused (cupsdisable), or
+ *   printer-resume NAME        printing again (cupsenable)
+ *   paper-size SIZE            /etc/papersize (a4, letter, legal, a5, a3, b5, tabloid), and each printer's
+ *                              default paper
  *
  * Plain C and libc: nothing a caller's environment can reach (it's cleared; pkexec
  * clears it too). Every argument is checked strictly before anything is done; other
@@ -80,6 +88,17 @@
 #ifndef RC_UPDATE
 #define RC_UPDATE "/sbin/rc-update"
 #endif
+#ifndef LPADMIN
+#define LPADMIN "/usr/sbin/lpadmin"
+#endif
+#ifndef CUPSENABLE
+#define CUPSENABLE "/usr/sbin/cupsenable"
+#endif
+#ifndef CUPSDISABLE
+#define CUPSDISABLE "/usr/sbin/cupsdisable"
+#endif
+#define PAPERSIZE ROOT "/etc/papersize"
+#define PRINTERS_CONF ROOT "/etc/cups/printers.conf"
 
 static __attribute__((noreturn, format(printf, 1, 2))) void fail(const char *fmt, ...)
 {
@@ -99,7 +118,9 @@ static __attribute__((noreturn)) void usage(void)
 	      "         login-wallpaper < PNG | login-wallpaper-remove |\n"
 	      "         brightness DEVICE LEVEL | keyboard LAYOUT | auto-update on|off |\n"
 	      "         wifi-password NAME |\n"
-	      "         date-time timezone ZONE | date-time network-time on|off | date-time set-time SECONDS\n", stderr);
+	      "         date-time timezone ZONE | date-time network-time on|off | date-time set-time SECONDS |\n"
+	      "         printer-add NAME URI MODEL | printer-remove NAME |\n"
+	      "         printer-pause NAME | printer-resume NAME | paper-size SIZE\n", stderr);
 	exit(2);
 }
 
@@ -709,6 +730,140 @@ static void wifi_password(const char *name)
 		fail("iwd keeps only a key for that network, not its password");
 }
 
+/* ---- Printers (CUPS) ---- */
+
+/* A queue's name as System Settings makes them: a letter or digit, then letters, digits, - and _. */
+static void check_printer(const char *name)
+{
+	size_t len = strlen(name);
+	if (!len || len > 64 || !isalnum((unsigned char)name[0]))
+		fail("not a printer's name: %s", name);
+	for (const char *c = name; *c; c++)
+		if (!isalnum((unsigned char)*c) && *c != '-' && *c != '_')
+			fail("not a printer's name: %s", name);
+}
+
+/* What a printer is reached by: a scheme CUPS has a backend for, then printable characters, no spaces or
+ * quotes. (The scheme comes first, so nothing here reads as one of lpadmin's options.) */
+static void check_uri(const char *uri)
+{
+	static const char *const schemes[] = {"ipp://", "ipps://", "dnssd://", "usb://", "socket://", "lpd://", NULL};
+	bool known = false;
+	for (int i = 0; schemes[i]; i++)
+		known |= !strncmp(uri, schemes[i], strlen(schemes[i]));
+	size_t len = strlen(uri);
+	if (!known || len > 1024)
+		fail("not a printer's address: %s", uri);
+	for (const char *c = uri; *c; c++)
+		if ((unsigned char)*c <= ' ' || (unsigned char)*c >= 127 || strchr("\"'\\`<>", *c))
+			fail("not a printer's address: %s", uri);
+}
+
+/* "everywhere", or a driver's name as CUPS lists them (lpinfo -m): letters, digits and . _ - / : + */
+static void check_model(const char *model)
+{
+	size_t len = strlen(model);
+	if (!len || len > 256 || !isalnum((unsigned char)model[0]))
+		fail("not a printer driver: %s", model);
+	for (const char *c = model; *c; c++)
+		if (!isalnum((unsigned char)*c) && !strchr("._-/:+", *c))
+			fail("not a printer driver: %s", model);
+	if (strstr(model, ".."))
+		fail("not a printer driver: %s", model);
+}
+
+static const char *const paper_sizes[][2] = {
+	{"a4", "A4"}, {"letter", "Letter"}, {"legal", "Legal"}, {"a5", "A5"}, {"a3", "A3"}, {"b5", "B5"},
+	{"tabloid", "Tabloid"},
+};
+
+/* The paper in /etc/papersize, as CUPS's PageSize names it (A4 when there's none). */
+static const char *page_size(void)
+{
+	char *text = read_file(PAPERSIZE, 64, NULL);
+	const char *out = "A4";
+	if (text) {
+		text[strcspn(text, " \t\r\n")] = '\0';
+		for (size_t i = 0; i < sizeof paper_sizes / sizeof *paper_sizes; i++)
+			if (!strcasecmp(text, paper_sizes[i][0]))
+				out = paper_sizes[i][1];
+		free(text);
+	}
+	return out;
+}
+
+static void printer_add(const char *name, const char *uri, const char *model)
+{
+	check_printer(name);
+	check_uri(uri);
+	check_model(model);
+	char paper[32];
+	snprintf(paper, sizeof paper, "PageSize=%s", page_size());
+	const char *argv[] = {LPADMIN, "-p", name, "-E", "-v", uri, "-m", model, "-o", "printer-is-shared=false", NULL};
+	if (run(argv) != 0)
+		fail("CUPS couldn't add the printer: is it switched on, and on this network?");
+	/* The paper, once the printer's PPD is made (with -m in the same command, lpadmin sets it before
+	 * there's a PPD to set it in, and the printer's own default, often Letter, stays). A printer
+	 * without this paper keeps its own. */
+	const char *paper_argv[] = {LPADMIN, "-p", name, "-o", paper, NULL};
+	run(paper_argv);
+}
+
+static void printer_remove(const char *name)
+{
+	check_printer(name);
+	const char *argv[] = {LPADMIN, "-x", name, NULL};
+	if (run(argv) != 0)
+		fail("CUPS couldn't delete the printer");
+}
+
+static void printer_pause(const char *name, bool pause)
+{
+	check_printer(name);
+	const char *argv[] = {pause ? CUPSDISABLE : CUPSENABLE, name, NULL};
+	if (run(argv) != 0)
+		fail("CUPS couldn't %s the printer", pause ? "pause" : "resume");
+}
+
+static void paper_size(const char *size)
+{
+	const char *ppd = NULL;
+	for (size_t i = 0; i < sizeof paper_sizes / sizeof *paper_sizes; i++)
+		if (!strcmp(size, paper_sizes[i][0]))
+			ppd = paper_sizes[i][1];
+	if (!ppd)
+		fail("not a paper size: %s", size);
+	char line[32];
+	int n = snprintf(line, sizeof line, "%s\n", size);
+	write_file(PAPERSIZE, line, (size_t)n, 0644);
+	/* Each printer's default too: the names in CUPS's printers.conf, <Printer NAME> and
+	 * <DefaultPrinter NAME>. (A printer without this paper keeps its own.) */
+	char *conf = read_file(PRINTERS_CONF, 1 << 20, NULL);
+	if (!conf)
+		return;
+	char opt[32];
+	snprintf(opt, sizeof opt, "PageSize=%s", ppd);
+	for (char *l = strtok(conf, "\n"); l; l = strtok(NULL, "\n")) {
+		const char *p = !strncmp(l, "<Printer ", 9) ? l + 9 : !strncmp(l, "<DefaultPrinter ", 16) ? l + 16 : NULL;
+		if (!p)
+			continue;
+		char name[80];
+		size_t len = strcspn(p, ">");
+		if (len == 0 || len >= sizeof name)
+			continue;
+		memcpy(name, p, len);
+		name[len] = '\0';
+		bool ok = isalnum((unsigned char)name[0]);
+		for (const char *c = name; *c; c++)
+			ok &= isalnum((unsigned char)*c) || *c == '-' || *c == '_';
+		if (!ok)
+			continue;
+		const char *argv[] = {LPADMIN, "-p", name, "-o", opt, NULL};
+		run(argv);
+	}
+	free(conf);
+}
+
 int main(int argc, char **argv)
 {
 	/* Who asked (pkexec's word), then nothing more from whoever started it: not its
@@ -727,6 +882,7 @@ int main(int argc, char **argv)
 		{"timezone", 1}, {"network-time", 1}, {"set-time", 1}, {"autologin", 1}, {"real-name", 1},
 		{"picture", 0}, {"picture-remove", 0}, {"brightness", 2}, {"keyboard", 1}, {"auto-update", 1},
 		{"login-wallpaper", 0}, {"login-wallpaper-remove", 0}, {"wifi-password", 1}, {"date-time", 2},
+		{"printer-add", 3}, {"printer-remove", 1}, {"printer-pause", 1}, {"printer-resume", 1}, {"paper-size", 1},
 	};
 	int want = -1;
 	for (size_t i = 0; i < sizeof ops / sizeof *ops; i++)
@@ -777,5 +933,13 @@ int main(int argc, char **argv)
 		auto_update(on);
 	else if (!strcmp(op, "wifi-password"))
 		wifi_password(a);
+	else if (!strcmp(op, "printer-add"))
+		printer_add(a, argv[3], argv[4]);
+	else if (!strcmp(op, "printer-remove"))
+		printer_remove(a);
+	else if (!strcmp(op, "printer-pause") || !strcmp(op, "printer-resume"))
+		printer_pause(a, !strcmp(op, "printer-pause"));
+	else if (!strcmp(op, "paper-size"))
+		paper_size(a);
 	return 0;
 }

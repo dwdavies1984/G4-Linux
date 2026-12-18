@@ -22,6 +22,12 @@ polkit.addRule(function(action, subject) {
 	     id.indexOf("org.freedesktop.login1.") == 0)) {
 		return polkit.Result.YES;
 	}
+	// Printers: an administrator at the Mac adds, deletes, pauses and resumes them, and sets the paper
+	// size, with no password, as on the Mac (System Settings' Printers & Scanners).
+	if (subject.isInGroup("wheel") && subject.local && subject.active &&
+	    (id.indexOf("org.g4linux.settings.printer-") == 0 || id == "org.g4linux.settings.paper-size")) {
+		return polkit.Result.YES;
+	}
 });
 
 // Anything else that needs an administrator asks, as on the Mac, for the password

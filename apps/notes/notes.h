@@ -97,6 +97,7 @@ void editor_redo(GtkWidget *view);
 /* A stored body as plain text, or as a web page with its pictures in it. */
 char *export_text(const char *body);
 char *export_html(const char *body, const char *title);
+char *export_markup(const char *body);       /* Pango's markup, for printing */
 /* A picture's small copy for the list of notes, or NULL. */
 GdkPixbuf *picture_thumbnail(const char *name, int size);
 

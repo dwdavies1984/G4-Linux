@@ -10,6 +10,7 @@
 
 #define FRAME_ROW 38            /* the toolbar's row, which the window's lights share (g4frame.h) */
 #define FRAME_LIGHTS 74         /* ...and the room they take at its left */
+#include "g4print.h"
 
 #include <string.h>
 
@@ -994,6 +995,20 @@ static void a_new_event(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (v
 static void a_new_cal(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; new_calendar(); }
 static void a_import(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; import_dialog(GTK_WINDOW(main_window), NULL); }
 static void a_export(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; act_export(NULL, NULL); }
+/* Print: the day, week, month or year as it's shown, under its name ("December 2026"), on one page (across
+ * the paper for a week or a month), through GTK's print dialog (g4print.h): Print to File makes a PDF. */
+static void a_print(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a; (void)v; (void)u;
+	GtkWidget *shown = gtk_stack_get_visible_child(GTK_STACK(stack));
+	if (!shown || shown == results)
+		return;
+	g_autofree char *heading = gtk_widget_get_visible(subtitle) && *gtk_label_get_text(GTK_LABEL(subtitle))
+		? g_strdup_printf("%s  %s", gtk_label_get_text(GTK_LABEL(title)), gtk_label_get_text(GTK_LABEL(subtitle)))
+		: g_strdup(gtk_label_get_text(GTK_LABEL(title)));
+	g4_print_widget(GTK_WINDOW(main_window), heading, heading, shown);
+}
+
 static void a_find(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; gtk_widget_grab_focus(search); }
 static void a_today(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; on_today(NULL, NULL); }
 static void a_goto(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; go_to_date(); }
@@ -1046,6 +1061,7 @@ static const GActionEntry actions[] = {
 	{"accounts", a_accounts, NULL, NULL, NULL, {0}}, {"quit", a_quit, NULL, NULL, NULL, {0}},
 	{"new-event", a_new_event, NULL, NULL, NULL, {0}}, {"new-calendar", a_new_cal, NULL, NULL, NULL, {0}},
 	{"import", a_import, NULL, NULL, NULL, {0}}, {"export", a_export, NULL, NULL, NULL, {0}},
+	{"print", a_print, NULL, NULL, NULL, {0}},
 	{"close", a_quit, NULL, NULL, NULL, {0}},
 	{"undo", a_undo, NULL, NULL, NULL, {0}}, {"delete", a_delete, NULL, NULL, NULL, {0}},
 	{"edit-event", a_edit, NULL, NULL, NULL, {0}}, {"find", a_find, NULL, NULL, NULL, {0}},
@@ -1063,7 +1079,7 @@ static const G4Menu menu[] = {
 	{"File", NULL, NULL},
 	{"New Event", "app.new-event", "<Primary>n"}, {"New Calendar…", "app.new-calendar", "<Primary><Shift>n"},
 	{"-", NULL, NULL}, {"Import…", "app.import", "<Primary>o"}, {"Export Calendar…", "app.export", NULL},
-	{"-", NULL, NULL}, {"Close", "app.close", "<Primary>w"},
+	{"-", NULL, NULL}, {"Close", "app.close", "<Primary>w"}, {"-", NULL, NULL}, {"Print…", "app.print", "<Primary>p"},
 	{"Edit", NULL, NULL},
 	{"Undo", "app.undo", "<Primary>z"}, {"-", NULL, NULL},
 	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},

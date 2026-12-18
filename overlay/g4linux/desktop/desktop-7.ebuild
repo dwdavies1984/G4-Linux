@@ -1,4 +1,11 @@
 # G4 Linux: the graphical desktop.
+# desktop-7: printing, as the Mac does it: CUPS 2.4 with driverless printing (IPP Everywhere,
+# AirPrint, Mopria: most printers of the last ten years, on the network or found by Avahi),
+# and cups-filters drawing with MuPDF, already here for PDFs, in place of Ghostscript and
+# Poppler (our copies: overlay/net-print); QPDF arranges the pages (pdftopdf). The print
+# dialog is GTK's own (gtk+[cups]); System Settings has Printers & Scanners. Older printers'
+# drivers (Gutenprint, foo2zjs, HPLIP) are App Store add-ons. 13.5 MB installed, 2.6 MB of the
+# disc (forge/image.sh leaves out CUPS's test documents, manual and tools for driver makers).
 # desktop-6 (later): Help Improve G4 Linux (g4linux/help) is on the disc, installed with
 # every Mac rather than from the App Store (Dylan, 18 December 2026).
 # desktop-6: WebP pictures in Pictures, Photos and Files' previews (gdk-pixbuf's WebP
@@ -97,4 +104,6 @@ RDEPEND="
 	g4linux/pictures
 	gui-libs/gdk-pixbuf-loader-webp
 	g4linux/archive
+	net-print/cups
+	net-print/cups-filters
 "

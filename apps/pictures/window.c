@@ -8,6 +8,7 @@
 #include "pdf.h"
 #define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
 #include "g4menu.h"
+#include "g4print.h"
 
 #include <gmodule.h>
 #include <math.h>
@@ -2129,10 +2130,24 @@ static const char CSS[] =
 /* ---- The menu bar's menus (g4menu.h): each item an action of the window's (win.*); a PDF's window has
  * its own of the same names (pdfwin.c), and what one hasn't is dimmed there ---- */
 
+/* Print: the picture shown, as large as the paper allows (g4print.h: GTK's print dialog, whose Print to File
+ * makes a PDF). A turn not yet saved isn't printed. (A PDF's window prints its pages: pdfwin.c.) */
+static void print_picture(Win *w)
+{
+	const char *path = cur_path(w);
+	if (!path)
+		return;
+	g_autoptr(GPtrArray) files = g_ptr_array_new();
+	g_ptr_array_add(files, (gpointer)path);
+	g_autofree char *name = g_path_get_basename(path);
+	g4_print_pictures(w->win, name, files);
+}
+
 #define WIN_ACTION(name, ...) \
 	static void a_##name(GSimpleAction *a, GVariant *v, gpointer data) { (void)a; (void)v; Win *w = data; __VA_ARGS__; }
 WIN_ACTION(close, gtk_widget_destroy(GTK_WIDGET(w->win)))
 WIN_ACTION(save, save_rotated(w))
+WIN_ACTION(print, print_picture(w))
 WIN_ACTION(copy, copy_picture(w))
 WIN_ACTION(trash, move_to_trash(w))
 WIN_ACTION(actual, view_actual(w->view))
@@ -2154,7 +2169,7 @@ WIN_ACTION(inspector, settings.info = !gtk_widget_get_visible(w->info); set_info
 static const GActionEntry win_actions[] = {
 	{"close", a_close, NULL, NULL, NULL, {0}},
 	{"save", a_save, NULL, NULL, NULL, {0}}, {"copy", a_copy, NULL, NULL, NULL, {0}},
-	{"trash", a_trash, NULL, NULL, NULL, {0}},
+	{"trash", a_trash, NULL, NULL, NULL, {0}}, {"print", a_print, NULL, NULL, NULL, {0}},
 	{"actual-size", a_actual, NULL, NULL, NULL, {0}}, {"zoom-to-fit", a_fit, NULL, NULL, NULL, {0}},
 	{"zoom-in", a_zoom_in, NULL, NULL, NULL, {0}}, {"zoom-out", a_zoom_out, NULL, NULL, NULL, {0}},
 	{"previous", a_previous, NULL, NULL, NULL, {0}}, {"next", a_next, NULL, NULL, NULL, {0}},

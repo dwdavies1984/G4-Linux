@@ -169,6 +169,7 @@ void card_show(Contact *c);             /* NULL: none */
 void card_edit(gboolean on);            /* Edit, or Done */
 gboolean card_editing(void);
 Contact *card_contact(void);
+void card_print(GtkWindow *parent);   /* File › Print */
 void card_forget(Contact *c);           /* it's going away */
 
 /* ---- Settings: prefs.c ---- */

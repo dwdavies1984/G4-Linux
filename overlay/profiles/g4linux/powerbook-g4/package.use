@@ -99,3 +99,22 @@ sys-libs/libblockdev smart
 sys-apps/smartmontools -daemon
 # Torrents: Transmission's GTK window only (no Qt, no daemon or web interface).
 net-p2p/transmission gtk -qt6 -cli -web
+
+# Printing (desktop-7), driverless first: CUPS finds printers through Avahi (zeroconf) and
+# takes USB printers through libusb; PAM for its own password checks, D-Bus for job
+# notices. GnuTLS, as on the disc already, for IPPS. No X: its only use is a menu entry for
+# CUPS's web pages, which System Settings replaces.
+net-print/cups zeroconf usb pam dbus -X -acl -kerberos -openssl -xinetd -selinux -systemd -debug
+# The filters render with MuPDF (mutool, on the disc for PDFs), not Ghostscript or Poppler:
+# PDF -> PWG raster -> Apple raster, and PostScript for PostScript printers. Pictures are
+# printed from JPEG, PNG, TIFF (the libraries are here); text through fontconfig's fonts.
+# No colord (dbus). libcupsfilters 2.1 (QPDF for pdftopdf): Gentoo masks 2.2, whose rewrite
+# onto PDFio failed jobs (bug 983080); 2.2 can follow once Gentoo takes it.
+net-print/libcupsfilters pdf jpeg png tiff exif -poppler -postscript -dbus
+net-print/libppd mupdf -postscript -poppler
+net-print/cups-filters mupdf -postscript -poppler -foomatic
+# The print dialog's printers: GTK's CUPS backend (and its own Print to File, with no printer).
+x11-libs/gtk+:3 cups
+# Avahi looks for printers and .local names; no GTK, Qt or Python tools, no daemon for
+# link-local addresses, no compatibility libraries.
+net-dns/avahi dbus -gtk -qt6 -python -introspection -mdnsresponder-compat -howl-compat -autoipd -bookmarks -gdbm -nls -doc -selinux -systemd

@@ -4,6 +4,7 @@
  * the birthday and the notes. Edit turns it into fields where it stands: a red minus
  * takes a line away, "add phone" (and so on) adds one, and the labels can be any word. */
 #include "contacts.h"
+#include "g4print.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -689,6 +690,16 @@ static void on_share(GtkButton *b, gpointer u)
 		}
 	}
 	g_object_unref(fc);
+}
+
+/* Print: the card as it's shown (its picture, name and fields), through GTK's print dialog (g4print.h),
+ * whose Print to File makes a PDF. */
+void card_print(GtkWindow *parent)
+{
+	Contact *c = card_contact();
+	if (!c || card_editing() || !content)
+		return;
+	g4_print_widget(parent, c->display && *c->display ? c->display : "Contact", NULL, content);
 }
 
 GtkWidget *card_new(void)

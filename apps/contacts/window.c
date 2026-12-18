@@ -785,6 +785,7 @@ static void a_new_company(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; 
 static void a_new_group(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; window_new_group(); }
 static void a_import(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; window_import(NULL); }
 static void a_export(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; act_export_all(NULL, NULL); }
+static void a_print(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; card_print(GTK_WINDOW(main_window)); }
 static void a_refresh(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; window_sync(TRUE); }
 static void a_find(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; gtk_widget_grab_focus(search); }
 
@@ -811,7 +812,7 @@ static const GActionEntry actions[] = {
 	{"new-group", a_new_group, NULL, NULL, NULL, {0}}, {"import", a_import, NULL, NULL, NULL, {0}},
 	{"export", a_export, NULL, NULL, NULL, {0}}, {"refresh", a_refresh, NULL, NULL, NULL, {0}},
 	{"find", a_find, NULL, NULL, NULL, {0}}, {"edit-card", a_edit_card, NULL, NULL, NULL, {0}},
-	{"delete", a_delete, NULL, NULL, NULL, {0}},
+	{"delete", a_delete, NULL, NULL, NULL, {0}}, {"print", a_print, NULL, NULL, NULL, {0}},
 };
 
 static const G4Menu menu[] = {
@@ -823,6 +824,7 @@ static const G4Menu menu[] = {
 	{"New Contact", "app.new-contact", "<Primary>n"}, {"New Company", "app.new-company", NULL},
 	{"New Group", "app.new-group", "<Primary><Shift>n"}, {"-", NULL, NULL}, {"Close", "app.close", "<Primary>w"},
 	{"-", NULL, NULL}, {"Import…", "app.import", "<Primary>o"}, {"Export vCards…", "app.export", NULL},
+	{"-", NULL, NULL}, {"Print…", "app.print", "<Primary>p"},
 	{"-", NULL, NULL}, {"Refresh", "app.refresh", "<Primary>r"},
 	{"Edit", NULL, NULL},
 	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
