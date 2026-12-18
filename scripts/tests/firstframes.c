@@ -24,6 +24,7 @@
  *                                    first showed, and at the end
  *   firstframes --wallpaper RRGGBB   the wallpaper that colour, as g4-shell puts one up
  *                                    (a pixmap on the root window, _XROOTPMAP_ID)
+ *   firstframes --wallpaper FILE.ppm the wallpaper that picture (binary PPM, P6), at its size
  * Prints: "shown at T ms, done at T ms, N of M pictures with the wallpaper inside (at
  * most P%)" and exits 0 if none had it, 1 if any did, 2 if no window came or it never
  * showed.
@@ -106,7 +107,7 @@ static int managed_frame(Display *d, Window top)
 	return found;
 }
 
-static int set_wallpaper(unsigned long rgb)
+static int set_wallpaper(unsigned long rgb, const char *ppm)
 {
 	Display *d = XOpenDisplay(NULL);
 	if (!d) return 2;
@@ -117,6 +118,20 @@ static int set_wallpaper(unsigned long rgb)
 	GC gc = XCreateGC(d, pm, 0, NULL);
 	XSetForeground(d, gc, rgb);
 	XFillRectangle(d, pm, gc, 0, 0, w, h);
+	FILE *f = ppm ? fopen(ppm, "rb") : NULL;
+	int pw = 0, ph = 0, max = 0;
+	if (f && fscanf(f, "P6 %d %d %d", &pw, &ph, &max) == 3 && max == 255 && fgetc(f) != EOF) {
+		XImage *im = XCreateImage(d, DefaultVisual(d, scr), DefaultDepth(d, scr), ZPixmap, 0, NULL, pw, ph, 32, 0);
+		im->data = malloc((size_t)im->bytes_per_line * ph);
+		for (int y = 0; y < ph; y++)
+			for (int x = 0; x < pw; x++) {
+				int r = fgetc(f), g = fgetc(f), b = fgetc(f);
+				XPutPixel(im, x, y, (unsigned long)r << 16 | (unsigned long)g << 8 | (unsigned long)b);
+			}
+		XPutImage(d, pm, gc, im, 0, 0, 0, 0, pw < w ? pw : w, ph < h ? ph : h);
+		XDestroyImage(im);
+	}
+	if (f) fclose(f);
 	XSetWindowBackgroundPixmap(d, root, pm);
 	XClearWindow(d, root);
 	Atom a = XInternAtom(d, "_XROOTPMAP_ID", False), e = XInternAtom(d, "ESETROOT_PMAP_ID", False);
@@ -129,8 +144,11 @@ static int set_wallpaper(unsigned long rgb)
 
 int main(int argc, char **argv)
 {
-	if (argc > 2 && !strcmp(argv[1], "--wallpaper"))
-		return set_wallpaper(strtoul(argv[2], NULL, 16));
+	if (argc > 2 && !strcmp(argv[1], "--wallpaper")) {
+		size_t n = strlen(argv[2]);
+		int file = n > 4 && !strcmp(argv[2] + n - 4, ".ppm");
+		return set_wallpaper(file ? 0 : strtoul(argv[2], NULL, 16), file ? argv[2] : NULL);
+	}
 	double limit = argc > 1 ? atof(argv[1]) : 10;
 	int behind = argc > 2 && !strcmp(argv[2], "behind");
 	unsigned long want = argc > 2 && !behind ? strtoul(argv[2], NULL, 16) : 0xff00ff;
