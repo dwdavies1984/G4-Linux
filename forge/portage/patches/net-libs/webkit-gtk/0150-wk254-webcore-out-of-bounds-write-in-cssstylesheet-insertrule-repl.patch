@@ -1,0 +1,142 @@
+[WebCore] Out-of-bounds write in CSSStyleSheet::insertRule — replaceSync fast path mutates shared
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://183638182); WebKit bug 323927.
+Upstream: 113c7e1739c5 on webkitglib/2.54 = 0916f620f042 (316606.702@safari-7625-branch).
+Port:     by hand: 2.52's replaceSync() has no protect() helper and its cache get() returns a
+          RefPtr; same logic as upstream.
+Code:     WebCore/css/CSSStyleSheet.cpp
+Test:     fast/css/constructed-stylesheet-replace-sync-shared-contents.html. Included:
+          LayoutTests/fast/css/constructed-stylesheet-replace-sync-shared-contents-expected.txt,
+          LayoutTests/fast/css/constructed-stylesheet-replace-sync-shared-contents.html.
+
+---
+ ...tructed-stylesheet-replace-sync-shared-contents-expected.txt | 20 ++++++++++++
+ .../constructed-stylesheet-replace-sync-shared-contents.html    | 49 +++++++++++++++++++++++++++++
+ Source/WebCore/css/CSSStyleSheet.cpp                            | 29 ++++++++++++-----
+ 3 files changed, 91 insertions(+), 7 deletions(-)
+
+diff --git a/LayoutTests/fast/css/constructed-stylesheet-replace-sync-shared-contents-expected.txt b/LayoutTests/fast/css/constructed-stylesheet-replace-sync-shared-contents-expected.txt
+new file mode 100644
+index 0000000000..ac2911cf0c
+--- /dev/null
++++ b/LayoutTests/fast/css/constructed-stylesheet-replace-sync-shared-contents-expected.txt
+@@ -0,0 +1,20 @@
++replaceSync() on a detached constructed stylesheet must not mutate contents shared with another sheet or published to the stylesheet contents cache.
++
++On success, you will see a series of "PASS" messages, followed by "TEST COMPLETE".
++
++
++PASS sheet.cssRules.length is 1
++PASS sheet.cssRules[0].cssText is ".y { color: blue; }"
++PASS nested.cssRules.length is 1
++PASS nested.cssRules[0].selectorText is ".r"
++PASS adopted.cssRules.length is 1
++PASS adopted.cssRules[0].selectorText is ".u"
++PASS other.cssRules.length is 1
++PASS other.cssRules[0].cssText is ".x { color: red; }"
++PASS second.cssRules.length is 1
++PASS second.insertRule('.r { color: green; }', 2) threw exception IndexSizeError: The index is not in the allowed range..
++PASS second.cssRules.length is 1
++PASS successfullyParsed is true
++
++TEST COMPLETE
++
+diff --git a/LayoutTests/fast/css/constructed-stylesheet-replace-sync-shared-contents.html b/LayoutTests/fast/css/constructed-stylesheet-replace-sync-shared-contents.html
+new file mode 100644
+index 0000000000..4068061227
+--- /dev/null
++++ b/LayoutTests/fast/css/constructed-stylesheet-replace-sync-shared-contents.html
+@@ -0,0 +1,49 @@
++<!DOCTYPE html>
++<html>
++<body>
++<script src="../../resources/js-test.js"></script>
++<script>
++description("replaceSync() on a detached constructed stylesheet must not mutate contents shared with another sheet or published to the stylesheet contents cache.");
++
++// A second replaceSync() replaces rather than appends.
++const sheet = new CSSStyleSheet();
++sheet.replaceSync(".x { color: red; }");
++sheet.replaceSync(".y { color: blue; }");
++shouldBe("sheet.cssRules.length", "1");
++shouldBeEqualToString("sheet.cssRules[0].cssText", ".y { color: blue; }");
++
++// Same, with contents that are not cacheable and so stay in place across both calls.
++const nested = new CSSStyleSheet();
++nested.replaceSync(".p { & .q { color: red; } }");
++nested.replaceSync(".r { & .s { color: blue; } }");
++shouldBe("nested.cssRules.length", "1");
++shouldBeEqualToString("nested.cssRules[0].selectorText", ".r");
++
++// Replacing after the sheet has been adopted takes the general path.
++const adopted = new CSSStyleSheet();
++adopted.replaceSync(".t { color: red; }");
++document.adoptedStyleSheets = [adopted];
++adopted.replaceSync(".u { color: blue; }");
++shouldBe("adopted.cssRules.length", "1");
++shouldBeEqualToString("adopted.cssRules[0].selectorText", ".u");
++
++// A fresh sheet parsing the first text does not see rules left behind by the sheet above.
++const other = new CSSStyleSheet();
++other.replaceSync(".x { color: red; }");
++shouldBe("other.cssRules.length", "1");
++shouldBeEqualToString("other.cssRules[0].cssText", ".x { color: red; }");
++
++// Two sheets sharing cached contents: replacing one does not grow the other, which would
++// desync its CSSOM wrapper vector from the rule count and make insertRule() write out of bounds.
++const first = new CSSStyleSheet();
++const second = new CSSStyleSheet();
++first.replaceSync(".p { color: red; }");
++second.replaceSync(".p { color: red; }");
++second.cssRules[0];
++first.replaceSync(".q { color: blue; }");
++shouldBe("second.cssRules.length", "1");
++shouldThrowErrorName("second.insertRule('.r { color: green; }', 2)", "IndexSizeError");
++shouldBe("second.cssRules.length", "1");
++</script>
++</body>
++</html>
+diff --git a/Source/WebCore/css/CSSStyleSheet.cpp b/Source/WebCore/css/CSSStyleSheet.cpp
+index 44c68b4fa1..38f925b90b 100644
+--- a/Source/WebCore/css/CSSStyleSheet.cpp
++++ b/Source/WebCore/css/CSSStyleSheet.cpp
+@@ -566,16 +566,31 @@ ExceptionOr<void> CSSStyleSheet::replaceSync(String&& text)
+     // Try to use the cache in the case where contents is replaced before the stylesheet is attached to the document.
+     if (isDetached() && m_childRuleCSSOMWrappers.isEmpty()) {
+         auto key = Style::StyleSheetContentsCache::Key { text, m_contents->parserContext() };
+-        auto cachedContents = Style::StyleSheetContentsCache::singleton().get(key);
+-        if (cachedContents) {
++        if (RefPtr cachedContents = Style::StyleSheetContentsCache::singleton().get(key)) {
+             m_contents->unregisterClient(this);
+-            m_contents = *cachedContents;
++            m_contents = cachedContents.releaseNonNull();
+             m_contents->registerClient(this);
+-        } else {
+-            m_contents->parseString(WTF::move(text));
+-            if (m_contents->isCacheable())
+-                Style::StyleSheetContentsCache::singleton().add(WTF::move(key), m_contents);
++            return { };
+         }
++
++        // Contents that are shared with other stylesheets or published to the cache have to stay
++        // immutable, so parse into fresh contents instead of replacing the rules in place.
++        auto contentsForReplacement = [&]() -> Ref<StyleSheetContents> {
++            if (m_contents->hasOneClient() && !m_contents->isInMemoryCache()) {
++                m_contents->clearRules();
++                return m_contents;
++            }
++            Ref contents = StyleSheetContents::create(m_contents->parserContext());
++            m_contents->unregisterClient(this);
++            m_contents = contents.copyRef();
++            contents->registerClient(this);
++            contents->checkLoaded();
++            return contents;
++        }();
++
++        contentsForReplacement->parseString(WTF::move(text));
++        if (contentsForReplacement->isCacheable())
++            Style::StyleSheetContentsCache::singleton().add(WTF::move(key), WTF::move(contentsForReplacement));
+         return { };
+     }
+ 

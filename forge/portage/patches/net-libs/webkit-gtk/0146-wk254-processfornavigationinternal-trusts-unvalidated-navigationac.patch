@@ -1,0 +1,32 @@
+(processForNavigationInternal trusts unvalidated NavigationActionData.requester for same-site deci
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://178064170); WebKit bug 322120.
+Upstream: ea9e6d53a53d on webkitglib/2.54 = d6a92c0fbb43 (316606.462@safari-7625-branch).
+Port:     as published.
+Code:     WebKit/UIProcess/WebProcessPool.cpp
+Test:     none upstream.
+
+---
+ Source/WebKit/UIProcess/WebProcessPool.cpp | 8 +++++---
+ 1 file changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/Source/WebKit/UIProcess/WebProcessPool.cpp b/Source/WebKit/UIProcess/WebProcessPool.cpp
+index fde37a446c..ea7e5148a0 100644
+--- a/Source/WebKit/UIProcess/WebProcessPool.cpp
++++ b/Source/WebKit/UIProcess/WebProcessPool.cpp
+@@ -2345,9 +2345,11 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
+     }
+ 
+     URL sourceURL;
+-    if (page.isPageOpenedByDOMShowingInitialEmptyDocument() && !navigation.requesterOrigin().isNull())
+-        sourceURL = URL { navigation.requesterOrigin().toString() };
+-    else
++    if (page.isPageOpenedByDOMShowingInitialEmptyDocument()) {
++        if (RefPtr openerFrame = WebFrameProxy::webFrame(page.openerFrameIdentifier()))
++            sourceURL = URL { openerFrame->url().protocolHostAndPort() };
++    }
++    if (sourceURL.isEmpty())
+         sourceURL = pageSourceURL;
+ 
+     if (sourceURL.isEmpty()) {

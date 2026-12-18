@@ -1,0 +1,109 @@
+Use-after-free in CSSSegmentedFontFace::fontRanges
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://183298366); WebKit bug 322120.
+Upstream: 19da74508b22 on webkitglib/2.54 = dcb90d330710 (316606.445@safari-7625-branch).
+Port:     as published.
+Code:     WebCore/css/CSSSegmentedFontFace.cpp
+Test:     none upstream. Included:
+          LayoutTests/fast/text/font-face/css-segmented-font-face-reentrancy-crash-expected.txt,
+          LayoutTests/fast/text/font-face/css-segmented-font-face-reentrancy-crash.html.
+
+---
+ .../css-segmented-font-face-reentrancy-crash-expected.txt       |  1 +
+ .../font-face/css-segmented-font-face-reentrancy-crash.html     | 46 +++++++++++++++++++++++++++++
+ Source/WebCore/css/CSSSegmentedFontFace.cpp                     | 13 +++++---
+ 3 files changed, 56 insertions(+), 4 deletions(-)
+
+diff --git a/LayoutTests/fast/text/font-face/css-segmented-font-face-reentrancy-crash-expected.txt b/LayoutTests/fast/text/font-face/css-segmented-font-face-reentrancy-crash-expected.txt
+new file mode 100644
+index 0000000000..ddad5eaf7f
+--- /dev/null
++++ b/LayoutTests/fast/text/font-face/css-segmented-font-face-reentrancy-crash-expected.txt
+@@ -0,0 +1 @@
++PASS if no crash
+diff --git a/LayoutTests/fast/text/font-face/css-segmented-font-face-reentrancy-crash.html b/LayoutTests/fast/text/font-face/css-segmented-font-face-reentrancy-crash.html
+new file mode 100644
+index 0000000000..e7eb8ddace
+--- /dev/null
++++ b/LayoutTests/fast/text/font-face/css-segmented-font-face-reentrancy-crash.html
+@@ -0,0 +1,46 @@
++<!DOCTYPE html>
++<html>
++<body>
++<script>
++if (window.testRunner) {
++    testRunner.dumpAsText();
++    testRunner.waitUntilDone();
++}
++
++function trigger()
++{
++    let face = new FontFace('MyTestFam', 'local(Helvetica)');
++
++    face.loaded;
++    document.fonts.add(face);
++
++    let reentered = false;
++    Object.defineProperty(FontFace.prototype, 'then', {
++        configurable: true,
++        get() {
++            if (reentered)
++                return undefined;
++            reentered = true;
++            for (let sizeIndex = 0; sizeIndex < 40; sizeIndex++) {
++                let context = new OffscreenCanvas(10, 10).getContext('2d');
++                context.font = (11 + sizeIndex) + 'px MyTestFam';
++                context.measureText('a');
++            }
++            reentered = false;
++            return undefined;
++        }
++    });
++
++    let context = new OffscreenCanvas(10, 10).getContext('2d');
++    context.font = '10px MyTestFam';
++    context.measureText('a');
++
++    document.write('PASS if no crash');
++    if (window.testRunner)
++        testRunner.notifyDone();
++}
++
++window.onload = function() { setTimeout(trigger, 0); };
++</script>
++</body>
++</html>
+diff --git a/Source/WebCore/css/CSSSegmentedFontFace.cpp b/Source/WebCore/css/CSSSegmentedFontFace.cpp
+index 37e668765b..e43b45aeda 100644
+--- a/Source/WebCore/css/CSSSegmentedFontFace.cpp
++++ b/Source/WebCore/css/CSSSegmentedFontFace.cpp
+@@ -115,12 +115,16 @@ static void appendFont(FontRanges& ranges, Ref<FontAccessor>&& fontAccessor, con
+ 
+ FontRanges CSSSegmentedFontFace::fontRanges(const FontDescription& fontDescription, const FontPaletteValues& fontPaletteValues, RefPtr<FontFeatureValues> fontFeatureValues)
+ {
+-    auto addResult = m_cache.add(std::make_tuple(FontDescriptionKey(fontDescription), fontPaletteValues), FontRanges());
+-    auto& ranges = addResult.iterator->value;
++    auto key = std::make_tuple(FontDescriptionKey(fontDescription), fontPaletteValues);
+ 
+-    if (!addResult.isNewEntry)
+-        return ranges;
++    if (auto entry = m_cache.find(key); entry != m_cache.end())
++        return entry->value;
+ 
++    // Build the result in a local. The loop below calls out to CSSFontFace::font(), which for a local()
++    // source completes the load synchronously, notifies clients and can therefore resolve a FontFace
++    // `loaded` promise, running author script that re-enters this function. A reference into m_cache's
++    // bucket array would dangle the moment such a reentrant insertion rehashed the table.
++    FontRanges ranges;
+     auto desiredRequest = fontDescription.fontSelectionRequest();
+ 
+     for (auto& face : m_fontFaces) {
+@@ -141,6 +145,7 @@ FontRanges CSSSegmentedFontFace::fontRanges(const FontDescription& fontDescripti
+     }
+     
+     ranges.shrinkToFit();
++    m_cache.add(WTF::move(key), ranges);
+     return ranges;
+ }
+ 

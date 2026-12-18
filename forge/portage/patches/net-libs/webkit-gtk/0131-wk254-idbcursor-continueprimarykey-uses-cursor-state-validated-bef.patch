@@ -1,0 +1,187 @@
+IDBCursor::continuePrimaryKey() uses cursor state validated before key conversion runs script
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://189012074); WebKit bug 327178.
+Upstream: 1cdaf1427d3e on webkitglib/2.54 = ef1699b08eea (321067.319@safari-7626-branch).
+Port:     as published.
+Code:     WebCore/Modules/indexeddb/IDBCursor.cpp
+Test:     storage/indexeddb/cursor-continuePrimaryKey-reentrant-key-conversion.html. Included:
+          LayoutTests/storage/indexeddb/cursor-continuePrimaryKey-reentrant-key-conversion-expected.txt,
+          LayoutTests/storage/indexeddb/cursor-continuePrimaryKey-reentrant-key-conversion.html.
+
+---
+ ...sor-continuePrimaryKey-reentrant-key-conversion-expected.txt |  20 +++++
+ .../cursor-continuePrimaryKey-reentrant-key-conversion.html     | 117 ++++++++++++++++++++++++++++
+ Source/WebCore/Modules/indexeddb/IDBCursor.cpp                  |  10 +++
+ 3 files changed, 147 insertions(+)
+
+diff --git a/LayoutTests/storage/indexeddb/cursor-continuePrimaryKey-reentrant-key-conversion-expected.txt b/LayoutTests/storage/indexeddb/cursor-continuePrimaryKey-reentrant-key-conversion-expected.txt
+new file mode 100644
+index 0000000000..c1a745e3c4
+--- /dev/null
++++ b/LayoutTests/storage/indexeddb/cursor-continuePrimaryKey-reentrant-key-conversion-expected.txt
+@@ -0,0 +1,20 @@
++Tests that script run while converting the keys passed to IDBCursor.continuePrimaryKey() cannot abort the transaction or iterate the cursor out from under it.
++
++On success, you will see a series of "PASS" messages, followed by "TEST COMPLETE".
++
++
++Abort from a key getter:
++PASS cursor.continuePrimaryKey(key, 2) threw exception TransactionInactiveError: Failed to execute 'continuePrimaryKey' on 'IDBCursor': The transaction is inactive or finished..
++PASS result is "abort"
++
++Reentrant continuePrimaryKey() from a key getter:
++PASS cursor.continuePrimaryKey([1], 2) did not throw exception.
++PASS cursor.continuePrimaryKey(key, 2) threw exception InvalidStateError: Failed to execute 'continuePrimaryKey' on 'IDBCursor': The cursor is being iterated or has iterated past its end..
++PASS result is "complete"
++
++Abort a version change transaction from a key getter:
++PASS cursor.continuePrimaryKey(key, 2) threw exception TransactionInactiveError: Failed to execute 'continuePrimaryKey' on 'IDBCursor': The transaction is inactive or finished..
++PASS successfullyParsed is true
++
++TEST COMPLETE
++
+diff --git a/LayoutTests/storage/indexeddb/cursor-continuePrimaryKey-reentrant-key-conversion.html b/LayoutTests/storage/indexeddb/cursor-continuePrimaryKey-reentrant-key-conversion.html
+new file mode 100644
+index 0000000000..d45fde772b
+--- /dev/null
++++ b/LayoutTests/storage/indexeddb/cursor-continuePrimaryKey-reentrant-key-conversion.html
+@@ -0,0 +1,117 @@
++<!DOCTYPE html>
++<html>
++<body>
++<script src="../../resources/js-test.js"></script>
++<script>
++description("Tests that script run while converting the keys passed to IDBCursor.continuePrimaryKey() cannot abort the transaction or iterate the cursor out from under it.");
++jsTestIsAsync = true;
++
++function arrayKeyWithGetter(getter)
++{
++    const key = [0];
++    Object.defineProperty(key, 0, { get: getter });
++    return key;
++}
++
++function populate(db)
++{
++    const store = db.createObjectStore("store");
++    store.createIndex("index", "value");
++    store.put({ value: 1 }, 1);
++    store.put({ value: 1 }, 2);
++    store.put({ value: 1 }, 3);
++}
++
++function openDatabase(name, onUpgrade)
++{
++    return new Promise(resolve => {
++        const deleteRequest = indexedDB.deleteDatabase(name);
++        deleteRequest.onsuccess = () => {
++            const openRequest = indexedDB.open(name);
++            openRequest.onupgradeneeded = event => onUpgrade(event, resolve);
++            openRequest.onsuccess = () => resolve(openRequest.result);
++            openRequest.onerror = () => resolve(null);
++        };
++    });
++}
++
++function runInTransaction(db, callback)
++{
++    return new Promise(resolve => {
++        const transaction = db.transaction("store", "readwrite");
++        let firstCursor = true;
++        const request = transaction.objectStore("store").index("index").openCursor();
++        request.onsuccess = () => {
++            const cursor = request.result;
++            if (!cursor || !firstCursor)
++                return;
++            firstCursor = false;
++            callback(transaction, cursor);
++        };
++        transaction.oncomplete = () => resolve("complete");
++        transaction.onabort = () => resolve("abort");
++    });
++}
++
++async function abortInGetter()
++{
++    debug("Abort from a key getter:");
++    const db = await openDatabase("cursor-continuePrimaryKey-reentrant-1", event => populate(event.target.result));
++    const result = await runInTransaction(db, (transaction, cursor) => {
++        globalThis.cursor = cursor;
++        globalThis.key = arrayKeyWithGetter(() => { transaction.abort(); return 1; });
++        shouldThrowErrorName("cursor.continuePrimaryKey(key, 2)", "TransactionInactiveError");
++    });
++    globalThis.result = result;
++    shouldBeEqualToString("result", "abort");
++    db.close();
++}
++
++async function reentrantContinueInGetter()
++{
++    debug("");
++    debug("Reentrant continuePrimaryKey() from a key getter:");
++    const db = await openDatabase("cursor-continuePrimaryKey-reentrant-2", event => populate(event.target.result));
++    const result = await runInTransaction(db, (transaction, cursor) => {
++        globalThis.cursor = cursor;
++        globalThis.key = arrayKeyWithGetter(() => {
++            shouldNotThrow("cursor.continuePrimaryKey([1], 2)");
++            return 1;
++        });
++        shouldThrowErrorName("cursor.continuePrimaryKey(key, 2)", "InvalidStateError");
++    });
++    globalThis.result = result;
++    shouldBeEqualToString("result", "complete");
++    db.close();
++}
++
++async function abortVersionChangeInGetter()
++{
++    debug("");
++    debug("Abort a version change transaction from a key getter:");
++    await openDatabase("cursor-continuePrimaryKey-reentrant-3", (event, resolve) => {
++        const transaction = event.target.transaction;
++        populate(event.target.result);
++        const request = transaction.objectStore("store").index("index").openCursor();
++        request.onsuccess = () => {
++            const cursor = request.result;
++            if (!cursor)
++                return;
++            request.onsuccess = null;
++            globalThis.cursor = cursor;
++            globalThis.key = arrayKeyWithGetter(() => { transaction.abort(); return 1; });
++            shouldThrowErrorName("cursor.continuePrimaryKey(key, 2)", "TransactionInactiveError");
++        };
++        transaction.onabort = () => resolve(null);
++    });
++}
++
++(async () => {
++    await abortInGetter();
++    await reentrantContinueInGetter();
++    await abortVersionChangeInGetter();
++    finishJSTest();
++})();
++</script>
++</body>
++</html>
+diff --git a/Source/WebCore/Modules/indexeddb/IDBCursor.cpp b/Source/WebCore/Modules/indexeddb/IDBCursor.cpp
+index 70cd499013..1e99d79a71 100644
+--- a/Source/WebCore/Modules/indexeddb/IDBCursor.cpp
++++ b/Source/WebCore/Modules/indexeddb/IDBCursor.cpp
+@@ -222,6 +222,16 @@ ExceptionOr<void> IDBCursor::continuePrimaryKey(JSGlobalObject& state, JSValue k
+     if (!primaryKey->isValid())
+         return Exception { ExceptionCode::DataError, "Failed to execute 'continuePrimaryKey' on 'IDBCursor': The second parameter is not a valid key."_s };
+ 
++    // Key conversion can run script that aborts the transaction or iterates this cursor.
++    if (!transaction().isActive())
++        return Exception { ExceptionCode::TransactionInactiveError, "Failed to execute 'continuePrimaryKey' on 'IDBCursor': The transaction is inactive or finished."_s };
++
++    if (sourcesDeleted())
++        return Exception { ExceptionCode::InvalidStateError, "Failed to execute 'continuePrimaryKey' on 'IDBCursor': The cursor's source or effective object store has been deleted."_s };
++
++    if (!m_request || !m_gotValue)
++        return Exception { ExceptionCode::InvalidStateError, "Failed to execute 'continuePrimaryKey' on 'IDBCursor': The cursor is being iterated or has iterated past its end."_s };
++
+     IDBKeyData keyData = { key.get() };
+     IDBKeyData primaryKeyData = { primaryKey.get() };
+ 

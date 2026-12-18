@@ -1,0 +1,124 @@
+Use after free of DocumentFragment through m_shadowIncludingRoot
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://185533761); WebKit bug 323216.
+Upstream: d7454256e870 on webkitglib/2.54 = 3534a993db5d (316606.637@safari-7625-branch).
+Port:     by hand: the Node.cpp hunk redone on top of 0147 (2.52 context); upstream's revert of
+          316606.427 does not apply (that change never reached 2.52).
+Code:     WebCore/dom/Node.cpp
+Test:     fast/dom/detach-innerhtml-fragment-during-img-error-crash.html. Included:
+          LayoutTests/fast/dom/detach-innerhtml-fragment-during-img-error-crash-expected.txt,
+          LayoutTests/fast/dom/detach-innerhtml-fragment-during-img-error-crash.html.
+
+---
+ ...etach-innerhtml-fragment-during-img-error-crash-expected.txt | 12 +++++++
+ .../dom/detach-innerhtml-fragment-during-img-error-crash.html   | 49 +++++++++++++++++++++++++++++
+ Source/WebCore/dom/Node.cpp                                     | 12 +++++--
+ 3 files changed, 71 insertions(+), 2 deletions(-)
+
+diff --git a/LayoutTests/fast/dom/detach-innerhtml-fragment-during-img-error-crash-expected.txt b/LayoutTests/fast/dom/detach-innerhtml-fragment-during-img-error-crash-expected.txt
+new file mode 100644
+index 0000000000..238e79ec97
+--- /dev/null
++++ b/LayoutTests/fast/dom/detach-innerhtml-fragment-during-img-error-crash-expected.txt
+@@ -0,0 +1,12 @@
++This tests manipulating DOM during error event of an img element. WebKit should not crash.
++
++On success, you will see a series of "PASS" messages, followed by "TEST COMPLETE".
++
++
++PASS victim.parentNode is null
++PASS S.parentNode is null
++PASS !!window.leak is true
++PASS successfullyParsed is true
++
++TEST COMPLETE
++
+diff --git a/LayoutTests/fast/dom/detach-innerhtml-fragment-during-img-error-crash.html b/LayoutTests/fast/dom/detach-innerhtml-fragment-during-img-error-crash.html
+new file mode 100644
+index 0000000000..0a884c18b8
+--- /dev/null
++++ b/LayoutTests/fast/dom/detach-innerhtml-fragment-during-img-error-crash.html
+@@ -0,0 +1,49 @@
++<!-- webkit-test-runner [ MutationEventsEnabled=true ] -->
++<!DOCTYPE html>
++<html>
++<body>
++<iframe id="fr"></iframe>
++<script src="../../resources/js-test.js"></script>
++<script>
++
++description('This tests manipulating DOM during error event of an img element. WebKit should not crash.');
++
++jsTestIsAsync = true;
++
++window.leak = null;
++window.onLeak = null;
++
++onload = function () {
++    var cd = document.getElementById('fr').contentDocument;
++
++    cd.body.innerHTML = '<div id="P"><i id="victim"></i><i id="S"></i></div>';
++    window.P = cd.getElementById('P');
++    window.victim = cd.getElementById('victim');
++    window.S = cd.getElementById('S');
++
++    P.addEventListener('DOMNodeRemoved', function(e) {
++        if (e.target === victim)
++            S.remove();
++    });
++
++    window.onLeak = function () {
++      setTimeout(function () {
++          shouldBeTrue('!!window.leak');
++
++          document.getElementById('fr').remove();
++
++          var r = window.leak.getRootNode({composed: true});
++          var r2 = window.leak.getRootNode();
++
++          finishJSTest();
++      }, 0);
++    };
++
++    victim.outerHTML = '<b>b</b><img src="missing-404-image.png" onerror="top.leak = this; if (top.onLeak) top.onLeak();"><table></table>';
++
++    shouldBe('victim.parentNode', 'null');
++    shouldBe('S.parentNode', 'null');
++};
++</script>
++</body>
++</html>
+diff --git a/Source/WebCore/dom/Node.cpp b/Source/WebCore/dom/Node.cpp
+index 559fb0e7fc..b991ee92d1 100644
+--- a/Source/WebCore/dom/Node.cpp
++++ b/Source/WebCore/dom/Node.cpp
+@@ -1515,18 +1515,26 @@ static Node* traverseToShadowIncludingRoot(Node* current)
+         current = parent;
+     return current;
+ }
++
++static Node* realRootFromShadowIncludingRoot(Node* shadowIncludingRoot)
++{
++    auto* root = shadowIncludingRoot;
++    if (auto* parent = root->parentNode(); parent && parent->isDocumentFragmentForInnerOuterHTML())
++        return parent;
++    return root;
++}
+ #endif
+ 
+ ALWAYS_INLINE void Node::updateShadowIncludingRoot()
+ {
+-    if (auto* parent = parentNode())
++    if (auto* parent = parentNode(); parent && !parent->isDocumentFragmentForInnerOuterHTML())
+         m_shadowIncludingRoot = parent->m_shadowIncludingRoot;
+     else if (auto* shadowRoot = dynamicDowncast<ShadowRoot>(this)) [[unlikely]] {
+         auto* host = shadowRoot->host();
+         m_shadowIncludingRoot = host ? host->m_shadowIncludingRoot : shadowRoot;
+     } else
+         m_shadowIncludingRoot = this;
+-    ASSERT(traverseToShadowIncludingRoot(this) == m_shadowIncludingRoot);
++    ASSERT(traverseToShadowIncludingRoot(this) == realRootFromShadowIncludingRoot(m_shadowIncludingRoot));
+ }
+ 
+ Node::InsertedIntoAncestorResult Node::insertedIntoAncestor(InsertionType insertionType, ContainerNode& parentOfInsertedTree)

@@ -1,0 +1,26 @@
+SameSizeAsInlineItem::type bitfield width is out of sync with InlineItem::m_type
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://193385734); WebKit bug 332664.
+Upstream: 6374ac8dbb03 on webkitglib/2.54 = 21de34397a55 (327545@main).
+Port:     as published.
+Code:     WebCore/layout/formattingContexts/inline/InlineItem.cpp
+Test:     none upstream.
+
+---
+ Source/WebCore/layout/formattingContexts/inline/InlineItem.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/Source/WebCore/layout/formattingContexts/inline/InlineItem.cpp b/Source/WebCore/layout/formattingContexts/inline/InlineItem.cpp
+index 587cfb9d9f..251f67adcc 100644
+--- a/Source/WebCore/layout/formattingContexts/inline/InlineItem.cpp
++++ b/Source/WebCore/layout/formattingContexts/inline/InlineItem.cpp
+@@ -38,7 +38,7 @@ struct SameSizeAsInlineItem {
+     unsigned length;
+     unsigned start;
+     uint8_t bidiLevel;
+-    uint8_t type : 3;
++    uint8_t type : 4;
+     uint8_t textItemType : 2;
+     bool widthBool : 1;
+     bool softHyphenBool : 1;

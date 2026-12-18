@@ -1,0 +1,156 @@
+JavaScriptCore: the PowerPC LLInt in a JIT build: JIT callee saves, and no profiling yet.
+
+With the JIT on, the LLInt saves and restores the JIT's callee-save registers (csr0, csr1) in
+the VM entry record, as the JIT's thunks expect. And while PowerPC has no Baseline JIT (its JIT
+is the LLInt's thunks and the RegExp JIT), the LLInt skips the value, array and arithmetic
+profiles that only a Baseline JIT reads: in a JIT build they made the interpreter 10-15% slower
+on a real G4 (access-nbody executes 221 M instructions with them, 197 M without, the same as the
+JIT-less LLInt). The tier-up counters stay: they cost little, and the slow path they lead to is
+also how --returnEarlyFromInfiniteLoopsForFuzzing leaves an infinite loop. Revisit when a
+Baseline JIT lands. (G4 Linux)
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter.asm
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter.asm
+@@ -1141,6 +1141,14 @@
+             stored csfr11, 176[entryFrame]
+         end
+     end
++    if PPC
++        if JIT
++            vmEntryRecord(entryFrame, entryFrame)
++            leap VMEntryRecord::calleeSaveRegistersBuffer[entryFrame], entryFrame
++            storep csr0, [entryFrame]
++            storep csr1, 4[entryFrame]
++        end
++    end
+ end
+ 
+ macro copyCalleeSavesToVMEntryFrameCalleeSavesBuffer(vm, temp)
+@@ -1148,6 +1156,12 @@
+         loadp VM::topEntryFrame[vm], temp
+         copyCalleeSavesToEntryFrameCalleeSavesBuffer(temp)
+     end
++    if PPC
++        if JIT
++            loadp VM::topEntryFrame[vm], temp
++            copyCalleeSavesToEntryFrameCalleeSavesBuffer(temp)
++        end
++    end
+ end
+ 
+ macro restoreCalleeSavesFromVMEntryFrameCalleeSavesBuffer(vm, temp)
+@@ -1206,6 +1220,15 @@
+             loadd 176[temp], csfr11
+         end
+     end
++    if PPC
++        if JIT
++            loadp VM::topEntryFrame[vm], temp
++            vmEntryRecord(temp, temp)
++            leap VMEntryRecord::calleeSaveRegistersBuffer[temp], temp
++            loadp [temp], csr0
++            loadp 4[temp], csr1
++        end
++    end
+ end
+ 
+ macro preserveReturnAddressAfterCall(destinationRegister)
+@@ -1475,8 +1498,9 @@
+ end
+ 
+ macro arrayProfile(offset, cell, metadata, scratch)
+-    # No JIT reads this in a C_LOOP or JIT-less build (G4 Linux).
+-    if JIT
++    # No JIT reads this in a C_LOOP or JIT-less build, nor on PowerPC until it has a Baseline
++    # JIT (its JIT is thunks and the RegExp JIT so far). (G4 Linux)
++    if JIT and not PPC
+         loadi JSCell::m_structureID[cell], scratch
+         storei scratch, offset + ArrayProfile::m_lastSeenStructureID[metadata]
+     end
+@@ -1642,7 +1666,9 @@
+ end
+ 
+ macro checkSwitchToJIT(increment, action)
+-    # No JIT reads this in a C_LOOP or JIT-less build (G4 Linux).
++    # No JIT reads this in a C_LOOP or JIT-less build (G4 Linux). JIT builds keep it, even on
++    # PowerPC without a Baseline JIT: the slow path is also how --returnEarlyFromInfiniteLoopsForFuzzing
++    # leaves an infinite loop, and the counter costs little.
+     if JIT
+         loadp CodeBlock[cfr], t0
+         loadp CodeBlock::m_unlinkedCode[t0], t0
+@@ -3128,8 +3154,9 @@
+ 
+ 
+ macro updateUnaryArithProfile(size, opcodeStruct, type, scratch1, scratch2)
+-    # No JIT reads this in a C_LOOP or JIT-less build (G4 Linux).
+-    if JIT
++    # No JIT reads this in a C_LOOP or JIT-less build, nor on PowerPC until it has a Baseline
++    # JIT (its JIT is thunks and the RegExp JIT so far). (G4 Linux)
++    if JIT and not PPC
+         getu(size, opcodeStruct, m_profileIndex, scratch1)
+         loadp CodeBlock[cfr], scratch2
+         loadp CodeBlock::m_unlinkedCode[scratch2], scratch2
+@@ -3139,8 +3166,9 @@
+ end
+ 
+ macro updateBinaryArithProfile(size, opcodeStruct, type, scratch1, scratch2)
+-    # No JIT reads this in a C_LOOP or JIT-less build (G4 Linux).
+-    if JIT
++    # No JIT reads this in a C_LOOP or JIT-less build, nor on PowerPC until it has a Baseline
++    # JIT (its JIT is thunks and the RegExp JIT so far). (G4 Linux)
++    if JIT and not PPC
+         getu(size, opcodeStruct, m_profileIndex, scratch1)
+         loadp CodeBlock[cfr], scratch2
+         loadp CodeBlock::m_unlinkedCode[scratch2], scratch2
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
+@@ -75,7 +75,7 @@
+ 
+ macro makeReturnProfiled(size, opcodeStruct, get, metadata, dispatch, fn)
+     fn(macro (tag, payload)
+-      if PPC and not JIT
++      if PPC
+         # No value profile to write: store straight from tag and payload (see makeReturn).
+         get(m_dst, t7)
+         storei tag, TagOffset[cfr, t7, 8]
+@@ -726,8 +726,9 @@
+ end
+ 
+ macro valueProfile(size, opcodeStruct, profileName, tag, payload, scratch)
+-    # No JIT reads this in a C_LOOP or JIT-less build (G4 Linux).
+-    if JIT
++    # No JIT reads this in a C_LOOP or JIT-less build, nor on PowerPC until it has a Baseline
++    # JIT (its JIT is thunks and the RegExp JIT so far). (G4 Linux)
++    if JIT and not PPC
+         getu(size, opcodeStruct, profileName, scratch)
+         muli constexpr (-sizeof(ValueProfile)), scratch
+         storeJSValueConcurrent(
+@@ -1839,13 +1840,14 @@
+         crash()
+     end
+ 
+-    # The metadata (t5) is only for the array and value profiles, which only a JIT reads.
+-    if JIT
++    # The metadata (t5) is only for the array and value profiles, which only a JIT tier reads
++    # (none on PowerPC yet).
++    if JIT and not PPC
+         metadata(t5, t2)
+     end
+     get(m_base, t2)
+     loadConstantOrVariablePayload(size, t2, CellTag, t0, .opGetByValSlow)
+-    if JIT
++    if JIT and not PPC
+         move t0, t2
+         arrayProfile(OpGetByVal::Metadata::m_arrayProfile, t2, t5, t1)
+         loadb JSCell::m_indexingTypeAndMisc[t2], t2
+@@ -2395,8 +2397,9 @@
+ 
+ 
+ macro arrayProfileForCall(opcodeStruct, getu)
+-    # No JIT reads this in a C_LOOP or JIT-less build (G4 Linux).
+-    if JIT
++    # No JIT reads this in a C_LOOP or JIT-less build, nor on PowerPC until it has a Baseline
++    # JIT (its JIT is thunks and the RegExp JIT so far). (G4 Linux)
++    if JIT and not PPC
+         getu(m_argv, t3)
+         negi t3
+         bineq ThisArgumentOffset + TagOffset[cfr, t3, 8], CellTag, .done

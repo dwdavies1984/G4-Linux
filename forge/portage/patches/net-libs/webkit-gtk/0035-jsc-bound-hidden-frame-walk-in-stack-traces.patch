@@ -1,0 +1,36 @@
+JavaScriptCore: bound the walk over hidden frames when collecting an Error's stack trace.
+
+Bound functions and private builtins are left out of stack traces and don't count towards the
+stack trace limit, so when a deep recursion goes through them (a bound function tail-called at
+every level) each new Error walked the whole stack: quadratic when every level throws. The
+assembly LLInt makes this reachable: its native frames are far smaller than the C_LOOP's, so the
+same stack holds about five times the depth (JSTests/stress/bound-function-inline-terminal.js went
+from 5 s to 107 s under qemu). Stop after 128 hidden frames in a row. (G4 Linux)
+
+diff --git a/Source/JavaScriptCore/interpreter/Interpreter.cpp b/Source/JavaScriptCore/interpreter/Interpreter.cpp
+index 2e758fab..629b113d 100644
+--- a/Source/JavaScriptCore/interpreter/Interpreter.cpp
++++ b/Source/JavaScriptCore/interpreter/Interpreter.cpp
+@@ -605,6 +605,11 @@ void Interpreter::getStackTrace(JSCell* owner, Vector<StackFrame>& results, size
+     size_t asyncStackTraceInsertPos = 0;
+     EntryFrame* previousEntryFrame = nullptr;
+     size_t previousEntryFrameStackTraceInsertPos = 0;
++    // Hidden frames (bound functions, private builtins) don't count towards maxStackSize, so a deep
++    // chain of them made every Error walk the whole stack: quadratic when each level of a deep
++    // recursion throws. Give up after this many hidden frames in a row. (G4 Linux)
++    constexpr size_t maxConsecutiveHiddenFrames = 128;
++    size_t consecutiveHiddenFrames = 0;
+     auto updateAsyncStackTraceOriginGenerator = [&]() -> void {
+         ASSERT(Options::useAsyncStackTrace());
+         auto* record = vmEntryRecord(previousEntryFrame);
+@@ -657,7 +662,9 @@ void Interpreter::getStackTrace(JSCell* owner, Vector<StackFrame>& results, size
+ 
+             previousEntryFrame = currentEntryFrame;
+             previousEntryFrameStackTraceInsertPos = results.size();
+-        }
++            consecutiveHiddenFrames = 0;
++        } else if (++consecutiveHiddenFrames > maxConsecutiveHiddenFrames)
++            return IterationStatus::Done;
+         return IterationStatus::Continue;
+     });
+ 

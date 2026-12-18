@@ -1,0 +1,70 @@
+[macOS] UAF: Locker in ThreadedScrollingTreeScrollingNodeDelegate::createTimer binds to freed Scro
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://182127376); WebKit bug 323227.
+Upstream: 84328fd5476c on webkitglib/2.54 = 72bedbb9be63 (316606.633@safari-7625-branch).
+Port:     as published.
+Code:     WebCore/page/scrolling/ThreadedScrollingTreeScrollingNodeDelegate.cpp
+Test:     none upstream.
+
+---
+ .../page/scrolling/ThreadedScrollingTreeScrollingNodeDelegate.cpp      | 22 +++++++++++++++-------
+ 1 file changed, 15 insertions(+), 7 deletions(-)
+
+diff --git a/Source/WebCore/page/scrolling/ThreadedScrollingTreeScrollingNodeDelegate.cpp b/Source/WebCore/page/scrolling/ThreadedScrollingTreeScrollingNodeDelegate.cpp
+index 5a09f1caf9..20cb773bc9 100644
+--- a/Source/WebCore/page/scrolling/ThreadedScrollingTreeScrollingNodeDelegate.cpp
++++ b/Source/WebCore/page/scrolling/ThreadedScrollingTreeScrollingNodeDelegate.cpp
+@@ -64,8 +64,10 @@ void ThreadedScrollingTreeScrollingNodeDelegate::updateSnapScrollState()
+     Ref scrollingNode = this->scrollingNode();
+     scrollingNode->setScrollSnapInProgress(m_scrollController.isScrollSnapInProgress());
+ 
+-    if (m_scrollController.activeScrollSnapIndexDidChange())
+-        scrollingTree()->setActiveScrollSnapIndices(scrollingNode->scrollingNodeID(), m_scrollController.activeScrollSnapIndexForAxis(ScrollEventAxis::Horizontal), m_scrollController.activeScrollSnapIndexForAxis(ScrollEventAxis::Vertical));
++    if (m_scrollController.activeScrollSnapIndexDidChange()) {
++        if (RefPtr scrollingTree = this->scrollingTree())
++            scrollingTree->setActiveScrollSnapIndices(scrollingNode->scrollingNodeID(), m_scrollController.activeScrollSnapIndexForAxis(ScrollEventAxis::Horizontal), m_scrollController.activeScrollSnapIndexForAxis(ScrollEventAxis::Vertical));
++    }
+ }
+ 
+ void ThreadedScrollingTreeScrollingNodeDelegate::updateUserScrollInProgressForEvent(const PlatformWheelEvent& wheelEvent)
+@@ -98,7 +100,11 @@ std::unique_ptr<ScrollingEffectsControllerTimer> ThreadedScrollingTreeScrollingN
+ {
+     // This is only used for a scroll snap timer.
+     return WTF::makeUnique<ScrollingEffectsControllerTimer>(RunLoop::currentSingleton(), [function = WTF::move(function), scrollingNode = this->scrollingNode()] {
+-        Locker locker { scrollingNode->scrollingTree()->treeLock() };
++        RefPtr scrollingTree = scrollingNode->scrollingTree();
++        if (!scrollingTree)
++            return;
++
++        Locker locker { scrollingTree->treeLock() };
+         function();
+     });
+ }
+@@ -192,20 +198,22 @@ ScrollExtents ThreadedScrollingTreeScrollingNodeDelegate::scrollExtents() const
+ 
+ void ThreadedScrollingTreeScrollingNodeDelegate::deferWheelEventTestCompletionForReason(ScrollingNodeID, WheelEventTestMonitor::DeferReason reason) const
+ {
+-    if (!scrollingTree()->isMonitoringWheelEvents())
++    RefPtr scrollingTree = this->scrollingTree();
++    if (!scrollingTree || !scrollingTree->isMonitoringWheelEvents())
+         return;
+ 
+     // Just use the scrolling node ID as the identifier, since we know this is coming from a ScrollingEffectsController associated with this node.
+-    scrollingTree()->deferWheelEventTestCompletionForReason(scrollingNode()->scrollingNodeID(), reason);
++    scrollingTree->deferWheelEventTestCompletionForReason(scrollingNode()->scrollingNodeID(), reason);
+ }
+ 
+ void ThreadedScrollingTreeScrollingNodeDelegate::removeWheelEventTestCompletionDeferralForReason(ScrollingNodeID, WheelEventTestMonitor::DeferReason reason) const
+ {
+-    if (!scrollingTree()->isMonitoringWheelEvents())
++    RefPtr scrollingTree = this->scrollingTree();
++    if (!scrollingTree || !scrollingTree->isMonitoringWheelEvents())
+         return;
+ 
+     // Just use the scrolling node ID as the identifier, since we know this is coming from a ScrollingEffectsController associated with this node.
+-    scrollingTree()->removeWheelEventTestCompletionDeferralForReason(scrollingNode()->scrollingNodeID(), reason);
++    scrollingTree->removeWheelEventTestCompletionDeferralForReason(scrollingNode()->scrollingNodeID(), reason);
+ }
+ 
+ FloatPoint ThreadedScrollingTreeScrollingNodeDelegate::adjustedScrollPosition(const FloatPoint& position) const

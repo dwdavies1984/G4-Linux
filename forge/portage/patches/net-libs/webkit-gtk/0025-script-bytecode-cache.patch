@@ -1,0 +1,578 @@
+Big scripts' bytecode kept on disk between visits (G4 Linux). Parsing and generating bytecode is a
+large part of a page's script time on a G4. When a page has stopped compiling a script (4 s with
+nothing new, at most 45 s) its bytecode, global code and every function compiled so far, is written
+in one piece (written aside, renamed into place) to WEBKIT_SCRIPT_CACHE_DIR (g4-browser sets it);
+the next time any page runs the same script from the same URL the file is mapped and decoded lazily,
+after JavaScriptCore compares the cached source with the live one. Files are never patched in place
+(the jsc shell's per-function updates find their place by executable address, which GC can reuse),
+so JavaScriptCore gains a hook handing the provider a generator it can call later, and its encoder
+takes any source provider. Scripts under 16 KB, ephemeral sessions and non-main threads are
+skipped; one folder per JavaScriptCore build; capped (WEBKIT_SCRIPT_CACHE_SIZE_MB, default 64)
+with the least recently used files removed. Under qemu, NZ Herald's 30 biggest scripts load in 2 s
+instead of 10 s from the cache.
+
+diff -ruN a/Source/JavaScriptCore/parser/SourceProvider.h b/Source/JavaScriptCore/parser/SourceProvider.h
+--- a/Source/JavaScriptCore/parser/SourceProvider.h
++++ b/Source/JavaScriptCore/parser/SourceProvider.h
+@@ -58,6 +58,10 @@
+ };
+ 
+ using BytecodeCacheGenerator = Function<RefPtr<CachedBytecode>()>;
++// Unlike a BytecodeCacheGenerator, this one may be kept and called later (on the VM's thread,
++// with the JS lock held). It then encodes the global code together with every function
++// compiled under it so far. It holds the code block and the source until it is destroyed.
++using DeferredBytecodeCacheGenerator = Function<RefPtr<CachedBytecode>()>;
+ 
+ class SourceProvider : public ThreadSafeRefCounted<SourceProvider> {
+ public:
+@@ -73,6 +77,7 @@
+     virtual void cacheBytecode(const BytecodeCacheGenerator&) const { }
+     virtual void updateCache(const UnlinkedFunctionExecutable*, const SourceCode&, CodeSpecializationKind, const UnlinkedFunctionCodeBlock*) const { }
+     virtual void commitCachedBytecode() const { }
++    virtual void didGenerateGlobalCode(DeferredBytecodeCacheGenerator&&) const { }
+ 
+     StringView getRange(int start, int end) const LIFETIME_BOUND
+     {
+diff -ruN a/Source/JavaScriptCore/runtime/CachedTypes.cpp b/Source/JavaScriptCore/runtime/CachedTypes.cpp
+--- a/Source/JavaScriptCore/runtime/CachedTypes.cpp
++++ b/Source/JavaScriptCore/runtime/CachedTypes.cpp
+@@ -1608,7 +1608,8 @@
+     using Base = CachedSourceProviderShape<StringSourceProvider, CachedStringSourceProvider>;
+ 
+ public:
+-    void encode(Encoder& encoder, const StringSourceProvider& sourceProvider)
++    // Any provider: the decoder makes a string one either way.
++    void encode(Encoder& encoder, const SourceProvider& sourceProvider)
+     {
+         Base::encode(encoder, sourceProvider);
+         m_source.encode(encoder, sourceProvider.source().toString());
+@@ -1668,7 +1669,7 @@
+         switch (m_sourceType) {
+         case SourceProviderSourceType::Program:
+         case SourceProviderSourceType::Module:
+-            this->allocate<CachedStringSourceProvider>(encoder)->encode(encoder, reinterpret_cast<const StringSourceProvider&>(sourceProvider));
++            this->allocate<CachedStringSourceProvider>(encoder)->encode(encoder, sourceProvider);
+             break;
+ #if ENABLE(WEBASSEMBLY)
+         case SourceProviderSourceType::WebAssembly:
+diff -ruN a/Source/JavaScriptCore/runtime/CodeCache.cpp b/Source/JavaScriptCore/runtime/CodeCache.cpp
+--- a/Source/JavaScriptCore/runtime/CodeCache.cpp
++++ b/Source/JavaScriptCore/runtime/CodeCache.cpp
+@@ -184,6 +184,9 @@
+         key.source().provider().cacheBytecode([&] {
+             return encodeCodeBlock(vm, key, unlinkedCodeBlock);
+         });
++        key.source().provider().didGenerateGlobalCode([&vm, key, codeBlock = Strong<UnlinkedCodeBlock>(vm, unlinkedCodeBlock)] {
++            return encodeCodeBlock(vm, key, codeBlock.get());
++        });
+     }
+ 
+     return unlinkedCodeBlock;
+diff -ruN a/Source/WebCore/Sources.txt b/Source/WebCore/Sources.txt
+--- a/Source/WebCore/Sources.txt
++++ b/Source/WebCore/Sources.txt
+@@ -795,6 +795,7 @@
+ bindings/js/ReadableStreamDefaultController.cpp
+ bindings/js/ScheduledAction.cpp
+ bindings/js/ScriptCachedFrameData.cpp
++bindings/js/ScriptBytecodeCache.cpp @no-unify
+ bindings/js/ScriptController.cpp
+ bindings/js/ScriptModuleLoader.cpp
+ bindings/js/ScriptWrappable.cpp
+diff -ruN a/Source/WebCore/bindings/js/CachedScriptSourceProvider.h b/Source/WebCore/bindings/js/CachedScriptSourceProvider.h
+--- a/Source/WebCore/bindings/js/CachedScriptSourceProvider.h
++++ b/Source/WebCore/bindings/js/CachedScriptSourceProvider.h
+@@ -29,6 +29,7 @@
+ #include "CachedResourceHandle.h"
+ #include "CachedScript.h"
+ #include "CachedScriptFetcher.h"
++#include "ScriptBytecodeCache.h"
+ #include <JavaScriptCore/SourceProvider.h>
+ 
+ namespace WebCore {
+@@ -55,7 +56,35 @@
+         return m_cachedScript->codeBlockHashConcurrently(startOffset, endOffset, kind, isModuleType() ? CachedScript::ShouldDecodeAsUTF8Only::Yes : CachedScript::ShouldDecodeAsUTF8Only::No);
+     }
+ 
++    // Bytecode kept on disk between visits (G4 Linux; see ScriptBytecodeCache.h).
++    RefPtr<JSC::CachedBytecode> cachedBytecode() const final
++    {
++        RefPtr cache = bytecodeCache();
++        return cache ? cache->load() : nullptr;
++    }
++
++    void didGenerateGlobalCode(JSC::DeferredBytecodeCacheGenerator&& generator) const final
++    {
++        if (RefPtr cache = bytecodeCache())
++            cache->didGenerate(WTF::move(generator));
++    }
++
++    void updateCache(const JSC::UnlinkedFunctionExecutable*, const JSC::SourceCode&, JSC::CodeSpecializationKind, const JSC::UnlinkedFunctionCodeBlock*) const final
++    {
++        if (m_bytecodeCache)
++            m_bytecodeCache->didCompileFunction();
++    }
++
+ private:
++    ScriptBytecodeCache* bytecodeCache() const
++    {
++        if (!m_bytecodeCacheChecked) {
++            m_bytecodeCacheChecked = true;
++            m_bytecodeCache = ScriptBytecodeCache::createIfEnabled(*m_cachedScript, *this);
++        }
++        return m_bytecodeCache.get();
++    }
++
+     CachedScriptSourceProvider(CachedScript* cachedScript, JSC::SourceProviderSourceType sourceType, Ref<CachedScriptFetcher>&& scriptFetcher)
+         : SourceProvider(JSC::SourceOrigin { cachedScript->response().url(), WTF::move(scriptFetcher) }, String(cachedScript->response().url().string()), cachedScript->response().isRedirected() ? String(cachedScript->url().string()) : String(), cachedScript->requiresPrivacyProtections() ? JSC::SourceTaintedOrigin::KnownTainted : JSC::SourceTaintedOrigin::Untainted, TextPosition(), sourceType)
+         , m_cachedScript(cachedScript)
+@@ -64,6 +93,8 @@
+     }
+ 
+     CachedResourceHandle<CachedScript> m_cachedScript;
++    mutable RefPtr<ScriptBytecodeCache> m_bytecodeCache;
++    mutable bool m_bytecodeCacheChecked { false };
+ };
+ 
+ inline unsigned CachedScriptSourceProvider::hash() const
+diff -ruN a/Source/WebCore/bindings/js/ScriptBytecodeCache.cpp b/Source/WebCore/bindings/js/ScriptBytecodeCache.cpp
+--- a/Source/WebCore/bindings/js/ScriptBytecodeCache.cpp
++++ b/Source/WebCore/bindings/js/ScriptBytecodeCache.cpp
+@@ -0,0 +1,353 @@
++/*
++ * Copyright (C) 2026 G4 Linux
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHORS ``AS IS'' AND ANY EXPRESS OR
++ * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
++ * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
++ * IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
++ * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
++ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
++ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
++ * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++
++#include "config.h"
++#include "ScriptBytecodeCache.h"
++
++#include "CachedScript.h"
++#include "CommonVM.h"
++#include <JavaScriptCore/CachedBytecode.h>
++#include <JavaScriptCore/JSCBytecodeCacheVersion.h>
++#include <JavaScriptCore/JSLock.h>
++#include <algorithm>
++#include <atomic>
++#include <cstdlib>
++#include <cstring>
++#include <unistd.h>
++#include <wtf/FileHandle.h>
++#include <wtf/FileSystem.h>
++#include <wtf/HexNumber.h>
++#include <wtf/MainThread.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/RunLoop.h>
++#include <wtf/SHA1.h>
++#include <wtf/TZoneMallocInlines.h>
++#include <wtf/WallTime.h>
++#include <wtf/WorkQueue.h>
++#include <wtf/text/MakeString.h>
++
++namespace WebCore {
++
++WTF_MAKE_TZONE_ALLOCATED_IMPL(ScriptBytecodeCache);
++
++namespace {
++
++// Below this a script parses about as fast as its file could be found and read.
++constexpr unsigned minimumSourceLength = 16 * 1024;
++// Compiling has settled when nothing new was compiled for quietTime, or longestWait after the
++// global code ran, whichever comes first.
++constexpr Seconds quietTime = 4_s;
++constexpr Seconds longestWait = 45_s;
++
++// After the payload, so the payload starts at the (page-aligned) start of the mapped file.
++struct Trailer {
++    uint32_t cacheVersion;
++    uint32_t sourceHash;
++    uint32_t sourceLength;
++    uint32_t functionCount;
++    uint64_t payloadSize;
++    char magic[8];
++};
++constexpr char trailerMagic[8] = { 'G', '4', 'j', 's', 'b', 'c', '0', '1' };
++
++struct Config {
++    String root;
++    String directory; // root/<bytecode version>: other versions' files are never read again
++    uint64_t maximumBytes { 64 * 1024 * 1024 };
++};
++
++const Config& config()
++{
++    static NeverDestroyed<Config> config = [] {
++        Config result;
++        const char* root = getenv("WEBKIT_SCRIPT_CACHE_DIR");
++        if (!root || *root != '/')
++            return result;
++        result.root = String::fromUTF8(root);
++        result.directory = FileSystem::pathByAppendingComponent(result.root, makeString(hex(JSC::computeJSCBytecodeCacheVersion(), 8)));
++        if (const char* megabytes = getenv("WEBKIT_SCRIPT_CACHE_SIZE_MB"); megabytes && atoi(megabytes) > 0)
++            result.maximumBytes = static_cast<uint64_t>(atoi(megabytes)) * 1024 * 1024;
++        return result;
++    }();
++    return config;
++}
++
++WorkQueue& diskQueue()
++{
++    static NeverDestroyed<Ref<WorkQueue>> queue = WorkQueue::create("WebCore: script bytecode cache"_s, WorkQueue::QOS::Utility);
++    return queue.get();
++}
++
++bool isVersionDirectoryName(const String& name)
++{
++    if (name.length() != 8)
++        return false;
++    for (unsigned i = 0; i < name.length(); ++i) {
++        if (!isASCIIHexDigit(name[i]))
++            return false;
++    }
++    return true;
++}
++
++// On the disk queue. Keeps the cache under its cap, least recently used first.
++void prune()
++{
++    auto& config = WebCore::config();
++    for (auto& name : FileSystem::listDirectory(config.root)) {
++        auto path = FileSystem::pathByAppendingComponent(config.root, name);
++        if (path != config.directory && isVersionDirectoryName(name))
++            FileSystem::deleteNonEmptyDirectory(path);
++    }
++
++    struct Entry {
++        String path;
++        WallTime time;
++        uint64_t size;
++    };
++    Vector<Entry> entries;
++    uint64_t total = 0;
++    auto now = WallTime::now();
++    for (auto& name : FileSystem::listDirectory(config.directory)) {
++        bool isCache = name.endsWith(".jsbc"_s);
++        bool isTemporary = name.endsWith(".tmp"_s);
++        if (!isCache && !isTemporary)
++            continue;
++        auto path = FileSystem::pathByAppendingComponent(config.directory, name);
++        auto size = FileSystem::fileSize(path);
++        auto time = FileSystem::fileModificationTime(path);
++        if (!size || !time)
++            continue;
++        if (isTemporary) {
++            if (now - *time > 1_h)
++                FileSystem::deleteFile(path);
++            continue;
++        }
++        entries.append({ WTF::move(path), *time, *size });
++        total += *size;
++    }
++    if (total <= config.maximumBytes)
++        return;
++    std::sort(entries.begin(), entries.end(), [](auto& a, auto& b) {
++        return a.time < b.time;
++    });
++    for (auto& entry : entries) {
++        if (total <= config.maximumBytes / 4 * 3)
++            break;
++        if (FileSystem::deleteFile(entry.path))
++            total -= entry.size;
++    }
++}
++
++// On the disk queue. Readers only ever see a whole file: it is written aside and renamed over.
++void writeFile(const String& path, Vector<uint8_t>&& data)
++{
++    static bool pruned;
++    static uint64_t writtenSincePrune;
++    static std::atomic<unsigned> serial;
++
++    auto& config = WebCore::config();
++    FileSystem::makeAllDirectories(config.directory);
++    auto temporaryPath = makeString(path, '.', getpid(), '-', serial++, ".tmp"_s);
++    {
++        auto handle = FileSystem::openFile(temporaryPath, FileSystem::FileOpenMode::Truncate, FileSystem::FileAccessPermission::User);
++        if (!handle)
++            return;
++        auto written = handle.write(data.span());
++        if (!written || *written != data.size()) {
++            handle = { };
++            FileSystem::deleteFile(temporaryPath);
++            return;
++        }
++    }
++    if (!FileSystem::moveFile(temporaryPath, path)) {
++        FileSystem::deleteFile(temporaryPath);
++        return;
++    }
++    writtenSincePrune += data.size();
++    if (!pruned || writtenSincePrune > config.maximumBytes / 8) {
++        pruned = true;
++        writtenSincePrune = 0;
++        prune();
++    }
++}
++
++} // namespace
++
++RefPtr<ScriptBytecodeCache> ScriptBytecodeCache::createIfEnabled(CachedScript& script, const JSC::SourceProvider& provider)
++{
++    auto& config = WebCore::config();
++    if (config.directory.isNull() || !isMainThread())
++        return nullptr;
++    if (script.sessionID().isEphemeral())
++        return nullptr;
++    unsigned length = provider.source().length();
++    if (length < minimumSourceLength)
++        return nullptr;
++    const URL& url = script.response().url();
++    if (!url.protocolIsInHTTPFamily() && !url.protocolIsFile())
++        return nullptr;
++
++    SHA1 sha1;
++    sha1.addUTF8Bytes(url.string());
++    sha1.addUTF8Bytes(provider.sourceType() == JSC::SourceProviderSourceType::Module ? "\nmodule"_s : "\nclassic"_s);
++    auto digest = sha1.computeHexDigest();
++    auto name = makeString(StringView::fromLatin1(digest.data()).left(32), ".jsbc"_s);
++    return adoptRef(*new ScriptBytecodeCache(FileSystem::pathByAppendingComponent(config.directory, name), provider.hash(), length));
++}
++
++ScriptBytecodeCache::ScriptBytecodeCache(String&& path, unsigned sourceHash, unsigned sourceLength)
++    : m_path(WTF::move(path))
++    , m_sourceHash(sourceHash)
++    , m_sourceLength(sourceLength)
++{
++}
++
++RefPtr<JSC::CachedBytecode> ScriptBytecodeCache::load()
++{
++    if (m_state != State::New)
++        return nullptr;
++    m_state = State::Missed;
++
++    auto handle = FileSystem::openFile(m_path, FileSystem::FileOpenMode::Read);
++    if (!handle)
++        return nullptr;
++    auto size = handle.size();
++    if (!size || *size <= sizeof(Trailer) + 64)
++        return nullptr;
++    Trailer trailer;
++    if (!handle.seek(*size - sizeof(Trailer), FileSystem::FileSeekOrigin::Beginning))
++        return nullptr;
++    auto bytesRead = handle.read(std::span<uint8_t> { reinterpret_cast<uint8_t*>(&trailer), sizeof(trailer) });
++    if (!bytesRead || *bytesRead != sizeof(trailer))
++        return nullptr;
++    // A file cut short or from another build is never handed to the decoder (it would be
++    // replaced by this visit's); a script that changed is caught here before JavaScriptCore's
++    // own full comparison of the source.
++    if (memcmp(trailer.magic, trailerMagic, sizeof(trailerMagic)) || trailer.payloadSize + sizeof(Trailer) != *size
++        || trailer.cacheVersion != JSC::computeJSCBytecodeCacheVersion()
++        || trailer.sourceHash != m_sourceHash || trailer.sourceLength != m_sourceLength)
++        return nullptr;
++    auto mappedFile = handle.map(FileSystem::MappedFileMode::Private);
++    if (!mappedFile)
++        return nullptr;
++
++    m_state = State::Loaded;
++    m_cachedFunctions = trailer.functionCount;
++    start();
++    diskQueue().dispatch([path = m_path.isolatedCopy()] {
++        FileSystem::updateFileModificationTime(path);
++    });
++    return JSC::CachedBytecode::create(WTF::move(*mappedFile));
++}
++
++void ScriptBytecodeCache::didGenerate(JSC::DeferredBytecodeCacheGenerator&& generator)
++{
++    if (m_state == State::Generated || m_state == State::Done)
++        return;
++    // The generator holds the code block and the source (so this provider) until finish().
++    m_generator = WTF::move(generator);
++    m_state = State::Generated;
++    start();
++}
++
++void ScriptBytecodeCache::didCompileFunction()
++{
++    if (m_state != State::Loaded && m_state != State::Generated)
++        return;
++    ++m_compiledFunctions;
++    m_lastCompile = MonotonicTime::now();
++}
++
++void ScriptBytecodeCache::start()
++{
++    m_compiledFunctions = 0;
++    m_start = m_lastCompile = MonotonicTime::now();
++    scheduleCheck(quietTime);
++}
++
++void ScriptBytecodeCache::scheduleCheck(Seconds delay)
++{
++    if (m_checkScheduled)
++        return;
++    m_checkScheduled = true;
++    RunLoop::mainSingleton().dispatchAfter(delay, [protectedThis = Ref { *this }] {
++        protectedThis->check();
++    });
++}
++
++void ScriptBytecodeCache::check()
++{
++    m_checkScheduled = false;
++    if (m_state != State::Loaded && m_state != State::Generated)
++        return;
++    auto now = MonotonicTime::now();
++    auto quietFor = now - m_lastCompile;
++    if (quietFor < quietTime && now - m_start < longestWait) {
++        scheduleCheck(std::max(quietTime - quietFor, 100_ms));
++        return;
++    }
++    finish();
++}
++
++void ScriptBytecodeCache::finish()
++{
++    auto state = std::exchange(m_state, State::Done);
++
++    if (state == State::Loaded) {
++        // Written by a visit cut short, or the page has changed what it runs: start again.
++        if (m_compiledFunctions > std::max(32u, m_cachedFunctions / 4)) {
++            diskQueue().dispatch([path = m_path.isolatedCopy()] {
++                FileSystem::deleteFile(path);
++            });
++        }
++        return;
++    }
++    if (state != State::Generated)
++        return;
++
++    RefPtr<JSC::CachedBytecode> bytecode;
++    {
++        auto generator = std::exchange(m_generator, nullptr);
++        JSC::JSLockHolder lock(commonVM());
++        bytecode = generator();
++        // The generator goes with the lock held: it holds a GC handle.
++        generator = nullptr;
++    }
++    if (!bytecode || !bytecode->size())
++        return;
++
++    Trailer trailer { JSC::computeJSCBytecodeCacheVersion(), m_sourceHash, m_sourceLength, m_compiledFunctions, bytecode->size(), { } };
++    memcpy(trailer.magic, trailerMagic, sizeof(trailerMagic));
++    Vector<uint8_t> data;
++    data.reserveInitialCapacity(bytecode->size() + sizeof(trailer));
++    data.append(bytecode->span());
++    data.append(std::span<const uint8_t> { reinterpret_cast<const uint8_t*>(&trailer), sizeof(trailer) });
++    bytecode = nullptr;
++    diskQueue().dispatch([path = m_path.isolatedCopy(), data = WTF::move(data)]() mutable {
++        writeFile(path, WTF::move(data));
++    });
++}
++
++} // namespace WebCore
+diff -ruN a/Source/WebCore/bindings/js/ScriptBytecodeCache.h b/Source/WebCore/bindings/js/ScriptBytecodeCache.h
+--- a/Source/WebCore/bindings/js/ScriptBytecodeCache.h
++++ b/Source/WebCore/bindings/js/ScriptBytecodeCache.h
+@@ -0,0 +1,80 @@
++/*
++ * Copyright (C) 2026 G4 Linux
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHORS ``AS IS'' AND ANY EXPRESS OR
++ * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
++ * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
++ * IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
++ * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
++ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
++ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
++ * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#include <JavaScriptCore/SourceProvider.h>
++#include <wtf/MonotonicTime.h>
++#include <wtf/ThreadSafeRefCounted.h>
++#include <wtf/TZoneMalloc.h>
++#include <wtf/text/WTFString.h>
++
++namespace WebCore {
++
++class CachedScript;
++
++// Bytecode for big external scripts, kept on disk between visits. Parsing and generating
++// bytecode is a large part of a page's script time on an interpreter-only CPU (a PowerPC G4).
++//
++// The first time a script runs, its bytecode is written once the page has stopped compiling it
++// (the global code and every function compiled by then, in one piece). The next time any page
++// runs the script from the same URL, the file is mapped and JavaScriptCore decodes it lazily,
++// after comparing the cached source with the live one. A cached file is only ever read: it is
++// replaced whole (renamed over) when the script changes, and dropped if it turns out to miss
++// many of the functions a page compiles, so the next visit writes a fuller one.
++//
++// Off unless WEBKIT_SCRIPT_CACHE_DIR names a directory; WEBKIT_SCRIPT_CACHE_SIZE_MB caps it
++// (default 64). Nothing is written for ephemeral sessions.
++class ScriptBytecodeCache final : public ThreadSafeRefCounted<ScriptBytecodeCache> {
++    WTF_MAKE_TZONE_ALLOCATED(ScriptBytecodeCache);
++public:
++    static RefPtr<ScriptBytecodeCache> createIfEnabled(CachedScript&, const JSC::SourceProvider&);
++
++    RefPtr<JSC::CachedBytecode> load();
++    void didGenerate(JSC::DeferredBytecodeCacheGenerator&&);
++    void didCompileFunction();
++
++private:
++    ScriptBytecodeCache(String&& path, unsigned sourceHash, unsigned sourceLength);
++
++    void start();
++    void scheduleCheck(Seconds);
++    void check();
++    void finish();
++
++    enum class State : uint8_t { New, Missed, Loaded, Generated, Done };
++
++    String m_path;
++    unsigned m_sourceHash;
++    unsigned m_sourceLength;
++    State m_state { State::New };
++    JSC::DeferredBytecodeCacheGenerator m_generator;
++    unsigned m_cachedFunctions { 0 };
++    unsigned m_compiledFunctions { 0 };
++    MonotonicTime m_start;
++    MonotonicTime m_lastCompile;
++    bool m_checkScheduled { false };
++};
++
++} // namespace WebCore

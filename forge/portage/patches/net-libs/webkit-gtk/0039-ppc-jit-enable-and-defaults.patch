@@ -1,0 +1,33 @@
+JavaScriptCore: let 32-bit PowerPC build the JIT, with the RegExp JIT on and the Baseline JIT off.
+
+ENABLE_JIT stays off on 32-bit PowerPC unless the build asks for it (-DENABLE_JIT=ON with the
+assembly LLInt); then the RegExp JIT is on by default (upstream turns it off on 32-bit) and the
+Baseline JIT off, as it isn't ported yet. (G4 Linux)
+--- a/Source/WTF/wtf/PlatformEnable.h
++++ b/Source/WTF/wtf/PlatformEnable.h
+@@ -730,6 +730,11 @@
+ #if !defined(ENABLE_JIT)
+ #define ENABLE_JIT 1
+ #endif
++#elif CPU(PPC) && OS(LINUX)
++/* 32-bit PowerPC: the JIT (work in progress, G4 Linux) only when the build asks for it. */
++#if !defined(ENABLE_JIT)
++#define ENABLE_JIT 0
++#endif
+ #else
+ /* Disable JIT on all other 32bit architectures. */
+ #undef ENABLE_JIT
+--- a/Source/JavaScriptCore/runtime/OptionsList.h
++++ b/Source/JavaScriptCore/runtime/OptionsList.h
+@@ -85,9 +85,9 @@
+     \
+     v(Bool, useLLInt,  true, Normal, "allows the LLINT to be used if true"_s) \
+     v(Bool, useJIT, jitEnabledByDefault(), Normal, "allows the executable pages to be allocated for JIT and thunks if true"_s) \
+-    v(Bool, useBaselineJIT, true, Normal, "allows the baseline JIT to be used if true"_s) \
++    v(Bool, useBaselineJIT, !isPPC(), Normal, "allows the baseline JIT to be used if true"_s) /* PowerPC: no Baseline JIT yet (G4 Linux) */ \
+     v(Bool, useDFGJIT, true, Normal, "allows the DFG JIT to be used if true"_s) \
+-    v(Bool, useRegExpJIT, jitEnabledByDefault() && is64Bit(), Normal, "allows the RegExp JIT to be used if true"_s) \
++    v(Bool, useRegExpJIT, jitEnabledByDefault() && (is64Bit() || isPPC()), Normal, "allows the RegExp JIT to be used if true"_s) \
+     v(Bool, useDOMJIT, is64Bit(), Normal, "allows the DOMJIT to be used if true"_s) \
+     \
+     v(Bool, reportMustSucceedExecutableAllocations, false, Normal, nullptr) \

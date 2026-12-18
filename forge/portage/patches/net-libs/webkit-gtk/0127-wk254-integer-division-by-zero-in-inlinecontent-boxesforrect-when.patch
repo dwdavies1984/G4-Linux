@@ -1,0 +1,69 @@
+Integer division by zero in InlineContent::boxesForRect() when all line boxes have zero height
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://193386792); WebKit bug 332665.
+Upstream: 11a30115acdb on webkitglib/2.54 = 277895b0a325 (327544@main).
+Port:     as published.
+Code:     WebCore/layout/integration/inline/LayoutIntegrationInlineContent.cpp
+Test:     fast/inline/hit-test-zero-height-lines-crash.html. Included:
+          LayoutTests/fast/inline/hit-test-zero-height-lines-crash-expected.txt,
+          LayoutTests/fast/inline/hit-test-zero-height-lines-crash.html.
+
+---
+ .../fast/inline/hit-test-zero-height-lines-crash-expected.txt       |  2 ++
+ LayoutTests/fast/inline/hit-test-zero-height-lines-crash.html       | 25 +++++++++++++++++++++++++
+ .../layout/integration/inline/LayoutIntegrationInlineContent.cpp    |  2 ++
+ 3 files changed, 29 insertions(+)
+
+diff --git a/LayoutTests/fast/inline/hit-test-zero-height-lines-crash-expected.txt b/LayoutTests/fast/inline/hit-test-zero-height-lines-crash-expected.txt
+new file mode 100644
+index 0000000000..8ae8b144eb
+--- /dev/null
++++ b/LayoutTests/fast/inline/hit-test-zero-height-lines-crash-expected.txt
+@@ -0,0 +1,2 @@
++X
++PASS if no crash or assert.
+diff --git a/LayoutTests/fast/inline/hit-test-zero-height-lines-crash.html b/LayoutTests/fast/inline/hit-test-zero-height-lines-crash.html
+new file mode 100644
+index 0000000000..3da6547b9a
+--- /dev/null
++++ b/LayoutTests/fast/inline/hit-test-zero-height-lines-crash.html
+@@ -0,0 +1,25 @@
++<style>
++body {
++    margin: 0;
++}
++#container {
++    font: 20px/0 Ahem;
++    height: 200px;
++}
++#shifted {
++    display: inline-block;
++    width: 20px;
++    height: 20px;
++    margin-top: 80px;
++    margin-bottom: -100px;
++}
++</style>
++<div id="container">X<br><div id="shifted"></div></div>
++<div>PASS if no crash or assert.</div>
++<script>
++if (window.testRunner)
++    testRunner.dumpAsText();
++document.body.offsetHeight;
++document.elementFromPoint(10, 50);
++document.elementFromPoint(10, 150);
++</script>
+diff --git a/Source/WebCore/layout/integration/inline/LayoutIntegrationInlineContent.cpp b/Source/WebCore/layout/integration/inline/LayoutIntegrationInlineContent.cpp
+index 51bf297770..1d4127dff9 100644
+--- a/Source/WebCore/layout/integration/inline/LayoutIntegrationInlineContent.cpp
++++ b/Source/WebCore/layout/integration/inline/LayoutIntegrationInlineContent.cpp
+@@ -80,6 +80,8 @@ IteratorRange<const InlineDisplay::Box*> InlineContent::boxesForRect(const Layou
+ 
+     auto height = lines.last().lineBoxBottom() - lines.first().lineBoxTop();
+     auto averageLineHeight = height / lines.size();
++    if (averageLineHeight <= 0)
++        return { boxes.begin(), boxes.end() };
+ 
+     auto approximateLine = [&](LayoutUnit y) {
+         y = std::max(y, 0_lu);

@@ -1,4 +1,5 @@
-WebKitGTK 2.52.6 for G4 Linux (big-endian 32-bit PowerPC, Cairo, no JIT, no WebAssembly).
+WebKitGTK 2.52.6 for G4 Linux (big-endian 32-bit PowerPC, Cairo, the LLInt in PowerPC assembly
+with a RegExp JIT, no WebAssembly, no WebGL).
 
 0000         the webkitglib/2.52 branch from the 2.52.6 tag to 94b52db277 (9 Dec 2026):
              109 commits of security and 32-bit fixes, Source/ only, filtered to the
@@ -25,14 +26,56 @@ Nine of the twelve are ported by hand ("-2.52"). Triage of all 258 CVEs in WSA-2
              to its own exported WTF/JSC functions skip the PLT (2744 -> 637 PLT slots), so
              each process that loads it makes ~2100 fewer symbol lookups: starting jsc runs
              3.0M fewer PowerPC instructions (16.7M -> 13.6M). Running scripts gain ~nothing.
-(Tried as 0020 and dropped: building the LLInt with -fno-gcse -fno-crossjumping, as GCC's
+(Tried and dropped: building the C_LOOP LLInt with -fno-gcse -fno-crossjumping, as GCC's
 manual suggests for computed goto, made x86-64 5-9% faster but PowerPC run 1.5-1.9% more
 instructions.)
+0020         C_LOOP: function entry (op_enter) through a lean C function instead of a full
+             slow-path call (scope register, write barrier, taint flag). The PowerPC LLInt (0034)
+             uses the same function.
+0021         big-endian image decoders: JPEGs straight into the frame buffer (JCS_EXT_ARGB), and
+             colour profiles in the right byte order (TYPE_ARGB_8): a ProPhoto orange showed as
+             223,0,41 instead of 255,114,0.
+0022         JPEGs decoded at the size they're shown (libjpeg-turbo DCT scaling, subsampling for
+             Cairo ports). WEBKIT_DISABLE_IMAGE_SUBSAMPLING=1 turns it off.
+0023         images drawn with the cheap filter while the view scrolls, high quality once it
+             stops. WEBKIT_HIGH_QUALITY_IMAGES_WHILE_SCROLLING=1 turns it off.
+0024         scrolling without accelerated compositing: the view's pixels moved on the X server
+             (XCopyArea; GDK 3 only invalidates), only what the page sent redrawn, each clip
+             rectangle drawn on its own, the backing store scrolled in place.
+             WEBKIT_DISABLE_SCROLL_BLIT=1 turns the on-screen copy off.
+0025         big scripts' bytecode kept on disk between visits (WEBKIT_SCRIPT_CACHE_DIR, which
+             Browser sets): written whole once a page has compiled what it needs, mapped and
+             checked against the live source next time.
+0027-0028    TypedArrays stored little-endian on big-endian CPUs, as the web expects (Emscripten
+             output, Octane's Mandreel and zlib), and WebAudio's direct Float32Array use.
+0030-0034a   JavaScriptCore's LLInt in PowerPC assembly: an offlineasm backend for 32-bit
+             PowerPC (SysV), CPU(PPC) defined on ppc32 at last, the assembly LLInt without a
+             MacroAssembler, then speed work (no JIT-only profiling without a JIT, dispatch
+             through a pinned opcode-map base, one-load operand fetches, op_enter as 0020).
+0035         stack traces stop after 128 hidden frames in a row (bound functions): deep recursion
+             that throws at every level was quadratic.
+0036-0040    the RegExp JIT for PowerPC: a MacroAssembler, the JIT infrastructure, YARR's JIT,
+             RegExp JIT on and Baseline JIT off by default, no LLInt profiling until a Baseline
+             JIT exists. JSC_useJIT=false (Browser's menu) turns it off; JSC_useRegExpJIT=false
+             turns off the RegExp JIT alone.
+             Real 12" PowerBook (7447A, 998 MHz), best of 3: SunSpider 6523 ms with the C_LOOP
+             LLInt (0018-0020 and a profile-guided build) -> 5320 ms; Octane 176.4 -> 215.1;
+             regexp-dna 1158 -> 88 ms.
 
 Speed notes (2026-12-18). Tried, but no help, so not added: -O3 (on the whole of
 JavaScriptCore or only the LLInt), and bmalloc instead of glibc malloc (malloc is ~1.5% of
-script time). GCC PGO of the LLInt alone did help on x86-64 (SunSpider 11-14% faster, Octane
-4% on tests it wasn't trained on). It needs a training run between two compiles, which
-distcc can't host as it is, so it isn't here yet. Upstream removed 32-bit JSValues in
-August 2026 (29ceb3c03d), so no later upstream C_LOOP work will reach this build.
+script time). GCC PGO of the C_LOOP LLInt did help (real G4: SunSpider 4% faster, Octane 7%),
+but with the LLInt in assembly there is no C++ interpreter left to train; PGO of the rest of
+JavaScriptCore needs local, not distcc, compiles and is untested. Upstream removed 32-bit
+JSValues in August 2026 (29ceb3c03d), so no later upstream C_LOOP work will reach this build.
 Tools: overlay/.shchk/jsperf (not published).
+
+0100-0199    security backports, after the speed (0020-0029) and JIT (0030+) patches. Inventory and
+             process: docs/park/webkit-security.md; watcher: scripts/security/webkit-watch.py.
+0100-0107    CVE fixes from Safari 27.2/27.3 and WebKitGTK 2.54.3 that reach this build
+             (CVE-2026-145407, -132509, -145416, -145410, -145424, -112702, -132520, -135055),
+             each from its webkitglib/2.54 commit (named in the file's header).
+0110-0151    fixes WebKitGTK picked to webkitglib/2.54 from Apple's Safari branches that have no CVE
+             yet (use-after-free, data races with GC threads, IPC checks), the ones that apply to
+             2.52. Gaps (0108-0109, 0137, 0141-0142) are on purpose. Each header says how it was
+             ported; upstream's test is in the patch (LayoutTests/, JSTests/) where there is one.

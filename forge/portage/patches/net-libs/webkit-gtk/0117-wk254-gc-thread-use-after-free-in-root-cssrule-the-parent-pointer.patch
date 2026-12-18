@@ -1,0 +1,163 @@
+GC-thread use-after-free in root(CSSRule*): the parent-pointer walk races rule teardown
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://186183924); WebKit bug 323067.
+Upstream: 6018820559f8 on webkitglib/2.54 = 9849c73d66ed (316606.618@safari-7625-branch).
+Port:     as published, with fuzz; the CSSStyleSheet::opaqueRootForGCThread() hunk re-placed by hand before the parentStyleSheet() check, as upstream.
+Code:     WebCore/bindings/js/JSCSSRuleCustom.h, WebCore/css/CSSRule.cpp, WebCore/css/CSSRule.h,
+          WebCore/css/CSSStyleRule.cpp, WebCore/css/CSSStyleSheet.cpp
+Test:     fast/css/nested-style-rule-parent-rule-after-parent-gc.html. Included:
+          LayoutTests/fast/css/nested-style-rule-parent-rule-after-parent-gc-expected.txt,
+          LayoutTests/fast/css/nested-style-rule-parent-rule-after-parent-gc.html.
+
+---
+ .../css/nested-style-rule-parent-rule-after-parent-gc-expected.txt   |  1 +
+ .../fast/css/nested-style-rule-parent-rule-after-parent-gc.html      | 24 ++++++++++++++++++++++++
+ Source/WebCore/bindings/js/JSCSSRuleCustom.h                         |  9 +++++----
+ Source/WebCore/css/CSSRule.cpp                                       |  1 +
+ Source/WebCore/css/CSSRule.h                                         |  6 ++++++
+ Source/WebCore/css/CSSStyleRule.cpp                                  |  5 +++++
+ Source/WebCore/css/CSSStyleSheet.cpp                                 |  1 +
+ 7 files changed, 43 insertions(+), 4 deletions(-)
+
+diff --git a/LayoutTests/fast/css/nested-style-rule-parent-rule-after-parent-gc-expected.txt b/LayoutTests/fast/css/nested-style-rule-parent-rule-after-parent-gc-expected.txt
+new file mode 100644
+index 0000000000..7ef22e9a43
+--- /dev/null
++++ b/LayoutTests/fast/css/nested-style-rule-parent-rule-after-parent-gc-expected.txt
+@@ -0,0 +1 @@
++PASS
+diff --git a/LayoutTests/fast/css/nested-style-rule-parent-rule-after-parent-gc.html b/LayoutTests/fast/css/nested-style-rule-parent-rule-after-parent-gc.html
+new file mode 100644
+index 0000000000..b79c2e2e16
+--- /dev/null
++++ b/LayoutTests/fast/css/nested-style-rule-parent-rule-after-parent-gc.html
+@@ -0,0 +1,24 @@
++<!DOCTYPE html>
++<html>
++<body>
++<script>
++if (window.testRunner)
++    testRunner.dumpAsText();
++
++const style = document.createElement("style");
++document.head.appendChild(style);
++const sheet = style.sheet;
++sheet.insertRule(".outer { color: red; & .nested { color: blue; } }", 0);
++
++let nestedRules = sheet.cssRules[0].cssRules;
++sheet.deleteRule(0);
++GCController.collect();
++
++const nested = nestedRules[0];
++nestedRules = null;
++GCController.collect();
++
++document.write(nested.parentRule === null ? "PASS" : "FAIL: parentRule is " + nested.parentRule);
++</script>
++</body>
++</html>
+diff --git a/Source/WebCore/bindings/js/JSCSSRuleCustom.h b/Source/WebCore/bindings/js/JSCSSRuleCustom.h
+index fad7be898a..39a6c7a176 100644
+--- a/Source/WebCore/bindings/js/JSCSSRuleCustom.h
++++ b/Source/WebCore/bindings/js/JSCSSRuleCustom.h
+@@ -35,10 +35,11 @@ WebCoreOpaqueRoot root(StyleSheet*);
+ 
+ inline WebCoreOpaqueRoot root(CSSRule* rule)
+ {
+-    if (rule->parentRule())
+-        return root(rule->parentRule());
+-    if (rule->parentStyleSheet())
+-        return root(rule->parentStyleSheet());
++    Locker locker { rule->opaqueRootLockForGC() };
++    if (SUPPRESS_UNCOUNTED_LOCAL auto* parentRule = rule->parentRule())
++        return root(parentRule);
++    if (SUPPRESS_UNCOUNTED_LOCAL auto* parentStyleSheet = rule->parentStyleSheet())
++        return root(parentStyleSheet);
+     return WebCoreOpaqueRoot { rule };
+ }
+ 
+diff --git a/Source/WebCore/css/CSSRule.cpp b/Source/WebCore/css/CSSRule.cpp
+index 8c14fbea25..233aef831d 100644
+--- a/Source/WebCore/css/CSSRule.cpp
++++ b/Source/WebCore/css/CSSRule.cpp
+@@ -34,6 +34,7 @@ namespace WebCore {
+ struct SameSizeAsCSSRule : public RefCountedAndCanMakeWeakPtr<SameSizeAsCSSRule> {
+     virtual ~SameSizeAsCSSRule();
+     unsigned char bitfields;
++    Lock opaqueRootLockForGC;
+     void* pointerUnion;
+ };
+ 
+diff --git a/Source/WebCore/css/CSSRule.h b/Source/WebCore/css/CSSRule.h
+index 06f3dbda4f..111bf61fd0 100644
+--- a/Source/WebCore/css/CSSRule.h
++++ b/Source/WebCore/css/CSSRule.h
+@@ -24,6 +24,7 @@
+ 
+ #include <WebCore/CSSParserEnum.h>
+ #include <WebCore/StyleRuleType.h>
++#include <wtf/Lock.h>
+ #include <wtf/RefCountedAndCanMakeWeakPtr.h>
+ #include <wtf/TypeCasts.h>
+ 
+@@ -64,6 +65,8 @@ public:
+     virtual void getChildStyleSheets(HashSet<Ref<CSSStyleSheet>>&) { }
+ 
+     WEBCORE_EXPORT ExceptionOr<void> setCssText(const String&);
++    Lock& opaqueRootLockForGC() const { return m_opaqueRootLockForGC; }
++
+ 
+ protected:
+     explicit CSSRule(CSSStyleSheet*);
+@@ -76,6 +79,7 @@ protected:
+ private:
+     mutable unsigned char m_hasCachedSelectorText : 1;
+     unsigned char m_parentIsRule : 1;
++    mutable Lock m_opaqueRootLockForGC;
+     union {
+         CSSRule* m_parentRule;
+         CSSStyleSheet* m_parentStyleSheet;
+@@ -91,12 +95,14 @@ inline CSSRule::CSSRule(CSSStyleSheet* parent)
+ 
+ inline void CSSRule::setParentStyleSheet(CSSStyleSheet* styleSheet)
+ {
++    Locker locker { m_opaqueRootLockForGC };
+     m_parentIsRule = false;
+     m_parentStyleSheet = styleSheet;
+ }
+ 
+ inline void CSSRule::setParentRule(CSSRule* rule)
+ {
++    Locker locker { m_opaqueRootLockForGC };
+     m_parentIsRule = true;
+     m_parentRule = rule;
+ }
+diff --git a/Source/WebCore/css/CSSStyleRule.cpp b/Source/WebCore/css/CSSStyleRule.cpp
+index 3c99a72dec..84e387e54f 100644
+--- a/Source/WebCore/css/CSSStyleRule.cpp
++++ b/Source/WebCore/css/CSSStyleRule.cpp
+@@ -69,6 +69,11 @@ CSSStyleRule::~CSSStyleRule()
+     if (m_propertiesCSSOMWrapper)
+         m_propertiesCSSOMWrapper->clearParentRule();
+ 
++    for (auto& wrapper : m_childRuleCSSOMWrappers) {
++        if (wrapper)
++            wrapper->setParentRule(nullptr);
++    }
++
+     if (hasCachedSelectorText()) {
+         selectorTextCache().remove(this);
+         setHasCachedSelectorText(false);
+diff --git a/Source/WebCore/css/CSSStyleSheet.cpp b/Source/WebCore/css/CSSStyleSheet.cpp
+index 18dd649d11..44c68b4fa1 100644
+--- a/Source/WebCore/css/CSSStyleSheet.cpp
++++ b/Source/WebCore/css/CSSStyleSheet.cpp
+@@ -289,6 +289,7 @@ WebCoreOpaqueRoot CSSStyleSheet::opaqueRootForGCThread()
+     if (m_ownerNode)
+         return root(m_ownerNode.get());
+     if (auto* ownerRule = m_ownerRule.get()) {
++        Locker ruleLocker { ownerRule->opaqueRootLockForGC() };
+         if (auto* parentSheet = ownerRule->parentStyleSheet())
+             return parentSheet->opaqueRootForGCThread();
+     }

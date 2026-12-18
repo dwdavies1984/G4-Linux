@@ -1,0 +1,108 @@
+JavaScriptCore: the YARR regexp JIT on 32-bit PowerPC.
+
+YARR's registers and prologue for PowerPC, and character compares that load two or four
+characters at once now build their constants in memory order on big-endian machines. With this,
+every regexp test in JSTests/stress and test262 (RegExp, String.prototype match, matchAll,
+replace, replaceAll, split, search: 2382 tests) gives the same results as YARR's interpreter;
+regexp-dna runs 32 times faster. (G4 Linux)
+--- a/Source/JavaScriptCore/yarr/YarrJIT.cpp
++++ b/Source/JavaScriptCore/yarr/YarrJIT.cpp
+@@ -2287,6 +2287,23 @@
+                 return (m_charSize == CharSize::Char8 ? 8 : 16) * positionInLoad;
+             };
+ 
++            // The characters are packed first-in-the-low-bits, the order in which a little-endian
++            // load reads them. A big-endian load reads the first character into the high bits,
++            // so reverse the order of the count characters for the comparison. (G4 Linux)
++            auto inLoadOrder = [&] (uint64_t packed, unsigned count) -> uint64_t {
++#if CPU(BIG_ENDIAN)
++                unsigned bits = m_charSize == CharSize::Char8 ? 8 : 16;
++                uint64_t mask = (1ULL << bits) - 1;
++                uint64_t result = 0;
++                for (unsigned i = 0; i < count; ++i)
++                    result |= ((packed >> (i * bits)) & mask) << ((count - 1 - i) * bits);
++                return result;
++#else
++                UNUSED_PARAM(count);
++                return packed;
++#endif
++            };
++
+             char32_t currentCharacter { 0 };
+             uint64_t allCharacters { 0 };
+             uint64_t caseMask { 0 };
+@@ -2383,11 +2400,11 @@
+                     break;
+                 case 2: {
+                     ASSERT(~ignoredCharsMask);
+-                    check2(checkedOffset - startPosition, allCharacters & 0xffff, caseMask & 0xffff, *matchTargetForFinalComparison);
++                    check2(checkedOffset - startPosition, inLoadOrder(allCharacters & 0xffff, 2), inLoadOrder(caseMask & 0xffff, 2), *matchTargetForFinalComparison);
+                     break;
+                 }
+                 case 4: {
+-                    check4(checkedOffset - startPosition, allCharacters & 0xffffffff, caseMask & 0xffffffff, ignoredCharsMask, *matchTargetForFinalComparison);
++                    check4(checkedOffset - startPosition, inLoadOrder(allCharacters & 0xffffffff, 4), inLoadOrder(caseMask & 0xffffffff, 4), inLoadOrder(ignoredCharsMask & 0xffffffff, 4), *matchTargetForFinalComparison);
+                     break;
+                 }
+ #if CPU(X86_64) || CPU(ARM64) || CPU(RISCV64)
+@@ -2440,7 +2457,7 @@
+                     break;
+                 case 2: {
+                     ASSERT(~ignoredCharsMask);
+-                    check2(checkedOffset - startPosition, allCharacters & 0xffffffff, caseMask & 0xffffffff, *matchTargetForFinalComparison);
++                    check2(checkedOffset - startPosition, inLoadOrder(allCharacters & 0xffffffff, 2), inLoadOrder(caseMask & 0xffffffff, 2), *matchTargetForFinalComparison);
+                     break;
+                 }
+ #if CPU(X86_64) || CPU(ARM64) || CPU(RISCV64)
+@@ -5086,13 +5103,15 @@
+         registers.add(ARMRegisters::r8, IgnoreVectors);
+         registers.add(ARMRegisters::r10, IgnoreVectors);
+ #elif CPU(RISCV64)
++#elif CPU(PPC)
++        registers.add(PPCRegisters::r14, IgnoreVectors);
+ #endif
+         return registers;
+     }
+ 
+     void generateEnter()
+     {
+-#if CPU(X86_64) || CPU(ARM_THUMB2) || CPU(RISCV64)
++#if CPU(X86_64) || CPU(ARM_THUMB2) || CPU(RISCV64) || CPU(PPC)
+         m_jit.emitFunctionPrologue();
+ #elif CPU(ARM64)
+         // JITCage code is doing prologue and epilogue in thunk.
+@@ -5135,7 +5154,7 @@
+ #endif
+ 
+         m_jit.emitRestoreCalleeSavesFor(&m_calleeSaves);
+-#if CPU(X86_64) || CPU(ARM_THUMB2) || CPU(RISCV64)
++#if CPU(X86_64) || CPU(ARM_THUMB2) || CPU(RISCV64) || CPU(PPC)
+         m_jit.emitFunctionEpilogue();
+ #elif CPU(ARM64)
+         // JITCage code is doing prologue and epilogue in thunk.
+--- a/Source/JavaScriptCore/yarr/YarrJITRegisters.h
++++ b/Source/JavaScriptCore/yarr/YarrJITRegisters.h
+@@ -58,6 +58,23 @@
+     static constexpr GPRReg returnRegister = ARMRegisters::r0;
+     static constexpr GPRReg returnRegister2 = ARMRegisters::r1;
+ 
++#elif CPU(PPC)
++    // Arguments in r3-r7; r0, r11 and r12 belong to MacroAssemblerPPC.
++    static constexpr GPRReg input = PPCRegisters::r3;
++    static constexpr GPRReg index = PPCRegisters::r4;
++    static constexpr GPRReg length = PPCRegisters::r5;
++    static constexpr GPRReg output = PPCRegisters::r6;
++    static constexpr GPRReg matchingContext = PPCRegisters::r7;
++    static constexpr GPRReg freelistRegister = InvalidGPRReg;
++
++    static constexpr GPRReg regT0 = PPCRegisters::r8;
++    static constexpr GPRReg regT1 = PPCRegisters::r9;
++    static constexpr GPRReg regT2 = PPCRegisters::r10;
++    static constexpr GPRReg initialStart = PPCRegisters::r14; // callee-saved: saved by the prologue
++
++    static constexpr GPRReg returnRegister = PPCRegisters::r3;
++    static constexpr GPRReg returnRegister2 = PPCRegisters::r4;
++
+ #elif CPU(ARM64)
+     // Argument registers
+     static constexpr GPRReg input = ARM64Registers::x0;

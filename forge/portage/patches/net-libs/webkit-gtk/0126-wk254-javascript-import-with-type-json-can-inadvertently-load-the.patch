@@ -1,0 +1,110 @@
+JavaScript `import ... with { type: "json" }` can inadvertently load the JSON as JavaScript
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://185554166); WebKit bug 322522.
+Upstream: 9715f4680a3e on webkitglib/2.54 = 31a745bd5afe (316606.534@safari-7625-branch).
+Port:     as published, with fuzz; 2.52 holds the CachedScript by reference, so the new error message reads cachedScript.response().
+Code:     WebCore/bindings/js/ScriptModuleLoader.cpp
+Test:     imported/w3c/web-platform-tests/html/semantics/scripting-1/the-script-element/json-module/invalid-content-type.any.js.
+          Included:
+          LayoutTests/imported/w3c/web-platform-tests/html/semantics/scripting-1/the-script-element/json-module/should-not-be-loaded.js.
+
+---
+ .../the-script-element/json-module/should-not-be-loaded.js      |  1 +
+ Source/WebCore/bindings/js/ScriptModuleLoader.cpp               | 65 ++++++++++++++++++++++-------
+ 2 files changed, 52 insertions(+), 14 deletions(-)
+
+diff --git a/LayoutTests/imported/w3c/web-platform-tests/html/semantics/scripting-1/the-script-element/json-module/should-not-be-loaded.js b/LayoutTests/imported/w3c/web-platform-tests/html/semantics/scripting-1/the-script-element/json-module/should-not-be-loaded.js
+new file mode 100644
+index 0000000000..ae3e2979ac
+--- /dev/null
++++ b/LayoutTests/imported/w3c/web-platform-tests/html/semantics/scripting-1/the-script-element/json-module/should-not-be-loaded.js
+@@ -0,0 +1 @@
++export default "SHOULD NOT BE LOADED";
+diff --git a/Source/WebCore/bindings/js/ScriptModuleLoader.cpp b/Source/WebCore/bindings/js/ScriptModuleLoader.cpp
+index 4cd1fd920c..355b66898c 100644
+--- a/Source/WebCore/bindings/js/ScriptModuleLoader.cpp
++++ b/Source/WebCore/bindings/js/ScriptModuleLoader.cpp
+@@ -501,15 +501,34 @@ void ScriptModuleLoader::notifyFinished(ModuleScriptLoader& moduleScriptLoader,
+ 
+         ModuleType type = ModuleType::Invalid;
+         auto mimeType = cachedScript.response().mimeType();
+-        if (MIMETypeRegistry::isSupportedJavaScriptMIMEType(mimeType))
+-            type = ModuleType::JavaScript;
++        auto requestedType = loader.parameters() ? loader.parameters()->type() : JSC::ScriptFetchParameters::Type::None;
++
++        switch (requestedType) {
++        case JSC::ScriptFetchParameters::Type::JSON:
++            if (MIMETypeRegistry::isSupportedJSONMIMEType(mimeType)) {
++                type = ModuleType::JSON;
++                break;
++            }
++
++            rejectWithFetchError(*context, WTF::move(promise), ExceptionCode::TypeError, makeString('\'', cachedScript.response().mimeType(), "' is not a valid JSON MIME type for module script."_s));
++            return;
++
++        // FIXME: figure out if we need to harden checks for these types too.
++        case JSC::ScriptFetchParameters::Type::JavaScript:
++        case JSC::ScriptFetchParameters::Type::WebAssembly:
++        case JSC::ScriptFetchParameters::Type::None:
+ #if ENABLE(WEBASSEMBLY)
+-        else if (context->settingsValues().webAssemblyESMIntegrationEnabled && MIMETypeRegistry::isSupportedWebAssemblyMIMEType(mimeType))
+-            type = ModuleType::WebAssembly;
++            if (context->settingsValues().webAssemblyESMIntegrationEnabled && MIMETypeRegistry::isSupportedWebAssemblyMIMEType(mimeType)) {
++                type = ModuleType::WebAssembly;
++                break;
++            }
+ #endif
+-        else if (loader.parameters() && loader.parameters()->type() == JSC::ScriptFetchParameters::JSON && MIMETypeRegistry::isSupportedJSONMIMEType(mimeType))
+-            type = ModuleType::JSON;
+-        else {
++
++            if (MIMETypeRegistry::isSupportedJavaScriptMIMEType(mimeType)) {
++                type = ModuleType::JavaScript;
++                break;
++            }
++
+             // https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-single-module-script
+             // The result of extracting a MIME type from response's header list (ignoring parameters) is not a JavaScript MIME type.
+             // For historical reasons, fetching a classic script does not include MIME type checking. In contrast, module scripts will fail to load if they are not of a correct MIME type.
+@@ -571,15 +590,33 @@ void ScriptModuleLoader::notifyFinished(ModuleScriptLoader& moduleScriptLoader,
+ 
+         ModuleType type = ModuleType::Invalid;
+         auto mimeType = loader.responseMIMEType();
+-        if (MIMETypeRegistry::isSupportedJavaScriptMIMEType(mimeType))
+-            type = ModuleType::JavaScript;
++        auto requestedType = loader.parameters() ? loader.parameters()->type() : JSC::ScriptFetchParameters::Type::None;
++
++        switch (requestedType) {
++        case JSC::ScriptFetchParameters::Type::JSON:
++            if (MIMETypeRegistry::isSupportedJSONMIMEType(mimeType)) {
++                type = ModuleType::JSON;
++                break;
++            }
++
++            rejectWithFetchError(*context, WTF::move(promise), ExceptionCode::TypeError, makeString('\'', loader.responseMIMEType(), "' is not a valid JSON MIME type for module script."_s));
++            return;
++
++        case JSC::ScriptFetchParameters::Type::JavaScript:
++        case JSC::ScriptFetchParameters::Type::WebAssembly:
++        case JSC::ScriptFetchParameters::Type::None:
+ #if ENABLE(WEBASSEMBLY)
+-        else if (context->settingsValues().webAssemblyESMIntegrationEnabled && MIMETypeRegistry::isSupportedWebAssemblyMIMEType(mimeType))
+-            type = ModuleType::WebAssembly;
++            if (context->settingsValues().webAssemblyESMIntegrationEnabled && MIMETypeRegistry::isSupportedWebAssemblyMIMEType(mimeType)) {
++                type = ModuleType::WebAssembly;
++                break;
++            }
+ #endif
+-        else if (loader.parameters() && loader.parameters()->type() == JSC::ScriptFetchParameters::JSON && MIMETypeRegistry::isSupportedJSONMIMEType(mimeType))
+-            type = ModuleType::JSON;
+-        else {
++
++            if (MIMETypeRegistry::isSupportedJavaScriptMIMEType(mimeType)) {
++                type = ModuleType::JavaScript;
++                break;
++            }
++
+             // https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-single-module-script
+             // The result of extracting a MIME type from response's header list (ignoring parameters) is not a JavaScript MIME type.
+             // For historical reasons, fetching a classic script does not include MIME type checking. In contrast, module scripts will fail to load if they are not of a correct MIME type.

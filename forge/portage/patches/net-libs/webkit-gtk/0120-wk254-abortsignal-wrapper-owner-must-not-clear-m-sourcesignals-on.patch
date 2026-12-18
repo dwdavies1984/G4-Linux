@@ -1,0 +1,139 @@
+AbortSignal wrapper owner must not clear m_sourceSignals on GC marker threads
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://187387675); WebKit bug 325089.
+Upstream: 7f4db1177091 on webkitglib/2.54 = 21e90e34bba1 (316606.780@safari-7625-branch).
+Port:     as published.
+Code:     WTF/wtf/WeakListHashSet.h, WebCore/bindings/js/JSAbortSignalCustom.cpp
+Test:     Tools/TestWebKitAPI/Tests/WTF/WeakPtr.cpp;
+          fast/dom/abort-signal-any-source-signals-gc.html. Included:
+          LayoutTests/fast/dom/abort-signal-any-source-signals-gc-expected.txt,
+          LayoutTests/fast/dom/abort-signal-any-source-signals-gc.html.
+
+---
+ .../fast/dom/abort-signal-any-source-signals-gc-expected.txt    | 10 ++++++
+ LayoutTests/fast/dom/abort-signal-any-source-signals-gc.html    | 54 +++++++++++++++++++++++++++++
+ Source/WTF/wtf/WeakListHashSet.h                                | 11 ++++++
+ Source/WebCore/bindings/js/JSAbortSignalCustom.cpp              |  4 ++-
+ 4 files changed, 78 insertions(+), 1 deletion(-)
+
+diff --git a/LayoutTests/fast/dom/abort-signal-any-source-signals-gc-expected.txt b/LayoutTests/fast/dom/abort-signal-any-source-signals-gc-expected.txt
+new file mode 100644
+index 0000000000..44ef41ff95
+--- /dev/null
++++ b/LayoutTests/fast/dom/abort-signal-any-source-signals-gc-expected.txt
+@@ -0,0 +1,10 @@
++Dependent signals created by AbortSignal.any() must survive the GC's parallel weak-sets pass once all of their source signals have been collected. JSAbortSignalOwner::isReachableFromOpaqueRoots() inspects AbortSignal::m_sourceSignals on every GC marker thread, so inspecting it must not free it.
++
++On success, you will see a series of "PASS" messages, followed by "TEST COMPLETE".
++
++
++PASS No crash.
++PASS successfullyParsed is true
++
++TEST COMPLETE
++
+diff --git a/LayoutTests/fast/dom/abort-signal-any-source-signals-gc.html b/LayoutTests/fast/dom/abort-signal-any-source-signals-gc.html
+new file mode 100644
+index 0000000000..63ed486086
+--- /dev/null
++++ b/LayoutTests/fast/dom/abort-signal-any-source-signals-gc.html
+@@ -0,0 +1,54 @@
++<!DOCTYPE html>
++<html>
++<body>
++<script src="../../resources/js-test.js"></script>
++<script>
++description("Dependent signals created by AbortSignal.any() must survive the GC's parallel weak-sets pass once all of their source signals have been collected. JSAbortSignalOwner::isReachableFromOpaqueRoots() inspects AbortSignal::m_sourceSignals on every GC marker thread, so inspecting it must not free it.");
++jsTestIsAsync = true;
++
++const worldCount = 4;
++let dependents = [];
++
++function makeDependents() {
++    let controller = new AbortController();
++    for (let i = 0; i < 8; ++i) {
++        let dependent = AbortSignal.any([controller.signal]);
++        dependent.addEventListener("abort", function () { });
++        dependents.push(dependent);
++        document.dispatchEvent(new MouseEvent("ferry", { relatedTarget: dependent }));
++    }
++}
++
++function step(round) {
++    if (round >= 10) {
++        testPassed("No crash.");
++        finishJSTest();
++        return;
++    }
++    makeDependents();
++    gc();
++    dependents = [];
++    gc();
++    setTimeout(() => step(round + 1), 0);
++}
++
++function runTest() {
++    for (let world = 1; world <= worldCount; ++world) {
++        testRunner.evaluateScriptInIsolatedWorld(world, `
++            document.addEventListener("ferry", function (event) {
++                if (event.relatedTarget)
++                    event.relatedTarget.addEventListener("abort", function () { });
++            });
++        `);
++    }
++    step(0);
++}
++
++if (!window.testRunner || !testRunner.evaluateScriptInIsolatedWorld) {
++    testFailed("Requires testRunner.evaluateScriptInIsolatedWorld().");
++    finishJSTest();
++} else
++    runTest();
++</script>
++</body>
++</html>
+diff --git a/Source/WTF/wtf/WeakListHashSet.h b/Source/WTF/wtf/WeakListHashSet.h
+index a889d95af3..4857b92d15 100644
+--- a/Source/WTF/wtf/WeakListHashSet.h
++++ b/Source/WTF/wtf/WeakListHashSet.h
+@@ -297,6 +297,9 @@ public:
+ 
+     unsigned capacity() const { return m_set.capacity(); }
+ 
++    // Reclaims null references as a side effect, so this must not be called concurrently. Callers
++    // that may race with each other (e.g. GC marker threads) must use
++    // isEmptyIgnoringNullReferencesWithoutCleanup() instead.
+     bool isEmptyIgnoringNullReferences() const
+     {
+         if (m_set.isEmpty())
+@@ -308,6 +311,14 @@ public:
+         return onlyContainsNullReferences;
+     }
+ 
++    bool isEmptyIgnoringNullReferencesWithoutCleanup() const
++    {
++        if (m_set.isEmpty())
++            return true;
++
++        return begin() == end();
++    }
++
+     bool hasNullReferences() const
+     {
+         unsigned count = 0;
+diff --git a/Source/WebCore/bindings/js/JSAbortSignalCustom.cpp b/Source/WebCore/bindings/js/JSAbortSignalCustom.cpp
+index 801d60ee76..ffba2ce1f6 100644
+--- a/Source/WebCore/bindings/js/JSAbortSignalCustom.cpp
++++ b/Source/WebCore/bindings/js/JSAbortSignalCustom.cpp
+@@ -49,7 +49,9 @@ bool JSAbortSignalOwner::isReachableFromOpaqueRoots(JSC::Handle<JSC::Unknown> ha
+             return true;
+         }
+         if (abortSignal.isDependent()) {
+-            if (!abortSignal.sourceSignals().isEmptyIgnoringNullReferences()) {
++            // Called on parallel GC marker threads, so this must not mutate the set.
++            bool hasSourceSignals = !abortSignal.sourceSignals().isEmptyIgnoringNullReferencesWithoutCleanup();
++            if (hasSourceSignals) {
+                 if (reason) [[unlikely]]
+                     *reason = "Has Source Signals And Abort Event Listener"_s;
+                 return true;

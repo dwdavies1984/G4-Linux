@@ -1,0 +1,240 @@
+Cross-thread use-after-free of AudioWorkletMessagingProxy in AudioWorkletGlobalScope::registerProc
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://177928031); WebKit bug 319541.
+Upstream: beae4c2426f2 on webkitglib/2.54 = 3b7541f4fce8 (316606.605@safari-7625-branch).
+Port:     as published, with context fuzz; plus registerProcessor() in AudioWorkletGlobalScope.cpp holds
+          the proxy in a RefPtr, as 2.54 already does (2.52 still took a raw pointer).
+Code:     WebCore/Modules/webaudio/AudioWorkletMessagingProxy.cpp,
+          WebCore/Modules/webaudio/AudioWorkletMessagingProxy.h,
+          WebCore/Modules/webaudio/AudioWorkletThread.cpp,
+          WebCore/Modules/webaudio/AudioWorkletThread.h, WebCore/worklets/Worklet.cpp,
+          WebCore/worklets/WorkletGlobalScopeProxy.h
+Test:     webaudio/crashtest/audioworklet-register-processor-after-gc-crash.html. Included:
+          LayoutTests/webaudio/crashtest/audioworklet-register-processor-after-gc-crash-expected.txt,
+          LayoutTests/webaudio/crashtest/audioworklet-register-processor-after-gc-crash.html.
+
+---
+ .../audioworklet-register-processor-after-gc-crash-expected.txt |  1 +
+ .../audioworklet-register-processor-after-gc-crash.html         | 57 +++++++++++++++++++++++++++++
+ Source/WebCore/Modules/webaudio/AudioWorkletGlobalScope.cpp     |  2 +-
+ Source/WebCore/Modules/webaudio/AudioWorkletMessagingProxy.cpp  |  7 ++++
+ Source/WebCore/Modules/webaudio/AudioWorkletMessagingProxy.h    |  2 +
+ Source/WebCore/Modules/webaudio/AudioWorkletThread.cpp          |  8 ++++
+ Source/WebCore/Modules/webaudio/AudioWorkletThread.h            |  5 ++-
+ Source/WebCore/worklets/Worklet.cpp                             | 12 +++++-
+ Source/WebCore/worklets/WorkletGlobalScopeProxy.h               |  4 +-
+ 9 files changed, 93 insertions(+), 5 deletions(-)
+
+diff --git a/LayoutTests/webaudio/crashtest/audioworklet-register-processor-after-gc-crash-expected.txt b/LayoutTests/webaudio/crashtest/audioworklet-register-processor-after-gc-crash-expected.txt
+new file mode 100644
+index 0000000000..654ddf7f17
+--- /dev/null
++++ b/LayoutTests/webaudio/crashtest/audioworklet-register-processor-after-gc-crash-expected.txt
+@@ -0,0 +1 @@
++This test passes if it does not crash.
+diff --git a/LayoutTests/webaudio/crashtest/audioworklet-register-processor-after-gc-crash.html b/LayoutTests/webaudio/crashtest/audioworklet-register-processor-after-gc-crash.html
+new file mode 100644
+index 0000000000..0f343d04ab
+--- /dev/null
++++ b/LayoutTests/webaudio/crashtest/audioworklet-register-processor-after-gc-crash.html
+@@ -0,0 +1,57 @@
++<!DOCTYPE html>
++<html>
++<body>
++<p>This test passes if it does not crash.</p>
++<script>
++if (window.testRunner) {
++    testRunner.dumpAsText();
++    testRunner.waitUntilDone();
++}
++
++const workletSource = `
++    let counter = 0;
++    class Trigger extends AudioWorkletProcessor {
++        constructor() {
++            super();
++            this.port.onmessage = () => {
++                for (let i = 0; i < 2000; ++i) {
++                    try {
++                        class Late extends AudioWorkletProcessor { process() { return false; } }
++                        registerProcessor('late-' + (counter++), Late);
++                    } catch { return; }
++                }
++            };
++        }
++        process() { return false; }
++    }
++    registerProcessor('trigger', Trigger);
++`;
++const workletURL = URL.createObjectURL(new Blob([workletSource], { type: 'application/javascript' }));
++
++function gc() { if (window.GCController) GCController.collect(); }
++
++async function iteration()
++{
++    let context = new OfflineAudioContext(1, 128, 44100);
++    await context.audioWorklet.addModule(workletURL);
++    let node = new AudioWorkletNode(context, 'trigger', { numberOfInputs: 1, numberOfOutputs: 0 });
++    await context.startRendering();
++    node.port.postMessage(0);
++    await new Promise(r => setTimeout(r, 0));
++    await new Promise(r => setTimeout(r, 0));
++    context = null;
++    node = null;
++    gc();
++    await new Promise(r => setTimeout(r, 0));
++    gc();
++}
++
++(async () => {
++    for (let i = 0; i < 100; ++i)
++        await iteration();
++    if (window.testRunner)
++        testRunner.notifyDone();
++})();
++</script>
++</body>
++</html>
+diff --git a/Source/WebCore/Modules/webaudio/AudioWorkletGlobalScope.cpp b/Source/WebCore/Modules/webaudio/AudioWorkletGlobalScope.cpp
+index ab4105d508..363af69f24 100644
+--- a/Source/WebCore/Modules/webaudio/AudioWorkletGlobalScope.cpp
++++ b/Source/WebCore/Modules/webaudio/AudioWorkletGlobalScope.cpp
+@@ -124,7 +124,7 @@ ExceptionOr<void> AudioWorkletGlobalScope::registerProcessor(String&& name, Ref<
+     if (!addResult.isNewEntry)
+         return Exception { ExceptionCode::NotSupportedError, "A processor was already registered with this name"_s };
+ 
+-    auto* messagingProxy = thread()->messagingProxy();
++    RefPtr messagingProxy = thread()->messagingProxy();
+     if (!messagingProxy)
+         return Exception { ExceptionCode::InvalidStateError };
+ 
+diff --git a/Source/WebCore/Modules/webaudio/AudioWorkletMessagingProxy.cpp b/Source/WebCore/Modules/webaudio/AudioWorkletMessagingProxy.cpp
+index fd7d4284ab..64c07fba1f 100644
+--- a/Source/WebCore/Modules/webaudio/AudioWorkletMessagingProxy.cpp
++++ b/Source/WebCore/Modules/webaudio/AudioWorkletMessagingProxy.cpp
+@@ -78,7 +78,14 @@ AudioWorkletMessagingProxy::AudioWorkletMessagingProxy(AudioWorklet& worklet)
+ 
+ AudioWorkletMessagingProxy::~AudioWorkletMessagingProxy()
+ {
++    ASSERT(isMainThread());
++
+     m_workletThread->stop();
++}
++
++void AudioWorkletMessagingProxy::detachFromThread()
++{
++    ASSERT(isMainThread());
+     m_workletThread->clearProxies();
+ }
+ 
+diff --git a/Source/WebCore/Modules/webaudio/AudioWorkletMessagingProxy.h b/Source/WebCore/Modules/webaudio/AudioWorkletMessagingProxy.h
+index 7fb2669182..dec8434c5f 100644
+--- a/Source/WebCore/Modules/webaudio/AudioWorkletMessagingProxy.h
++++ b/Source/WebCore/Modules/webaudio/AudioWorkletMessagingProxy.h
+@@ -52,6 +52,8 @@ public:
+     // This method is used in the main thread to post task back to the worklet thread.
+     bool postTaskForModeToWorkletGlobalScope(ScriptExecutionContext::Task&&, const String& mode) final;
+ 
++    void detachFromThread() final;
++
+     AudioWorkletThread& workletThread() { return m_workletThread.get(); }
+ 
+     void postTaskToAudioWorklet(Function<void(AudioWorklet&)>&&);
+diff --git a/Source/WebCore/Modules/webaudio/AudioWorkletThread.cpp b/Source/WebCore/Modules/webaudio/AudioWorkletThread.cpp
+index 04fa07012a..4f2f77b8f2 100644
+--- a/Source/WebCore/Modules/webaudio/AudioWorkletThread.cpp
++++ b/Source/WebCore/Modules/webaudio/AudioWorkletThread.cpp
+@@ -53,11 +53,19 @@ RefPtr<WorkerOrWorkletGlobalScope> AudioWorkletThread::createGlobalScope()
+ 
+ void AudioWorkletThread::clearProxies()
+ {
++    Locker locker { m_messagingProxyLock };
+     m_messagingProxy = nullptr;
+ }
+ 
++RefPtr<AudioWorkletMessagingProxy> AudioWorkletThread::messagingProxy() const
++{
++    Locker locker { m_messagingProxyLock };
++    return m_messagingProxy.get();
++}
++
+ WorkerLoaderProxy* AudioWorkletThread::workerLoaderProxy() const
+ {
++    Locker locker { m_messagingProxyLock };
+     return m_messagingProxy.get();
+ }
+ 
+diff --git a/Source/WebCore/Modules/webaudio/AudioWorkletThread.h b/Source/WebCore/Modules/webaudio/AudioWorkletThread.h
+index ae789fe0f3..b8d2b99c36 100644
+--- a/Source/WebCore/Modules/webaudio/AudioWorkletThread.h
++++ b/Source/WebCore/Modules/webaudio/AudioWorkletThread.h
+@@ -53,7 +53,7 @@ public:
+     WorkerLoaderProxy* workerLoaderProxy() const final;
+     WorkerDebuggerProxy* workerDebuggerProxy() const final;
+ 
+-    AudioWorkletMessagingProxy* messagingProxy() { return m_messagingProxy.get(); }
++    RefPtr<AudioWorkletMessagingProxy> messagingProxy() const;
+ 
+ private:
+     AudioWorkletThread(AudioWorkletMessagingProxy&, WorkletParameters&&);
+@@ -63,7 +63,8 @@ private:
+     Ref<Thread> createThread() final;
+     RefPtr<WorkerOrWorkletGlobalScope> createGlobalScope() final;
+ 
+-    CheckedPtr<AudioWorkletMessagingProxy> m_messagingProxy;
++    mutable Lock m_messagingProxyLock;
++    CheckedPtr<AudioWorkletMessagingProxy> m_messagingProxy WTF_GUARDED_BY_LOCK(m_messagingProxyLock);
+     WorkletParameters m_parameters;
+ };
+ 
+diff --git a/Source/WebCore/worklets/Worklet.cpp b/Source/WebCore/worklets/Worklet.cpp
+index b31a0e9a03..02cf37aba3 100644
+--- a/Source/WebCore/worklets/Worklet.cpp
++++ b/Source/WebCore/worklets/Worklet.cpp
+@@ -39,6 +39,7 @@
+ #include "WorkletPendingTasks.h"
+ #include <JavaScriptCore/IdentifiersFactory.h>
+ #include <wtf/CrossThreadCopier.h>
++#include <wtf/MainThread.h>
+ #include <wtf/TZoneMallocInlines.h>
+ #include <wtf/text/MakeString.h>
+ 
+@@ -52,7 +53,16 @@ Worklet::Worklet(Document& document)
+ {
+ }
+ 
+-Worklet::~Worklet() = default;
++Worklet::~Worklet()
++{
++    ASSERT(isMainThread());
++
++    // Sever each proxy's back-pointer from its worklet thread while we still hold the owning
++    // reference, so that a worklet thread can never observe a non-null back-pointer to a proxy
++    // whose refcount has already reached zero.
++    for (Ref proxy : m_proxies)
++        proxy->detachFromThread();
++}
+ 
+ Document* Worklet::document()
+ {
+diff --git a/Source/WebCore/worklets/WorkletGlobalScopeProxy.h b/Source/WebCore/worklets/WorkletGlobalScopeProxy.h
+index d3a9488691..4d7f4c70c3 100644
+--- a/Source/WebCore/worklets/WorkletGlobalScopeProxy.h
++++ b/Source/WebCore/worklets/WorkletGlobalScopeProxy.h
+@@ -34,12 +34,14 @@ namespace WebCore {
+ 
+ class WorkletPendingTasks;
+ 
+-class WorkletGlobalScopeProxy : public ThreadSafeRefCounted<WorkletGlobalScopeProxy> {
++class WorkletGlobalScopeProxy : public ThreadSafeRefCounted<WorkletGlobalScopeProxy, WTF::DestructionThread::Main> {
+ public:
+     virtual ~WorkletGlobalScopeProxy() = default;
+ 
+     virtual bool postTaskForModeToWorkletGlobalScope(ScriptExecutionContext::Task&&, const String& mode) = 0;
+     virtual bool isAudioWorkletMessagingProxy() const = 0;
++
++    virtual void detachFromThread() { }
+ };
+ 
+ } // namespace WebCore

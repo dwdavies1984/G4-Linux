@@ -1,0 +1,158 @@
+use-after-free in Document::invalidateNodeListAndCollectionCaches: ~CachedLiveNodeList gates dereg
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://183926303); WebKit bug 321515.
+Upstream: e8ed8f15d4f9 on webkitglib/2.54 = 5d5de8c98b35 (316606.357@safari-7625-branch).
+Port:     as published; context fuzz only (2.52's surrounding code differs).
+Code:     WebCore/dom/CollectionIndexCache.h, WebCore/dom/CollectionIndexCacheInlines.h
+Test:     fast/forms/label/labels-list-destroyed-after-label-collected-crash.html. Included:
+          LayoutTests/fast/forms/label/labels-list-destroyed-after-label-collected-crash-expected.txt,
+          LayoutTests/fast/forms/label/labels-list-destroyed-after-label-collected-crash.html.
+
+---
+ ...bels-list-destroyed-after-label-collected-crash-expected.txt |  1 +
+ .../labels-list-destroyed-after-label-collected-crash.html      | 49 +++++++++++++++++++++++++++++
+ Source/WebCore/dom/CollectionIndexCache.h                       |  7 ++++-
+ Source/WebCore/dom/CollectionIndexCacheInlines.h                | 13 ++++++--
+ 4 files changed, 66 insertions(+), 4 deletions(-)
+
+diff --git a/LayoutTests/fast/forms/label/labels-list-destroyed-after-label-collected-crash-expected.txt b/LayoutTests/fast/forms/label/labels-list-destroyed-after-label-collected-crash-expected.txt
+new file mode 100644
+index 0000000000..c2541f4f3d
+--- /dev/null
++++ b/LayoutTests/fast/forms/label/labels-list-destroyed-after-label-collected-crash-expected.txt
+@@ -0,0 +1 @@
++PASS if no crash.
+diff --git a/LayoutTests/fast/forms/label/labels-list-destroyed-after-label-collected-crash.html b/LayoutTests/fast/forms/label/labels-list-destroyed-after-label-collected-crash.html
+new file mode 100644
+index 0000000000..1cd81c971e
+--- /dev/null
++++ b/LayoutTests/fast/forms/label/labels-list-destroyed-after-label-collected-crash.html
+@@ -0,0 +1,49 @@
++<!DOCTYPE html>
++<html>
++<body>
++<script>
++if (window.testRunner)
++    testRunner.dumpAsText();
++
++function gc() {
++    if (window.GCController)
++        GCController.collect();
++}
++
++let survivor, child, list;
++let result = 'PASS if no crash.';
++
++// The setup runs inside a function so the secondary document is not reachable from a
++// global once it returns, and can therefore be collected below.
++(function setup() {
++    let secondaryDocument = document.implementation.createHTMLDocument();
++    secondaryDocument.body.innerHTML = '<input id="i"><label for="i"></label>';
++
++    // One successful lookup registers the list for invalidation at the secondary document
++    // and leaves the index cache's WeakPtr to the <label> as its only valid state.
++    list = secondaryDocument.getElementById('i').labels;
++    if (!list[0])
++        result = 'FAIL: expected the labels list to find the <label>.';
++
++    // Disconnected elements keep the secondary document alive via its referencing node
++    // count, without keeping its JS wrapper reachable.
++    survivor = secondaryDocument.createElement('div');
++    child = secondaryDocument.createElement('span');
++})();
++
++// Destroys the <label>, so the index cache's WeakPtr nulls itself with no code running on
++// the node list. The list must still be considered registered at the document. This has to
++// happen in an earlier collection than the one that destroys the node list below.
++gc(); gc(); gc();
++
++// Destroys the node list, which has to unregister itself from the document here.
++list = null;
++gc(); gc(); gc();
++
++// Walks the document's node list registry. Used to dereference the freed node list.
++survivor.appendChild(child);
++
++document.body.textContent = result;
++</script>
++</body>
++</html>
+diff --git a/Source/WebCore/dom/CollectionIndexCache.h b/Source/WebCore/dom/CollectionIndexCache.h
+index 66cc81d38a..3e5b3375ab 100644
+--- a/Source/WebCore/dom/CollectionIndexCache.h
++++ b/Source/WebCore/dom/CollectionIndexCache.h
+@@ -43,7 +43,10 @@ public:
+     inline unsigned nodeCount(const Collection&);
+     inline NodeType* nodeAt(const Collection&, unsigned index);
+ 
+-    bool hasValidCache() const { return m_current || m_nodeCountValid || m_listValid; }
++    bool hasValidCache() const
++    {
++        return m_hasValidCache;
++    }
+     inline void invalidate();
+     size_t memoryCost()
+     {
+@@ -64,11 +67,13 @@ private:
+     Vector<WeakPtr<NodeType, WeakPtrImplWithEventTargetData>> m_cachedList;
+     bool m_nodeCountValid : 1;
+     bool m_listValid : 1;
++    bool m_hasValidCache : 1;
+ };
+ 
+ template<class Collection, class Iterator> CollectionIndexCache<Collection, Iterator>::CollectionIndexCache()
+     : m_nodeCountValid(false)
+     , m_listValid(false)
++    , m_hasValidCache(false)
+ {
+ }
+ 
+diff --git a/Source/WebCore/dom/CollectionIndexCacheInlines.h b/Source/WebCore/dom/CollectionIndexCacheInlines.h
+index ca0a57c5d5..c752305888 100644
+--- a/Source/WebCore/dom/CollectionIndexCacheInlines.h
++++ b/Source/WebCore/dom/CollectionIndexCacheInlines.h
+@@ -34,8 +34,10 @@ template <class Collection, class Iterator>
+ inline unsigned CollectionIndexCache<Collection, Iterator>::nodeCount(const Collection& collection)
+ {
+     if (!m_nodeCountValid) {
+-        if (!hasValidCache())
++        if (!hasValidCache()) {
+             collection.willValidateIndexCache();
++            m_hasValidCache = true;
++        }
+         m_nodeCount = computeNodeCountUpdatingListCache(collection);
+         m_nodeCountValid = true;
+     }
+@@ -106,8 +108,10 @@ inline typename CollectionIndexCache<Collection, Iterator>::NodeType* Collection
+         return &*m_current;
+     }
+ 
+-    if (!hasValidCache())
++    if (!hasValidCache()) {
+         collection.willValidateIndexCache();
++        m_hasValidCache = true;
++    }
+ 
+     unsigned traversedCount;
+     collection.collectionTraverseForward(m_current, index - m_currentIndex, traversedCount);
+@@ -152,8 +156,10 @@ inline typename CollectionIndexCache<Collection, Iterator>::NodeType* Collection
+         return &*m_current;
+     }
+ 
+-    if (!hasValidCache())
++    if (!hasValidCache()) {
+         collection.willValidateIndexCache();
++        m_hasValidCache = true;
++    }
+ 
+     m_current = collection.collectionBegin();
+     m_currentIndex = 0;
+@@ -176,6 +182,7 @@ template <class Collection, class Iterator>
+ void CollectionIndexCache<Collection, Iterator>::invalidate()
+ {
+     m_current = { };
++    m_hasValidCache = false;
+     m_nodeCountValid = false;
+     m_listValid = false;
+     m_cachedList.shrink(0);

@@ -1,0 +1,137 @@
+JavaScriptCore: cheap PowerPC LLInt wins (for the browser stack, on top of browser/0034).
+
+The same changes as in 0034 of the JSCOnly series, rebased: value-returning ops store from
+tag and payload directly; op_mov copies the JSValue through an FPR; get_by_val skips the metadata
+lookup when no JIT reads the profiles; op_mod gets an int32 fast path. Under qemu these cut the
+instructions executed by crypto-aes 12%, 3d-raytrace 12%, access-fannkuch 7%, access-nbody 2.5%,
+to below the C_LOOP on all four. (G4 Linux)
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
+@@ -57,17 +57,31 @@
+ 
+ macro makeReturn(get, dispatch, fn)
+     fn(macro(tag, payload)
+-        move tag, t5
+-        move payload, t3
+-        get(m_dst, t2)
+-        storei t5, TagOffset[cfr, t2, 8]
+-        storei t3, PayloadOffset[cfr, t2, 8]
++        if PPC
++            # t7 appears nowhere else in this file, so it can't be tag or payload: no moves.
++            get(m_dst, t7)
++            storei tag, TagOffset[cfr, t7, 8]
++            storei payload, PayloadOffset[cfr, t7, 8]
++        else
++            move tag, t5
++            move payload, t3
++            get(m_dst, t2)
++            storei t5, TagOffset[cfr, t2, 8]
++            storei t3, PayloadOffset[cfr, t2, 8]
++        end
+         dispatch()
+     end)
+ end
+ 
+ macro makeReturnProfiled(size, opcodeStruct, get, metadata, dispatch, fn)
+     fn(macro (tag, payload)
++      if PPC and not JIT
++        # No value profile to write: store straight from tag and payload (see makeReturn).
++        get(m_dst, t7)
++        storei tag, TagOffset[cfr, t7, 8]
++        storei payload, PayloadOffset[cfr, t7, 8]
++        dispatch()
++      else
+         move tag, t1
+         move payload, t0
+ 
+@@ -76,6 +90,7 @@
+         storei t1, TagOffset[cfr, t2, 8]
+         storei t0, PayloadOffset[cfr, t2, 8]
+         dispatch()
++      end
+     end)
+ end
+ 
+@@ -928,8 +943,27 @@
+ 
+ llintOpWithReturn(op_mov, OpMov, macro (size, get, dispatch, return)
+     get(m_src, t1)
+-    loadConstantOrVariable(size, t1, t2, t3)
+-    return(t2, t3)
++    if PPC
++        # Copy the 8-byte JSValue through an FPR: lfd/stfd move the bits unchanged, so one
++        # load and one store instead of two of each.
++        size(FirstConstantRegisterIndexNarrow, FirstConstantRegisterIndexWide16, FirstConstantRegisterIndexWide32, macro (FirstConstantRegisterIndex)
++            bigteq t1, FirstConstantRegisterIndex, .constant
++            loadd [cfr, t1, 8], ft0
++            jmp .done
++        .constant:
++            loadp CodeBlock[cfr], t2
++            loadp CodeBlock::m_constantRegisters + VectorBufferOffset[t2], t2
++            subi FirstConstantRegisterIndex, t1
++            loadd [t2, t1, 8], ft0
++        .done:
++        end)
++        get(m_dst, t7)
++        stored ft0, [cfr, t7, 8]
++        dispatch()
++    else
++        loadConstantOrVariable(size, t1, t2, t3)
++        return(t2, t3)
++    end
+ end)
+ 
+ 
+@@ -1812,12 +1846,19 @@
+         crash()
+     end
+ 
+-    metadata(t5, t2)
++    # The metadata (t5) is only for the array and value profiles, which only a JIT reads.
++    if JIT
++        metadata(t5, t2)
++    end
+     get(m_base, t2)
+     loadConstantOrVariablePayload(size, t2, CellTag, t0, .opGetByValSlow)
+-    move t0, t2
+-    arrayProfile(OpGetByVal::Metadata::m_arrayProfile, t2, t5, t1)
+-    loadb JSCell::m_indexingTypeAndMisc[t2], t2
++    if JIT
++        move t0, t2
++        arrayProfile(OpGetByVal::Metadata::m_arrayProfile, t2, t5, t1)
++        loadb JSCell::m_indexingTypeAndMisc[t2], t2
++    else
++        loadb JSCell::m_indexingTypeAndMisc[t0], t2
++    end
+     get(m_property, t3)
+     loadConstantOrVariablePayload(size, t3, Int32Tag, t1, .opGetByValSlow)
+     loadp JSObject::m_butterfly[t0], t3
+@@ -3504,6 +3545,27 @@
+ slowPathOp(get_property_enumerator)
+ slowPathOp(enumerator_next)
+ slowPathOp(enumerator_has_own_property)
+-slowPathOp(mod)
++if PPC
++    # int32 % int32 without a slow path when the dividend is not negative (so the result can't
++    # be -0) and the divisor is not 0; everything else goes to slow_path_mod as before. The
++    # 32-bit LLInt has no fast path here, and op_mod was 3-6% of some SunSpider tests. (G4 Linux)
++    llintOpWithReturn(op_mod, OpMod, macro (size, get, dispatch, return)
++        get(m_rhs, t2)
++        get(m_lhs, t0)
++        loadConstantOrVariable(size, t2, t3, t1)
++        loadConstantOrVariable2Reg(size, t0, t2, t0)
++        bineq t2, Int32Tag, .slow
++        bineq t3, Int32Tag, .slow
++        btiz t1, .slow
++        bilt t0, 0, .slow
++        remis t1, t0
++        return(Int32Tag, t0)
++    .slow:
++        callSlowPath(_slow_path_mod)
++        dispatch()
++    end)
++else
++    slowPathOp(mod)
++end
+ 
+ llintSlowPathOp(has_structure_with_flags)

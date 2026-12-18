@@ -1,0 +1,398 @@
+WebCore: WebAudio with little-endian TypedArrays on big-endian machines (needs 0027).
+
+WebAudio reads and writes Float32Array memory directly. AudioBufferSourceNode now acquires
+the buffer's content as a native copy (at buffer-set and at start(), as the spec's "acquire the
+content" describes); ConvolverNode builds its kernels from a native copy; offline rendering,
+ScriptProcessorNode, AudioWorklet and the analyser store the little-endian form; Biquad/IIR
+frequency responses, PeriodicWave and WaveShaper read native copies; the fingerprinting-noise
+pass works on native values. DOMMatrix already uses the converting item()/set(). Not converted:
+WebCodecs AudioData/VideoFrame multi-byte sample formats and ImageData's float16 storage.
+(G4 Linux)
+
+diff --git a/Source/WebCore/Modules/webaudio/AudioBuffer.cpp b/Source/WebCore/Modules/webaudio/AudioBuffer.cpp
+index fc7fd26a..499e816c 100644
+--- a/Source/WebCore/Modules/webaudio/AudioBuffer.cpp
++++ b/Source/WebCore/Modules/webaudio/AudioBuffer.cpp
+@@ -32,6 +32,7 @@
+ #if ENABLE(WEB_AUDIO)
+ 
+ #include "AudioBuffer.h"
++#include <JavaScriptCore/TypedArrayStorage.h>
+ 
+ #include "AudioContext.h"
+ #include "AudioFileReader.h"
+@@ -356,8 +357,12 @@ void AudioBuffer::applyNoiseIfNeeded()
+     if (!m_noiseInjectionMultiplier)
+         return;
+ 
+-    for (auto& channel : m_channels)
++    for (auto& channel : m_channels) {
++        // Channel data is stored little-endian on big-endian machines: add noise to native values. (G4 Linux)
++        JSC::flipTypedArrayStorage(channel->typedMutableSpan());
+         AudioUtilities::applyNoise(channel->typedMutableSpan(), m_noiseInjectionMultiplier);
++        JSC::flipTypedArrayStorage(channel->typedMutableSpan());
++    }
+ 
+     m_noiseInjectionMultiplier = 0;
+ }
+diff --git a/Source/WebCore/Modules/webaudio/AudioBufferSourceNode.cpp b/Source/WebCore/Modules/webaudio/AudioBufferSourceNode.cpp
+index 4af5ab2f..5a44875b 100644
+--- a/Source/WebCore/Modules/webaudio/AudioBufferSourceNode.cpp
++++ b/Source/WebCore/Modules/webaudio/AudioBufferSourceNode.cpp
+@@ -28,6 +28,7 @@
+ #if ENABLE(WEB_AUDIO)
+ 
+ #include "AudioBufferSourceNode.h"
++#include <JavaScriptCore/TypedArrayStorage.h>
+ 
+ #include "AudioBuffer.h"
+ #include "AudioContext.h"
+@@ -441,6 +442,24 @@ void AudioBufferSourceNode::acquireBufferContent()
+     // FIXME: We should implement https://www.w3.org/TR/webaudio/#acquire-the-content.
+     if (m_buffer)
+         m_buffer->markBuffersAsNonDetachable();
++
++#if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
++    // Acquire a native-endian copy: the JS-visible channel data is stored little-endian.
++    // (Taken again at start(), so data written between setting the buffer and starting counts.)
++    m_acquiredChannels.clear();
++    if (m_buffer) {
++        unsigned numberOfChannels = std::min<unsigned>(m_buffer->numberOfChannels(), m_sourceChannels.size());
++        for (unsigned i = 0; i < numberOfChannels; ++i) {
++            auto stored = m_buffer->channelData(i)->typedSpan();
++            Vector<float> native(stored.size());
++            for (size_t frame = 0; frame < stored.size(); ++frame)
++                native[frame] = JSC::loadTypedArrayElement(stored.data() + frame);
++            m_acquiredChannels.append(WTF::move(native));
++        }
++        for (unsigned i = 0; i < numberOfChannels; ++i)
++            m_sourceChannels[i] = m_acquiredChannels[i].span();
++    }
++#endif
+ }
+ 
+ ExceptionOr<void> AudioBufferSourceNode::setBufferForBindings(RefPtr<AudioBuffer>&& buffer)
+diff --git a/Source/WebCore/Modules/webaudio/AudioBufferSourceNode.h b/Source/WebCore/Modules/webaudio/AudioBufferSourceNode.h
+index 56a637ae..234a055a 100644
+--- a/Source/WebCore/Modules/webaudio/AudioBufferSourceNode.h
++++ b/Source/WebCore/Modules/webaudio/AudioBufferSourceNode.h
+@@ -105,6 +105,11 @@ private:
+ 
+     // Spans for the buffer and destination.
+     FixedVector<std::span<const float>> m_sourceChannels;
++#if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
++    // The AudioBuffer's Float32Arrays hold little-endian floats on big-endian machines;
++    // playback reads a native copy taken when the content is acquired. (G4 Linux)
++    Vector<Vector<float>> m_acquiredChannels;
++#endif
+     FixedVector<std::span<float>> m_destinationChannels;
+ 
+     const Ref<AudioParam> m_detune;
+diff --git a/Source/WebCore/Modules/webaudio/AudioWorkletProcessor.cpp b/Source/WebCore/Modules/webaudio/AudioWorkletProcessor.cpp
+index e1a1341c..e3f4a7c6 100644
+--- a/Source/WebCore/Modules/webaudio/AudioWorkletProcessor.cpp
++++ b/Source/WebCore/Modules/webaudio/AudioWorkletProcessor.cpp
+@@ -30,6 +30,7 @@
+ 
+ #if ENABLE(WEB_AUDIO)
+ #include "AudioWorkletProcessor.h"
++#include <JavaScriptCore/TypedArrayStorage.h>
+ 
+ #include "AudioBus.h"
+ #include "AudioChannel.h"
+@@ -88,8 +89,10 @@ static JSFloat32Array* constructJSFloat32Array(VM& vm, JSGlobalObject& globalObj
+     constexpr bool isResizableOrGrowableShared = false;
+     auto* jsArray = JSFloat32Array::create(&globalObject, globalObject.typedArrayStructure(TypeFloat32, isResizableOrGrowableShared), length);
+     RETURN_IF_EXCEPTION(scope, nullptr);
+-    if (!data.empty())
++    if (!data.empty()) {
+         memcpySpan(jsArray->typedSpan(), data.first(length));
++        JSC::flipTypedArrayStorage(jsArray->typedSpan()); // stored little-endian (G4 Linux)
++    }
+     return jsArray;
+ }
+ 
+@@ -164,9 +167,10 @@ static void copyDataFromJSArrayToBuses(VM& vm, JSGlobalObject& globalObject, JSA
+             auto* channel = bus->channel(j);
+             auto* jsChannelData = getArrayAtIndex<JSFloat32Array>(*channelsArray, globalObject, j);
+             RETURN_IF_EXCEPTION(scope, void());
+-            if (jsChannelData && !jsChannelData->isShared() && jsChannelData->length() == channel->length()) [[likely]]
++            if (jsChannelData && !jsChannelData->isShared() && jsChannelData->length() == channel->length()) [[likely]] {
+                 memcpySpan(channel->mutableSpan(), jsChannelData->typedSpan().first(channel->length()));
+-            else
++                JSC::flipTypedArrayStorage(channel->mutableSpan().first(channel->length())); // to native (G4 Linux)
++            } else
+                 channel->zero();
+         }
+     }
+@@ -193,6 +197,7 @@ static bool copyDataFromBusesToJSArray(VM& vm, JSGlobalObject& globalObject, con
+             if (!jsChannelArray || jsChannelArray->isShared() || jsChannelArray->length() != channel->length())
+                 return false;
+             memcpySpan(jsChannelArray->typedSpan(), channel->mutableSpan().first(jsChannelArray->length()));
++            JSC::flipTypedArrayStorage(jsChannelArray->typedSpan()); // stored little-endian (G4 Linux)
+         }
+     }
+     return true;
+@@ -214,6 +219,7 @@ static bool copyDataFromParameterMapToJSObject(VM& vm, JSGlobalObject& globalObj
+         if (jsTypedArray->length() != expectedLength)
+             return false;
+         memcpySpan(jsTypedArray->typedSpan(), pair.value->span().first(jsTypedArray->length()));
++        JSC::flipTypedArrayStorage(jsTypedArray->typedSpan()); // stored little-endian (G4 Linux)
+     }
+     return true;
+ }
+diff --git a/Source/WebCore/Modules/webaudio/BiquadFilterNode.cpp b/Source/WebCore/Modules/webaudio/BiquadFilterNode.cpp
+index 645cfb53..d1ee84b8 100644
+--- a/Source/WebCore/Modules/webaudio/BiquadFilterNode.cpp
++++ b/Source/WebCore/Modules/webaudio/BiquadFilterNode.cpp
+@@ -32,10 +32,22 @@
+ #include "BaseAudioContext.h"
+ #include "ExceptionOr.h"
+ #include <JavaScriptCore/Float32Array.h>
++#include <JavaScriptCore/TypedArrayStorage.h>
+ #include <wtf/TZoneMallocInlines.h>
+ 
+ namespace WebCore {
+ 
++#if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
++// Float32Array contents are stored little-endian on big-endian machines (TypedArrayStorage.h). (G4 Linux)
++static Vector<float> biquadNativeCopyOfFloat32Array(std::span<const float> stored)
++{
++    Vector<float> native(stored.size());
++    for (size_t i = 0; i < stored.size(); ++i)
++        native[i] = JSC::loadTypedArrayElement(stored.data() + i);
++    return native;
++}
++#endif
++
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(BiquadFilterNode);
+ 
+ ExceptionOr<Ref<BiquadFilterNode>> BiquadFilterNode::create(BaseAudioContext& context, const BiquadFilterOptions& options)
+@@ -86,8 +98,16 @@ ExceptionOr<void> BiquadFilterNode::getFrequencyResponse(const Ref<Float32Array>
+     if (magResponse->length() != length || phaseResponse->length() != length)
+         return Exception { ExceptionCode::InvalidAccessError, "The arrays passed as arguments must have the same length"_s };
+ 
+-    if (length)
++    if (length) {
++#if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
++        auto frequencies = biquadNativeCopyOfFloat32Array(frequencyHz->typedSpan());
++        checkedBiquadProcessor()->getFrequencyResponse(length, frequencies.span(), magResponse->typedMutableSpan(), phaseResponse->typedMutableSpan());
++        JSC::flipTypedArrayStorage(magResponse->typedMutableSpan());
++        JSC::flipTypedArrayStorage(phaseResponse->typedMutableSpan());
++#else
+         checkedBiquadProcessor()->getFrequencyResponse(length, frequencyHz->typedSpan(), magResponse->typedMutableSpan(), phaseResponse->typedMutableSpan());
++#endif
++    }
+     return { };
+ }
+ 
+diff --git a/Source/WebCore/Modules/webaudio/ConvolverNode.cpp b/Source/WebCore/Modules/webaudio/ConvolverNode.cpp
+index e6a3a2f3..eadacfe1 100644
+--- a/Source/WebCore/Modules/webaudio/ConvolverNode.cpp
++++ b/Source/WebCore/Modules/webaudio/ConvolverNode.cpp
+@@ -28,6 +28,7 @@
+ #if ENABLE(WEB_AUDIO)
+ 
+ #include "ConvolverNode.h"
++#include <JavaScriptCore/TypedArrayStorage.h>
+ 
+ #include "AudioBuffer.h"
+ #include "AudioNodeInput.h"
+@@ -136,8 +137,22 @@ ExceptionOr<void> ConvolverNode::setBufferForBindings(RefPtr<AudioBuffer>&& buff
+     // Wrap the AudioBuffer by an AudioBus. It's an efficient pointer set and not a memcpySpan().
+     // This memory is simply used in the Reverb constructor and no reference to it is kept for later use in that class.
+     auto bufferBus = AudioBus::create(numberOfChannels, bufferLength, false);
++#if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
++    // The impulse response is stored little-endian (TypedArrayStorage.h): convolve a native copy. (G4 Linux)
++    Vector<Vector<float>> nativeChannels;
++    for (unsigned i = 0; i < numberOfChannels; ++i) {
++        auto stored = buffer->channelData(i)->typedSpan().first(bufferLength);
++        Vector<float> native(bufferLength);
++        for (size_t frame = 0; frame < bufferLength; ++frame)
++            native[frame] = JSC::loadTypedArrayElement(stored.data() + frame);
++        nativeChannels.append(WTF::move(native));
++    }
++    for (unsigned i = 0; i < numberOfChannels; ++i)
++        bufferBus->setChannelMemory(i, nativeChannels[i].mutableSpan());
++#else
+     for (unsigned i = 0; i < numberOfChannels; ++i)
+         bufferBus->setChannelMemory(i, buffer->channelData(i)->typedMutableSpan().first(bufferLength));
++#endif
+ 
+     bufferBus->setSampleRate(buffer->sampleRate());
+ 
+diff --git a/Source/WebCore/Modules/webaudio/IIRFilterNode.cpp b/Source/WebCore/Modules/webaudio/IIRFilterNode.cpp
+index f27f0f97..8d5330ef 100644
+--- a/Source/WebCore/Modules/webaudio/IIRFilterNode.cpp
++++ b/Source/WebCore/Modules/webaudio/IIRFilterNode.cpp
+@@ -27,6 +27,7 @@
+ 
+ #if ENABLE(WEB_AUDIO)
+ #include "IIRFilterNode.h"
++#include <JavaScriptCore/TypedArrayStorage.h>
+ 
+ #include "BaseAudioContext.h"
+ #include "ExceptionCode.h"
+@@ -39,6 +40,17 @@
+ 
+ namespace WebCore {
+ 
++#if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
++// Float32Array contents are stored little-endian on big-endian machines (TypedArrayStorage.h). (G4 Linux)
++static Vector<float> iirNativeCopyOfFloat32Array(std::span<const float> stored)
++{
++    Vector<float> native(stored.size());
++    for (size_t i = 0; i < stored.size(); ++i)
++        native[i] = JSC::loadTypedArrayElement(stored.data() + i);
++    return native;
++}
++#endif
++
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(IIRFilterNode);
+ 
+ // Determine if filter is stable based on the feedback coefficients.
+@@ -129,8 +141,16 @@ ExceptionOr<void> IIRFilterNode::getFrequencyResponse(Float32Array& frequencyHz,
+         return Exception { ExceptionCode::InvalidAccessError, "Arrays must have the same length"_s };
+ 
+     // Nothing to do if the length is 0.
+-    if (expectedLength > 0)
++    if (expectedLength > 0) {
++#if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
++        auto frequencies = iirNativeCopyOfFloat32Array(frequencyHz.typedSpan());
++        iirProcessor()->getFrequencyResponse(expectedLength, frequencies.span(), magResponse.typedMutableSpan(), phaseResponse.typedMutableSpan());
++        JSC::flipTypedArrayStorage(magResponse.typedMutableSpan());
++        JSC::flipTypedArrayStorage(phaseResponse.typedMutableSpan());
++#else
+         iirProcessor()->getFrequencyResponse(expectedLength, frequencyHz.typedSpan(), magResponse.typedMutableSpan(), phaseResponse.typedMutableSpan());
++#endif
++    }
+ 
+     return { };
+ }
+diff --git a/Source/WebCore/Modules/webaudio/OfflineAudioDestinationNode.cpp b/Source/WebCore/Modules/webaudio/OfflineAudioDestinationNode.cpp
+index fb1b85b2..a85e983b 100644
+--- a/Source/WebCore/Modules/webaudio/OfflineAudioDestinationNode.cpp
++++ b/Source/WebCore/Modules/webaudio/OfflineAudioDestinationNode.cpp
+@@ -28,6 +28,7 @@
+ #if ENABLE(WEB_AUDIO)
+ 
+ #include "OfflineAudioDestinationNode.h"
++#include <JavaScriptCore/TypedArrayStorage.h>
+ 
+ #include "AudioBuffer.h"
+ #include "AudioBus.h"
+@@ -187,6 +188,7 @@ auto OfflineAudioDestinationNode::renderOnAudioThread() -> RenderResult
+             auto source = m_renderBus->channel(channelIndex)->span().first(framesAvailableToCopy);
+             auto destination = m_renderTarget->channelData(channelIndex)->typedMutableSpan();
+             memcpySpan(destination.subspan(m_destinationOffset), source);
++            JSC::flipTypedArrayStorage(destination.subspan(m_destinationOffset, source.size())); // stored little-endian (G4 Linux)
+         }
+         
+         m_destinationOffset += framesAvailableToCopy;
+diff --git a/Source/WebCore/Modules/webaudio/PeriodicWave.cpp b/Source/WebCore/Modules/webaudio/PeriodicWave.cpp
+index 25553362..50f0554f 100644
+--- a/Source/WebCore/Modules/webaudio/PeriodicWave.cpp
++++ b/Source/WebCore/Modules/webaudio/PeriodicWave.cpp
+@@ -57,7 +57,18 @@ Ref<PeriodicWave> PeriodicWave::create(float sampleRate, Float32Array& real, Flo
+     ASSERT(real.length() == imaginary.length());
+ 
+     auto waveTable = adoptRef(*new PeriodicWave(sampleRate));
++#if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
++    // Float32Array contents are stored little-endian on big-endian machines. (G4 Linux)
++    Vector<float> nativeReal(real.length());
++    Vector<float> nativeImaginary(imaginary.length());
++    for (size_t i = 0; i < real.length(); ++i)
++        nativeReal[i] = real.item(i);
++    for (size_t i = 0; i < imaginary.length(); ++i)
++        nativeImaginary[i] = imaginary.item(i);
++    waveTable->createBandLimitedTables(nativeReal.span(), nativeImaginary.span());
++#else
+     waveTable->createBandLimitedTables(real.typedSpan(), imaginary.typedSpan());
++#endif
+     return waveTable;
+ }
+ 
+diff --git a/Source/WebCore/Modules/webaudio/RealtimeAnalyser.cpp b/Source/WebCore/Modules/webaudio/RealtimeAnalyser.cpp
+index 39bc9a7a..48d07ec8 100644
+--- a/Source/WebCore/Modules/webaudio/RealtimeAnalyser.cpp
++++ b/Source/WebCore/Modules/webaudio/RealtimeAnalyser.cpp
+@@ -27,6 +27,7 @@
+ #if ENABLE(WEB_AUDIO)
+ 
+ #include "RealtimeAnalyser.h"
++#include <JavaScriptCore/TypedArrayStorage.h>
+ 
+ #include "AudioBus.h"
+ #include "AudioNode.h"
+@@ -194,6 +195,7 @@ void RealtimeAnalyser::getFloatFrequencyData(Float32Array& destinationArray)
+     // Convert from linear magnitude to floating-point decibels.
+     size_t length = std::min<size_t>(magnitudeBuffer().size(), destinationArray.length());
+     VectorMath::linearToDecibels(magnitudeBuffer().span().first(length), destinationArray.typedMutableSpan());
++    JSC::flipTypedArrayStorage(destinationArray.typedMutableSpan().first(length)); // stored little-endian (G4 Linux)
+ }
+ 
+ void RealtimeAnalyser::getByteFrequencyData(Uint8Array& destinationArray)
+@@ -253,6 +255,7 @@ void RealtimeAnalyser::getFloatTimeDomainData(Float32Array& destinationArray)
+             // Buffer access is protected due to modulo operation.
+             destination[i] = inputBuffer[(i + writeIndex - fftSize + InputBufferSize) % InputBufferSize];
+         }
++        JSC::flipTypedArrayStorage(destination.first(length)); // stored little-endian (G4 Linux)
+     }
+ }
+ 
+diff --git a/Source/WebCore/Modules/webaudio/ScriptProcessorNode.cpp b/Source/WebCore/Modules/webaudio/ScriptProcessorNode.cpp
+index c86fc587..a72aca88 100644
+--- a/Source/WebCore/Modules/webaudio/ScriptProcessorNode.cpp
++++ b/Source/WebCore/Modules/webaudio/ScriptProcessorNode.cpp
+@@ -27,6 +27,7 @@
+ #if ENABLE(WEB_AUDIO)
+ 
+ #include "ScriptProcessorNode.h"
++#include <JavaScriptCore/TypedArrayStorage.h>
+ 
+ #include "AudioBuffer.h"
+ #include "AudioBus.h"
+@@ -196,10 +197,19 @@ void ScriptProcessorNode::process(size_t framesToProcess)
+ 
+     if (numberOfInputChannels)
+         m_internalInputBus->copyFrom(inputBus);
++#if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
++    // The JS-visible buffers hold little-endian floats (TypedArrayStorage.h). (G4 Linux)
++    for (unsigned i = 0; i < numberOfInputChannels; i++)
++        JSC::flipTypedArrayStorage(inputBuffer->rawChannelData(i).subspan(m_bufferReadWriteIndex).first(framesToProcess));
++#endif
+ 
+     // Copy from the output buffer to the output. 
+-    for (unsigned i = 0; i < numberOfOutputChannels; ++i)
++    for (unsigned i = 0; i < numberOfOutputChannels; ++i) {
+         memcpySpan(outputBus.channel(i)->mutableSpan(), outputBuffer->rawChannelData(i).subspan(m_bufferReadWriteIndex, framesToProcess));
++#if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
++        JSC::flipTypedArrayStorage(outputBus.channel(i)->mutableSpan().first(framesToProcess));
++#endif
++    }
+ 
+     // Update the buffering index.
+     m_bufferReadWriteIndex = (m_bufferReadWriteIndex + framesToProcess) % bufferSize();
+diff --git a/Source/WebCore/Modules/webaudio/WaveShaperNode.cpp b/Source/WebCore/Modules/webaudio/WaveShaperNode.cpp
+index a15ea450..92a6e831 100644
+--- a/Source/WebCore/Modules/webaudio/WaveShaperNode.cpp
++++ b/Source/WebCore/Modules/webaudio/WaveShaperNode.cpp
+@@ -83,7 +83,18 @@ ExceptionOr<void> WaveShaperNode::setCurveForBindings(RefPtr<Float32Array>&& cur
+ 
+     // The specification states that we should maintain an internal copy of the curve so that
+     // subsequent modifications of the contents of the array have no effect.
++#if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
++    // Float32Array contents are stored little-endian on big-endian machines. (G4 Linux)
++    Vector<float> nativeCurve;
++    if (curve) {
++        nativeCurve.grow(curve->length());
++        for (size_t i = 0; i < curve->length(); ++i)
++            nativeCurve[i] = curve->item(i);
++    }
++    waveShaperProcessor()->setCurveForBindings(WTF::move(nativeCurve));
++#else
+     waveShaperProcessor()->setCurveForBindings(curve ? Vector<float>(curve->typedSpan()) : Vector<float>());
++#endif
+     return { };
+ }
+ 

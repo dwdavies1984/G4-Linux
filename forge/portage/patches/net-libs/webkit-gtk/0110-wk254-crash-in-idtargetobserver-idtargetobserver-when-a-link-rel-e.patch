@@ -1,0 +1,85 @@
+Crash in IdTargetObserver::~IdTargetObserver() when a <link rel=expect> outlives its shadow root
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://189806062); WebKit bug 327621.
+Upstream: c2bb30910768 on webkitglib/2.54 = e35f75c5b988 (323795@main).
+Port:     as published.
+Code:     WebCore/html/HTMLLinkElement.cpp
+Test:     fast/dom/HTMLLinkElement/link-expect-in-shadow-tree-removed-crash.html. Included:
+          LayoutTests/fast/dom/HTMLLinkElement/link-expect-in-shadow-tree-removed-crash-expected.txt,
+          LayoutTests/fast/dom/HTMLLinkElement/link-expect-in-shadow-tree-removed-crash.html.
+
+---
+ .../link-expect-in-shadow-tree-removed-crash-expected.txt       |  1 +
+ .../link-expect-in-shadow-tree-removed-crash.html               | 40 +++++++++++++++++++++++++++++
+ Source/WebCore/html/HTMLLinkElement.cpp                         |  4 +++
+ 3 files changed, 45 insertions(+)
+
+diff --git a/LayoutTests/fast/dom/HTMLLinkElement/link-expect-in-shadow-tree-removed-crash-expected.txt b/LayoutTests/fast/dom/HTMLLinkElement/link-expect-in-shadow-tree-removed-crash-expected.txt
+new file mode 100644
+index 0000000000..06e8735bef
+--- /dev/null
++++ b/LayoutTests/fast/dom/HTMLLinkElement/link-expect-in-shadow-tree-removed-crash-expected.txt
+@@ -0,0 +1 @@
++PASS if the web process did not crash.
+diff --git a/LayoutTests/fast/dom/HTMLLinkElement/link-expect-in-shadow-tree-removed-crash.html b/LayoutTests/fast/dom/HTMLLinkElement/link-expect-in-shadow-tree-removed-crash.html
+new file mode 100644
+index 0000000000..548945f342
+--- /dev/null
++++ b/LayoutTests/fast/dom/HTMLLinkElement/link-expect-in-shadow-tree-removed-crash.html
+@@ -0,0 +1,40 @@
++<!DOCTYPE html>
++<html>
++<body>
++<div id="host"><template shadowrootmode="open"><video id="video"><link rel="expect" href="#nonexistent"></video></template></div>
++<script>
++if (window.testRunner) {
++    testRunner.dumpAsText();
++    testRunner.waitUntilDone();
++}
++
++// <link rel=expect> registers an IdTargetObserver with the tree scope it is in, here the
++// shadow root. Removing the shadow host destroys that tree scope, while the <video> (and
++// with it the <link>) stays alive until the media element's pending task is released when
++// this document is torn down. The observer used to outlive its registry and crash then.
++onload = () => {
++    if (location.search === "?second") {
++        // Tear down the first document, releasing the media element's pending task.
++        if (window.internals)
++            internals.clearBackForwardCache();
++        if (window.GCController)
++            GCController.collect();
++        setTimeout(() => {
++            document.body.textContent = "PASS if the web process did not crash.";
++            if (window.testRunner)
++                testRunner.notifyDone();
++        }, 0);
++        return;
++    }
++
++    const host = document.getElementById("host");
++    host.shadowRoot.getElementById("video").remove();
++    host.remove();
++    if (window.GCController)
++        GCController.collect();
++
++    location.search = "?second";
++};
++</script>
++</body>
++</html>
+diff --git a/Source/WebCore/html/HTMLLinkElement.cpp b/Source/WebCore/html/HTMLLinkElement.cpp
+index 8956fb1f5e..bf25cc549e 100644
+--- a/Source/WebCore/html/HTMLLinkElement.cpp
++++ b/Source/WebCore/html/HTMLLinkElement.cpp
+@@ -560,6 +560,10 @@ void HTMLLinkElement::removedFromAncestor(RemovalType removalType, ContainerNode
+         m_styleScope = nullptr;
+     }
+ 
++    // The observer is registered with the tree scope we are being removed from, so it must not
++    // outlive this removal: a shadow tree scope can be destroyed while this element is still alive.
++    m_expectIdTargetObserver = nullptr;
++
+     processInternalResourceLink();
+     unblockRendering();
+ }

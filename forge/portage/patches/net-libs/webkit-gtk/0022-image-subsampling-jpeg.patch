@@ -1,0 +1,182 @@
+JPEGs decoded at the size they're shown on Cairo ports (G4 Linux). Image subsampling, CoreGraphics
+only upstream, for GTK on big-endian: BitmapImageDescriptor picks a level from the scale the image is
+drawn at, and the JPEG decoder uses libjpeg-turbo's DCT scaling (1/2, 1/4, 1/8) for it, so a photo
+shown at a quarter of its size costs a sixteenth of the decoding and memory.
+WEBKIT_DISABLE_IMAGE_SUBSAMPLING=1 turns it off.
+
+diff -ruN a/Source/WebCore/page/Settings.yaml b/Source/WebCore/page/Settings.yaml
+--- a/Source/WebCore/page/Settings.yaml
++++ b/Source/WebCore/page/Settings.yaml
+@@ -198,6 +198,7 @@
+   defaultValue:
+     WebCore:
+       PLATFORM(COCOA): true
++      "PLATFORM(GTK) && CPU(BIG_ENDIAN)": true
+       default: false
+ 
+ ImagesEnabled:
+diff -ruN a/Source/WebCore/platform/graphics/BitmapImageDescriptor.cpp b/Source/WebCore/platform/graphics/BitmapImageDescriptor.cpp
+--- a/Source/WebCore/platform/graphics/BitmapImageDescriptor.cpp
++++ b/Source/WebCore/platform/graphics/BitmapImageDescriptor.cpp
+@@ -29,6 +29,8 @@
+ #include "BitmapImageSource.h"
+ #include "GraphicsContext.h"
+ #include "ImageDecoder.h"
++#include <cmath>
++#include <cstdlib>
+ 
+ namespace WebCore {
+ 
+@@ -233,6 +235,7 @@
+     if (!isSizeAvailable())
+         return SubsamplingLevel::Default;
+ 
++#if USE(CG)
+     // FIXME: this value was chosen to be appropriate for Apple ports since the image
+     // subsampling is only enabled by default on Apple ports. Choose a different value
+     // if image subsampling is enabled on other platform.
+@@ -244,6 +247,21 @@
+         if (area < maximumImageAreaBeforeSubsampling)
+             break;
+     }
++#else
++    // Decoders that can decode at a reduced size (JPEG) report smaller frame sizes for
++    // deeper levels; any of them may be used, down to an 8-pixel edge. Asked of the decoder
++    // itself, so the frame cache isn't disturbed. (G4 Linux)
++    auto level = SubsamplingLevel::First;
++    while (level < SubsamplingLevel::Last) {
++        auto next = level;
++        ++next;
++        auto current = decoder->frameSizeAtIndex(0, level);
++        auto reduced = decoder->frameSizeAtIndex(0, next);
++        if (reduced == current || reduced.minDimension() < 8)
++            break;
++        level = next;
++    }
++#endif
+ 
+     m_maximumSubsamplingLevel = level;
+     m_cachedFlags.add(CachedFlag::MaximumSubsamplingLevel);
+@@ -267,10 +285,19 @@
+     int result = std::ceil(std::log2(1 / scale));
+     return static_cast<SubsamplingLevel>(std::min(result, static_cast<int>(maximumSubsamplingLevel())));
+ #else
++    // Cairo ports (G4 Linux): decode at the largest power-of-two reduction that is still at
++    // least the size drawn, so nothing is drawn larger than it was decoded.
+     UNUSED_PARAM(context);
+-    UNUSED_PARAM(scaleFactor);
+-    UNUSED_PARAM(allowImageSubsampling);
+-    return SubsamplingLevel::Default;
++    static const bool disabled = !!getenv("WEBKIT_DISABLE_IMAGE_SUBSAMPLING");
++    if (allowImageSubsampling == AllowImageSubsampling::No || disabled)
++        return SubsamplingLevel::Default;
++
++    float scale = std::min(float(1), std::max(scaleFactor.width(), scaleFactor.height()));
++    if (!(scale > 0 && scale <= 0.5f))
++        return SubsamplingLevel::Default;
++
++    int result = std::floor(std::log2(1 / scale));
++    return static_cast<SubsamplingLevel>(std::min(result, static_cast<int>(maximumSubsamplingLevel())));
+ #endif
+ }
+ 
+diff -ruN a/Source/WebCore/platform/image-decoders/jpeg/JPEGImageDecoder.cpp b/Source/WebCore/platform/image-decoders/jpeg/JPEGImageDecoder.cpp
+--- a/Source/WebCore/platform/image-decoders/jpeg/JPEGImageDecoder.cpp
++++ b/Source/WebCore/platform/image-decoders/jpeg/JPEGImageDecoder.cpp
+@@ -385,8 +385,15 @@
+ 
+             m_state = JPEG_START_DECOMPRESS;
+ 
+-            // We can fill in the size now that the header is available.
+-            if (!m_decoder->setSize(IntSize(m_info.image_width, m_info.image_height)))
++            // We can fill in the size now that the header is available. A decoder made for
++            // a subsampling level decodes at a fraction of the size, which is then its size.
++            if (unsigned denominator = m_decoder->scaleDenominator(); denominator > 1) {
++                m_info.scale_num = 1;
++                m_info.scale_denom = denominator;
++                jpeg_calc_output_dimensions(&m_info);
++                if (!m_decoder->setSize(IntSize(m_info.output_width, m_info.output_height)))
++                    return false;
++            } else if (!m_decoder->setSize(IntSize(m_info.image_width, m_info.image_height)))
+                 return false;
+ 
+             m_decoder->setOrientation(readImageOrientation(info()));
+@@ -573,6 +580,54 @@
+     clear();
+ }
+ 
++static unsigned scaleDenominatorForLevel(SubsamplingLevel level)
++{
++    return 1u << std::min(static_cast<unsigned>(level), 3u);
++}
++
++IntSize JPEGImageDecoder::frameSizeAtIndex(size_t index, SubsamplingLevel level) const
++{
++    auto fullSize = ScalableImageDecoder::frameSizeAtIndex(index, level);
++    if (level == SubsamplingLevel::Default || fullSize.isEmpty())
++        return fullSize;
++    // libjpeg-turbo rounds a scaled dimension up.
++    unsigned denominator = scaleDenominatorForLevel(level);
++    return IntSize((fullSize.width() + denominator - 1) / denominator, (fullSize.height() + denominator - 1) / denominator);
++}
++
++PlatformImagePtr JPEGImageDecoder::createFrameImageAtIndex(size_t index, SubsamplingLevel level, const DecodingOptions& options)
++{
++    if (level == SubsamplingLevel::Default || index)
++        return ScalableImageDecoder::createFrameImageAtIndex(index, level, options);
++
++    // Only a fully received image is subsampled; until then it is drawn as it arrives.
++    RefPtr<const SharedBuffer> data;
++    {
++        Locker locker { m_lock };
++        if (failed() || !isAllDataReceived() || size().isEmpty())
++            data = nullptr;
++        else
++            data = m_data;
++    }
++    if (!data)
++        return ScalableImageDecoder::createFrameImageAtIndex(index, SubsamplingLevel::Default, options);
++
++    Ref scaled = adoptRef(*new JPEGImageDecoder(m_premultiplyAlpha ? AlphaOption::Premultiplied : AlphaOption::NotPremultiplied,
++        m_ignoreGammaAndColorProfile ? GammaAndColorProfileOption::Ignored : GammaAndColorProfileOption::Applied));
++    scaled->m_scaleDenominator = scaleDenominatorForLevel(level);
++    scaled->setData(*data, true);
++    PlatformImagePtr image;
++    {
++        Locker locker { scaled->m_lock };
++        auto* buffer = scaled->frameBufferAtIndex(0);
++        if (buffer && buffer->isComplete() && buffer->hasBackingStore())
++            image = buffer->backingStore()->image();
++    }
++    if (!image)
++        return ScalableImageDecoder::createFrameImageAtIndex(index, SubsamplingLevel::Default, options);
++    return image;
++}
++
+ ScalableImageDecoderFrame* JPEGImageDecoder::frameBufferAtIndex(size_t index)
+ {
+     if (index)
+diff -ruN a/Source/WebCore/platform/image-decoders/jpeg/JPEGImageDecoder.h b/Source/WebCore/platform/image-decoders/jpeg/JPEGImageDecoder.h
+--- a/Source/WebCore/platform/image-decoders/jpeg/JPEGImageDecoder.h
++++ b/Source/WebCore/platform/image-decoders/jpeg/JPEGImageDecoder.h
+@@ -58,6 +58,12 @@
+         // ScalableImageDecoder
+         String filenameExtension() const override { return "jpg"_s; }
+         ScalableImageDecoderFrame* frameBufferAtIndex(size_t index) override;
++
++        // Subsampling: a reduced level decodes the whole image again at 1/2, 1/4 or 1/8 of
++        // its size with libjpeg-turbo's DCT scaling. (G4 Linux)
++        IntSize frameSizeAtIndex(size_t, SubsamplingLevel) const final;
++        PlatformImagePtr createFrameImageAtIndex(size_t, SubsamplingLevel, const DecodingOptions&) final;
++        unsigned scaleDenominator() const { return m_scaleDenominator; }
+         // CAUTION: setFailed() deletes |m_reader|.  Be careful to avoid
+         // accessing deleted memory, especially when calling this from inside
+         // JPEGImageReader!
+@@ -89,6 +95,7 @@
+         void clear();
+ 
+         std::unique_ptr<JPEGImageReader> m_reader;
++        unsigned m_scaleDenominator { 1 };
+ #if USE(LCMS)
+         LCMSTransformPtr m_iccTransform;
+ #endif

@@ -1,0 +1,349 @@
+JavaScriptCore: LLInt on 32-bit PowerPC.
+
+The 32-bit LLInt's ARMv7-specific paths taken for PowerPC too, plus PowerPC's own: vmEntry
+saves r14-r20 and f30/f31 and sets the pinned values (opcode-map base, int-to-double constants);
+EncodedJSValue returns swapped where they cross the C ABI (big-endian: tag in r3); host calls from
+vmEntryToNative on a 16-byte aligned stack. (G4 Linux)
+
+diff --git a/Source/JavaScriptCore/llint/LowLevelInterpreter.asm b/Source/JavaScriptCore/llint/LowLevelInterpreter.asm
+index 60985cde..94098d3e 100644
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter.asm
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter.asm
+@@ -229,7 +229,7 @@ if X86_64 or ARM64 or ARM64E or RISCV64
+     const CalleeSaveSpaceAsVirtualRegisters = 4
+ elsif C_LOOP
+     const CalleeSaveSpaceAsVirtualRegisters = 1
+-elsif ARMv7
++elsif ARMv7 or PPC
+     const CalleeSaveSpaceAsVirtualRegisters = 1
+ else
+     const CalleeSaveSpaceAsVirtualRegisters = 0
+@@ -281,7 +281,7 @@ const VMSoftStackLimitOffset = VM::m_threadContext + VMThreadContext::m_traps +
+ 
+ # Registers
+ 
+-if ARMv7
++if ARMv7 or PPC
+     const a0 = t0
+     const a1 = t1
+     const a2 = t2
+@@ -440,7 +440,7 @@ else
+     if C_LOOP
+         const PB = csr0
+         const metadataTable = csr3
+-    elsif ARMv7
++    elsif ARMv7 or PPC
+         const metadataTable = csr0
+         const PB = csr1
+     else
+@@ -909,6 +909,8 @@ if C_LOOP or ARM64 or ARM64E or X86_64 or RISCV64
+     const CalleeSaveRegisterCount = 0
+ elsif ARMv7
+     const CalleeSaveRegisterCount = 5 + 2 * 2 // 5 32-bit GPRs + 2 64-bit FPRs
++elsif PPC
++    const CalleeSaveRegisterCount = 7 + 2 * 2 // r14-r20 and f30, f31 (see ppc.rb)
+ end
+ 
+ const CalleeRegisterSaveSize = CalleeSaveRegisterCount * MachineRegisterSize
+@@ -926,6 +928,17 @@ macro pushCalleeSaves()
+     elsif ARMv7
+         emit "vpush.64 {d14, d15}"
+         emit "push {r4-r6, r8-r9}"
++    elsif PPC
++        # t4-t7 (r14-r17), csr0-csr2 (r18-r20) and the constants in f30, f31.
++        emit "stfdu 31, -8(1)"
++        emit "stfdu 30, -8(1)"
++        emit "stwu 14, -4(1)"
++        emit "stwu 15, -4(1)"
++        emit "stwu 16, -4(1)"
++        emit "stwu 17, -4(1)"
++        emit "stwu 18, -4(1)"
++        emit "stwu 19, -4(1)"
++        emit "stwu 20, -4(1)"
+     end
+ end
+ 
+@@ -934,11 +947,22 @@ macro popCalleeSaves()
+     elsif ARMv7
+         emit "pop {r4-r6, r8-r9}"
+         emit "vpop.64 {d14, d15}"
++    elsif PPC
++        emit "lwz 20, 0(1)"
++        emit "lwz 19, 4(1)"
++        emit "lwz 18, 8(1)"
++        emit "lwz 17, 12(1)"
++        emit "lwz 16, 16(1)"
++        emit "lwz 15, 20(1)"
++        emit "lwz 14, 24(1)"
++        emit "lfd 30, 28(1)"
++        emit "lfd 31, 36(1)"
++        emit "addi 1, 1, 44"
+     end
+ end
+ 
+ macro preserveCallerPCAndCFR()
+-    if C_LOOP or ARMv7
++    if C_LOOP or ARMv7 or PPC
+         push lr
+         push cfr
+     elsif X86_64
+@@ -953,7 +977,7 @@ end
+ 
+ macro restoreCallerPCAndCFR()
+     move cfr, sp
+-    if C_LOOP or ARMv7
++    if C_LOOP or ARMv7 or PPC
+         pop cfr
+         pop lr
+     elsif X86_64
+@@ -967,7 +991,7 @@ macro preserveCalleeSavesUsedByLLInt()
+     subp CalleeSaveSpaceStackAligned, sp
+     if C_LOOP
+         storep metadataTable, -PtrSize[cfr]
+-    elsif ARMv7
++    elsif ARMv7 or PPC
+         storep PB, -4[cfr]
+         storep metadataTable, -8[cfr]
+     elsif ARM64 or ARM64E
+@@ -989,7 +1013,7 @@ end
+ macro restoreCalleeSavesUsedByLLInt()
+     if C_LOOP
+         loadp -PtrSize[cfr], metadataTable
+-    elsif ARMv7
++    elsif ARMv7 or PPC
+         loadp -4[cfr], PB
+         loadp -8[cfr], metadataTable
+     elsif ARM64 or ARM64E
+@@ -1170,7 +1194,7 @@ macro restoreCalleeSavesFromVMEntryFrameCalleeSavesBuffer(vm, temp)
+ end
+ 
+ macro preserveReturnAddressAfterCall(destinationRegister)
+-    if C_LOOP or ARMv7 or ARM64 or ARM64E or RISCV64
++    if C_LOOP or ARMv7 or ARM64 or ARM64E or RISCV64 or PPC
+         # In C_LOOP case, we're only preserving the bytecode vPC.
+         move lr, destinationRegister
+     elsif X86_64
+@@ -1186,7 +1210,7 @@ macro functionPrologue()
+         push cfr
+     elsif ARM64 or ARM64E or RISCV64
+         push cfr, lr
+-    elsif C_LOOP or ARMv7 
++    elsif C_LOOP or ARMv7 or PPC
+         push lr
+         push cfr
+     end
+@@ -1198,7 +1222,7 @@ macro functionEpilogue()
+         pop cfr
+     elsif ARM64 or ARM64E or RISCV64
+         pop lr, cfr
+-    elsif C_LOOP or ARMv7
++    elsif C_LOOP or ARMv7 or PPC
+         pop cfr
+         pop lr
+     end
+@@ -1359,7 +1383,7 @@ macro prepareForTailCall(temp1, temp2, temp3, temp4, storeCodeBlock)
+     addi StackAlignment - 1 + CallFrameHeaderSize, temp2
+     andi ~StackAlignmentMask, temp2
+ 
+-    if ARMv7 or ARM64 or ARM64E or C_LOOP or RISCV64
++    if ARMv7 or ARM64 or ARM64E or C_LOOP or RISCV64 or PPC
+         subi CallerFrameAndPCSize, temp2
+         loadp CallerFrameAndPC::returnPC[cfr], lr
+     else
+@@ -1692,7 +1716,7 @@ macro prologue(osrSlowPath, traceSlowPath)
+         elsif ARM64E
+             # untagReturnAddress will be performed in Gate::entryOSREntry.
+             pop lr, cfr
+-        elsif ARMv7
++        elsif ARMv7 or PPC
+             pop cfr
+             pop lr
+         else
+@@ -2214,6 +2238,10 @@ else
+         _%kind%_relativePCBase:
+             move pc, pcBase
+             subp 3, pcBase   # Need to back up the PC and set the Thumb2 bit
++        elsif PPC
++            emit "bcl 20, 31, .+4"
++        _%kind%_relativePCBase:
++            move lr, pcBase
+         end
+     end
+ 
+@@ -2239,6 +2267,10 @@ else
+             addp t4, t3, t4
+             move index, t5
+             storep t4, [map, t5, 4]
++        elsif PPC
++            leap (label - _%kind%_relativePCBase)[t3], t4
++            move index, t5
++            storep t4, [map, t5, 4]
+         end
+     end
+ 
+@@ -2287,6 +2319,15 @@ entry(llint, macro()
+     include InitBytecodes
+ end)
+ 
++if PPC
++    # Doubles for int32 to double conversion, loaded into f31 and f30 at every
++    # VM entry (see ppc.rb): 2^52 + 2^31 and 2^52.
++    emit ".balign 8"
++_llint_ppc_double_constants:
++    emit ".long 0x43300000, 0x80000000"
++    emit ".long 0x43300000, 0x00000000"
++end
++
+ end // not C_LOOP
+ 
+ _llint_op_wide16:
+diff --git a/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm b/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
+index 1856bda7..00356f59 100644
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
+@@ -122,7 +122,7 @@ end
+ macro cCall2(function)
+     if C_LOOP
+         cloopCallSlowPath function, a0, a1
+-    elsif ARMv7
++    elsif ARMv7 or PPC
+         call function
+     else
+         error
+@@ -140,7 +140,7 @@ end
+ macro cCall3(function)
+     if C_LOOP
+         cloopCallSlowPath3 function, a0, a1, a2
+-    elsif ARMv7
++    elsif ARMv7 or PPC
+         call function
+     else
+         error
+@@ -150,7 +150,7 @@ end
+ macro cCall4(function)
+     if C_LOOP
+         cloopCallSlowPath4 function, a0, a1, a2, a3
+-    elsif ARMv7
++    elsif ARMv7 or PPC
+         call function
+     else
+         error
+@@ -189,6 +189,14 @@ macro doVMEntry(makeCall)
+     # Since we have the guarantee that tX != aY when X != Y, we are safe from
+     # aliasing problems with our arguments.
+ 
++    if PPC
++        # The opcode maps' base, and the doubles for int32 conversion (see ppc.rb).
++        leap _os_script_config_storage, csr2
++        leap _llint_ppc_double_constants, t5
++        loadd [t5], csfr11
++        loadd 8[t5], csfr10
++    end
++
+     if ARMv7
+         vmEntryRecord(cfr, t3)
+         move t3, sp
+@@ -205,7 +213,7 @@ macro doVMEntry(makeCall)
+     storep t4, VMEntryRecord::m_prevTopEntryFrame[sp]
+ 
+     # Align stack pointer
+-    if ARMv7
++    if ARMv7 or PPC
+         addp CallFrameAlignSlots * SlotSize, sp, t3
+         clrbp t3, StackAlignmentMask, t3
+         subp t3, CallFrameAlignSlots * SlotSize, t3
+@@ -301,6 +309,14 @@ macro doVMEntry(makeCall)
+         subp cfr, CalleeRegisterSaveSize, sp
+     end
+ 
++    if PPC
++        # The C ABI returns an EncodedJSValue with the tag in r3 (the LLInt's r0)
++        # and the payload in r4 (the LLInt's r1): big-endian, high word first.
++        move r0, t2
++        move r1, r0
++        move t2, r1
++    end
++
+     popCalleeSaves()
+     functionEpilogue()
+     ret
+@@ -330,8 +346,14 @@ _llint_throw_stack_overflow_error_from_vm_entry:
+     storep t4, VM::topEntryFrame[t5]
+ 
+     # Tag is stored in r1 and payload is stored in r0 in little-endian architectures.
+-    move UndefinedTag, r1
+-    move 0, r0
++    if PPC
++        # Big-endian PowerPC returns the tag in r3 (the LLInt's r0).
++        move UndefinedTag, r0
++        move 0, r1
++    else
++        move UndefinedTag, r1
++        move 0, r0
++    end
+ 
+     if ARMv7
+         subp cfr, CalleeRegisterSaveSize, t5
+@@ -369,7 +391,19 @@ macro makeHostFunctionCall(entry, protoCallFrame, temp1, temp2)
+     else
+         loadp ProtoCallFrame::globalObject[protoCallFrame], a0
+         move sp, a1
++        if PPC
++            # The frame starts 8 bytes off a 16-byte boundary (JS calls add CallerFrameAndPC
++            # first); the PowerPC ABI wants r1 16-byte aligned at every call.
++            subp 8, sp
++        end
+         call temp1
++        if PPC
++            addp 8, sp
++            # EncodedJSValue from C (tag in r3) to the LLInt's payload/tag pair.
++            move r0, t2
++            move r1, r0
++            move t2, r1
++        end
+     end
+ end
+ 
+@@ -397,8 +431,14 @@ op(llint_handle_uncaught_exception, macro()
+     storep t5, VM::topEntryFrame[t3]
+ 
+     # Tag is stored in r1 and payload is stored in r0 in little-endian architectures.
+-    move UndefinedTag, r1
+-    move 0, r0
++    if PPC
++        # Big-endian PowerPC returns the tag in r3 (the LLInt's r0).
++        move UndefinedTag, r0
++        move 0, r1
++    else
++        move UndefinedTag, r1
++        move 0, r0
++    end
+ 
+     if ARMv7
+         subp cfr, CalleeRegisterSaveSize, t3
+@@ -2621,6 +2661,12 @@ macro nativeCallTrampoline(executableOffsetToFunction)
+         cloopCallNative executableOffsetToFunction[a2]
+     else
+         call executableOffsetToFunction[a2]
++        if PPC
++            # EncodedJSValue from C (tag in r3) to the LLInt's payload/tag pair.
++            move r0, t2
++            move r1, r0
++            move t2, r1
++        end
+     end
+ 
+     loadp Callee + PayloadOffset[cfr], t3
+@@ -2658,6 +2704,12 @@ macro internalFunctionCallTrampoline(offsetOfFunction)
+         cloopCallNative offsetOfFunction[a2]
+     else
+         call offsetOfFunction[a2]
++        if PPC
++            # EncodedJSValue from C (tag in r3) to the LLInt's payload/tag pair.
++            move r0, t2
++            move r1, r0
++            move t2, r1
++        end
+     end
+ 
+     loadp Callee + PayloadOffset[cfr], t3

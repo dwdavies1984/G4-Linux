@@ -1,0 +1,59 @@
+RenderLayer::updateTransformFromStyle should not try to compute box size when renderer is detached
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://157024661); WebKit bug 298061.
+Upstream: 6b6c25f2bf0b on webkitglib/2.54 = b21c5ff9369d (326430@main).
+Port:     as published; context fuzz only (2.52's surrounding code differs).
+Code:     WebCore/rendering/RenderLayer.cpp
+Test:     none upstream. Included:
+          LayoutTests/fast/reflections/reflection-percent-padding-transform-box-crash-expected.txt,
+          LayoutTests/fast/reflections/reflection-percent-padding-transform-box-crash.html.
+
+---
+ .../fast/reflections/reflection-percent-padding-transform-box-crash-expected.txt |  1 +
+ LayoutTests/fast/reflections/reflection-percent-padding-transform-box-crash.html | 12 ++++++++++++
+ Source/WebCore/rendering/RenderLayer.cpp                                         |  6 ++++++
+ 3 files changed, 19 insertions(+)
+
+diff --git a/LayoutTests/fast/reflections/reflection-percent-padding-transform-box-crash-expected.txt b/LayoutTests/fast/reflections/reflection-percent-padding-transform-box-crash-expected.txt
+new file mode 100644
+index 0000000000..e92fce8d5e
+--- /dev/null
++++ b/LayoutTests/fast/reflections/reflection-percent-padding-transform-box-crash-expected.txt
+@@ -0,0 +1 @@
++PASS if no crash or assert.
+diff --git a/LayoutTests/fast/reflections/reflection-percent-padding-transform-box-crash.html b/LayoutTests/fast/reflections/reflection-percent-padding-transform-box-crash.html
+new file mode 100644
+index 0000000000..63a7b57f28
+--- /dev/null
++++ b/LayoutTests/fast/reflections/reflection-percent-padding-transform-box-crash.html
+@@ -0,0 +1,12 @@
++<style>
++div {
++  -webkit-box-reflect: below 2px;
++  transform: rotate(10deg);
++  transform-box: content-box;
++  padding: 10%;
++}
++</style>
++<div>PASS if no crash or assert.</div>
++<script>
++testRunner?.dumpAsText();
++</script>
+diff --git a/Source/WebCore/rendering/RenderLayer.cpp b/Source/WebCore/rendering/RenderLayer.cpp
+index 2380a60bf1..28eb0921cb 100644
+--- a/Source/WebCore/rendering/RenderLayer.cpp
++++ b/Source/WebCore/rendering/RenderLayer.cpp
+@@ -1696,6 +1696,12 @@ FloatRect RenderLayer::referenceBoxRectForClipPath(CSSBoxType boxType, const Lay
+ 
+ void RenderLayer::updateTransformFromStyle(TransformationMatrix& transform, const RenderStyle& style, OptionSet<Style::TransformResolverOption> options) const
+ {
++    // Not in the tree yet (only the RenderView is legitimately parentless): no reference box to resolve against.
++    if (!renderer().parent() && !renderer().isRenderView()) {
++        ASSERT(!m_anchorScrollAdjustment);
++        return;
++    }
++
+     // https://drafts.csswg.org/css-anchor-position-1/#default-scroll-shift
+     // > After layout has been performed for abspos, it is additionally shifted by
+     // > the default scroll shift, as if affected by a transform

@@ -1,0 +1,151 @@
+BaseAudioContext::removeAutomaticPullNode() can leave a dangling AudioNode pointer in m_renderingA
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://186262794); WebKit bug 325607.
+Upstream: bb4ad22e54cf on webkitglib/2.54 = 86ee3c48a3ba (321067.100@safari-7626-branch).
+Port:     as published.
+Code:     WebCore/Modules/webaudio/BaseAudioContext.cpp
+Test:     webaudio/automatic-pull-node-deleted-in-last-render-quantum-crash.html. Included:
+          LayoutTests/webaudio/automatic-pull-node-deleted-in-last-render-quantum-crash-expected.txt,
+          LayoutTests/webaudio/automatic-pull-node-deleted-in-last-render-quantum-crash.html.
+
+---
+ ...-pull-node-deleted-in-last-render-quantum-crash-expected.txt | 10 +++++
+ ...utomatic-pull-node-deleted-in-last-render-quantum-crash.html | 62 +++++++++++++++++++++++++++++
+ Source/WebCore/Modules/webaudio/BaseAudioContext.cpp            | 25 ++++++++----
+ 3 files changed, 90 insertions(+), 7 deletions(-)
+
+diff --git a/LayoutTests/webaudio/automatic-pull-node-deleted-in-last-render-quantum-crash-expected.txt b/LayoutTests/webaudio/automatic-pull-node-deleted-in-last-render-quantum-crash-expected.txt
+new file mode 100644
+index 0000000000..6a2bc15588
+--- /dev/null
++++ b/LayoutTests/webaudio/automatic-pull-node-deleted-in-last-render-quantum-crash-expected.txt
+@@ -0,0 +1,10 @@
++Tests that an automatic pull node that is unregistered after the last render quantum is not left dangling in the context's rendering automatic pull node list when the context is torn down.
++
++On success, you will see a series of "PASS" messages, followed by "TEST COMPLETE".
++
++
++PASS Tore down the audio context without crashing.
++PASS successfullyParsed is true
++
++TEST COMPLETE
++
+diff --git a/LayoutTests/webaudio/automatic-pull-node-deleted-in-last-render-quantum-crash.html b/LayoutTests/webaudio/automatic-pull-node-deleted-in-last-render-quantum-crash.html
+new file mode 100644
+index 0000000000..df2f332f75
+--- /dev/null
++++ b/LayoutTests/webaudio/automatic-pull-node-deleted-in-last-render-quantum-crash.html
+@@ -0,0 +1,62 @@
++<!DOCTYPE html>
++<html>
++<body>
++<script src="../resources/js-test.js"></script>
++<script src="../resources/gc.js"></script>
++<script>
++description("Tests that an automatic pull node that is unregistered after the last render quantum is not left dangling in the context's rendering automatic pull node list when the context is torn down.");
++jsTestIsAsync = true;
++
++const frameSource = `
++<script>
++const sampleRate = 44100;
++const renderQuantumSize = 128;
++
++const context = new OfflineAudioContext(1, renderQuantumSize * 100, sampleRate);
++const source = context.createConstantSource();
++const gain = context.createGain();
++window.analyser = context.createAnalyser();
++
++// An AnalyserNode that has an input connection but no output connection is registered as an
++// automatic pull node so that it is processed on every render quantum.
++source.connect(window.analyser);
++source.start();
++
++// Suspend rendering after a few render quanta. By then the audio thread has copied the analyser
++// into the context's rendering automatic pull node list, and while suspended no further render
++// quantum runs to reconcile that list.
++const suspended = context.suspend((renderQuantumSize * 4) / sampleRate);
++context.startRendering();
++
++suspended.then(() => {
++    // Connecting the analyser's output unregisters it as an automatic pull node. Rendering is
++    // suspended, so nothing will reconcile the rendering automatic pull node list, which keeps
++    // pointing at the analyser.
++    window.analyser.connect(gain);
++
++    // Drop the analyser's last connection reference. The analyser requires tail processing, so the
++    // context's tail processing list now holds the only remaining reference to it.
++    source.disconnect();
++
++    // Drop the JS wrapper so the tail processing list really is the last reference. The context
++    // releases that list while tearing down, which deletes the analyser.
++    window.analyser = null;
++    parent.postMessage("ready", "*");
++});
++<\/script>`;
++
++const frame = document.createElement("iframe");
++frame.srcdoc = frameSource;
++document.body.appendChild(frame);
++
++window.onmessage = () => {
++    gc();
++    // Tearing down the frame stops the audio context, which uninitializes it. Uninitializing
++    // deletes the analyser and then walks the rendering automatic pull node list.
++    frame.remove();
++    testPassed("Tore down the audio context without crashing.");
++    finishJSTest();
++};
++</script>
++</body>
++</html>
+diff --git a/Source/WebCore/Modules/webaudio/BaseAudioContext.cpp b/Source/WebCore/Modules/webaudio/BaseAudioContext.cpp
+index 1a337678d3..07a3c56eb7 100644
+--- a/Source/WebCore/Modules/webaudio/BaseAudioContext.cpp
++++ b/Source/WebCore/Modules/webaudio/BaseAudioContext.cpp
+@@ -218,6 +218,12 @@ void BaseAudioContext::uninitialize()
+     // Don't allow the context to initialize a second time after it's already been explicitly uninitialized.
+     m_isAudioThreadFinished = true;
+ 
++    {
++        Locker locker { graphLock() };
++        // The rendering snapshot is only refreshed on the audio thread, which is now gone.
++        m_renderingAutomaticPullNodes.clear();
++    }
++
+     finishTailProcessing();
+ 
+     {
+@@ -227,7 +233,12 @@ void BaseAudioContext::uninitialize()
+         // leaving nodes in m_referencedSourceNodes. Now that the audio thread is gone, make sure we deref those nodes
+         // before the BaseAudioContext gets destroyed.
+         derefFinishedSourceNodes();
+-        m_renderingAutomaticPullNodes.clear();
++        // Any still-playing scheduled source nodes were registered as automatic pull nodes; remove
++        // them before their references are dropped so m_automaticPullNodes ends up empty.
++        for (auto& node : m_referencedSourceNodes) {
++            if (is<AudioScheduledSourceNode>(node.get()))
++                removeAutomaticPullNode(node.get());
++        }
+     }
+ 
+     // Get rid of the sources which may still be playing.
+@@ -869,12 +880,12 @@ void BaseAudioContext::removeAutomaticPullNode(AudioNode& node)
+ 
+     if (m_automaticPullNodes.remove(&node)) {
+         if (m_isAudioThreadFinished) {
+-            // If the audio thread is finished, update m_renderingAutomaticPullNodes
+-            // directly instead of setting m_automaticPullNodesNeedUpdating and waiting
+-            // for the next rendering quantum (which will not happen). This is safe
+-            // since the audio thread has been terminated and thus cannot be using this
+-            // vector anymore.
+-            m_renderingAutomaticPullNodes.removeFirst(&node);
++            // m_renderingAutomaticPullNodes is a snapshot of m_automaticPullNodes that only ever gets
++            // refreshed by updateAutomaticPullNodes() on the audio thread. The audio thread is gone, so
++            // no further rendering quantum will refresh it and a stale entry here would outlive the node
++            // it points to. uninitialize() cleared the snapshot as soon as the audio thread finished, and
++            // nothing but the audio thread ever repopulates it, so it must still be empty.
++            RELEASE_ASSERT(m_renderingAutomaticPullNodes.isEmpty());
+         } else
+             m_automaticPullNodesNeedUpdating = true;
+     }

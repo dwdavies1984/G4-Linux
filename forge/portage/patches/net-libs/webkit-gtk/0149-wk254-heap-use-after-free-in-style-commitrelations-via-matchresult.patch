@@ -1,0 +1,78 @@
+heap-use-after-free in Style::commitRelations via MatchResultCache
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://180282897); WebKit bug 319413.
+Upstream: cf4f6035526e on webkitglib/2.54 = ef6da56fb892 (316606.94@safari-7625-branch).
+Port:     by hand: 2.52 copies UnadjustedStyle with RenderStyle (2.54: ComputedStyle); same one-line
+          change.
+Code:     WebCore/style/MatchResultCache.cpp
+Test:     fast/css/match-result-cache-has-style-relation-crash.html. Included:
+          LayoutTests/fast/css/match-result-cache-has-style-relation-crash-expected.txt,
+          LayoutTests/fast/css/match-result-cache-has-style-relation-crash.html.
+
+---
+ .../match-result-cache-has-style-relation-crash-expected.txt    |  1 +
+ .../fast/css/match-result-cache-has-style-relation-crash.html   | 31 +++++++++++++++++++++++++++++
+ Source/WebCore/style/MatchResultCache.cpp                       |  3 ++-
+ 3 files changed, 34 insertions(+), 1 deletion(-)
+
+diff --git a/LayoutTests/fast/css/match-result-cache-has-style-relation-crash-expected.txt b/LayoutTests/fast/css/match-result-cache-has-style-relation-crash-expected.txt
+new file mode 100644
+index 0000000000..654ddf7f17
+--- /dev/null
++++ b/LayoutTests/fast/css/match-result-cache-has-style-relation-crash-expected.txt
+@@ -0,0 +1 @@
++This test passes if it does not crash.
+diff --git a/LayoutTests/fast/css/match-result-cache-has-style-relation-crash.html b/LayoutTests/fast/css/match-result-cache-has-style-relation-crash.html
+new file mode 100644
+index 0000000000..7851c33e82
+--- /dev/null
++++ b/LayoutTests/fast/css/match-result-cache-has-style-relation-crash.html
+@@ -0,0 +1,31 @@
++<!DOCTYPE html>
++<style>
++.subject:has(& + :nth-last-child(even)) { background-color: green }
++</style>
++<div class="subject"><div id="middle"><div id="victim"><span></span></div></div></div>
++<p>This test passes if it does not crash.</p>
++<script>
++if (window.testRunner)
++    testRunner.dumpAsText();
++
++let subject = document.querySelector('.subject');
++let victim = document.getElementById('victim');
++
++// Populate the match-result cache for `subject`. Matching :has() walks descendants and
++// records an AffectedByHasWithBackwardSiblingRelationship style relation targeting `victim`
++// (the parent in the :nth-last-child check on <span>).
++subject.style.backgroundSize = 'cover';
++subject.offsetTop;
++
++// Remove and free the relation target while the cache entry persists.
++victim.remove();
++victim = null;
++if (window.GCController)
++    GCController.collect();
++
++// Mutating the same inline property takes the FullWithMatchResultCache path,
++// which previously committed the cached relation pointing to freed memory.
++subject.style.backgroundSize = 'contain';
++subject.offsetTop;
++</script>
++
+diff --git a/Source/WebCore/style/MatchResultCache.cpp b/Source/WebCore/style/MatchResultCache.cpp
+index d300a575ac..026fb0c285 100644
+--- a/Source/WebCore/style/MatchResultCache.cpp
++++ b/Source/WebCore/style/MatchResultCache.cpp
+@@ -76,9 +76,10 @@ MatchResultCache::~MatchResultCache() = default;
+ 
+ inline UnadjustedStyle copy(const UnadjustedStyle& other)
+ {
++    // Relations hold raw Element pointers valid only for a single style resolution. They should not be cached.
+     return {
+         .style = RenderStyle::clonePtr(*other.style),
+-        .relations = other.relations ? makeUnique<Relations>(*other.relations) : std::unique_ptr<Relations> { },
++        .relations = { },
+         .matchResult = other.matchResult
+     };
+ }

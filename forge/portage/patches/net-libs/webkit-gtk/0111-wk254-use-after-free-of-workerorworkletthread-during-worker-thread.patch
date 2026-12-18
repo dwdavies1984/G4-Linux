@@ -1,0 +1,111 @@
+Use-after-free of WorkerOrWorkletThread during worker thread startup
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://184581483); WebKit bug 321872.
+Upstream: 0cd41270aecb on webkitglib/2.54 = b8d3efb7851e (316606.512@safari-7625-branch).
+Port:     as published.
+Code:     WebCore/workers/WorkerThread.cpp,
+          WebCore/workers/shared/context/SharedWorkerContextManager.cpp
+Test:     http/tests/workers/shared/worker-thread-start-terminate-race.html. Included:
+          LayoutTests/http/tests/workers/shared/worker-thread-start-terminate-race-expected.txt,
+          LayoutTests/http/tests/workers/shared/worker-thread-start-terminate-race.html.
+
+---
+ .../shared/worker-thread-start-terminate-race-expected.txt      | 10 +++++++++
+ .../workers/shared/worker-thread-start-terminate-race.html      | 34 +++++++++++++++++++++++++++++
+ Source/WebCore/workers/WorkerThread.cpp                         |  8 ++++---
+ .../workers/shared/context/SharedWorkerContextManager.cpp       |  6 ++++-
+ 4 files changed, 54 insertions(+), 4 deletions(-)
+
+diff --git a/LayoutTests/http/tests/workers/shared/worker-thread-start-terminate-race-expected.txt b/LayoutTests/http/tests/workers/shared/worker-thread-start-terminate-race-expected.txt
+new file mode 100644
+index 0000000000..c6dc325b69
+--- /dev/null
++++ b/LayoutTests/http/tests/workers/shared/worker-thread-start-terminate-race-expected.txt
+@@ -0,0 +1,10 @@
++Tests that a shared worker closing itself while its thread is still starting up does not crash.
++
++On success, you will see a series of "PASS" messages, followed by "TEST COMPLETE".
++
++
++PASS Started and closed 10 shared workers without crashing.
++PASS successfullyParsed is true
++
++TEST COMPLETE
++
+diff --git a/LayoutTests/http/tests/workers/shared/worker-thread-start-terminate-race.html b/LayoutTests/http/tests/workers/shared/worker-thread-start-terminate-race.html
+new file mode 100644
+index 0000000000..d498f375e1
+--- /dev/null
++++ b/LayoutTests/http/tests/workers/shared/worker-thread-start-terminate-race.html
+@@ -0,0 +1,34 @@
++<!DOCTYPE html>
++<html>
++<body>
++<script>
++// Regression test for rdar://184581483.  Exercises the WorkerThread::createThread()
++// thread-start handoff: shared workers that close themselves immediately make the main
++// thread drop SharedWorkerContextManager's map reference while the new thread is still
++// starting up.
++//
++// Start the workers before js-test.js is fetched: the handoff window is widest while the
++// page is still coming up, and waiting for that script halves how often the race is lost.
++//
++// self.close() is what actually stops a shared worker: its pending-activity flag keeps
++// this side alive, so closing the port alone would leave the thread running until
++// document teardown, after the test has finished.
++for (let i = 0; i < 10; ++i) {
++    const url = URL.createObjectURL(new Blob(["self.close();//" + i], { type: "text/javascript" }));
++    new SharedWorker(url, "worker" + i);
++}
++</script>
++<script src="/js-test-resources/js-test.js"></script>
++<script>
++description("Tests that a shared worker closing itself while its thread is still starting up does not crash.");
++jsTestIsAsync = true;
++
++// Stay alive long enough for each close() to reach the main thread, so a crash
++// lands in this test rather than in whichever test runs next.
++setTimeout(function() {
++    testPassed("Started and closed 10 shared workers without crashing.");
++    finishJSTest();
++}, 500);
++</script>
++</body>
++</html>
+diff --git a/Source/WebCore/workers/WorkerThread.cpp b/Source/WebCore/workers/WorkerThread.cpp
+index e05499958d..66bc2d3502 100644
+--- a/Source/WebCore/workers/WorkerThread.cpp
++++ b/Source/WebCore/workers/WorkerThread.cpp
+@@ -131,9 +131,11 @@ Ref<Thread> WorkerThread::createThread()
+         return Thread::currentSingleton();
+     }
+ 
+-    // WorkerOrWorkletThread::workerOrWorkletThread destroys the worker and expects a single reference to this.
+-    SUPPRESS_UNCOUNTED_LAMBDA_CAPTURE return Thread::create(threadName(), [this] {
+-        workerOrWorkletThread();
++    return Thread::create(threadName(), [protectedThis = Ref { *this }] mutable {
++        protectedThis->workerOrWorkletThread();
++
++        // Release this reference on the main thread, where the worker is destroyed.
++        callOnMainThread([protectedThis = WTF::move(protectedThis)] { });
+     }, ThreadType::JavaScript);
+ }
+ 
+diff --git a/Source/WebCore/workers/shared/context/SharedWorkerContextManager.cpp b/Source/WebCore/workers/shared/context/SharedWorkerContextManager.cpp
+index 750ca6a090..8ae26a4b4f 100644
+--- a/Source/WebCore/workers/shared/context/SharedWorkerContextManager.cpp
++++ b/Source/WebCore/workers/shared/context/SharedWorkerContextManager.cpp
+@@ -110,7 +110,11 @@ void SharedWorkerContextManager::registerSharedWorkerThread(Ref<SharedWorkerThre
+     RELEASE_LOG(SharedWorker, "SharedWorkerContextManager::registerSharedWorkerThread: sharedWorkerIdentifier=%" PRIu64, proxy->identifier().toUInt64());
+ 
+     auto result = m_workerMap.add(proxy->identifier(), proxy.copyRef());
+-    ASSERT_UNUSED(result, result.isNewEntry);
++    if (!result.isNewEntry) {
++        // Nothing took ownership of this proxy, so its thread must not be started.
++        RELEASE_LOG_ERROR(SharedWorker, "SharedWorkerContextManager::registerSharedWorkerThread: sharedWorkerIdentifier=%" PRIu64 " is already registered", proxy->identifier().toUInt64());
++        return;
++    }
+ 
+     proxy->thread().start([](const String& /*exceptionMessage*/) { });
+ }

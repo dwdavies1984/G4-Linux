@@ -1,0 +1,308 @@
+Trusted Types enforcement for event handler attributes can be disabled process-wide from a worker
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://187208642); WebKit bug 324131.
+Upstream: a83fd6328ae0 on webkitglib/2.54 = 6ba6c7502bce (316606.716@safari-7625-branch).
+Port:     as published, with context fuzz; make-event-names.py emits std::to_array, not WTF::toArray
+          (2.52's WTF has no toArray).
+Code:     WebCore/dom/TrustedType.cpp, WebCore/dom/make-event-names.py
+Test:     fast/dom/trusted-types-get-attribute-type-in-worker.html. Included:
+          LayoutTests/fast/dom/trusted-types-get-attribute-type-in-worker-expected.txt,
+          LayoutTests/fast/dom/trusted-types-get-attribute-type-in-worker.html.
+
+---
+ .../dom/trusted-types-get-attribute-type-in-worker-expected.txt | 27 +++++++++
+ .../fast/dom/trusted-types-get-attribute-type-in-worker.html    | 94 +++++++++++++++++++++++++++++
+ Source/WebCore/dom/TrustedType.cpp                              | 48 ++++++++-------
+ Source/WebCore/dom/make-event-names.py                          | 23 ++++---
+ 4 files changed, 163 insertions(+), 29 deletions(-)
+
+diff --git a/LayoutTests/fast/dom/trusted-types-get-attribute-type-in-worker-expected.txt b/LayoutTests/fast/dom/trusted-types-get-attribute-type-in-worker-expected.txt
+new file mode 100644
+index 0000000000..5ece693ef3
+--- /dev/null
++++ b/LayoutTests/fast/dom/trusted-types-get-attribute-type-in-worker-expected.txt
+@@ -0,0 +1,27 @@
++trustedTypes.getAttributeType() should return the same answers on a worker as on the window, and querying it from a worker first should not affect later answers on the window.
++
++PASS worker: div/onclick is TrustedScript
++PASS worker: div/onwebkitanimationend is TrustedScript
++PASS worker: div/title is null
++PASS worker: iframe/srcdoc is TrustedHTML
++PASS worker: IFRAME/srcdoc is TrustedHTML
++PASS worker: iframe/srcdoc in http://www.w3.org/1999/xhtml is TrustedHTML
++PASS worker: iframe/srcdoc with attribute namespace http://www.w3.org/1999/xlink is null
++PASS worker: script/src is TrustedScriptURL
++PASS worker: script/src in http://www.w3.org/2000/svg is null
++PASS worker: script/href in http://www.w3.org/2000/svg is TrustedScriptURL
++PASS worker: script/href in http://www.w3.org/2000/svg with attribute namespace http://www.w3.org/1999/xlink is TrustedScriptURL
++PASS worker: script/onclick in http://www.w3.org/2000/svg is TrustedScript
++PASS window: div/onclick is TrustedScript
++PASS window: div/onwebkitanimationend is TrustedScript
++PASS window: div/title is null
++PASS window: iframe/srcdoc is TrustedHTML
++PASS window: IFRAME/srcdoc is TrustedHTML
++PASS window: iframe/srcdoc in http://www.w3.org/1999/xhtml is TrustedHTML
++PASS window: iframe/srcdoc with attribute namespace http://www.w3.org/1999/xlink is null
++PASS window: script/src is TrustedScriptURL
++PASS window: script/src in http://www.w3.org/2000/svg is null
++PASS window: script/href in http://www.w3.org/2000/svg is TrustedScriptURL
++PASS window: script/href in http://www.w3.org/2000/svg with attribute namespace http://www.w3.org/1999/xlink is TrustedScriptURL
++PASS window: script/onclick in http://www.w3.org/2000/svg is TrustedScript
++
+diff --git a/LayoutTests/fast/dom/trusted-types-get-attribute-type-in-worker.html b/LayoutTests/fast/dom/trusted-types-get-attribute-type-in-worker.html
+new file mode 100644
+index 0000000000..fedc7672cd
+--- /dev/null
++++ b/LayoutTests/fast/dom/trusted-types-get-attribute-type-in-worker.html
+@@ -0,0 +1,94 @@
++<!DOCTYPE html>
++<!-- webkit-test-runner [ TrustedTypesEnabled=true ] -->
++<html>
++<body>
++<p>trustedTypes.getAttributeType() should return the same answers on a worker as on the window, and
++querying it from a worker first should not affect later answers on the window.</p>
++<pre id="log"></pre>
++<script>
++if (window.testRunner) {
++    testRunner.dumpAsText();
++    testRunner.waitUntilDone();
++}
++
++function log(message)
++{
++    document.getElementById("log").textContent += message + "\n";
++}
++
++const xhtmlNS = "http://www.w3.org/1999/xhtml";
++const svgNS = "http://www.w3.org/2000/svg";
++const xlinkNS = "http://www.w3.org/1999/xlink";
++
++const cases = [
++    { tag: "div", attribute: "onclick", elementNS: "", attributeNS: "", expected: "TrustedScript" },
++    { tag: "div", attribute: "onwebkitanimationend", elementNS: "", attributeNS: "", expected: "TrustedScript" },
++    { tag: "div", attribute: "title", elementNS: "", attributeNS: "", expected: null },
++    { tag: "iframe", attribute: "srcdoc", elementNS: "", attributeNS: "", expected: "TrustedHTML" },
++    { tag: "IFRAME", attribute: "srcdoc", elementNS: "", attributeNS: "", expected: "TrustedHTML" },
++    { tag: "iframe", attribute: "srcdoc", elementNS: xhtmlNS, attributeNS: "", expected: "TrustedHTML" },
++    { tag: "iframe", attribute: "srcdoc", elementNS: "", attributeNS: xlinkNS, expected: null },
++    { tag: "script", attribute: "src", elementNS: "", attributeNS: "", expected: "TrustedScriptURL" },
++    { tag: "script", attribute: "src", elementNS: svgNS, attributeNS: "", expected: null },
++    { tag: "script", attribute: "href", elementNS: svgNS, attributeNS: "", expected: "TrustedScriptURL" },
++    { tag: "script", attribute: "href", elementNS: svgNS, attributeNS: xlinkNS, expected: "TrustedScriptURL" },
++    { tag: "script", attribute: "onclick", elementNS: svgNS, attributeNS: "", expected: "TrustedScript" },
++];
++
++function queryAll()
++{
++    return cases.map(testCase => trustedTypes.getAttributeType(testCase.tag, testCase.attribute, testCase.elementNS, testCase.attributeNS));
++}
++
++function describe(testCase)
++{
++    let name = `${testCase.tag}/${testCase.attribute}`;
++    if (testCase.elementNS)
++        name += ` in ${testCase.elementNS}`;
++    if (testCase.attributeNS)
++        name += ` with attribute namespace ${testCase.attributeNS}`;
++    return name;
++}
++
++function check(context, results)
++{
++    cases.forEach((testCase, index) => {
++        const actual = results[index];
++        if (actual === testCase.expected)
++            log(`PASS ${context}: ${describe(testCase)} is ${testCase.expected}`);
++        else
++            log(`FAIL ${context}: ${describe(testCase)} is ${actual}, expected ${testCase.expected}`);
++    });
++}
++
++const workerSource = `
++${queryAll}
++const cases = ${JSON.stringify(cases)};
++onmessage = () => {
++    try {
++        postMessage({ results: queryAll() });
++    } catch (error) {
++        postMessage({ error: String(error) });
++    }
++};
++`;
++
++const worker = new Worker(URL.createObjectURL(new Blob([workerSource], { type: "text/javascript" })));
++
++worker.onmessage = (event) => {
++    if (event.data.error)
++        log(`FAIL worker threw: ${event.data.error}`);
++    else
++        check("worker", event.data.results);
++
++    // The worker queried first, so this also covers the window being affected by it.
++    check("window", queryAll());
++
++    if (window.testRunner)
++        testRunner.notifyDone();
++};
++
++worker.postMessage("go");
++</script>
++</body>
++</html>
+diff --git a/Source/WebCore/dom/TrustedType.cpp b/Source/WebCore/dom/TrustedType.cpp
+index ad2edb2afc..fdde841705 100644
+--- a/Source/WebCore/dom/TrustedType.cpp
++++ b/Source/WebCore/dom/TrustedType.cpp
+@@ -33,13 +33,10 @@
+ #include "JSDOMExceptionHandling.h"
+ #include "JSTrustedScript.h"
+ #include "LocalDOMWindow.h"
+-#include "MathMLNames.h"
+-#include "SVGNames.h"
+ #include "TrustedTypePolicy.h"
+ #include "TrustedTypePolicyFactory.h"
+ #include "WindowOrWorkerGlobalScopeTrustedTypes.h"
+ #include "WorkerGlobalScope.h"
+-#include "XLinkNames.h"
+ #include <JavaScriptCore/ArgList.h>
+ #include <JavaScriptCore/HeapInlines.h>
+ #include <JavaScriptCore/JSCInlines.h>
+@@ -239,32 +236,42 @@ ExceptionOr<String> trustedTypeCompliantString(ScriptExecutionContext& scriptExe
+ 
+ AttributeTypeAndSink trustedTypeForAttribute(const String& elementName, const String& attributeName, const String& elementNamespace, const String& attributeNamespace)
+ {
++    // TrustedTypePolicyFactory is Exposed=(Window,Worker), so this runs on worker threads too. It
++    // must therefore not use AtomStrings, QualifiedNames or the HTMLNames / SVGNames / MathMLNames
++    // globals: atom string tables and qualified name caches are per-thread and compare by pointer
++    // identity, and the generated name globals are main-thread-only. Compare by content instead.
++    static constexpr auto xhtmlNamespace = "http://www.w3.org/1999/xhtml"_s;
++    static constexpr auto svgNamespace = "http://www.w3.org/2000/svg"_s;
++    static constexpr auto mathmlNamespace = "http://www.w3.org/1998/Math/MathML"_s;
++    static constexpr auto xlinkNamespace = "http://www.w3.org/1999/xlink"_s;
++
+     AttributeTypeAndSink returnValues;
+     auto localName = elementName.convertToASCIILowercase();
+ 
+-    AtomString elementNS = elementNamespace.isEmpty() ? HTMLNames::xhtmlNamespaceURI : AtomString(elementNamespace);
+-    AtomString attributeNS = attributeNamespace.isEmpty() ? nullAtom() : AtomString(attributeNamespace);
+-
+-    QualifiedName element(nullAtom(), AtomString(localName), elementNS);
+-    QualifiedName attribute(nullAtom(), AtomString(attributeName), attributeNS);
++    StringView elementNS = elementNamespace.isEmpty() ? xhtmlNamespace : StringView(elementNamespace);
++    bool hasNoAttributeNamespace = attributeNamespace.isEmpty();
+ 
+-    if (attributeNS.isNull() && !attributeName.isNull() && (elementNS == HTMLNames::xhtmlNamespaceURI || elementNS == SVGNames::svgNamespaceURI || elementNS == MathMLNames::mathmlNamespaceURI)) {
+-        if (isEventHandlerAttribute(attribute)) {
++    if (hasNoAttributeNamespace && !attributeName.isNull() && (elementNS == xhtmlNamespace || elementNS == svgNamespace || elementNS == mathmlNamespace)) {
++        if (attributeName.startsWith("on"_s) && isEventHandlerAttributeName(attributeName)) {
+             returnValues.sink = makeString("Element "_s, attributeName);
+             returnValues.attributeType = trustedTypeToString(TrustedType::TrustedScript);
+             return returnValues;
+         }
+     }
+ 
+-    if (element.matches(HTMLNames::iframeTag) && attribute.matches(HTMLNames::srcdocAttr)) {
+-        returnValues.sink = "HTMLIFrameElement srcdoc"_s;
+-        returnValues.attributeType = trustedTypeToString(TrustedType::TrustedHTML);
+-    }
+-    if (element.matches(HTMLNames::scriptTag) && attribute.matches(HTMLNames::srcAttr)) {
+-        returnValues.sink = "HTMLScriptElement src"_s;
+-        returnValues.attributeType = trustedTypeToString(TrustedType::TrustedScriptURL);
++    if (elementNS == xhtmlNamespace && hasNoAttributeNamespace) {
++        if (localName == "iframe"_s && attributeName == "srcdoc"_s) {
++            returnValues.sink = "HTMLIFrameElement srcdoc"_s;
++            returnValues.attributeType = trustedTypeToString(TrustedType::TrustedHTML);
++        }
++        if (localName == "script"_s && attributeName == "src"_s) {
++            returnValues.sink = "HTMLScriptElement src"_s;
++            returnValues.attributeType = trustedTypeToString(TrustedType::TrustedScriptURL);
++        }
+     }
+-    if (element.matches(SVGNames::scriptTag) && (attribute.matches(SVGNames::hrefAttr) || attribute.matches(XLinkNames::hrefAttr))) {
++
++    if (elementNS == svgNamespace && localName == "script"_s && attributeName == "href"_s
++        && (hasNoAttributeNamespace || attributeNamespace == xlinkNamespace)) {
+         returnValues.sink = "SVGScriptElement href"_s;
+         returnValues.attributeType = trustedTypeToString(TrustedType::TrustedScriptURL);
+     }
+@@ -364,11 +371,8 @@ bool isEventHandlerAttribute(const QualifiedName& attributeName)
+     // Fast early return for names that don't start with "on".
+     if (!attributeName.localName().startsWith("on"_s))
+         return false;
+-    static const NeverDestroyed<WTF::HashSet<AtomString>> eventHandlerNames([] {
+-        return eventNames().allEventHandlerNames();
+-    }());
+ 
+-    return eventHandlerNames->contains(attributeName.localName());
++    return isEventHandlerAttributeName(attributeName.localName());
+ }
+ 
+ ExceptionOr<AtomString> trustedTypesCompliantAttributeValue(ScriptExecutionContext& scriptExecutionContext, const String& attributeType, const TrustedTypeOrString& value, const String& sink)
+diff --git a/Source/WebCore/dom/make-event-names.py b/Source/WebCore/dom/make-event-names.py
+index 98fffe63ea..4fbcca260d 100755
+--- a/Source/WebCore/dom/make-event-names.py
++++ b/Source/WebCore/dom/make-event-names.py
+@@ -77,6 +77,7 @@ def main():
+ #include <wtf/RobinHoodHashMap.h>
+ #include <wtf/text/AtomString.h>
+ #include <wtf/text/AtomStringHash.h>
++#include <wtf/text/StringView.h>
+ 
+ namespace WebCore {
+ 
+@@ -154,7 +155,6 @@ public:''')
+     }
+ ''')
+         writeln(f'    std::array<const AtomString, {len(event_names_input)}> allEventNames() const;')
+-        writeln(f'    WTF::HashSet<AtomString> allEventHandlerNames() const;')
+         writeln(f'')
+         writeln(f'    static constexpr std::array timedEvents {{')
+         for name in category_map['EventTimingEligible']:
+@@ -175,6 +175,9 @@ private:
+ 
+ const EventNames& eventNames();
+ 
++// Unlike eventNames(), this is thread-safe: it matches by content rather than by AtomString identity.
++bool isEventHandlerAttributeName(StringView);
++
+ inline const EventNames& eventNames()
+ {
+     return threadGlobalDataSingleton().eventNames();
+@@ -213,6 +216,8 @@ inline EventTypeInfo EventNames::typeInfoForEvent(const AtomString& eventType) c
+ #include "config.h"
+ #include "EventNames.h"
+ 
++#include <wtf/SortedArrayMap.h>
++
+ namespace WebCore {
+ 
+ EventNames::EventNames()''')
+@@ -262,17 +267,21 @@ EventNames::EventNames()''')
+         writeln('''    } };''')
+         writeln('}')
+         writeln('')
+-        writeln(f'WTF::HashSet<AtomString> EventNames::allEventHandlerNames() const')
+-        writeln('{')
+-        writeln(f'    WTF::HashSet<AtomString> set;')
+-        for name in sorted(event_names_input.keys()):
++        # Content-keyed and immutable, so unlike an AtomString-keyed table this is safe to share
++        # between threads: AtomStrings are per-thread and compare by pointer identity.
++        writeln('static constexpr SortedArraySet eventHandlerAttributeNameSet { std::to_array<ComparableASCIILiteral>({')
++        for name in sorted(event_names_input.keys(), key=lambda name: 'on' + name.lower()):
+             conditional = event_names_input[name].get('conditional', None)
+             if conditional:
+                 writeln(f'#if {conditional}')
+-            writeln(f'    set.add("on{name.lower()}"_s);')
++            writeln(f'    "on{name.lower()}"_s,')
+             if conditional:
+                 writeln(f'#endif')
+-        writeln('    return set;')
++        writeln('}) };')
++        writeln('')
++        writeln('bool isEventHandlerAttributeName(StringView name)')
++        writeln('{')
++        writeln('    return eventHandlerAttributeNameSet.contains(name);')
+         writeln('}')
+         writeln('')
+         writeln(f'static constexpr std::array<const AtomString EventNames::*, {len(event_names_input)}> eventStringInEventNames {{')

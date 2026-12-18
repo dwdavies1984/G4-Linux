@@ -1,0 +1,116 @@
+Images drawn with the cheap filter while the view scrolls (G4 Linux). Without accelerated
+compositing every scroll step redraws the images in the new strip (and under any fixed or sticky
+element); WebCore's ImageQualityController now uses low quality (bilinear) for them while scrolling,
+as it already does during resizes, and redraws them in high quality once scrolling stops.
+WEBKIT_HIGH_QUALITY_IMAGES_WHILE_SCROLLING=1 turns it off.
+
+diff -ruN a/Source/WebCore/page/LocalFrameView.cpp b/Source/WebCore/page/LocalFrameView.cpp
+--- a/Source/WebCore/page/LocalFrameView.cpp
++++ b/Source/WebCore/page/LocalFrameView.cpp
+@@ -114,6 +114,9 @@
+ #include "RenderTheme.h"
+ #include "RenderTreeAsText.h"
+ #include "RenderView.h"
++#if USE(CAIRO)
++#include "ImageQualityController.h"
++#endif
+ #include "RenderWidgetInlines.h"
+ #include "ResizeObserver.h"
+ #include "SVGDocument.h"
+@@ -3683,6 +3686,10 @@
+     if (RenderView* renderView = this->renderView()) {
+         if (renderView->usesCompositing())
+             renderView->compositor().frameViewDidScroll();
++#if USE(CAIRO)
++        else
++            renderView->imageQualityController().frameViewDidScroll();
++#endif
+     }
+ 
+     LOG_WITH_STREAM(Scrolling, stream << "LocalFrameView " << this << " scrollPositionChanged from " << oldPosition << " to " << newPosition << " (scale " << frameScaleFactor() << " )");
+diff -ruN a/Source/WebCore/rendering/ImageQualityController.cpp b/Source/WebCore/rendering/ImageQualityController.cpp
+--- a/Source/WebCore/rendering/ImageQualityController.cpp
++++ b/Source/WebCore/rendering/ImageQualityController.cpp
+@@ -36,6 +36,7 @@
+ #include "RenderObjectInlines.h"
+ #include "RenderStyle+GettersInlines.h"
+ #include "RenderView.h"
++#include <cstdlib>
+ #include <wtf/TZoneMallocInlines.h>
+ 
+ namespace WebCore {
+@@ -76,6 +77,7 @@
+     m_objectLayerSizeMap.remove(object);
+     if (m_objectLayerSizeMap.isEmpty()) {
+         m_animatedResizeIsActive = false;
++        m_scrollIsActive = false;
+         m_timer.stop();
+     }
+ }
+@@ -84,9 +86,10 @@
+ {
+     if (m_renderView->renderTreeBeingDestroyed())
+         return;
+-    if (!m_animatedResizeIsActive && !m_liveResizeOptimizationIsActive)
++    if (!m_animatedResizeIsActive && !m_liveResizeOptimizationIsActive && !m_scrollIsActive)
+         return;
+     m_animatedResizeIsActive = false;
++    m_scrollIsActive = false;
+ 
+     // If the FrameView is in live resize, punt the timer and hold back for now.
+     if (m_renderView->frameView().inLiveResize()) {
+@@ -105,6 +108,18 @@
+     m_timer.restart();
+ }
+ 
++// Without accelerated compositing every scroll step repaints, and scaled images drawn with
++// Cairo's GOOD filter (a convolution when shrinking a lot) are the dearest part of that on a G4.
++// WEBKIT_HIGH_QUALITY_IMAGES_WHILE_SCROLLING=1 keeps full quality, for A/B tests. (G4 Linux)
++void ImageQualityController::frameViewDidScroll()
++{
++    static const bool disabled = !!getenv("WEBKIT_HIGH_QUALITY_IMAGES_WHILE_SCROLLING");
++    if (disabled)
++        return;
++    m_scrollIsActive = true;
++    restartTimer();
++}
++
+ std::optional<InterpolationQuality> ImageQualityController::interpolationQualityFromStyle(const RenderStyle& style)
+ {
+     switch (style.imageRendering()) {
+@@ -191,6 +206,13 @@
+             set(object, innerMap, layer, size);
+     };
+ 
++    // While the page scrolls, paint scaled images in low quality; the timer repaints them
++    // at full quality once scrolling has stopped.
++    if (m_scrollIsActive) {
++        saveEntryIfNewOrSizeChanged();
++        return InterpolationQuality::Low;
++    }
++
+     // If an animated resize is active, paint in low quality and kick the timer ahead.
+     if (m_animatedResizeIsActive) {
+         saveEntryIfNewOrSizeChanged();
+diff -ruN a/Source/WebCore/rendering/ImageQualityController.h b/Source/WebCore/rendering/ImageQualityController.h
+--- a/Source/WebCore/rendering/ImageQualityController.h
++++ b/Source/WebCore/rendering/ImageQualityController.h
+@@ -52,6 +52,10 @@
+ 
+     void rendererWillBeDestroyed(RenderBoxModelObject& renderer) { removeObject(&renderer); }
+ 
++    // The page scrolled without accelerated compositing: scaled images draw at low quality
++    // until it has been still for a moment. (G4 Linux)
++    void frameViewDidScroll();
++
+ private:
+     using LayerSizeMap = HashMap<const void*, LayoutSize>;
+     using ObjectLayerSizeMap = HashMap<SingleThreadWeakRef<RenderBoxModelObject>, LayerSizeMap>;
+@@ -67,6 +71,7 @@
+     DeferrableOneShotTimer m_timer;
+     bool m_animatedResizeIsActive { false };
+     bool m_liveResizeOptimizationIsActive { false };
++    bool m_scrollIsActive { false };
+ };
+ 
+ } // namespace WebCore

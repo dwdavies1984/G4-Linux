@@ -1,0 +1,273 @@
+Prevent reentrant script during CSSFontFace client notification
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://182680798, rdar://183298366, rdar://185867407, rdar://186024085);
+          WebKit bug 323067.
+Upstream: 155bd63044dc on webkitglib/2.54 = dcc59c29504a (316606.620@safari-7625-branch).
+Port:     as published; context fuzz only (2.52's surrounding code differs).
+Code:     WebCore/bindings/js/JSDOMPromiseDeferred.cpp, WebCore/css/CSSFontFace.cpp,
+          WebCore/dom/ContainerNode.cpp, WebCore/dom/ScriptDisallowedScope.h
+Test:     none upstream. Included:
+          LayoutTests/fast/text/font-face/font-cascade-width-glyph-geometry-cache-reentrancy-crash-expected.txt,
+          LayoutTests/fast/text/font-face/font-cascade-width-glyph-geometry-cache-reentrancy-crash.html,
+          LayoutTests/fast/text/font-face/font-face-loaded-resolution-deferred-in-worker-expected.txt,
+          LayoutTests/fast/text/font-face/font-face-loaded-resolution-deferred-in-worker.html.
+
+---
+ ...ade-width-glyph-geometry-cache-reentrancy-crash-expected.txt |  1 +
+ ...ont-cascade-width-glyph-geometry-cache-reentrancy-crash.html | 68 +++++++++++++++++++++++++++++
+ .../font-face-loaded-resolution-deferred-in-worker-expected.txt |  1 +
+ .../font-face-loaded-resolution-deferred-in-worker.html         | 64 +++++++++++++++++++++++++++
+ Source/WebCore/bindings/js/JSDOMPromiseDeferred.cpp             |  2 +-
+ Source/WebCore/css/CSSFontFace.cpp                              |  2 +
+ Source/WebCore/dom/ContainerNode.cpp                            |  2 +-
+ Source/WebCore/dom/ScriptDisallowedScope.h                      | 11 ++---
+ 8 files changed, 144 insertions(+), 7 deletions(-)
+
+diff --git a/LayoutTests/fast/text/font-face/font-cascade-width-glyph-geometry-cache-reentrancy-crash-expected.txt b/LayoutTests/fast/text/font-face/font-cascade-width-glyph-geometry-cache-reentrancy-crash-expected.txt
+new file mode 100644
+index 0000000000..ddad5eaf7f
+--- /dev/null
++++ b/LayoutTests/fast/text/font-face/font-cascade-width-glyph-geometry-cache-reentrancy-crash-expected.txt
+@@ -0,0 +1 @@
++PASS if no crash
+diff --git a/LayoutTests/fast/text/font-face/font-cascade-width-glyph-geometry-cache-reentrancy-crash.html b/LayoutTests/fast/text/font-face/font-cascade-width-glyph-geometry-cache-reentrancy-crash.html
+new file mode 100644
+index 0000000000..b6d706aefc
+--- /dev/null
++++ b/LayoutTests/fast/text/font-face/font-cascade-width-glyph-geometry-cache-reentrancy-crash.html
+@@ -0,0 +1,68 @@
++<!DOCTYPE html>
++<html>
++<head><meta charset="utf-8"></head>
++<body>
++<script>
++// FontCascade::width holds a raw pointer into FontCascadeFonts::m_glyphGeometryCache's bucket
++// array across the measurement call it makes right after. That call can realize a pending
++// FontFace with a local() source, which loads synchronously and resolves the FontFace loaded
++// promise inline, running an author `then` getter mid-width(). The getter re-enters measureText
++// on the same context, inserting into the same cache until it rehashes and frees the bucket
++// array the outer frame's pointer still points into.
++
++if (window.testRunner) {
++    testRunner.dumpAsText();
++    testRunner.waitUntilDone();
++}
++
++let ctx = null;
++let inGetter = false;
++
++Object.defineProperty(FontFace.prototype, 'then', {
++    configurable: true,
++    get() {
++        if (inGetter || !ctx)
++            return undefined;
++        inGetter = true;
++        for (let i = 0; i < 16; i++) {
++            try { ctx.measureText('q' + String.fromCharCode(65 + i) + 'z'); } catch (e) { }
++            try { ctx.measureText('x'); } catch (e) { }
++        }
++        inGetter = false;
++        return undefined;
++    }
++});
++
++function attempt(n)
++{
++    for (let d = 0; d < 3; d++)
++        new FontFace('Dummy' + n + '_' + d, 'local(Helvetica)');
++
++    const family = 'VarFam' + n;
++    const face = new FontFace(family, 'local(Helvetica)');
++    void face.loaded;
++    document.fonts.add(face);
++
++    ctx = new OffscreenCanvas(10, 10).getContext('2d');
++    ctx.font = '20px Helvetica, ' + family;
++
++    for (let i = 0; i < 50; i++)
++        ctx.measureText('x');
++
++    // U+E005 is absent from Helvetica, so this walks the fallback list into the pending face.
++    ctx.measureText('AB');
++}
++
++window.onload = function () {
++    setTimeout(function () {
++        for (let n = 0; n < 3; n++) {
++            try { attempt(n); } catch (e) { }
++        }
++        document.body.appendChild(document.createTextNode("PASS if no crash"));
++        if (window.testRunner)
++            testRunner.notifyDone();
++    }, 0);
++};
++</script>
++</body>
++</html>
+diff --git a/LayoutTests/fast/text/font-face/font-face-loaded-resolution-deferred-in-worker-expected.txt b/LayoutTests/fast/text/font-face/font-face-loaded-resolution-deferred-in-worker-expected.txt
+new file mode 100644
+index 0000000000..63b26ae417
+--- /dev/null
++++ b/LayoutTests/fast/text/font-face/font-face-loaded-resolution-deferred-in-worker-expected.txt
+@@ -0,0 +1 @@
++script ran during font selection: false, face.status: loaded FontFace.loaded resolved after a turn: true
+diff --git a/LayoutTests/fast/text/font-face/font-face-loaded-resolution-deferred-in-worker.html b/LayoutTests/fast/text/font-face/font-face-loaded-resolution-deferred-in-worker.html
+new file mode 100644
+index 0000000000..20568f77c5
+--- /dev/null
++++ b/LayoutTests/fast/text/font-face/font-face-loaded-resolution-deferred-in-worker.html
+@@ -0,0 +1,64 @@
++<!DOCTYPE html>
++<html>
++<head><meta charset="utf-8"></head>
++<body>
++<script>
++if (window.testRunner) {
++    testRunner.dumpAsText();
++    testRunner.waitUntilDone();
++}
++
++const workerSource = `
++const face = new FontFace('testFace', 'local(Helvetica)');
++void face.loaded;
++self.fonts.add(face);
++
++let ranDuringFontSelection = false;
++let inFontSelection = false;
++let thenLookups = 0;
++
++Object.defineProperty(face, 'then', {
++    configurable: true,
++    get() {
++        ++thenLookups;
++        if (inFontSelection)
++            ranDuringFontSelection = true;
++        return undefined;
++    }
++});
++
++const context = new OffscreenCanvas(10, 10).getContext('2d');
++context.font = '10px testFace';
++
++inFontSelection = true;
++context.measureText('a');
++inFontSelection = false;
++
++postMessage('script ran during font selection: ' + ranDuringFontSelection
++    + ', face.status: ' + face.status);
++
++setTimeout(function () {
++    postMessage('FontFace.loaded resolved after a turn: ' + (thenLookups > 0));
++}, 0);
++`;
++
++function finish(message)
++{
++    document.body.appendChild(document.createTextNode(message + '\n'));
++}
++
++const worker = new Worker(URL.createObjectURL(new Blob([workerSource], { type: 'application/javascript' })));
++let messageCount = 0;
++worker.onmessage = function (event) {
++    finish(event.data);
++    if (++messageCount === 2 && window.testRunner)
++        testRunner.notifyDone();
++};
++worker.onerror = function (event) {
++    finish('FAIL: worker error: ' + event.message);
++    if (window.testRunner)
++        testRunner.notifyDone();
++};
++</script>
++</body>
++</html>
+diff --git a/Source/WebCore/bindings/js/JSDOMPromiseDeferred.cpp b/Source/WebCore/bindings/js/JSDOMPromiseDeferred.cpp
+index 798382a2d6..eee420aca5 100644
+--- a/Source/WebCore/bindings/js/JSDOMPromiseDeferred.cpp
++++ b/Source/WebCore/bindings/js/JSDOMPromiseDeferred.cpp
+@@ -71,7 +71,7 @@ void DeferredPromise::callFunction(JSGlobalObject& lexicalGlobalObject, ResolveM
+             handleUncaughtException(scope, *jsCast<JSDOMGlobalObject*>(&lexicalGlobalObject));
+     });
+ 
+-    if (activeDOMObjectsAreSuspended() || !ScriptDisallowedScope::isScriptAllowedInMainThread()) {
++    if (activeDOMObjectsAreSuspended() || !ScriptDisallowedScope::isScriptAllowedInCurrentThread()) {
+         JSC::Strong<JSC::Unknown, ShouldStrongDestructorGrabLock::Yes> strongResolution(lexicalGlobalObject.vm(), resolution);
+         ASSERT(!activeDOMObjectsAreSuspended() || scriptExecutionContext()->eventLoop().isSuspended());
+         scriptExecutionContext()->eventLoop().queueTask(TaskSource::Networking, [this, protectedThis = Ref { *this }, mode, strongResolution = WTF::move(strongResolution)]() mutable {
+diff --git a/Source/WebCore/css/CSSFontFace.cpp b/Source/WebCore/css/CSSFontFace.cpp
+index 2bff4c28ea..7b14625684 100644
+--- a/Source/WebCore/css/CSSFontFace.cpp
++++ b/Source/WebCore/css/CSSFontFace.cpp
+@@ -44,6 +44,7 @@
+ #include "FontFace.h"
+ #include "FontPaletteValues.h"
+ #include "SVGFontFaceElement.h"
++#include "ScriptDisallowedScope.h"
+ #include "Settings.h"
+ #include "SharedBuffer.h"
+ #include "StyleProperties.h"
+@@ -56,6 +57,7 @@ DEFINE_ALLOCATOR_WITH_HEAP_IDENTIFIER(CSSFontFace);
+ 
+ static void iterateClients(WeakHashSet<CSSFontFaceClient>& clients, NOESCAPE const Function<void(CSSFontFaceClient&)>& callback)
+ {
++    ScriptDisallowedScope scope;
+     for (auto& client : copyToVectorOf<Ref<CSSFontFaceClient>>(clients)) {
+         if (clients.contains(client))
+             callback(client);
+diff --git a/Source/WebCore/dom/ContainerNode.cpp b/Source/WebCore/dom/ContainerNode.cpp
+index f8ba14510c..8a4f11c0fd 100644
+--- a/Source/WebCore/dom/ContainerNode.cpp
++++ b/Source/WebCore/dom/ContainerNode.cpp
+@@ -85,7 +85,7 @@ static_assert(sizeof(ContainerNode) == sizeof(SameSizeAsContainerNode), "Contain
+ static void dispatchChildInsertionEvents(Node&);
+ static void dispatchChildRemovalEvents(Ref<Node>&);
+ 
+-unsigned ScriptDisallowedScope::s_count = 0;
++thread_local unsigned ScriptDisallowedScope::s_count = 0;
+ #if ASSERT_ENABLED
+ ScriptDisallowedScope::EventAllowedScope* ScriptDisallowedScope::EventAllowedScope::s_currentScope = nullptr;
+ #endif
+diff --git a/Source/WebCore/dom/ScriptDisallowedScope.h b/Source/WebCore/dom/ScriptDisallowedScope.h
+index 4abddc5801..3c67507a3c 100644
+--- a/Source/WebCore/dom/ScriptDisallowedScope.h
++++ b/Source/WebCore/dom/ScriptDisallowedScope.h
+@@ -39,8 +39,6 @@ public:
+     // This variant is expensive. Use ScriptDisallowedScope::InMainThread whenever possible.
+     ScriptDisallowedScope()
+     {
+-        if (!isMainThread())
+-            return;
+         ++s_count;
+     }
+ 
+@@ -51,8 +49,6 @@ public:
+ 
+     ~ScriptDisallowedScope()
+     {
+-        if (!isMainThread())
+-            return;
+         ASSERT(s_count);
+         s_count--;
+     }
+@@ -67,6 +63,11 @@ public:
+         return !isInWebProcess() || !isMainThread() || !s_count;
+     }
+ 
++    static bool isScriptAllowedInCurrentThread()
++    {
++        return !isInWebProcess() || !s_count;
++    }
++
+     class InMainThread {
+     public:
+         InMainThread()
+@@ -170,7 +171,7 @@ public:
+     };
+ 
+ private:
+-    WEBCORE_EXPORT static unsigned s_count;
++    WEBCORE_EXPORT static thread_local unsigned s_count;
+ };
+ 
+ } // namespace WebCore

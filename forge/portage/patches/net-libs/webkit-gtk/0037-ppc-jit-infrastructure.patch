@@ -1,0 +1,930 @@
+JavaScriptCore: the JIT pieces 32-bit PowerPC needs for the LLInt's JIT thunks and the RegExp JIT.
+
+GPRInfo/FPRInfo, CCallHelpers argument marshalling (ARMv7's aligned pairs, high word first), the
+register sets, the CTI thunk prologue/epilogue and the LLInt's JIT callee-save buffer for PowerPC.
+Big-endian fixes for the 32-bit JIT: operations return (value, exception) as a uint64 that comes
+back high word first, so it is packed that way on big-endian (OperationResult.h); an
+EncodedJSValue comes back tag-first in r3, so calls to operations returning one, and host calls
+from the native-call thunk, swap r3/r4; the callee and argument-count header slots are read
+through their payload word (+4 on big-endian), and so is the bound-function thunk's butterfly of
+bound arguments (more than three), a JSValue slot. A PowerPC C callee saves its return address in
+its caller's frame at 4(r1): the native-call thunk keeps a 24-byte linkage area for its C callee,
+and thunks that call C on the way to an exception handler give it one first (otherwise the
+unwinder reads a clobbered return address). No sqrt thunk without fsqrt. A no-DFG CompileTimeStructureStubInfo, so a
+JIT without the DFG builds again. (G4 Linux)
+--- a/Source/JavaScriptCore/jit/GPRInfo.h
++++ b/Source/JavaScriptCore/jit/GPRInfo.h
+@@ -564,6 +564,117 @@
+ 
+ #endif // CPU(ARM)
+ 
++#if CPU(PPC)
++// 32-bit PowerPC, SysV ABI. regT0..regT7 are the volatile argument registers r3..r10, so
++// regT0/regT1 are the C ABI's return pair. Callee saves match the PowerPC LLInt: csr0 (r18) is
++// metadataTable and csr1 (r19) PB / jitData. r20 (the LLInt's opcode-map base), r21 (PB + PC)
++// and f30/f31 (int-to-double constants) are pinned by the LLInt for the whole VM entry and
++// are never given to JIT code. r0, r11 and r12 are MacroAssemblerPPC's temporaries.
++// FIXME (stage 3): the C ABI returns an int64 (EncodedJSValue) high word first, i.e. the tag in
++// r3 = regT0; calls to operations returning EncodedJSValue must swap r3/r4 afterwards.
++#define NUMBER_OF_ARGUMENT_REGISTERS 8u
++#define NUMBER_OF_CALLEE_SAVES_REGISTERS 2u
++
++class GPRInfo {
++public:
++    typedef GPRReg RegisterType;
++    static constexpr unsigned numberOfRegisters = 10;
++    static constexpr unsigned numberOfArgumentRegisters = NUMBER_OF_ARGUMENT_REGISTERS;
++
++    // Temporary registers.
++    static constexpr GPRReg regT0 = PPCRegisters::r3;
++    static constexpr GPRReg regT1 = PPCRegisters::r4;
++    static constexpr GPRReg regT2 = PPCRegisters::r5;
++    static constexpr GPRReg regT3 = PPCRegisters::r6;
++    static constexpr GPRReg regT4 = PPCRegisters::r7;
++    static constexpr GPRReg regT5 = PPCRegisters::r8;
++    static constexpr GPRReg regT6 = PPCRegisters::r9;
++    static constexpr GPRReg regT7 = PPCRegisters::r10;
++    static constexpr GPRReg regCS0 = PPCRegisters::r18; // metadataTable in LLInt/Baseline
++    static constexpr GPRReg regCS1 = PPCRegisters::r19; // PB in the LLInt / jitData
++
++    static constexpr GPRReg callFrameRegister = PPCRegisters::r31;
++    static constexpr GPRReg jitDataRegister = regCS1;
++    static constexpr GPRReg metadataTableRegister = regCS0;
++
++    static constexpr GPRReg regWS0 = PPCRegisters::r8;
++    static constexpr GPRReg regWS1 = PPCRegisters::r9;
++    static constexpr GPRReg regWA0 = PPCRegisters::r3;
++    static constexpr GPRReg regWA1 = PPCRegisters::r4;
++    static constexpr GPRReg regWA2 = PPCRegisters::r5;
++    static constexpr GPRReg regWA3 = PPCRegisters::r6;
++
++    static constexpr GPRReg argumentGPR0 = PPCRegisters::r3; // regT0
++    static constexpr GPRReg argumentGPR1 = PPCRegisters::r4; // regT1
++    static constexpr GPRReg argumentGPR2 = PPCRegisters::r5; // regT2
++    static constexpr GPRReg argumentGPR3 = PPCRegisters::r6; // regT3
++    static constexpr GPRReg argumentGPR4 = PPCRegisters::r7; // regT4
++    static constexpr GPRReg argumentGPR5 = PPCRegisters::r8; // regT5
++    static constexpr GPRReg argumentGPR6 = PPCRegisters::r9; // regT6
++    static constexpr GPRReg argumentGPR7 = PPCRegisters::r10; // regT7
++    static constexpr GPRReg nonArgGPR0 = PPCRegisters::r14;
++    static constexpr GPRReg returnValueGPR = PPCRegisters::r3; // regT0
++    static constexpr GPRReg returnValueGPR2 = PPCRegisters::r4; // regT1
++    static constexpr GPRReg nonPreservedNonReturnGPR = PPCRegisters::r5;
++    static constexpr GPRReg nonPreservedNonArgumentGPR0 = PPCRegisters::r11;
++    static constexpr GPRReg nonPreservedNonArgumentGPR1 = PPCRegisters::r12;
++    static constexpr GPRReg nonPreservedNonArgumentGPR2 = PPCRegisters::r10;
++
++    static constexpr GPRReg handlerGPR = GPRInfo::nonPreservedNonArgumentGPR2;
++
++    static constexpr GPRReg wasmScratchGPR0 = regT5;
++    static constexpr GPRReg wasmScratchGPR1 = regT6;
++    static constexpr GPRReg wasmContextInstancePointer = regCS0;
++    static constexpr GPRReg wasmBaseMemoryPointer = InvalidGPRReg;
++    static constexpr GPRReg wasmBoundsCheckingSizeRegister = InvalidGPRReg;
++
++    static constexpr GPRReg toRegister(unsigned index)
++    {
++        ASSERT_UNDER_CONSTEXPR_CONTEXT(index < numberOfRegisters);
++        constexpr GPRReg registerForIndex[numberOfRegisters] = { regT0, regT1, regT2, regT3, regT4, regT5, regT6, regT7, regCS0, regCS1 };
++        return registerForIndex[index];
++    }
++
++    static constexpr GPRReg toArgumentRegister(unsigned index)
++    {
++        ASSERT_UNDER_CONSTEXPR_CONTEXT(index < numberOfArgumentRegisters);
++        constexpr GPRReg registerForIndex[numberOfArgumentRegisters] = { argumentGPR0, argumentGPR1, argumentGPR2, argumentGPR3, argumentGPR4, argumentGPR5, argumentGPR6, argumentGPR7 };
++        return registerForIndex[index];
++    }
++
++    static unsigned toIndex(GPRReg reg)
++    {
++        ASSERT(reg != InvalidGPRReg);
++        ASSERT(static_cast<int>(reg) < 32);
++        if (reg >= PPCRegisters::r3 && reg <= PPCRegisters::r10)
++            return reg - PPCRegisters::r3;
++        if (reg == regCS0)
++            return 8;
++        if (reg == regCS1)
++            return 9;
++        return InvalidIndex;
++    }
++
++    static unsigned toArgumentIndex(GPRReg reg)
++    {
++        ASSERT(reg != InvalidGPRReg);
++        if (reg < argumentGPR0 || reg > argumentGPR7)
++            return InvalidIndex;
++        return reg - argumentGPR0;
++    }
++
++    static ASCIILiteral debugName(GPRReg reg)
++    {
++        ASSERT(reg != InvalidGPRReg);
++        return MacroAssembler::gprName(reg);
++    }
++
++    static constexpr unsigned InvalidIndex = 0xffffffff;
++};
++
++#endif // CPU(PPC)
++
++
+ #if CPU(ARM64)
+ #define NUMBER_OF_ARGUMENT_REGISTERS 8u
+ // Callee Saves includes x19..x28 and FP registers q8..q15
+@@ -1059,7 +1170,16 @@
+             GPRInfo::argumentGPR0, GPRInfo::argumentGPR1, GPRInfo::argumentGPR2,
+             GPRInfo::argumentGPR3, GPRInfo::argumentGPR4, GPRInfo::argumentGPR5);
+ #elif USE(JSVALUE32_64)
+-#if CPU(ARM_THUMB2)
++#if CPU(PPC)
++        // FIXME (stage 3): wide arguments go in r3:r4, r5:r6, r7:r8, r9:r10 high word first, so
++        // pickJSR's tag/payload order is backwards for PowerPC.
++        return pickJSR<OperationType, ArgNum>(
++            GPRInfo::argumentGPR0, GPRInfo::argumentGPR1,
++            GPRInfo::argumentGPR2, GPRInfo::argumentGPR3,
++            GPRInfo::argumentGPR4, GPRInfo::argumentGPR5,
++            GPRInfo::argumentGPR6, GPRInfo::argumentGPR7,
++            GPRInfo::regCS0);
++#elif CPU(ARM_THUMB2)
+         // Be careful about GPRInfo::regCS0. It is used as a metadataTable register.
+         // So, if you clobber it, you need to restore it.
+         return pickJSR<OperationType, ArgNum>(
+--- a/Source/JavaScriptCore/jit/FPRInfo.h
++++ b/Source/JavaScriptCore/jit/FPRInfo.h
+@@ -211,6 +211,73 @@
+ 
+ #endif // CPU(ARM)
+ 
++#if CPU(PPC)
++
++class FPRInfo {
++public:
++    typedef FPRReg RegisterType;
++    static constexpr unsigned numberOfRegisters = 8;
++    static constexpr unsigned numberOfArgumentRegisters = 8;
++
++    // Volatile f1-f8 (the argument registers); f0 and f13 are MacroAssemblerPPC's temporaries,
++    // f30/f31 are pinned by the LLInt.
++    static constexpr FPRReg fpRegT0 = PPCRegisters::f1;
++    static constexpr FPRReg fpRegT1 = PPCRegisters::f2;
++    static constexpr FPRReg fpRegT2 = PPCRegisters::f3;
++    static constexpr FPRReg fpRegT3 = PPCRegisters::f4;
++    static constexpr FPRReg fpRegT4 = PPCRegisters::f5;
++    static constexpr FPRReg fpRegT5 = PPCRegisters::f6;
++    static constexpr FPRReg fpRegT6 = PPCRegisters::f7;
++    static constexpr FPRReg fpRegT7 = PPCRegisters::f8;
++    static constexpr FPRReg fpRegCS0 = PPCRegisters::f14;
++    static constexpr FPRReg fpRegCS1 = PPCRegisters::f15;
++
++    static constexpr FPRReg returnValueFPR = PPCRegisters::f1; // fpRegT0
++    static constexpr FPRReg argumentFPR0 = PPCRegisters::f1;
++    static constexpr FPRReg argumentFPR1 = PPCRegisters::f2;
++    static constexpr FPRReg argumentFPR2 = PPCRegisters::f3;
++    static constexpr FPRReg argumentFPR3 = PPCRegisters::f4;
++    static constexpr FPRReg argumentFPR4 = PPCRegisters::f5;
++    static constexpr FPRReg argumentFPR5 = PPCRegisters::f6;
++    static constexpr FPRReg argumentFPR6 = PPCRegisters::f7;
++    static constexpr FPRReg argumentFPR7 = PPCRegisters::f8;
++
++    static constexpr FPRReg nonPreservedNonArgumentFPR0 = PPCRegisters::f9;
++
++    static FPRReg toRegister(unsigned index)
++    {
++        ASSERT(index < numberOfRegisters);
++        static const FPRReg registerForIndex[numberOfRegisters] = {
++            fpRegT0, fpRegT1, fpRegT2, fpRegT3, fpRegT4, fpRegT5, fpRegT6, fpRegT7 };
++        return registerForIndex[index];
++    }
++
++    static FPRReg toArgumentRegister(unsigned index)
++    {
++        ASSERT(index < numberOfArgumentRegisters);
++        return toRegister(index);
++    }
++
++    static unsigned toIndex(FPRReg reg)
++    {
++        ASSERT(reg != InvalidFPRReg);
++        if (reg >= PPCRegisters::f1 && reg <= PPCRegisters::f8)
++            return reg - PPCRegisters::f1;
++        return InvalidIndex;
++    }
++
++    static ASCIILiteral debugName(FPRReg reg)
++    {
++        ASSERT(reg != InvalidFPRReg);
++        return MacroAssembler::fprName(reg);
++    }
++
++    static constexpr unsigned InvalidIndex = 0xffffffff;
++};
++
++#endif // CPU(PPC)
++
++
+ #if CPU(ARM64)
+ 
+ class FPRInfo {
+--- a/Source/JavaScriptCore/jit/CCallHelpers.h
++++ b/Source/JavaScriptCore/jit/CCallHelpers.h
+@@ -41,7 +41,12 @@
+ 
+ namespace JSC {
+ 
++#if CPU(PPC)
++// PPC32 SysV: stack arguments start after the back chain and the LR save word.
++#define POKE_ARGUMENT_OFFSET 2
++#else
+ #define POKE_ARGUMENT_OFFSET 0
++#endif
+ 
+ class CallFrame;
+ class Structure;
+@@ -421,7 +426,9 @@
+     }
+ 
+ #else // USE(JSVALUE64)
+-#if CPU(ARM_THUMB2)
++#if CPU(ARM_THUMB2) || CPU(PPC)
++// PowerPC passes 64-bit values in the same aligned register pairs (r3:r4, r5:r6, ...), but high
++// word first: a JSValue's tag goes in the lower-numbered register (and at the lower stack slot).
+ 
+     template<typename OperationType, unsigned numGPRArgs, unsigned numGPRSources, unsigned numFPRArgs, unsigned numFPRSources, unsigned numCrossSources, unsigned extraGPRArgs, unsigned nonArgGPRs, unsigned extraPoke, typename... Args>
+     void setupArgumentsImpl(ArgCollection<numGPRArgs, numGPRSources, numFPRArgs, numFPRSources, numCrossSources, extraGPRArgs, nonArgGPRs, extraPoke> argSourceRegs, FPRReg arg, Args... args)
+@@ -494,17 +501,27 @@
+         unsigned alignedArgCount = roundUpToMultipleOf<2>(currentArgCount);
+ 
+         if (alignedArgCount + 1 < numArgRegisters) {
+-            auto updatedArgSourceRegs = argSourceRegs.pushRegArg(payload.gpr(), GPRInfo::toArgumentRegister(alignedArgCount));
++#if CPU(PPC)
++            constexpr unsigned payloadSlot = 1, tagSlot = 0;
++#else
++            constexpr unsigned payloadSlot = 0, tagSlot = 1;
++#endif
++            auto updatedArgSourceRegs = argSourceRegs.pushRegArg(payload.gpr(), GPRInfo::toArgumentRegister(alignedArgCount + payloadSlot));
+ 
+             if (alignedArgCount > currentArgCount)
+                 setupArgumentsImpl<OperationType>(updatedArgSourceRegs.addGPRExtraArg().addGPRExtraArg(), args...);
+             else
+                 setupArgumentsImpl<OperationType>(updatedArgSourceRegs.addGPRExtraArg(), args...);
+ 
+-            move(TrustedImm32(JSValue::CellTag), GPRInfo::toArgumentRegister(alignedArgCount + 1));
++            move(TrustedImm32(JSValue::CellTag), GPRInfo::toArgumentRegister(alignedArgCount + tagSlot));
+ 
+-        } else
++        } else {
++#if CPU(PPC)
++            pokeArgumentsAligned<OperationType>(argSourceRegs, TrustedImm32(JSValue::CellTag), payload.gpr(), args...);
++#else
+             pokeArgumentsAligned<OperationType>(argSourceRegs, payload.gpr(), TrustedImm32(JSValue::CellTag), args...);
++#endif
++        }
+     }
+ 
+     template<typename OperationType, unsigned numGPRArgs, unsigned numGPRSources, unsigned numFPRArgs, unsigned numFPRSources, unsigned numCrossSources, unsigned extraGPRArgs, unsigned nonArgGPRs, unsigned extraPoke, typename... Args>
+@@ -518,18 +535,28 @@
+         if (alignedArgCount + 1 < numArgRegisters) {
+             // JSValueRegs is passed in two 32-bit registers on these architectures. Increase both numGPRArgs and extraGPRArgs by 1.
+             // We can't just add 2 to numGPRArgs, since it is used for CURRENT_ARGUMENT_TYPE. Adding 2 would lead to a skipped argument.
++#if CPU(PPC)
++            auto updatedArgSourceRegs1 = argSourceRegs.pushRegArg(arg.payloadGPR(), GPRInfo::toArgumentRegister(alignedArgCount + 1));
++            auto updatedArgSourceRegs2 = updatedArgSourceRegs1.pushExtraRegArg(arg.tagGPR(), GPRInfo::toArgumentRegister(alignedArgCount));
++#else
+             auto updatedArgSourceRegs1 = argSourceRegs.pushRegArg(arg.payloadGPR(), GPRInfo::toArgumentRegister(alignedArgCount));
+             auto updatedArgSourceRegs2 = updatedArgSourceRegs1.pushExtraRegArg(arg.tagGPR(), GPRInfo::toArgumentRegister(alignedArgCount + 1));
++#endif
+ 
+             if (alignedArgCount > currentArgCount)
+                 setupArgumentsImpl<OperationType>(updatedArgSourceRegs2.addGPRExtraArg(), args...);
+             else
+                 setupArgumentsImpl<OperationType>(updatedArgSourceRegs2, args...);
+-        } else
++        } else {
++#if CPU(PPC)
++            pokeArgumentsAligned<OperationType>(argSourceRegs, arg.tagGPR(), arg.payloadGPR(), args...);
++#else
+             pokeArgumentsAligned<OperationType>(argSourceRegs, arg.payloadGPR(), arg.tagGPR(), args...);
++#endif
++        }
+     }
+ 
+-#endif // CPU(ARM_THUMB2)
++#endif // CPU(ARM_THUMB2) || CPU(PPC)
+ #endif // USE(JSVALUE64)
+ 
+     template<typename OperationType, unsigned numGPRArgs, unsigned numGPRSources, unsigned numFPRArgs, unsigned numFPRSources, unsigned numCrossSources, unsigned extraGPRArgs, unsigned nonArgGPRs, unsigned extraPoke, typename Arg, typename... Args>
+@@ -690,21 +717,40 @@
+ 
+ public:
+ 
++#if CPU(PPC)
++    // An EncodedJSValue (int64_t) comes back high word, the tag, first: r3 = tag, r4 = payload.
++    // JSC wants the payload in returnValueGPR (r3) and the tag in returnValueGPR2 (r4), so the
++    // next call swaps them. Results packed by OperationResult.h already come back in JSC's
++    // order, and UGPRPair (uint64_t) is packed first-word-high on purpose. (G4 Linux)
++    template<typename OperationType>
++    ALWAYS_INLINE void markResultWordsForNextCall()
++    {
++        using ResultType = typename FunctionTraits<OperationType>::ResultType;
++        swapResultWordsAfterNextCall(std::is_same_v<ResultType, int64_t>);
++    }
++#else
++    template<typename OperationType>
++    ALWAYS_INLINE void markResultWordsForNextCall() { }
++#endif
++
+     template<typename OperationType, typename... Args>
+     ALWAYS_INLINE void setupArguments(Args... args)
+     {
++        markResultWordsForNextCall<OperationType>();
+         setupArgumentsEntryImpl<OperationType>(ArgCollection<0, 0, 0, 0, 0, 0, 0, 0>(), args...);
+     }
+ 
+     template<typename OperationType, typename... Args>
+     ALWAYS_INLINE void setupArgumentsForIndirectCall(GPRReg functionGPR, Args... args)
+     {
++        markResultWordsForNextCall<OperationType>();
+         setupArgumentsEntryImpl<OperationType>(ArgCollection<0, 0, 0, 0, 0, 0, 0, 0>().pushNonArg(functionGPR, GPRInfo::nonArgGPR0), args...);
+     }
+ 
+     template<typename OperationType, typename... Args>
+     ALWAYS_INLINE void setupArgumentsForIndirectCall(Address address, Args... args)
+     {
++        markResultWordsForNextCall<OperationType>();
+         setupArgumentsEntryImpl<OperationType>(ArgCollection<0, 0, 0, 0, 0, 0, 0, 0>().pushNonArg(address.base, GPRInfo::nonArgGPR0), args...);
+     }
+ 
+@@ -844,7 +890,11 @@
+ 
+         // We don't need the current frame beyond this point. Masquerade as our
+         // caller.
+-#if CPU(ARM_THUMB2) || CPU(ARM64) || CPU(RISCV64)
++#if CPU(PPC)
++        loadPtr(Address(framePointerRegister, CallFrame::returnPCOffset()), immTempRegister);
++        moveToLinkRegister(immTempRegister);
++        subPtr(TrustedImm32(2 * sizeof(void*)), newFrameSizeGPR);
++#elif CPU(ARM_THUMB2) || CPU(ARM64) || CPU(RISCV64)
+         loadPtr(Address(framePointerRegister, CallFrame::returnPCOffset()), linkRegister);
+         subPtr(TrustedImm32(2 * sizeof(void*)), newFrameSizeGPR);
+ #if CPU(ARM64E)
+--- a/Source/JavaScriptCore/jit/CCallHelpers.cpp
++++ b/Source/JavaScriptCore/jit/CCallHelpers.cpp
+@@ -42,7 +42,7 @@
+     storePtr(GPRInfo::callFrameRegister, Address(shadowPacket, OBJECT_OFFSETOF(ShadowChicken::Packet, frame)));
+     loadPtr(Address(GPRInfo::callFrameRegister, OBJECT_OFFSETOF(CallerFrameAndPC, callerFrame)), scratch1);
+     storePtr(scratch1, Address(shadowPacket, OBJECT_OFFSETOF(ShadowChicken::Packet, callerFrame)));
+-    loadPtr(addressFor(CallFrameSlot::callee), scratch1);
++    emitGetFromCallFrameHeaderPtr(CallFrameSlot::callee, scratch1);
+     storePtr(scratch1, Address(shadowPacket, OBJECT_OFFSETOF(ShadowChicken::Packet, callee)));
+     storePtr(scope, Address(shadowPacket, OBJECT_OFFSETOF(ShadowChicken::Packet, scope)));
+ }
+@@ -94,6 +94,9 @@
+     push(X86Registers::ebp); // return address pushed by the call instruction
+ #elif CPU(ARM64) || CPU(ARM_THUMB2) || CPU(RISCV64)
+     pushPair(framePointerRegister, linkRegister);
++#elif CPU(PPC)
++    moveFromLinkRegister(immTempRegister);
++    pushPair(framePointerRegister, immTempRegister);
+ #else
+ #   error "Not implemented on platform"
+ #endif
+@@ -112,6 +115,9 @@
+     pop(X86Registers::ebp); // Return address left on stack
+ #elif CPU(ARM64) || CPU(ARM_THUMB2) || CPU(RISCV64)
+     popPair(framePointerRegister, linkRegister);
++#elif CPU(PPC)
++    popPair(framePointerRegister, immTempRegister);
++    moveToLinkRegister(immTempRegister);
+ #else
+ #   error "Not implemented on platform"
+ #endif
+--- a/Source/JavaScriptCore/jit/AssemblyHelpers.h
++++ b/Source/JavaScriptCore/jit/AssemblyHelpers.h
+@@ -87,6 +87,11 @@
+     template <typename Tag, typename Payload, typename Dst>
+     void storeAndFence32(Tag&& tag, Payload&& payload, Dst&& dst)
+     {
++#if CPU(BIG_ENDIAN)
++        static_assert(!TagOffset && PayloadOffset == 4, "Assumes big-endian system");
++        // FIXME: two stores on 32-bit PowerPC; fine while nothing reads JSValues concurrently.
++        storePair32Aligned(tag, payload, dst);
++#else
+         static_assert(!PayloadOffset && TagOffset == 4, "Assumes little-endian system");
+         // CJIT is only enabled when LPAE is enabled (such as for armv8l). In this case,
+         // 64-bit aligned stores are atomic: https://developer.arm.com/documentation/ddi0406/c/Application-Level-Architecture/Application-Level-Memory-Model/Memory-types-and-attributes-and-the-memory-order-model/Atomicity-in-the-ARM-architecture
+@@ -94,6 +99,7 @@
+         // ... The system designer must ensure that all writable memory locations that
+         // might be used to hold translations, such as bulk SDRAM, can be accessed with 64-bit single-copy atomicity.
+         storePair32Aligned(payload, tag, dst);
++#endif
+     }
+ #endif
+ 
+@@ -274,9 +280,14 @@
+ #if USE(JSVALUE64)
+         load64(address, regs.gpr());
+ #else
++#if CPU(BIG_ENDIAN)
++        static_assert(!TagOffset && PayloadOffset == 4, "Assumes big-endian system");
++        loadPair32Aligned(address, regs.tagGPR(), regs.payloadGPR());
++#else
+         static_assert(!PayloadOffset && TagOffset == 4, "Assumes little-endian system");
+         loadPair32Aligned(address, regs.payloadGPR(), regs.tagGPR());
+ #endif
++#endif
+     }
+     
+     void loadValue(BaseIndex address, JSValueRegs regs)
+@@ -284,9 +295,14 @@
+ #if USE(JSVALUE64)
+         load64(address, regs.gpr());
+ #else
++#if CPU(BIG_ENDIAN)
++        static_assert(!TagOffset && PayloadOffset == 4, "Assumes big-endian system");
++        loadPair32Aligned(address, regs.tagGPR(), regs.payloadGPR());
++#else
+         static_assert(!PayloadOffset && TagOffset == 4, "Assumes little-endian system");
+         loadPair32Aligned(address, regs.payloadGPR(), regs.tagGPR());
+ #endif
++#endif
+     }
+ 
+     void loadValue(void* address, JSValueRegs regs)
+@@ -294,8 +310,12 @@
+ #if USE(JSVALUE64)
+         load64(address, regs.gpr());
+ #else
++#if CPU(BIG_ENDIAN)
++        loadPair32Aligned(AbsoluteAddress(address), regs.tagGPR(), regs.payloadGPR());
++#else
+         loadPair32Aligned(AbsoluteAddress(address), regs.payloadGPR(), regs.tagGPR());
+ #endif
++#endif
+     }
+     
+     // Note that these clobber offset.
+@@ -594,6 +614,36 @@
+ #endif // CPU(ARM64)
+ #endif
+ 
++#if CPU(PPC)
++    // JSC frames keep [fp] = caller's fp and [fp + 4] = return address, as on ARMv7.
++    void emitFunctionPrologue()
++    {
++        moveFromLinkRegister(immTempRegister);
++        pushPair(framePointerRegister, immTempRegister);
++        move(stackPointerRegister, framePointerRegister);
++    }
++
++    void emitFunctionEpilogueWithEmptyFrame()
++    {
++        popPair(framePointerRegister, immTempRegister);
++        moveToLinkRegister(immTempRegister);
++    }
++
++    void emitFunctionEpilogue()
++    {
++        move(framePointerRegister, stackPointerRegister);
++        emitFunctionEpilogueWithEmptyFrame();
++    }
++
++    ALWAYS_INLINE void preserveReturnAddressAfterCall(RegisterID reg) { moveFromLinkRegister(reg); }
++    ALWAYS_INLINE void restoreReturnAddressBeforeReturn(RegisterID reg) { moveToLinkRegister(reg); }
++    ALWAYS_INLINE void restoreReturnAddressBeforeReturn(Address address)
++    {
++        loadPtr(address, immTempRegister);
++        moveToLinkRegister(immTempRegister);
++    }
++#endif
++
+ #if CPU(RISCV64)
+     void emitFunctionPrologue()
+     {
+@@ -630,22 +680,35 @@
+ 
+     void getArityPadding(VM&, unsigned numberOfParameters, GPRReg argumentCountIncludingThisGPR, GPRReg paddingOutputGPR, GPRReg scratchGPR0, GPRReg scratchGPR1, JumpList& stackOverflow);
+ 
++    // Where a pointer-sized value lives in a call frame header slot. The callee and the argument
++    // count are JSValue slots, read through their payload word, which is at +4 on a 32-bit
++    // big-endian machine; the code block and caller frame are raw pointers at the slot's start.
++    static int32_t headerSlotPointerOffset(VirtualRegister entry)
++    {
++        int32_t offset = entry.offset() * sizeof(Register);
++#if USE(JSVALUE32_64) && CPU(BIG_ENDIAN)
++        if (entry == VirtualRegister(CallFrameSlot::callee) || entry == VirtualRegister(CallFrameSlot::argumentCountIncludingThis))
++            offset += PayloadOffset;
++#endif
++        return offset;
++    }
++
+     void emitGetFromCallFrameHeaderPtr(VirtualRegister entry, GPRReg to, GPRReg from = GPRInfo::callFrameRegister)
+     {
+         ASSERT(entry.isHeader());
+-        loadPtr(Address(from, entry.offset() * sizeof(Register)), to);
++        loadPtr(Address(from, headerSlotPointerOffset(entry)), to);
+     }
+ 
+     void emitPutToCallFrameHeader(GPRReg from, VirtualRegister entry)
+     {
+         ASSERT(entry.isHeader());
+-        storePtr(from, Address(GPRInfo::callFrameRegister, entry.offset() * sizeof(Register)));
++        storePtr(from, Address(GPRInfo::callFrameRegister, headerSlotPointerOffset(entry)));
+     }
+ 
+     void emitPutToCallFrameHeader(void* value, VirtualRegister entry)
+     {
+         ASSERT(entry.isHeader());
+-        storePtr(TrustedImmPtr(value), Address(GPRInfo::callFrameRegister, entry.offset() * sizeof(Register)));
++        storePtr(TrustedImmPtr(value), Address(GPRInfo::callFrameRegister, headerSlotPointerOffset(entry)));
+     }
+ 
+     void emitPutCellToCallFrameHeader(GPRReg from, VirtualRegister entry)
+@@ -657,7 +720,7 @@
+     void emitZeroToCallFrameHeader(VirtualRegister entry)
+     {
+         ASSERT(entry.isHeader());
+-        storePtr(TrustedImmPtr(nullptr), Address(GPRInfo::callFrameRegister, entry.offset() * sizeof(Register)));
++        storePtr(TrustedImmPtr(nullptr), Address(GPRInfo::callFrameRegister, headerSlotPointerOffset(entry)));
+     }
+ 
+     JumpList branchIfNotEqual(JSValueRegs regs, JSValue value)
+--- a/Source/JavaScriptCore/jit/OperationResult.h
++++ b/Source/JavaScriptCore/jit/OperationResult.h
+@@ -196,9 +196,17 @@
+ static ALWAYS_INLINE ExceptionOperationResultTag asExceptionResultBase(uint32_t value, Exception* exception)
+ {
+     uint32_t v = std::bit_cast<uint32_t>(value);
++#if CPU(BIG_ENDIAN)
++    // A 64-bit result comes back high word first (PowerPC: r3 = high, r4 = low), and the JIT
++    // expects the value in returnValueGPR and the exception in returnValueGPR2. (G4 Linux)
++    return std::bit_cast<ExceptionOperationResultTag>(
++        (static_cast<unsigned long long>(v) << 32)
++        | static_cast<unsigned long long>(reinterpret_cast<uint32_t>(exception)));
++#else
+     return std::bit_cast<ExceptionOperationResultTag>(
+         static_cast<long long>(v)
+         | (static_cast<long long>(reinterpret_cast<uint32_t>(exception)) << 32));
++#endif
+ }
+ 
+ template<typename T>
+--- a/Source/JavaScriptCore/jit/RegisterSet.cpp
++++ b/Source/JavaScriptCore/jit/RegisterSet.cpp
+@@ -104,6 +104,8 @@
+     return RegisterSetBuilder(MacroAssembler::dataTempRegister, MacroAssembler::memoryTempRegister).buildAndValidate();
+ #elif CPU(ARM_THUMB2)
+     return RegisterSetBuilder(MacroAssembler::dataTempRegister, MacroAssembler::addressTempRegister).buildAndValidate();
++#elif CPU(PPC)
++    return RegisterSetBuilder(MacroAssembler::immTempRegister, MacroAssembler::dataTempRegister, MacroAssembler::addressTempRegister).buildAndValidate();
+ #else
+     return { };
+ #endif
+@@ -128,6 +130,11 @@
+     RegisterSetBuilder builder;
+     builder.add(MacroAssembler::fpTempRegister, IgnoreVectors);
+     return builder.buildAndValidate();
++#elif CPU(PPC)
++    RegisterSetBuilder builder;
++    builder.add(MacroAssembler::fpTempRegister, IgnoreVectors);
++    builder.add(MacroAssembler::fpTempRegister2, IgnoreVectors);
++    return builder.buildAndValidate();
+ #else
+     return { };
+ #endif
+@@ -188,6 +195,10 @@
+     result.add(FPRInfo::fpRegCS3, IgnoreVectors);
+     result.add(FPRInfo::fpRegCS4, IgnoreVectors);
+     result.add(FPRInfo::fpRegCS5, IgnoreVectors);
++#elif CPU(PPC)
++    // What the PowerPC LLInt keeps in callee saves across calls (metadataTable, PB).
++    result.add(GPRInfo::regCS0, IgnoreVectors);
++    result.add(GPRInfo::regCS1, IgnoreVectors);
+ #elif CPU(RISCV64)
+     result.add(GPRInfo::regCS0, IgnoreVectors);
+     result.add(GPRInfo::regCS1, IgnoreVectors);
+@@ -227,7 +238,7 @@
+     result.add(GPRInfo::regCS2, IgnoreVectors);
+     result.add(GPRInfo::regCS3, IgnoreVectors);
+     result.add(GPRInfo::regCS4, IgnoreVectors);
+-#elif CPU(ARM_THUMB2)
++#elif CPU(ARM_THUMB2) || CPU(PPC)
+     result.add(GPRInfo::regCS0, IgnoreVectors);
+     result.add(GPRInfo::regCS1, IgnoreVectors);
+ #elif CPU(ARM64) || CPU(RISCV64)
+@@ -256,7 +267,7 @@
+     result.add(GPRInfo::regCS2, IgnoreVectors);
+     result.add(GPRInfo::regCS3, IgnoreVectors);
+     result.add(GPRInfo::regCS4, IgnoreVectors);
+-#elif CPU(ARM_THUMB2)
++#elif CPU(ARM_THUMB2) || CPU(PPC)
+     result.add(GPRInfo::regCS0, IgnoreVectors);
+     result.add(GPRInfo::regCS1, IgnoreVectors);
+ #elif CPU(ARM64) || CPU(RISCV64)
+@@ -435,7 +446,7 @@
+ #elif CPU(ARM64) || CPU(RISCV64)
+     registers.add(GPRInfo::regCS6, IgnoreVectors); // MC
+     registers.add(GPRInfo::regCS7, IgnoreVectors); // PB
+-#elif CPU(ARM)
++#elif CPU(ARM) || CPU(PPC)
+     registers.add(GPRInfo::regCS0, IgnoreVectors); // MC
+     registers.add(GPRInfo::regCS1, IgnoreVectors); // PB
+ #else
+--- a/Source/JavaScriptCore/jit/ThunkGenerators.cpp
++++ b/Source/JavaScriptCore/jit/ThunkGenerators.cpp
+@@ -43,12 +43,27 @@
+ 
+ namespace JSC {
+ 
++// A PowerPC C callee saves its return address at 4(r1), in its caller's frame. Where a thunk
++// calls C with sp at its own frame pointer (or at an unknown place, on the way to an exception
++// handler), that word would be the thunk's saved return address, which the unwinder reads. On
++// paths that throw, give the callee a fresh, aligned linkage area first. (G4 Linux)
++static void reserveCCallAreaBeforeThrowing(CCallHelpers& jit)
++{
++#if CPU(PPC)
++    jit.addPtr(CCallHelpers::TrustedImm32(-static_cast<int32_t>(maxFrameExtentForSlowPathCall)), CCallHelpers::stackPointerRegister);
++    jit.andPtr(CCallHelpers::TrustedImm32(-static_cast<int32_t>(stackAlignmentBytes())), CCallHelpers::stackPointerRegister);
++#else
++    UNUSED_PARAM(jit);
++#endif
++}
++
+ MacroAssemblerCodeRef<JITThunkPtrTag> handleExceptionGenerator(VM& vm)
+ {
+     CCallHelpers jit;
+ 
+     jit.copyCalleeSavesToEntryFrameCalleeSavesBuffer(vm.topEntryFrame, GPRInfo::argumentGPR0);
+ 
++    reserveCCallAreaBeforeThrowing(jit);
+     jit.move(CCallHelpers::TrustedImmPtr(&vm), GPRInfo::argumentGPR0);
+     jit.prepareCallOperation(vm);
+     CCallHelpers::Call operation = jit.call(OperationPtrTag);
+@@ -135,6 +150,7 @@
+     jit.emitFunctionPrologue();
+ 
+     jit.copyCalleeSavesToEntryFrameCalleeSavesBuffer(vm.topEntryFrame, GPRInfo::argumentGPR0);
++    reserveCCallAreaBeforeThrowing(jit);
+     jit.setupArguments<decltype(operationLookupExceptionHandler)>(CCallHelpers::TrustedImmPtr(&vm));
+     jit.prepareCallOperation(vm);
+     jit.move(CCallHelpers::TrustedImmPtr(tagCFunction<OperationPtrTag>(operationLookupExceptionHandler)), GPRInfo::nonArgGPR0);
+@@ -158,6 +174,7 @@
+ 
+     jit.copyCalleeSavesToEntryFrameCalleeSavesBuffer(vm.topEntryFrame, GPRInfo::argumentGPR0);
+ 
++    reserveCCallAreaBeforeThrowing(jit);
+     jit.setupArguments<decltype(operationLookupExceptionHandler)>(CCallHelpers::TrustedImmPtr(&vm));
+     jit.prepareCallOperation(vm);
+     jit.move(CCallHelpers::TrustedImmPtr(tagCFunction<OperationPtrTag>(operationLookupExceptionHandler)), GPRInfo::nonArgGPR0);
+@@ -477,6 +494,12 @@
+         break;
+     }
+ 
++#if CPU(PPC)
++    // A C callee stores its return address at 4(r1) of the caller's frame, which here would be
++    // our saved LR; and r1 must be 16-byte aligned for C. (G4 Linux)
++    jit.subPtr(CCallHelpers::TrustedImm32(maxFrameExtentForSlowPathCall), JSInterfaceJIT::stackPointerRegister);
++#endif
++
+     jit.emitPutToCallFrameHeader(nullptr, CallFrameSlot::codeBlock);
+     jit.storePtr(GPRInfo::callFrameRegister, &vm.topCallFrame);
+ 
+@@ -510,6 +533,12 @@
+             jit.call(CCallHelpers::Address(GPRInfo::argumentGPR2, InternalFunction::offsetOfNativeFunctionFor(kind)), HostFunctionPtrTag);
+     }
+ 
++#if CPU(PPC)
++    // The C ABI returns an EncodedJSValue high word (the tag) first: r3 = tag, r4 = payload.
++    // JSC keeps payload in regT0 (r3) and tag in regT1 (r4). (G4 Linux)
++    jit.swap(GPRInfo::returnValueGPR, GPRInfo::returnValueGPR2);
++#endif
++
+     // Check for an exception
+ #if USE(JSVALUE64)
+     jit.loadPtr(vm.addressOfException(), JSInterfaceJIT::regT2);
+@@ -840,6 +869,9 @@
+ MacroAssemblerCodeRef<JITThunkPtrTag> sqrtThunkGenerator(VM& vm)
+ {
+     SpecializedThunkJIT jit(vm, 1);
++    // The G4 (7450) has no fsqrt: Math.sqrt stays a host call there. (G4 Linux)
++    if (!MacroAssembler::supportsFloatingPointSqrt())
++        return MacroAssemblerCodeRef<JITThunkPtrTag>::createSelfManagedCodeRef(vm.jitStubs->ctiNativeCall(vm));
+ 
+     jit.loadDoubleArgument(0, SpecializedThunkJIT::fpRegT0, SpecializedThunkJIT::regT0);
+     jit.sqrtDouble(SpecializedThunkJIT::fpRegT0, SpecializedThunkJIT::fpRegT0);
+@@ -1240,6 +1272,7 @@
+     // Throw Stack Overflow exception
+     jit.copyCalleeSavesToEntryFrameCalleeSavesBuffer(vm.topEntryFrame, GPRInfo::regT3);
+     jit.loadPtr(CCallHelpers::Address(GPRInfo::regT0, JSCallee::offsetOfScopeChain()), GPRInfo::regT3);
++    reserveCCallAreaBeforeThrowing(jit);
+     jit.setupArguments<decltype(operationThrowStackOverflowErrorFromThunk)>(GPRInfo::regT3);
+     jit.prepareCallOperation(vm);
+     jit.move(CCallHelpers::TrustedImmPtr(tagCFunction<OperationPtrTag>(operationThrowStackOverflowErrorFromThunk)), GPRInfo::nonArgGPR0);
+@@ -1277,7 +1310,8 @@
+     argsPushed.append(jit.branchTest32(CCallHelpers::Zero, GPRInfo::regT1));
+     auto smallArgs = jit.branch32(CCallHelpers::BelowOrEqual, GPRInfo::regT1, CCallHelpers::TrustedImm32(JSBoundFunction::maxEmbeddedArgs));
+     {
+-        jit.loadPtr(CCallHelpers::Address(GPRInfo::regT0, JSBoundFunction::offsetOfBoundArgs()), GPRInfo::regT3);
++        // m_boundArgs[0] holds the butterfly as a JSValue: its payload word (+4 on 32-bit big-endian).
++        jit.loadCell(CCallHelpers::Address(GPRInfo::regT0, JSBoundFunction::offsetOfBoundArgs()), GPRInfo::regT3);
+         CCallHelpers::Label loopBound = jit.label();
+         jit.sub32(CCallHelpers::TrustedImm32(1), GPRInfo::regT1);
+         jit.loadValue(CCallHelpers::BaseIndex(GPRInfo::regT3, GPRInfo::regT1, CCallHelpers::TimesEight, JSCellButterfly::offsetOfData()), valueRegs);
+@@ -1345,6 +1379,7 @@
+ 
+     exceptionChecks.link(&jit);
+     jit.copyCalleeSavesToEntryFrameCalleeSavesBuffer(vm.topEntryFrame, GPRInfo::argumentGPR0);
++    reserveCCallAreaBeforeThrowing(jit);
+     jit.setupArguments<decltype(operationLookupExceptionHandler)>(CCallHelpers::TrustedImmPtr(&vm));
+     jit.prepareCallOperation(vm);
+     jit.move(CCallHelpers::TrustedImmPtr(tagCFunction<OperationPtrTag>(operationLookupExceptionHandler)), GPRInfo::nonArgGPR0);
+@@ -1404,6 +1439,7 @@
+     // Throw Stack Overflow exception
+     jit.copyCalleeSavesToEntryFrameCalleeSavesBuffer(vm.topEntryFrame, GPRInfo::regT3);
+     jit.loadPtr(CCallHelpers::Address(GPRInfo::regT0, JSCallee::offsetOfScopeChain()), GPRInfo::regT3);
++    reserveCCallAreaBeforeThrowing(jit);
+     jit.setupArguments<decltype(operationThrowStackOverflowErrorFromThunk)>(GPRInfo::regT3);
+     jit.prepareCallOperation(vm);
+     jit.move(CCallHelpers::TrustedImmPtr(tagCFunction<OperationPtrTag>(operationThrowStackOverflowErrorFromThunk)), GPRInfo::nonArgGPR0);
+@@ -1546,6 +1582,7 @@
+ 
+     exceptionChecks.link(&jit);
+     jit.copyCalleeSavesToEntryFrameCalleeSavesBuffer(vm.topEntryFrame, GPRInfo::argumentGPR0);
++    reserveCCallAreaBeforeThrowing(jit);
+     jit.setupArguments<decltype(operationLookupExceptionHandler)>(CCallHelpers::TrustedImmPtr(&vm));
+     jit.prepareCallOperation(vm);
+     jit.move(CCallHelpers::TrustedImmPtr(tagCFunction<OperationPtrTag>(operationLookupExceptionHandler)), GPRInfo::nonArgGPR0);
+--- a/Source/JavaScriptCore/jit/CallFrameShuffler.cpp
++++ b/Source/JavaScriptCore/jit/CallFrameShuffler.cpp
+@@ -381,7 +381,7 @@
+     m_oldFrameBase = MacroAssembler::stackPointerRegister;
+     m_oldFrameOffset = numLocals();
+     m_newFrameBase = acquireGPR();
+-#if CPU(ARM_THUMB2)
++#if CPU(ARM_THUMB2) || CPU(PPC)
+     // We load the frame pointer and link register
+     // manually. We could ask the algorithm to load them for us,
+     // and it would allow us to use the link register as an extra
+@@ -443,7 +443,11 @@
+         m_newFrameBase);
+ 
+     // We load the link register manually for architectures that have one
+-#if CPU(ARM_THUMB2) || CPU(ARM64) || CPU(RISCV64)
++#if CPU(PPC)
++    m_jit.loadPtr(MacroAssembler::Address(MacroAssembler::framePointerRegister, CallFrame::returnPCOffset()),
++        MacroAssembler::immTempRegister);
++    m_jit.moveToLinkRegister(MacroAssembler::immTempRegister);
++#elif CPU(ARM_THUMB2) || CPU(ARM64) || CPU(RISCV64)
+     m_jit.loadPtr(MacroAssembler::Address(MacroAssembler::framePointerRegister, CallFrame::returnPCOffset()),
+         MacroAssembler::linkRegister);
+ #if CPU(ARM64E)
+--- a/Source/JavaScriptCore/jit/JIT.cpp
++++ b/Source/JavaScriptCore/jit/JIT.cpp
+@@ -838,6 +838,8 @@
+ 
+ #if CPU(X86_64)
+         pop(GPRInfo::argumentGPR1);
++#elif CPU(PPC)
++        moveFromLinkRegister(GPRInfo::argumentGPR1);
+ #else
+         tagPtr(NoPtrTag, linkRegister);
+         move(linkRegister, GPRInfo::argumentGPR1);
+@@ -845,6 +847,8 @@
+         nearCallThunk(CodeLocationLabel { LLInt::arityFixup() });
+ #if CPU(X86_64)
+         push(GPRInfo::argumentGPR1);
++#elif CPU(PPC)
++        moveToLinkRegister(GPRInfo::argumentGPR1);
+ #else
+         move(GPRInfo::argumentGPR1, linkRegister);
+         untagPtr(NoPtrTag, linkRegister);
+--- a/Source/JavaScriptCore/jit/JITInlineCacheGenerator.h
++++ b/Source/JavaScriptCore/jit/JITInlineCacheGenerator.h
+@@ -55,7 +55,12 @@
+ enum class CacheType : int8_t;
+ enum class JITType : uint8_t;
+ 
++#if ENABLE(DFG_JIT)
+ using CompileTimeStructureStubInfo = Variant<StructureStubInfo*, BaselineUnlinkedStructureStubInfo*, DFG::UnlinkedStructureStubInfo*>;
++#else
++// A JIT without the DFG (32-bit PowerPC so far): no DFG stub infos to visit. (G4 Linux)
++using CompileTimeStructureStubInfo = Variant<StructureStubInfo*, BaselineUnlinkedStructureStubInfo*>;
++#endif
+ 
+ class JITInlineCacheGenerator {
+ protected:
+--- a/Source/JavaScriptCore/jit/PCToCodeOriginMap.h
++++ b/Source/JavaScriptCore/jit/PCToCodeOriginMap.h
+@@ -43,6 +43,7 @@
+ class PCToOriginMap;
+ }
+ 
++#if ENABLE(WEBASSEMBLY)
+ namespace Wasm {
+ class WasmOrigin {
+     MAKE_VALIDATED_REINTERPRET_CAST
+@@ -61,6 +62,7 @@
+ MAKE_VALIDATED_REINTERPRET_CAST_IMPL("WasmOrigin", WasmOrigin)
+ 
+ } // namespace Wasm
++#endif // ENABLE(WEBASSEMBLY)
+ 
+ class LinkBuffer;
+ class PCToCodeOriginMapBuilder;
+--- a/Source/JavaScriptCore/jit/GdbJIT.cpp
++++ b/Source/JavaScriptCore/jit/GdbJIT.cpp
+@@ -873,6 +873,12 @@
+             0x7F, 'E', 'L', 'F', 1, 1, 1, 0,
+             0, 0, 0, 0, 0, 0, 0, 0
+         };
++#elif CPU(PPC)
++        // ELFCLASS32, ELFDATA2MSB: the fields are written in the machine's (big-endian) order.
++        const uint8_t ident[16] = {
++            0x7F, 'E', 'L', 'F', 1, 2, 1, 0,
++            0, 0, 0, 0, 0, 0, 0, 0
++        };
+ #elif CPU(X86_64) || CPU(ARM64)
+         const uint8_t ident[16] = {
+             0x7F, 'E', 'L', 'F', 2, 1, 1, 0,
+@@ -895,6 +901,8 @@
+ #elif CPU(ARM64)
+         // AARCH64
+         header->machine = 0xB7;
++#elif CPU(PPC)
++        header->machine = 20; // EM_PPC
+ #else
+ #error Unsupported target architecture.
+ #endif
+@@ -977,7 +985,7 @@
+ 
+     Binding binding() const { return static_cast<Binding>(m_info >> 4); }
+ 
+-#if CPU(ARM_THUMB2)
++#if CPU(ARM_THUMB2) || CPU(PPC)
+     struct SerializedLayout {
+         SerializedLayout(uint32_t name, uintptr_t value, uintptr_t size, Binding binding, Type type, uint16_t section)
+             : m_name(name)
+@@ -1166,6 +1174,9 @@
+ #elif CPU(ARM64)
+         RegisterFP = 29,
+         RegisterLR = 30,
++#elif CPU(PPC)
++        RegisterFP = 31,
++        RegisterLR = 65, // DWARF register number of LR on PowerPC
+ #else
+         RegisterFP = 7,
+         RegisterLR = 14,
+--- a/Source/JavaScriptCore/bytecode/InlineAccess.h
++++ b/Source/JavaScriptCore/bytecode/InlineAccess.h
+@@ -55,6 +55,8 @@
+         return 48;
+ #elif CPU(RISCV64)
+         return 44;
++#elif CPU(PPC)
++        return 64;
+ #else
+ #error "unsupported platform"
+ #endif
+@@ -71,6 +73,8 @@
+         return 48;
+ #elif CPU(RISCV64)
+         return 52;
++#elif CPU(PPC)
++        return 64;
+ #else
+ #error "unsupported platform"
+ #endif
+@@ -87,6 +91,8 @@
+         size_t size = 30;
+ #elif CPU(RISCV64)
+         size_t size = 60;
++#elif CPU(PPC)
++        size_t size = 64;
+ #else
+ #error "unsupported platform"
+ #endif
+--- a/Source/JavaScriptCore/bytecode/InlineCacheCompiler.h
++++ b/Source/JavaScriptCore/bytecode/InlineCacheCompiler.h
+@@ -535,6 +535,8 @@
+ static constexpr size_t prologueSizeInBytesDataIC = 6;
+ #elif CPU(RISCV64)
+ static constexpr size_t prologueSizeInBytesDataIC = 12;
++#elif CPU(PPC)
++static constexpr size_t prologueSizeInBytesDataIC = 16; // mflr; stwu; stw; addi
+ #else
+ #error "unsupported architecture"
+ #endif
+--- a/Source/JavaScriptCore/bytecode/InlineCacheCompiler.cpp
++++ b/Source/JavaScriptCore/bytecode/InlineCacheCompiler.cpp
+@@ -1227,6 +1227,11 @@
+ #elif CPU(RISCV64)
+     static_assert(!maxFrameExtentForSlowPathCall);
+     jit.pushPair(CCallHelpers::framePointerRegister, CCallHelpers::linkRegister);
++#elif CPU(PPC)
++    static_assert(maxFrameExtentForSlowPathCall);
++    jit.moveFromLinkRegister(CCallHelpers::immTempRegister);
++    jit.pushPair(CCallHelpers::framePointerRegister, CCallHelpers::immTempRegister);
++    jit.subPtr(CCallHelpers::TrustedImm32(maxFrameExtentForSlowPathCall), CCallHelpers::stackPointerRegister);
+ #else
+ #error "unsupported architecture"
+ #endif

@@ -1,0 +1,54 @@
+WebCore image decoders on big-endian machines (G4 Linux). JPEGs decode straight into the frame
+buffer as libjpeg-turbo's JCS_EXT_ARGB, the byte order of a big-endian ARGB pixel (the direct path
+was little-endian only, so every pixel went through setPixel), and colour-profile transforms in the
+JPEG and PNG decoders use LCMS's TYPE_ARGB_8 to match: TYPE_BGRA_8 on a big-endian buffer turned a
+ProPhoto-tagged orange (sRGB 255,114,0) into 223,0,41, so wide-gamut photos showed wrong colours.
+
+diff -ruN a/Source/WebCore/platform/image-decoders/jpeg/JPEGImageDecoder.cpp b/Source/WebCore/platform/image-decoders/jpeg/JPEGImageDecoder.cpp
+--- a/Source/WebCore/platform/image-decoders/jpeg/JPEGImageDecoder.cpp
++++ b/Source/WebCore/platform/image-decoders/jpeg/JPEGImageDecoder.cpp
+@@ -62,6 +62,13 @@
+ #define TURBO_JPEG_RGB_SWIZZLE
+ inline J_COLOR_SPACE rgbOutputColorSpace() { return JCS_EXT_BGRA; }
+ inline bool turboSwizzled(J_COLOR_SPACE colorSpace) { return colorSpace == JCS_EXT_RGBA || colorSpace == JCS_EXT_BGRA; }
++#elif defined(JCS_ALPHA_EXTENSIONS) && CPU(BIG_ENDIAN)
++// G4 Linux: the frame buffer holds native 32-bit ARGB words, which big-endian memory keeps
++// as A, R, G, B: libjpeg-turbo's JCS_EXT_ARGB, written straight into the buffer (with its
++// SIMD colour conversion) instead of one setPixel() call per pixel.
++#define TURBO_JPEG_RGB_SWIZZLE
++inline J_COLOR_SPACE rgbOutputColorSpace() { return JCS_EXT_ARGB; }
++inline bool turboSwizzled(J_COLOR_SPACE colorSpace) { return colorSpace == JCS_EXT_ARGB || colorSpace == JCS_EXT_ABGR; }
+ #else
+ inline J_COLOR_SPACE rgbOutputColorSpace() { return JCS_RGB; }
+ #endif
+@@ -745,7 +752,13 @@
+         return;
+ 
+     auto srgbProfile = LCMSProfilePtr(cmsCreate_sRGBProfile());
++    // The frame buffer's native ARGB words are B, G, R, A bytes on little-endian machines
++    // and A, R, G, B on big-endian ones.
++#if CPU(BIG_ENDIAN)
++    m_iccTransform = LCMSTransformPtr(cmsCreateTransform(iccProfile.get(), TYPE_ARGB_8, srgbProfile.get(), TYPE_ARGB_8, INTENT_RELATIVE_COLORIMETRIC, 0));
++#else
+     m_iccTransform = LCMSTransformPtr(cmsCreateTransform(iccProfile.get(), TYPE_BGRA_8, srgbProfile.get(), TYPE_BGRA_8, INTENT_RELATIVE_COLORIMETRIC, 0));
++#endif
+ }
+ #endif
+ 
+diff -ruN a/Source/WebCore/platform/image-decoders/png/PNGImageDecoder.cpp b/Source/WebCore/platform/image-decoders/png/PNGImageDecoder.cpp
+--- a/Source/WebCore/platform/image-decoders/png/PNGImageDecoder.cpp
++++ b/Source/WebCore/platform/image-decoders/png/PNGImageDecoder.cpp
+@@ -418,7 +418,13 @@
+             auto iccProfile = LCMSProfilePtr(cmsOpenProfileFromMem(iccProfileData, iccProfileDataSize));
+             if (iccProfile && cmsGetColorSpace(iccProfile.get()) == cmsSigRgbData) {
+                 auto srgbProfile = LCMSProfilePtr(cmsCreate_sRGBProfile());
++                // The frame buffer's native ARGB words are B, G, R, A bytes on little-endian
++                // machines and A, R, G, B on big-endian ones.
++#if CPU(BIG_ENDIAN)
++                m_iccTransform = LCMSTransformPtr(cmsCreateTransform(iccProfile.get(), TYPE_ARGB_8, srgbProfile.get(), TYPE_ARGB_8, INTENT_RELATIVE_COLORIMETRIC, 0));
++#else
+                 m_iccTransform = LCMSTransformPtr(cmsCreateTransform(iccProfile.get(), TYPE_BGRA_8, srgbProfile.get(), TYPE_BGRA_8, INTENT_RELATIVE_COLORIMETRIC, 0));
++#endif
+             }
+         }
+     }

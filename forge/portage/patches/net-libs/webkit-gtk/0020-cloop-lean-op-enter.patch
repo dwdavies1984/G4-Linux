@@ -1,0 +1,94 @@
+C_LOOP: function entry (op_enter) without a full slow-path call.
+
+Every JavaScript function call in a C_LOOP build ran op_enter's slow path, slow_path_enter,
+in C++. Its real work is small (the code block's write barrier, the scope register and the
+taint flag), but a slow path also builds a slow-path frame, records the current bytecode
+(CallFrame::setCurrentVPC, which looks the instruction stream up through two out-of-line
+calls and a bounds check) and checks for an exception on the way out. None of the work can
+throw or walk the stack, so C_LOOP builds now call a lean C function, llint_cloop_op_enter,
+for it instead. JIT builds are unchanged.
+PowerPC instructions executed (exact count under qemu-user, script only): SunSpider
+controlflow-recursive -18.6%, crypto-sha1 -8.8%; Octane DeltaBlue -12.7%, Richards -8.5%.
+x86-64 C_LOOP: SunSpider -1.2%, Octane subset -1.5%. (G4 Linux)
+
+diff -ruN a/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp b/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
+--- a/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
++++ b/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
+@@ -2860,6 +2860,22 @@
+     vm.writeBarrier(cell);
+ }
+ 
++#if ENABLE(C_LOOP)
++// What slow_path_enter does, called on every function entry in a C_LOOP build: the code
++// block's write barrier, the scope register and the taint flag. None of it can throw or
++// look at the stack, so it needs no slow-path frame, no current-PC record and no
++// exception check, which were most of the cost. The second argument is unused (C_LOOP C
++// calls pass two). (G4 Linux)
++extern "C" void SYSV_ABI llint_cloop_op_enter(CallFrame* callFrame, JSCell*)
++{
++    CodeBlock* codeBlock = callFrame->codeBlock();
++    Heap::heap(codeBlock)->writeBarrier(codeBlock);
++    callFrame->uncheckedR(codeBlock->scopeRegister()) = jsCast<JSCallee*>(callFrame->jsCallee())->scope();
++    if (codeBlock->couldBeTainted()) [[unlikely]]
++        codeBlock->vm().setMightBeExecutingTaintedCode();
++}
++#endif
++
+ extern "C" UGPRPair SYSV_ABI llint_check_vm_entry_permission(VM*, ProtoCallFrame*)
+ {
+     VM::checkVMEntryPermission();
+diff -ruN a/Source/JavaScriptCore/llint/LLIntSlowPaths.h b/Source/JavaScriptCore/llint/LLIntSlowPaths.h
+--- a/Source/JavaScriptCore/llint/LLIntSlowPaths.h
++++ b/Source/JavaScriptCore/llint/LLIntSlowPaths.h
+@@ -42,6 +42,9 @@
+ extern "C" UGPRPair SYSV_ABI llint_virtual_call(CallFrame*, CallLinkInfo*) REFERENCED_FROM_ASM WTF_INTERNAL;
+ extern "C" UGPRPair SYSV_ABI llint_polymorphic_call(CallFrame*, CallLinkInfo*) REFERENCED_FROM_ASM WTF_INTERNAL;
+ extern "C" void SYSV_ABI llint_write_barrier_slow(CallFrame*, JSCell*) REFERENCED_FROM_ASM WTF_INTERNAL;
++#if ENABLE(C_LOOP)
++extern "C" void SYSV_ABI llint_cloop_op_enter(CallFrame*, JSCell*) REFERENCED_FROM_ASM WTF_INTERNAL;
++#endif
+ 
+ #define LLINT_SLOW_PATH_DECL(name) \
+     extern "C" UGPRPair SYSV_ABI llint_##name(CallFrame* callFrame, const JSInstruction* pc)
+diff -ruN a/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm b/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
+@@ -814,7 +814,17 @@
+     addi 1, t2
+     btinz t2, .opEnterLoop
+ .opEnterDone:
+-    callSlowPath(_slow_path_enter)
++    if C_LOOP
++        # slow_path_enter's work without a slow-path frame (G4 Linux).
++        push PB, PC
++        subp 8, sp
++        move cfr, a0
++        cCall2Void(_llint_cloop_op_enter)
++        addp 8, sp
++        pop PC, PB
++    else
++        callSlowPath(_slow_path_enter)
++    end
+     dispatchOp(narrow, op_enter)
+ 
+ 
+diff -ruN a/Source/JavaScriptCore/llint/LowLevelInterpreter64.asm b/Source/JavaScriptCore/llint/LowLevelInterpreter64.asm
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter64.asm
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter64.asm
+@@ -844,7 +844,15 @@
+     addq 1, t2
+     btqnz t2, .opEnterLoop
+ .opEnterDone:
+-    callSlowPath(_slow_path_enter)
++    if C_LOOP
++        # slow_path_enter's work without a slow-path frame (G4 Linux).
++        push PB, PC
++        move cfr, a0
++        cCall2Void(_llint_cloop_op_enter)
++        pop PC, PB
++    else
++        callSlowPath(_slow_path_enter)
++    end
+ 
+     checkTraps(macro()
+         dispatchOp(narrow, op_enter)

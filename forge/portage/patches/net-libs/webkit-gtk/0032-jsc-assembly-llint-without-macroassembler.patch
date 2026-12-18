@@ -1,0 +1,181 @@
+JavaScriptCore: the assembly LLInt without the MacroAssembler on 32-bit PowerPC.
+
+An assembly LLInt implied ENABLE(ASSEMBLER), but PowerPC has no MacroAssembler yet. Places
+that used !ENABLE(C_LOOP) to mean "the MacroAssembler's register sets exist" now say
+ENABLE(ASSEMBLER); like the C_LOOP, unwinding doesn't copy callee saves (op_catch reloads PB and
+metadataTable). maxFrameExtentForSlowPathCall is 24 on PowerPC (a C callee writes 4(r1); 8(r1)
+is the LLInt's GPR/FPR scratch slot); prologueStackPointerDelta and currentStackPointer for PPC.
+(G4 Linux)
+
+diff --git a/Source/JavaScriptCore/assembler/CPU.h b/Source/JavaScriptCore/assembler/CPU.h
+index be2a54a7..f1f7f834 100644
+--- a/Source/JavaScriptCore/assembler/CPU.h
++++ b/Source/JavaScriptCore/assembler/CPU.h
+@@ -215,7 +215,7 @@ constexpr size_t prologueStackPointerDelta()
+ #elif CPU(X86_64)
+     // Prologue only saves the framePointerRegister
+     return sizeof(CPURegister);
+-#elif CPU(ARM_THUMB2) || CPU(ARM64) || CPU(RISCV64)
++#elif CPU(ARM_THUMB2) || CPU(ARM64) || CPU(RISCV64) || CPU(PPC)
+     // Prologue saves the framePointerRegister and linkRegister
+     return 2 * sizeof(CPURegister);
+ #else
+diff --git a/Source/JavaScriptCore/assembler/MaxFrameExtentForSlowPathCall.h b/Source/JavaScriptCore/assembler/MaxFrameExtentForSlowPathCall.h
+index ea1feee4..995223cf 100644
+--- a/Source/JavaScriptCore/assembler/MaxFrameExtentForSlowPathCall.h
++++ b/Source/JavaScriptCore/assembler/MaxFrameExtentForSlowPathCall.h
+@@ -35,7 +35,14 @@ namespace JSC {
+ // that can be used for outgoing args when calling a slow path C function
+ // from JS code.
+ 
+-#if !ENABLE(ASSEMBLER)
++#if CPU(PPC) && !ENABLE(C_LOOP)
++// SysV PowerPC: a callee stores its return address at 4(r1) of the caller's frame,
++// 0(r1) is the back chain, and the assembly LLInt keeps 8(r1)..15(r1) as scratch for
++// moving values between integer and floating-point registers (no direct moves before
++// POWER8). Eight bytes on from CallerFrameAndPC this keeps r1 16-byte aligned. (G4 Linux)
++static constexpr size_t maxFrameExtentForSlowPathCall = 24;
++
++#elif !ENABLE(ASSEMBLER)
+ static constexpr size_t maxFrameExtentForSlowPathCall = 0;
+ 
+ #elif CPU(X86_64)
+@@ -57,7 +64,7 @@ static constexpr size_t maxFrameExtentForSlowPathCall = 24;
+ 
+ static_assert(!(maxFrameExtentForSlowPathCall % sizeof(Register)), "Extent must be in multiples of registers");
+ 
+-#if ENABLE(ASSEMBLER)
++#if ENABLE(ASSEMBLER) || (CPU(PPC) && !ENABLE(C_LOOP))
+ // Make sure that cfr - maxFrameExtentForSlowPathCall bytes will make the stack pointer aligned
+ static_assert((maxFrameExtentForSlowPathCall % 16) == 16 - sizeof(CallerFrameAndPC), "Extent must align stack from callframe pointer");
+ #endif
+diff --git a/Source/JavaScriptCore/bytecode/CodeBlock.cpp b/Source/JavaScriptCore/bytecode/CodeBlock.cpp
+index e66fa56e..d8296034 100644
+--- a/Source/JavaScriptCore/bytecode/CodeBlock.cpp
++++ b/Source/JavaScriptCore/bytecode/CodeBlock.cpp
+@@ -2542,7 +2542,7 @@ unsigned CodeBlock::reoptimizationRetryCounter() const
+ #endif // ENABLE(JIT)
+ }
+ 
+-#if !ENABLE(C_LOOP)
++#if ENABLE(ASSEMBLER)
+ size_t CodeBlock::llintBaselineCalleeSaveSpaceAsVirtualRegisters()
+ {
+     return WTF::roundUpToMultipleOf<sizeof(Register)>(numberOfLLIntBaselineCalleeSaveRegisters() * sizeof(CPURegister)) / sizeof(Register);
+diff --git a/Source/JavaScriptCore/bytecode/CodeBlock.h b/Source/JavaScriptCore/bytecode/CodeBlock.h
+index 0d652e18..b2fdb417 100644
+--- a/Source/JavaScriptCore/bytecode/CodeBlock.h
++++ b/Source/JavaScriptCore/bytecode/CodeBlock.h
+@@ -672,7 +672,7 @@ public:
+     JS_EXPORT_PRIVATE unsigned reoptimizationRetryCounter() const;
+     void countReoptimization();
+ 
+-#if !ENABLE(C_LOOP)
++#if ENABLE(ASSEMBLER)
+     static unsigned numberOfLLIntBaselineCalleeSaveRegisters() { return RegisterSetBuilder::llintBaselineCalleeSaveRegisters().numberOfSetRegisters(); }
+     static size_t llintBaselineCalleeSaveSpaceAsVirtualRegisters();
+     static size_t calleeSaveSpaceAsVirtualRegisters(const RegisterAtOffsetList&);
+diff --git a/Source/JavaScriptCore/jit/JITCode.cpp b/Source/JavaScriptCore/jit/JITCode.cpp
+index 43f13c51..1e1c3add 100644
+--- a/Source/JavaScriptCore/jit/JITCode.cpp
++++ b/Source/JavaScriptCore/jit/JITCode.cpp
+@@ -139,7 +139,7 @@ const RegisterAtOffsetList* JITCode::calleeSaveRegisters() const
+     if (m_jitType == JITType::DFGJIT)
+         return &RegisterAtOffsetList::dfgCalleeSaveRegisters();
+ #endif
+-#if !ENABLE(C_LOOP)
++#if ENABLE(ASSEMBLER)
+     return &RegisterAtOffsetList::llintBaselineCalleeSaveRegisters();
+ #else
+     return nullptr;
+diff --git a/Source/JavaScriptCore/jit/RegisterSet.h b/Source/JavaScriptCore/jit/RegisterSet.h
+index 3cd69601..0cc6999e 100644
+--- a/Source/JavaScriptCore/jit/RegisterSet.h
++++ b/Source/JavaScriptCore/jit/RegisterSet.h
+@@ -27,7 +27,7 @@
+ 
+ #include <wtf/Platform.h>
+ 
+-#if !ENABLE(C_LOOP)
++#if ENABLE(ASSEMBLER)
+ 
+ #include <JavaScriptCore/FPRInfo.h>
+ #include <JavaScriptCore/GPRInfo.h>
+@@ -571,4 +571,4 @@ template<> struct DefaultHash<JSC::ScalarRegisterSet> : JSC::RegisterSetBuilderH
+ 
+ } // namespace WTF
+ 
+-#endif // !ENABLE(C_LOOP)
++#endif // ENABLE(ASSEMBLER)
+diff --git a/Source/JavaScriptCore/llint/LLIntPCRanges.h b/Source/JavaScriptCore/llint/LLIntPCRanges.h
+index 94f5703a..7f7f0292 100644
+--- a/Source/JavaScriptCore/llint/LLIntPCRanges.h
++++ b/Source/JavaScriptCore/llint/LLIntPCRanges.h
+@@ -62,7 +62,7 @@ ALWAYS_INLINE bool isWasmIPIntPC(void* pc)
+ }
+ #endif
+ 
+-#if !ENABLE(C_LOOP)
++#if ENABLE(ASSEMBLER)
+ static constexpr GPRReg LLIntPC = GPRInfo::regT4;
+ #endif
+ 
+diff --git a/Source/WTF/wtf/PlatformEnable.h b/Source/WTF/wtf/PlatformEnable.h
+index 7c97644d..181798e2 100644
+--- a/Source/WTF/wtf/PlatformEnable.h
++++ b/Source/WTF/wtf/PlatformEnable.h
+@@ -940,7 +940,8 @@
+ 
+ /* If either the JIT or the RegExp JIT is enabled, then the Assembler must be
+    enabled as well: */
+-#if ENABLE(JIT) || ENABLE(YARR_JIT) || !ENABLE(C_LOOP)
++/* 32-bit PowerPC runs the assembly LLInt without the MacroAssembler (no JIT yet). (G4 Linux) */
++#if ENABLE(JIT) || ENABLE(YARR_JIT) || (!ENABLE(C_LOOP) && !CPU(PPC))
+ #if defined(ENABLE_ASSEMBLER) && !ENABLE_ASSEMBLER
+ #error "Cannot enable the JIT or RegExp JIT without enabling the Assembler"
+ #else
+diff --git a/Source/WTF/wtf/StackPointer.cpp b/Source/WTF/wtf/StackPointer.cpp
+index 374efd63..1e31075d 100644
+--- a/Source/WTF/wtf/StackPointer.cpp
++++ b/Source/WTF/wtf/StackPointer.cpp
+@@ -80,6 +80,18 @@ __asm__(
+     ".previous" "\n"
+ );
+ 
++#elif CPU(PPC)
++__asm__(
++    ".text" "\n"
++    ".balign 4" "\n"
++    ".globl " SYMBOL_STRING(currentStackPointer) "\n"
++    SYMBOL_STRING(currentStackPointer) ":" "\n"
++
++    "mr 3, 1" "\n" // A leaf: r1 is the caller's stack pointer.
++    "blr" "\n"
++    ".previous" "\n"
++);
++
+ #elif CPU(ARM64E)
+ __asm__(
+     ".text" "\n"
+diff --git a/Source/WTF/wtf/StackPointer.h b/Source/WTF/wtf/StackPointer.h
+index f2c8eac5..1e24c2f7 100644
+--- a/Source/WTF/wtf/StackPointer.h
++++ b/Source/WTF/wtf/StackPointer.h
+@@ -32,7 +32,7 @@
+ namespace WTF {
+ 
+ #if defined(NDEBUG) \
+-    && (CPU(X86_64) || CPU(X86) || CPU(ARM64) || CPU(ARM_THUMB2) || CPU(ARM_TRADITIONAL))
++    && (CPU(X86_64) || CPU(X86) || CPU(ARM64) || CPU(ARM_THUMB2) || CPU(ARM_TRADITIONAL) || CPU(PPC))
+ 
+ // We can only use the inline asm implementation on release builds because it
+ // needs to be inlinable in order to be correct.
+@@ -49,6 +49,8 @@ ALWAYS_INLINE void* currentStackPointer()
+     stackPointer = reinterpret_cast<void*>(stackPointerRegister);
+ #elif CPU(ARM64) || CPU(ARM_THUMB2) || CPU(ARM_TRADITIONAL)
+     __asm__ volatile ("mov %0, sp" : "=r"(stackPointer) ::);
++#elif CPU(PPC)
++    __asm__ volatile ("mr %0, 1" : "=r"(stackPointer) ::);
+ #endif
+     return stackPointer;
+ }

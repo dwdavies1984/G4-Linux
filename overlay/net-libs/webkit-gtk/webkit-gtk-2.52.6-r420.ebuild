@@ -231,7 +231,9 @@ src_configure() {
 		# tool for web developers, which lets  one control the browser via
 		# WebDriver API - only one SLOT can ship it
 		-DENABLE_WEBDRIVER=OFF
-		-DENABLE_WEBGL=ON
+		# No WebGL on G4 Linux (GL 1.5 can't run it; Browser and Mail turned it off anyway): this
+		# leaves ANGLE out of the build. OffscreenCanvas keeps its 2D context.
+		-DENABLE_WEBGL=OFF
 		-DUSE_AVIF=$(usex avif)
 		# Source/cmake/GStreamerDependencies.cmake
 		-DENABLE_MEDIA_TELEMETRY=OFF
@@ -274,6 +276,20 @@ src_configure() {
 			mycmakeargs+=( -DENABLE_WEBGL=OFF )
 			append-cppflags -DSKCMS_HAS_MUSTTAIL=0
 		fi
+	fi
+
+	if use ppc; then
+		# G4 Linux: JavaScriptCore's LLInt in PowerPC assembly (instead of the C_LOOP) with the
+		# RegExp JIT on and the Baseline JIT off by default (forge/portage/patches 0030-0040).
+		# JSC_useJIT=false turns the JIT off at run time (Browser's menu does it for new pages).
+		mycmakeargs+=(
+			-DENABLE_C_LOOP=OFF
+			-DENABLE_JIT=ON
+			-DENABLE_DFG_JIT=OFF
+			-DENABLE_FTL_JIT=OFF
+			-DENABLE_WEBASSEMBLY=OFF
+			-DENABLE_SAMPLING_PROFILER=OFF
+		)
 	fi
 
 	if use riscv || use ppc64; then

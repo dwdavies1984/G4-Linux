@@ -1,0 +1,711 @@
+JavaScriptCore: little-endian TypedArrays on big-endian machines.
+
+The web treats TypedArray views of one ArrayBuffer as little-endian: Emscripten and wasm2js
+output (Octane's Mandreel and zlib), binary file parsers and hash code alias a buffer as bytes
+and as 16/32/64-bit elements. JSC used the machine's byte order, so on a G4 those compute wrong
+answers. With ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS), on by default for CPU(BIG_ENDIAN), multi-byte
+TypedArray elements are stored little-endian and every access through a typed view converts:
+the element accessors, iteration, indexOf/lastIndexOf/includes, fill, sort (with and without a
+comparator), filter, the Int32/Double-shape copies, Atomics (compare-and-swap loops on the stored
+form), the C++ GenericTypedArrayView API WebCore uses, and the LLInt's get_by_val (two new
+offlineasm loads, loadhbr/loadibr). One-byte arrays and DataView are untouched; structured clone,
+postMessage, fetch and Blob copy bytes. New header runtime/TypedArrayStorage.h. (G4 Linux)
+
+diff --git a/Source/JavaScriptCore/CMakeLists.txt b/Source/JavaScriptCore/CMakeLists.txt
+index 1cd09d18..c39e2335 100644
+--- a/Source/JavaScriptCore/CMakeLists.txt
++++ b/Source/JavaScriptCore/CMakeLists.txt
+@@ -1396,6 +1396,7 @@ set(JavaScriptCore_PRIVATE_FRAMEWORK_HEADERS
+     runtime/TypeProfilerLog.h
+     runtime/TypedArrayAdaptersForwardDeclarations.h
+     runtime/TypedArrayAdaptors.h
++    runtime/TypedArrayStorage.h
+     runtime/TypedArrayController.h
+     runtime/TypedArrayInlines.h
+     runtime/TypedArrayType.h
+diff --git a/Source/JavaScriptCore/llint/LLIntOfflineAsmConfig.h b/Source/JavaScriptCore/llint/LLIntOfflineAsmConfig.h
+index 12d20291..afe540b8 100644
+--- a/Source/JavaScriptCore/llint/LLIntOfflineAsmConfig.h
++++ b/Source/JavaScriptCore/llint/LLIntOfflineAsmConfig.h
+@@ -93,6 +93,12 @@
+ 
+ #endif // ENABLE(C_LOOP)
+ 
++#if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
++#define OFFLINE_ASM_LITTLE_ENDIAN_TYPED_ARRAYS 1
++#else
++#define OFFLINE_ASM_LITTLE_ENDIAN_TYPED_ARRAYS 0
++#endif
++
+ #if USE(JSVALUE64)
+ #define OFFLINE_ASM_JSVALUE64 1
+ #else
+diff --git a/Source/JavaScriptCore/llint/LowLevelInterpreter.asm b/Source/JavaScriptCore/llint/LowLevelInterpreter.asm
+index 43aa39ca..60985cde 100644
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter.asm
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter.asm
+@@ -1514,12 +1514,23 @@ macro getByValTypedArray(base, index, finishIntGetByVal, finishDoubleGetByVal, s
+     bia t2, Int16ArrayType - FirstTypedArrayType, .opGetByValUint16Array
+ 
+     # We have Int16ArrayType.
+-    loadhsi [t3, index, 2], t0
++    if LITTLE_ENDIAN_TYPED_ARRAYS
++        # Multi-byte TypedArray elements are stored little-endian on big-endian machines.
++        loadhbr [t3, index, 2], t0
++        lshifti 16, t0
++        rshifti 16, t0
++    else
++        loadhsi [t3, index, 2], t0
++    end
+     finishIntGetByVal(t0, t1)
+ 
+ .opGetByValUint16Array:
+     # We have Uint16ArrayType.
+-    loadh [t3, index, 2], t0
++    if LITTLE_ENDIAN_TYPED_ARRAYS
++        loadhbr [t3, index, 2], t0
++    else
++        loadh [t3, index, 2], t0
++    end
+     finishIntGetByVal(t0, t1)
+ 
+ .opGetByValAboveUint16Array:
+@@ -1530,13 +1541,21 @@ macro getByValTypedArray(base, index, finishIntGetByVal, finishDoubleGetByVal, s
+     bia t2, Int32ArrayType - FirstTypedArrayType, .opGetByValUint32Array
+ 
+     # We have Int32ArrayType.
+-    loadi [t3, index, 4], t0
++    if LITTLE_ENDIAN_TYPED_ARRAYS
++        loadibr [t3, index, 4], t0
++    else
++        loadi [t3, index, 4], t0
++    end
+     finishIntGetByVal(t0, t1)
+ 
+ .opGetByValUint32Array:
+     # We have Uint32ArrayType.
+     # This is the hardest part because of large unsigned values.
+-    loadi [t3, index, 4], t0
++    if LITTLE_ENDIAN_TYPED_ARRAYS
++        loadibr [t3, index, 4], t0
++    else
++        loadi [t3, index, 4], t0
++    end
+     bilt t0, 0, slowPath # This case is still awkward to implement in LLInt.
+     finishIntGetByVal(t0, t1)
+ 
+@@ -1546,7 +1565,16 @@ macro getByValTypedArray(base, index, finishIntGetByVal, finishDoubleGetByVal, s
+     bineq t2, Float64ArrayType - FirstTypedArrayType, slowPath
+ 
+     # We have Float64ArrayType.
+-    loadd [t3, index, 8], ft0
++    if LITTLE_ENDIAN_TYPED_ARRAYS
++        # Little-endian in memory: the low word comes first. (Only the 32-bit LLInt runs
++        # big-endian; a 64-bit one would want a 64-bit byte-reversed load.)
++        leap [t3, index, 8], t3
++        loadibr [t3], t0
++        loadibr 4[t3], t1
++        fii2d t0, t1, ft0
++    else
++        loadd [t3, index, 8], ft0
++    end
+     bdnequn ft0, ft0, slowPath
+     finishDoubleGetByVal(ft0, t0, t1, t2)
+ end
+diff --git a/Source/JavaScriptCore/offlineasm/cloop.rb b/Source/JavaScriptCore/offlineasm/cloop.rb
+index 8a8d1e2a..d8f56144 100644
+--- a/Source/JavaScriptCore/offlineasm/cloop.rb
++++ b/Source/JavaScriptCore/offlineasm/cloop.rb
+@@ -707,6 +707,11 @@ class Instruction
+             $asm.putc "#{operands[1].clLValue(:intptr)} = #{operands[0].uint16MemRef};"
+         when "loadhsi"
+             $asm.putc "#{operands[1].clLValue(:uint32)} = (uint32_t)((int32_t)#{operands[0].int16MemRef});"
++        # Byte-reversed loads, for little-endian TypedArray elements on big-endian machines. (G4 Linux)
++        when "loadhbr"
++            $asm.putc "#{operands[1].clLValue(:intptr)} = __builtin_bswap16(#{operands[0].uint16MemRef});"
++        when "loadibr"
++            $asm.putc "#{operands[1].clLValue(:uint32)} = __builtin_bswap32(#{operands[0].uint32MemRef});"
+         when "loadhsq"
+             $asm.putc "#{operands[1].clLValue(:uint64)} = (int64_t)#{operands[0].int16MemRef};"
+         when "storeh"
+diff --git a/Source/JavaScriptCore/offlineasm/instructions.rb b/Source/JavaScriptCore/offlineasm/instructions.rb
+index da4d19ab..b348c16e 100644
+--- a/Source/JavaScriptCore/offlineasm/instructions.rb
++++ b/Source/JavaScriptCore/offlineasm/instructions.rb
+@@ -68,6 +68,8 @@ MACRO_INSTRUCTIONS =
+      "loadh",
+      "loadhsi",
+      "loadhsq",
++     "loadhbr", # Load a 16-bit word, byte-reversed (little-endian TypedArrays on big-endian machines)
++     "loadibr", # Load a 32-bit word, byte-reversed
+      "store2ia",
+      "storei",
+      "storeh",
+diff --git a/Source/JavaScriptCore/runtime/AtomicsObject.cpp b/Source/JavaScriptCore/runtime/AtomicsObject.cpp
+index f2590b50..d4250c45 100644
+--- a/Source/JavaScriptCore/runtime/AtomicsObject.cpp
++++ b/Source/JavaScriptCore/runtime/AtomicsObject.cpp
+@@ -223,12 +223,37 @@ EncodedJSValue atomicReadModifyWrite(JSGlobalObject* globalObject, CallFrame* ca
+     return atomicReadModifyWrite(globalObject, globalObject->vm(), args, func);
+ }
+ 
++#if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
++// Elements of multi-byte integer TypedArrays are stored little-endian on big-endian machines
++// (TypedArrayAdaptors.h). The hardware's atomic add/and/or/... would work on the wrong byte
++// order, so those become compare-and-swap loops over the stored form. (G4 Linux)
++template<typename T, typename Operation>
++ALWAYS_INLINE T atomicUpdateTypedArrayElement(T* ptr, const Operation& operation)
++{
++    T stored = WTF::atomicLoad(ptr);
++    while (true) {
++        T native = typedArrayStorageFormOfInteger(stored);
++        T desired = typedArrayStorageFormOfInteger(static_cast<T>(operation(native)));
++        T witnessed = WTF::atomicCompareExchangeStrong(ptr, stored, desired);
++        if (witnessed == stored)
++            return native;
++        stored = witnessed;
++    }
++}
++#define JSC_ATOMIC_UPDATE_IF_SWAPPED(operation) \
++    if constexpr (sizeof(T) > 1) \
++        return atomicUpdateTypedArrayElement(ptr, [&](T value) ALWAYS_INLINE_LAMBDA { return operation; });
++#else
++#define JSC_ATOMIC_UPDATE_IF_SWAPPED(operation)
++#endif
++
+ struct AddFunc {
+     static constexpr unsigned numExtraArgs = 1;
+     
+     template<typename T>
+     T operator()(T* ptr, const T* args) const
+     {
++        JSC_ATOMIC_UPDATE_IF_SWAPPED(value + args[0])
+         return WTF::atomicExchangeAdd(ptr, args[0]);
+     }
+ };
+@@ -239,6 +264,7 @@ struct AndFunc {
+     template<typename T>
+     T operator()(T* ptr, const T* args) const
+     {
++        JSC_ATOMIC_UPDATE_IF_SWAPPED(value & args[0])
+         return WTF::atomicExchangeAnd(ptr, args[0]);
+     }
+ };
+@@ -251,6 +277,10 @@ struct CompareExchangeFunc {
+     {
+         T expected = args[0];
+         T newValue = args[1];
++#if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
++        if constexpr (sizeof(T) > 1)
++            return typedArrayStorageFormOfInteger(WTF::atomicCompareExchangeStrong(ptr, typedArrayStorageFormOfInteger(expected), typedArrayStorageFormOfInteger(newValue)));
++#endif
+         return WTF::atomicCompareExchangeStrong(ptr, expected, newValue);
+     }
+ };
+@@ -261,6 +291,10 @@ struct ExchangeFunc {
+     template<typename T>
+     T operator()(T* ptr, const T* args) const
+     {
++#if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
++        if constexpr (sizeof(T) > 1)
++            return typedArrayStorageFormOfInteger(WTF::atomicExchange(ptr, typedArrayStorageFormOfInteger(args[0])));
++#endif
+         return WTF::atomicExchange(ptr, args[0]);
+     }
+ };
+@@ -271,7 +305,7 @@ struct LoadFunc {
+     template<typename T>
+     T operator()(T* ptr, const T*) const
+     {
+-        return WTF::atomicLoadFullyFenced(ptr);
++        return typedArrayStorageFormOfInteger(WTF::atomicLoadFullyFenced(ptr));
+     }
+ };
+ 
+@@ -281,6 +315,7 @@ struct OrFunc {
+     template<typename T>
+     T operator()(T* ptr, const T* args) const
+     {
++        JSC_ATOMIC_UPDATE_IF_SWAPPED(value | args[0])
+         return WTF::atomicExchangeOr(ptr, args[0]);
+     }
+ };
+@@ -291,6 +326,7 @@ struct SubFunc {
+     template<typename T>
+     T operator()(T* ptr, const T* args) const
+     {
++        JSC_ATOMIC_UPDATE_IF_SWAPPED(value - args[0])
+         return WTF::atomicExchangeSub(ptr, args[0]);
+     }
+ };
+@@ -301,6 +337,7 @@ struct XorFunc {
+     template<typename T>
+     T operator()(T* ptr, const T* args) const
+     {
++        JSC_ATOMIC_UPDATE_IF_SWAPPED(value ^ args[0])
+         return WTF::atomicExchangeXor(ptr, args[0]);
+     }
+ };
+@@ -352,7 +389,7 @@ EncodedJSValue atomicStoreCase(JSGlobalObject* globalObject, VM& vm, JSValue ope
+     if (typedArray->isDetached() || !typedArray->inBounds(accessIndex))
+         return throwVMTypeError(globalObject, scope, typedArrayBufferHasBeenDetachedErrorMessage);
+ 
+-    WTF::atomicStoreFullyFenced(typedArray->typedVector() + accessIndex, extraArg);
++    WTF::atomicStoreFullyFenced(typedArray->typedVector() + accessIndex, typedArrayStorageFormOfInteger(extraArg));
+     RELEASE_AND_RETURN(scope, JSValue::encode(value));
+ }
+ 
+@@ -447,6 +484,7 @@ JSValue atomicsWaitImpl(JSGlobalObject* globalObject, JSArrayType* typedArray, u
+     auto scope = DECLARE_THROW_SCOPE(vm);
+ 
+     ValueType* ptr = typedArray->typedVector() + accessIndex;
++    expectedValue = typedArrayStorageFormOfInteger(expectedValue); // compared with the stored form (G4 Linux)
+ 
+     double timeoutInMilliseconds = timeoutValue.toNumber(globalObject);
+     RETURN_IF_EXCEPTION(scope, { });
+diff --git a/Source/JavaScriptCore/runtime/GenericTypedArrayView.h b/Source/JavaScriptCore/runtime/GenericTypedArrayView.h
+index 7c885a2d..c16d23c4 100644
+--- a/Source/JavaScriptCore/runtime/GenericTypedArrayView.h
++++ b/Source/JavaScriptCore/runtime/GenericTypedArrayView.h
+@@ -27,6 +27,7 @@
+ 
+ #include <JavaScriptCore/ArrayBuffer.h>
+ #include <JavaScriptCore/ArrayBufferView.h>
++#include <JavaScriptCore/TypedArrayStorage.h>
+ 
+ WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
+ 
+@@ -48,6 +49,9 @@ public:
+     static Ref<GenericTypedArrayView> createUninitialized(size_t length);
+     static RefPtr<GenericTypedArrayView> tryCreateUninitialized(size_t length);
+     
++    // With ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS) the elements behind data() are stored little-endian:
++    // native code should use item()/set()/setNative()/setRange()/getRange(), which convert,
++    // or loadTypedArrayElement()/storeTypedArrayElement(). (G4 Linux)
+     typename Adaptor::Type* data() const { return static_cast<typename Adaptor::Type*>(baseAddress()); }
+ 
+     std::span<const typename Adaptor::Type> typedSpan() const { return unsafeMakeSpan(data(), length()); }
+@@ -60,10 +64,13 @@ public:
+     
+     bool setRange(const typename Adaptor::Type* data, size_t count, size_t offset)
+     {
+-        return setRangeImpl(
++        bool result = setRangeImpl(
+             reinterpret_cast<const char*>(data),
+             count * sizeof(typename Adaptor::Type),
+             offset * sizeof(typename Adaptor::Type));
++        if (result)
++            flipTypedArrayStorage(typedMutableSpan().subspan(offset, count));
++        return result;
+     }
+     
+     bool zeroRange(size_t offset, size_t count)
+@@ -86,27 +93,30 @@ public:
+     typename Adaptor::Type item(size_t index) const
+     {
+         ASSERT_WITH_SECURITY_IMPLICATION(index < this->length());
+-        return data()[index];
++        return loadTypedArrayElement(data() + index);
+     }
+     
+     void set(size_t index, double value) const
+     {
+         ASSERT_WITH_SECURITY_IMPLICATION(index < this->length());
+-        data()[index] = Adaptor::toNativeFromDouble(value);
++        storeTypedArrayElement(data() + index, Adaptor::toNativeFromDouble(value));
+     }
+ 
+     void setNative(size_t index, typename Adaptor::Type value) const
+     {
+         ASSERT_WITH_SECURITY_IMPLICATION(index < this->length());
+-        data()[index] = value;
++        storeTypedArrayElement(data() + index, value);
+     }
+ 
+     bool getRange(typename Adaptor::Type* data, size_t count, size_t offset)
+     {
+-        return getRangeImpl(
++        bool result = getRangeImpl(
+             reinterpret_cast<char*>(data),
+             count * sizeof(typename Adaptor::Type),
+             offset * sizeof(typename Adaptor::Type));
++        if (result)
++            flipTypedArrayStorage(unsafeMakeSpan(data, count));
++        return result;
+     }
+ 
+     bool checkInboundData(size_t offset, size_t count) const
+diff --git a/Source/JavaScriptCore/runtime/GenericTypedArrayViewInlines.h b/Source/JavaScriptCore/runtime/GenericTypedArrayViewInlines.h
+index 5c4d9191..7e31dbcb 100644
+--- a/Source/JavaScriptCore/runtime/GenericTypedArrayViewInlines.h
++++ b/Source/JavaScriptCore/runtime/GenericTypedArrayViewInlines.h
+@@ -98,6 +98,7 @@ RefPtr<GenericTypedArrayView<Adaptor>> GenericTypedArrayView<Adaptor>::tryCreate
+ WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
+     memcpy(result->data(), array, length * sizeof(typename Adaptor::Type));
+ WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
++    flipTypedArrayStorage(result->typedMutableSpan()); // native values in, stored form kept (G4 Linux)
+     return result;
+ }
+ 
+diff --git a/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewInlines.h b/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewInlines.h
+index 88071701..056324eb 100644
+--- a/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewInlines.h
++++ b/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewInlines.h
+@@ -378,10 +378,12 @@ void JSGenericTypedArrayView<Adaptor>::copyFromInt32ShapeArray(size_t offset, JS
+     }
+     if constexpr (Adaptor::typeValue == TypeUint16 || Adaptor::typeValue == TypeInt16) {
+         WTF::copyElements(spanReinterpretCast<uint16_t>(typedSpan().subspan(offset)), std::span { std::bit_cast<const uint64_t*>(array->butterfly()->contiguous().data() + objectOffset), length });
++        flipTypedArrayStorage(typedSpan().subspan(offset, length));
+         return;
+     }
+     if constexpr (Adaptor::typeValue == TypeUint32 || Adaptor::typeValue == TypeInt32) {
+         WTF::copyElements(spanReinterpretCast<uint32_t>(typedSpan().subspan(offset)), std::span { std::bit_cast<const uint64_t*>(array->butterfly()->contiguous().data() + objectOffset), length });
++        flipTypedArrayStorage(typedSpan().subspan(offset, length));
+         return;
+     }
+     for (size_t i = 0; i < length; ++i) {
+@@ -404,6 +406,7 @@ void JSGenericTypedArrayView<Adaptor>::copyFromDoubleShapeArray(size_t offset, J
+ 
+     if constexpr (Adaptor::typeValue == TypeFloat64 || Adaptor::typeValue == TypeFloat32) {
+         WTF::copyElements(typedSpan().subspan(offset), std::span<const double> { array->butterfly()->contiguousDouble().data() + objectOffset, length });
++        flipTypedArrayStorage(typedSpan().subspan(offset, length));
+         return;
+     }
+ 
+@@ -835,7 +838,7 @@ template<typename Adaptor> inline bool JSGenericTypedArrayView<Adaptor>::canSetI
+ template<typename Adaptor> inline typename Adaptor::Type JSGenericTypedArrayView<Adaptor>::getIndexQuicklyAsNativeValue(size_t i) const
+ {
+     ASSERT(inBounds(i));
+-    return typedVector()[i];
++    return loadTypedArrayElement(typedVector() + i);
+ }
+ 
+ template<typename Adaptor> inline JSValue JSGenericTypedArrayView<Adaptor>::getIndexQuickly(size_t i) const
+@@ -846,7 +849,7 @@ template<typename Adaptor> inline JSValue JSGenericTypedArrayView<Adaptor>::getI
+ template<typename Adaptor> inline void JSGenericTypedArrayView<Adaptor>::setIndexQuicklyToNativeValue(size_t i, typename Adaptor::Type value)
+ {
+     ASSERT(inBounds(i));
+-    typedVector()[i] = value;
++    storeTypedArrayElement(typedVector() + i, value);
+ }
+ 
+ template<typename Adaptor> inline void JSGenericTypedArrayView<Adaptor>::setIndexQuickly(size_t i, JSValue value)
+@@ -902,6 +905,8 @@ template<typename Adaptor> inline auto JSGenericTypedArrayView<Adaptor>::sort()
+         WTF::copyElements(forShared.mutableSpan(), spanConstCast<const typename Adaptor::Type>(originalSpan.first(length)));
+         array = forShared.mutableSpan().data();
+     }
++    // Sort native values; elements stored little-endian are converted around it.
++    flipTypedArrayStorage(unsafeMakeSpan(array, length));
+ 
+     switch (Adaptor::typeValue) {
+     case TypeFloat16:
+@@ -917,6 +922,7 @@ template<typename Adaptor> inline auto JSGenericTypedArrayView<Adaptor>::sort()
+         std::sort(array, array + length);
+         break;
+     }
++    flipTypedArrayStorage(unsafeMakeSpan(array, length));
+ 
+     if (isShared())
+         WTF::copyElements(originalSpan, forShared.span().first(length));
+diff --git a/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewPrototypeFunctions.h b/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewPrototypeFunctions.h
+index eedf6ece..e1cd3aa4 100644
+--- a/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewPrototypeFunctions.h
++++ b/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewPrototypeFunctions.h
+@@ -242,7 +242,7 @@ static ALWAYS_INLINE void typedArrayViewForEachImpl(JSGlobalObject* globalObject
+             JSValue element = jsUndefined();
+             auto nativeValue = ViewClass::Adaptor::toNativeFromUndefined();
+             if (!thisObject->isDetached()) [[likely]] {
+-                nativeValue = (hasStableVector ? array : thisObject->typedVector())[index];
++                nativeValue = loadTypedArrayElement((hasStableVector ? array : thisObject->typedVector()) + index);
+                 element = ViewClass::Adaptor::toJSValue(globalObject, nativeValue);
+                 RETURN_IF_EXCEPTION_WITH_TRAPS_DEFERRED(scope, { });
+             }
+@@ -257,7 +257,7 @@ static ALWAYS_INLINE void typedArrayViewForEachImpl(JSGlobalObject* globalObject
+         JSValue element = jsUndefined();
+         auto nativeValue = ViewClass::Adaptor::toNativeFromUndefined();
+         if (!thisObject->isDetached() && thisObject->inBounds(index)) [[likely]] {
+-            nativeValue = thisObject->typedVector()[index];
++            nativeValue = loadTypedArrayElement(thisObject->typedVector() + index);
+             element = ViewClass::Adaptor::toJSValue(globalObject, nativeValue);
+             RETURN_IF_EXCEPTION_WITH_TRAPS_DEFERRED(scope, { });
+         }
+@@ -367,6 +367,20 @@ static ALWAYS_INLINE size_t typedArrayIndexOfImpl(typename ViewClass::ElementTyp
+     if (index >= length)
+         return WTF::notFound;
+ 
++#if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
++    // Elements are stored little-endian: integers are found by their stored form, floats are
++    // compared as values (so -0 finds +0 and NaN finds nothing). (G4 Linux)
++    if constexpr (ViewClass::Adaptor::isInteger)
++        target = typedArrayStorageFormOfInteger(target);
++    else if constexpr (ViewClass::Adaptor::isFloat) {
++        for (; index < length; ++index) {
++            if (loadTypedArrayElement(array + index) == target)
++                return index;
++        }
++        return WTF::notFound;
++    }
++#endif
++
+     if constexpr (ViewClass::Adaptor::isInteger) {
+         if constexpr (ViewClass::elementSize == 1) {
+             auto* result = std::bit_cast<typename ViewClass::ElementType*>(WTF::find8(std::bit_cast<const uint8_t*>(array + index), target, length - index));
+@@ -469,7 +483,7 @@ ALWAYS_INLINE EncodedJSValue genericTypedArrayViewProtoFuncIncludes(VM& vm, JSGl
+         if constexpr (ViewClass::elementSize == 2) {
+             if (std::isnan(*targetOption)) {
+                 for (; index < searchLength; ++index) {
+-                    if (std::isnan(array[index]))
++                    if (std::isnan(loadTypedArrayElement(array + index)))
+                         return JSValue::encode(jsBoolean(true));
+                 }
+                 return JSValue::encode(jsBoolean(false));
+@@ -477,7 +491,7 @@ ALWAYS_INLINE EncodedJSValue genericTypedArrayViewProtoFuncIncludes(VM& vm, JSGl
+         } else {
+             if (std::isnan(static_cast<double>(*targetOption))) {
+                 for (; index < searchLength; ++index) {
+-                    if (std::isnan(static_cast<double>(array[index])))
++                    if (std::isnan(static_cast<double>(loadTypedArrayElement(array + index))))
+                         return JSValue::encode(jsBoolean(true));
+                 }
+                 return JSValue::encode(jsBoolean(false));
+@@ -631,6 +645,18 @@ ALWAYS_INLINE EncodedJSValue genericTypedArrayViewProtoFuncFill(VM& vm, JSGlobal
+     typename ViewClass::ElementType* underlyingVector = thisObject->typedVector();
+     ASSERT_UNUSED(count, count <= length);
+ 
++#if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
++    if constexpr (ViewClass::elementSize > 1) {
++        // Fill with the stored (little-endian) form, as integers. (G4 Linux)
++        using Bits = TypedArrayStorageBits<typename ViewClass::ElementType>;
++        Bits storedForm;
++        storeTypedArrayElement(std::bit_cast<typename ViewClass::ElementType*>(&storedForm), nativeValue);
++        auto* raw = std::bit_cast<Bits*>(underlyingVector);
++        std::fill(raw + start, raw + end, storedForm);
++        return JSValue::encode(thisObject);
++    }
++#endif
++
+ #if OS(DARWIN)
+     if constexpr (ViewClass::elementSize == 8) {
+         static_assert(sizeof(decltype(nativeValue)) == 8);
+@@ -708,7 +734,7 @@ ALWAYS_INLINE EncodedJSValue genericTypedArrayViewProtoFuncLastIndexOf(VM& vm, J
+ 
+     // We always have at least one iteration, since we checked that length is different from 0 earlier.
+     do {
+-        if (array[index] == targetOption.value())
++        if (loadTypedArrayElement(array + index) == targetOption.value())
+             return JSValue::encode(jsNumber(index));
+         if (!index)
+             break;
+@@ -900,6 +926,22 @@ ALWAYS_INLINE EncodedJSValue genericTypedArrayViewProtoFuncMap(VM& vm, JSGlobalO
+ 
+ #undef JSC_DISPATCH_TYPED_ARRAY
+ 
++#if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
++// filter() keeps native values: store each one in the result's (little-endian) form. (G4 Linux)
++#define JSC_DISPATCH_TYPED_ARRAY(name) \
++    case name##ArrayType: { \
++        if constexpr (contentType(name##ArrayType) == ViewClass::contentType) { \
++            auto to = jsCast<JS##name##Array*>(result)->typedSpan(); \
++            size_t index = 0; \
++            using Adaptor = typename JS##name##Array::Adaptor; \
++            for (auto value : from) { \
++                storeTypedArrayElement(to.data() + index, ViewClass::Adaptor::template convertTo<Adaptor>(value)); \
++                index++; \
++            } \
++        } \
++        break; \
++    }
++#else
+ #define JSC_DISPATCH_TYPED_ARRAY(name) \
+     case name##ArrayType: { \
+         if constexpr (contentType(name##ArrayType) == ViewClass::contentType) { \
+@@ -920,6 +962,7 @@ ALWAYS_INLINE EncodedJSValue genericTypedArrayViewProtoFuncMap(VM& vm, JSGlobalO
+         } \
+         break; \
+     }
++#endif
+ 
+ template<typename ViewClass>
+ ALWAYS_INLINE EncodedJSValue genericTypedArrayViewProtoFuncFilter(VM& vm, JSGlobalObject* globalObject, CallFrame* callFrame)
+@@ -1536,6 +1579,7 @@ static ALWAYS_INLINE EncodedJSValue genericTypedArrayViewProtoFuncSortImpl(VM& v
+     ASSERT(dst.size() == length);
+     ASSERT(originalSpan.size() == length);
+     WTF::copyElements(src, spanConstCast<const typename ViewClass::ElementType>(originalSpan));
++    flipTypedArrayStorage(src); // the comparator sees native values (G4 Linux)
+ 
+     auto result = src;
+ 
+@@ -1588,6 +1632,7 @@ static ALWAYS_INLINE EncodedJSValue genericTypedArrayViewProtoFuncSortImpl(VM& v
+     // The comparator may trigger FastTypedArray -> WastefulTypedArray transition via .buffer access,
+     // which relocates the backing store. Do not reuse originalSpan here.
+     size_t copyLength = std::min<size_t>(thisObject->length(), result.size());
++    flipTypedArrayStorage(result); // back to the stored form (G4 Linux)
+     WTF::copyElements(thisObject->typedSpan().first(copyLength), spanConstCast<const typename ViewClass::ElementType>(result.first(copyLength)));
+ 
+     return JSValue::encode(thisObject);
+@@ -1974,7 +2019,7 @@ ALWAYS_INLINE EncodedJSValue genericTypedArrayViewProtoFuncWith(VM& vm, JSGlobal
+     } else {
+         auto to = result->typedSpan();
+         WTF::copyElements(to, maybeUpdatedSpan);
+-        to[replaceIndex] = nativeValue;
++        storeTypedArrayElement(to.data() + replaceIndex, nativeValue); // stored form (G4 Linux)
+     }
+ 
+     return JSValue::encode(result);
+diff --git a/Source/JavaScriptCore/runtime/TypedArrayAdaptors.h b/Source/JavaScriptCore/runtime/TypedArrayAdaptors.h
+index 8a34ef8a..6378ed06 100644
+--- a/Source/JavaScriptCore/runtime/TypedArrayAdaptors.h
++++ b/Source/JavaScriptCore/runtime/TypedArrayAdaptors.h
+@@ -29,6 +29,7 @@
+ #include <JavaScriptCore/JSCJSValue.h>
+ #include <JavaScriptCore/MathCommon.h>
+ #include <JavaScriptCore/TypedArrayAdaptersForwardDeclarations.h>
++#include <JavaScriptCore/TypedArrayStorage.h>
+ #include <JavaScriptCore/TypedArrayType.h>
+ #include <wtf/MathExtras.h>
+ 
+diff --git a/Source/JavaScriptCore/runtime/TypedArrayStorage.h b/Source/JavaScriptCore/runtime/TypedArrayStorage.h
+new file mode 100644
+index 00000000..8f2428ad
+--- /dev/null
++++ b/Source/JavaScriptCore/runtime/TypedArrayStorage.h
+@@ -0,0 +1,120 @@
++/*
++ * Copyright (C) 2026 G4 Linux contributors. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHORS ``AS IS'' AND ANY
++ * EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR
++ * ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
++ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
++ * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
++ * CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
++ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
++ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
++ * SUCH DAMAGE.
++ */
++
++#pragma once
++
++#include <cstring>
++#include <span>
++#include <type_traits>
++#include <wtf/Compiler.h>
++#include <wtf/Platform.h>
++
++namespace JSC {
++
++// TypedArray element storage. With ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS) (big-endian machines)
++// multi-byte elements live in memory little-endian, as on every machine the web is written
++// for; these convert between a native value and its stored form. Elsewhere they are plain
++// loads and stores. Swapped values are handled as integers, so no floating-point register
++// ever holds a byte-swapped bit pattern. One-byte elements are never swapped, and DataView
++// takes its byte order from its arguments, so neither goes through here. (G4 Linux)
++template<typename T>
++using TypedArrayStorageBits = std::conditional_t<sizeof(T) == 1, uint8_t,
++    std::conditional_t<sizeof(T) == 2, uint16_t, std::conditional_t<sizeof(T) == 4, uint32_t, uint64_t>>>;
++
++template<typename Bits>
++ALWAYS_INLINE Bits byteSwapTypedArrayBits(Bits bits)
++{
++    if constexpr (sizeof(Bits) == 2)
++        return __builtin_bswap16(bits);
++    else if constexpr (sizeof(Bits) == 4)
++        return __builtin_bswap32(bits);
++    else if constexpr (sizeof(Bits) == 8)
++        return __builtin_bswap64(bits);
++    else
++        return bits;
++}
++
++template<typename T>
++ALWAYS_INLINE T loadTypedArrayElement(const T* pointer)
++{
++#if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
++    if constexpr (sizeof(T) > 1) {
++        TypedArrayStorageBits<T> bits;
++        memcpy(&bits, pointer, sizeof(T));
++        bits = byteSwapTypedArrayBits(bits);
++        T result;
++        memcpy(&result, &bits, sizeof(T));
++        return result;
++    }
++#endif
++    return *pointer;
++}
++
++template<typename T>
++ALWAYS_INLINE void storeTypedArrayElement(T* pointer, T value)
++{
++#if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
++    if constexpr (sizeof(T) > 1) {
++        TypedArrayStorageBits<T> bits;
++        memcpy(&bits, &value, sizeof(T));
++        bits = byteSwapTypedArrayBits(bits);
++        memcpy(pointer, &bits, sizeof(T));
++        return;
++    }
++#endif
++    *pointer = value;
++}
++
++// The stored form of an integer element (only for integers: see above).
++template<typename T>
++ALWAYS_INLINE T typedArrayStorageFormOfInteger(T value)
++{
++    static_assert(std::is_integral_v<T>);
++#if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
++    if constexpr (sizeof(T) > 1)
++        return static_cast<T>(byteSwapTypedArrayBits(static_cast<TypedArrayStorageBits<T>>(value)));
++#endif
++    return value;
++}
++
++// Converts a whole range between native and stored form (the same operation both ways).
++template<typename T>
++ALWAYS_INLINE void flipTypedArrayStorage(std::span<T> elements)
++{
++#if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
++    if constexpr (sizeof(T) > 1) {
++        for (auto& element : elements) {
++            TypedArrayStorageBits<T> bits;
++            memcpy(&bits, &element, sizeof(T));
++            bits = byteSwapTypedArrayBits(bits);
++            memcpy(&element, &bits, sizeof(T));
++        }
++    }
++#else
++    UNUSED_PARAM(elements);
++#endif
++}
++
++} // namespace JSC
+diff --git a/Source/WTF/wtf/PlatformEnable.h b/Source/WTF/wtf/PlatformEnable.h
+index 1561e5ec..7c97644d 100644
+--- a/Source/WTF/wtf/PlatformEnable.h
++++ b/Source/WTF/wtf/PlatformEnable.h
+@@ -1030,6 +1030,14 @@
+ #define ENABLE_LLINT_EMBEDDED_OPCODE_ID 1
+ #endif
+ 
++/* Little-endian TypedArrays on big-endian machines (G4 Linux). The web treats TypedArray views
++   of one ArrayBuffer as little-endian (Emscripten and wasm2js output, binary file parsers,
++   hashing), so on big-endian builds multi-byte TypedArray elements are stored little-endian
++   and every access through a typed view converts. See JSC's TypedArrayAdaptors.h. */
++#if !defined(ENABLE_LITTLE_ENDIAN_TYPED_ARRAYS) && CPU(BIG_ENDIAN)
++#define ENABLE_LITTLE_ENDIAN_TYPED_ARRAYS 1
++#endif
++
+ /* Asserts, invariants for macro definitions */
+ 
+ #if ENABLE(COCOA_WEBM_PLAYER) && !ENABLE(MEDIA_SOURCE)

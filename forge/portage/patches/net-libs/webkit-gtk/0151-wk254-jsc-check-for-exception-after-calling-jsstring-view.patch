@@ -1,0 +1,40 @@
+[JSC] Check for exception after calling JSString::view
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://176223177); WebKit bug 314038.
+Upstream: 5c748f5b8357 on webkitglib/2.54 = dbeb75110c62 (316606.509@safari-7625-branch).
+Port:     the Interpreter.cpp (direct eval) half only: the DFGOperations.cpp half is JIT-only and is
+          not built here.
+Code:     JavaScriptCore/dfg/DFGOperations.cpp, JavaScriptCore/interpreter/Interpreter.cpp
+Test:     none upstream.
+
+---
+ Source/JavaScriptCore/interpreter/Interpreter.cpp | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/Source/JavaScriptCore/interpreter/Interpreter.cpp b/Source/JavaScriptCore/interpreter/Interpreter.cpp
+index 2e758fab50..84ef87ddf2 100644
+--- a/Source/JavaScriptCore/interpreter/Interpreter.cpp
++++ b/Source/JavaScriptCore/interpreter/Interpreter.cpp
+@@ -154,7 +154,9 @@ JSValue eval(CallFrame* callFrame, JSValue thisValue, JSScope* callerScopeChain,
+     }
+ 
+     if (globalObject->trustedTypesEnforcement() != TrustedTypesEnforcement::None && !isTrusted) [[unlikely]] {
+-        bool canCompileStrings = globalObject->globalObjectMethodTable()->canCompileStrings(globalObject, CompilationType::DirectEval, programString->value(globalObject).data, *vm.emptyList);
++        auto programSource = programString->value(globalObject);
++        RETURN_IF_EXCEPTION(scope, { });
++        bool canCompileStrings = globalObject->globalObjectMethodTable()->canCompileStrings(globalObject, CompilationType::DirectEval, programSource.data, *vm.emptyList);
+         RETURN_IF_EXCEPTION(scope, { });
+         if (!canCompileStrings) [[unlikely]] {
+             throwException(globalObject, scope, createEvalError(globalObject, "Refused to evaluate a string as JavaScript because this document requires a 'Trusted Type' assignment."_s));
+@@ -164,7 +166,9 @@ JSValue eval(CallFrame* callFrame, JSValue thisValue, JSScope* callerScopeChain,
+ 
+     TopCallFrameSetter topCallFrame(vm, callFrame);
+     if (!globalObject->evalEnabled() && globalObject->trustedTypesEnforcement() != TrustedTypesEnforcement::EnforcedWithEvalEnabled) [[unlikely]] {
+-        globalObject->globalObjectMethodTable()->reportViolationForUnsafeEval(globalObject, programString->value(globalObject).data);
++        auto programSource = programString->value(globalObject);
++        RETURN_IF_EXCEPTION(scope, { });
++        globalObject->globalObjectMethodTable()->reportViolationForUnsafeEval(globalObject, programSource.data);
+         throwException(globalObject, scope, createEvalError(globalObject, globalObject->evalDisabledErrorMessage()));
+         return { };
+     }

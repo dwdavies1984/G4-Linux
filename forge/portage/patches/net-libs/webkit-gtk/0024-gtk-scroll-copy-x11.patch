@@ -1,0 +1,353 @@
+GTK 3 scrolling without accelerated compositing, UI side (G4 Linux). GDK 3 no longer copies pixels
+when a window region moves (gdk_window_move_region and gdk_window_scroll only invalidate it), so
+every scroll step redrew and re-uploaded the whole view. Now:
+- the view's pixels are moved on the X server (an XCopyArea within the X window it draws into, on
+  the graphics card with EXA; UIProcess/gtk/ScrollBlitX11.cpp), GDK's pending redraws move with
+  them, and only what the page sent (the new strip, a fixed or sticky element) is redrawn; parts
+  the copy couldn't read (another window over them, no compositor) come back from the X server as
+  GraphicsExpose events and are redrawn; skipped when another window is drawn over the view;
+- the view's draw paints each clip rectangle on its own, so a sticky bar at the top and the new
+  strip at the bottom aren't copied as one view-sized box;
+- the backing store scrolls in place with memmove instead of through a scratch surface.
+WEBKIT_DISABLE_SCROLL_BLIT=1 turns the on-screen copy off.
+
+diff -ruN a/Source/WebKit/SourcesGTK.txt b/Source/WebKit/SourcesGTK.txt
+--- a/Source/WebKit/SourcesGTK.txt
++++ b/Source/WebKit/SourcesGTK.txt
+@@ -294,6 +294,7 @@
+ UIProcess/gtk/PointerLockManager.cpp @no-unify
+ UIProcess/gtk/PointerLockManagerWayland.cpp @no-unify
+ UIProcess/gtk/PointerLockManagerX11.cpp @no-unify
++UIProcess/gtk/ScrollBlitX11.cpp @no-unify
+ UIProcess/gtk/ScreenManagerGtk.cpp @no-unify
+ UIProcess/gtk/SystemSettingsManagerProxyGtk.cpp
+ UIProcess/gtk/TextCheckerGtk.cpp @no-unify
+diff -ruN a/Source/WebKit/UIProcess/API/gtk/WebKitWebViewBase.cpp b/Source/WebKit/UIProcess/API/gtk/WebKitWebViewBase.cpp
+--- a/Source/WebKit/UIProcess/API/gtk/WebKitWebViewBase.cpp
++++ b/Source/WebKit/UIProcess/API/gtk/WebKitWebViewBase.cpp
+@@ -948,7 +948,20 @@
+             notifyNextPresentationUpdate = webViewBase->priv->acceleratedBackingStore->paint(cr, clipRect);
+         } else {
+             WebCore::Region unpaintedRegion; // This is simply unused.
+-            drawingArea->paint(cr, clipRect, unpaintedRegion);
++            // Each clip rectangle on its own (G4 Linux): after a scroll the clip is the new strip plus
++            // any fixed or sticky element, often at opposite edges; painting their bounding box would
++            // copy most of the view from the backing store each step.
++            cairo_rectangle_list_t* clipRects = cairo_copy_clip_rectangle_list(cr);
++            if (clipRects->status == CAIRO_STATUS_SUCCESS && clipRects->num_rectangles > 1 && clipRects->num_rectangles <= 16) {
++                for (int i = 0; i < clipRects->num_rectangles; ++i) {
++                    const auto& rect = clipRects->rectangles[i];
++                    int x = static_cast<int>(std::floor(rect.x)), y = static_cast<int>(std::floor(rect.y));
++                    int right = static_cast<int>(std::ceil(rect.x + rect.width)), bottom = static_cast<int>(std::ceil(rect.y + rect.height));
++                    drawingArea->paint(cr, WebCore::IntRect(x, y, right - x, bottom - y), unpaintedRegion);
++                }
++            } else
++                drawingArea->paint(cr, clipRect, unpaintedRegion);
++            cairo_rectangle_list_destroy(clipRects);
+             notifyNextPresentationUpdate = true;
+         }
+ 
+diff -ruN a/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.cpp b/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.cpp
+--- a/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.cpp
++++ b/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.cpp
+@@ -38,6 +38,12 @@
+ #include "WebProcessPool.h"
+ #include "WebProcessProxy.h"
+ #include <WebCore/Region.h>
++
++#if PLATFORM(GTK) && !USE(GTK4)
++#include "ScrollBlitX11.h"
++#include <cstdlib>
++#include <gtk/gtk.h>
++#endif
+ #include <optional>
+ #include <wtf/TZoneMallocInlines.h>
+ 
+@@ -120,6 +126,32 @@
+     return !!m_backingStore;
+ }
+ 
++// GTK 3 on X11 (G4 Linux): move the view's pixels on screen by the scroll offset (an X CopyArea,
++// on the graphics card with EXA; see ScrollBlitX11.h), so a scroll step uploads only what the page
++// sent (the new strip, a fixed or sticky element) instead of the whole view.
++bool DrawingAreaProxyCoordinatedGraphics::scrollViewOnScreen(const IntRect& scrollRect, const IntSize& scrollOffset)
++{
++#if PLATFORM(GTK) && !USE(GTK4)
++    static const bool disabled = !!getenv("WEBKIT_DISABLE_SCROLL_BLIT");
++    RefPtr page = this->page();
++    if (disabled || !page || scrollOffset.isZero() || page->isShowingNavigationGestureSnapshot())
++        return false;
++    GtkWidget* widget = page->viewWidget();
++    if (!widget || !gtk_widget_is_drawable(widget))
++        return false;
++#if PLATFORM(X11)
++    // Covered parts are fine without a compositor too: the X server reports what it couldn't copy.
++    return scrollWidgetPixelsX11(widget, scrollRect.x(), scrollRect.y(), scrollRect.width(), scrollRect.height(), scrollOffset.width(), scrollOffset.height());
++#else
++    return false;
++#endif
++#else
++    UNUSED_PARAM(scrollRect);
++    UNUSED_PARAM(scrollOffset);
++    return false;
++#endif
++}
++
+ void DrawingAreaProxyCoordinatedGraphics::incorporateUpdate(UpdateInfo&& updateInfo)
+ {
+     ASSERT(!isInAcceleratedCompositingMode());
+@@ -143,6 +175,10 @@
+     if (updateInfo.scrollRect.isEmpty()) {
+         for (const auto& rect : updateInfo.updateRects)
+             damageRegion.unite(rect);
++    } else if (scrollViewOnScreen(updateInfo.scrollRect, updateInfo.scrollOffset)) {
++        // The pixels on screen have moved with the page; only what the page sent is new.
++        for (const auto& rect : updateInfo.updateRects)
++            damageRegion.unite(rect);
+     } else
+         damageRegion = IntRect(IntPoint(), page->viewSize());
+ 
+diff -ruN a/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.h b/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.h
+--- a/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.h
++++ b/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.h
+@@ -100,6 +100,7 @@
+ #if !PLATFORM(WPE)
+     bool forceUpdateIfNeeded();
+     void incorporateUpdate(UpdateInfo&&);
++    bool scrollViewOnScreen(const WebCore::IntRect& scrollRect, const WebCore::IntSize& scrollOffset);
+     void discardBackingStoreSoon();
+     void discardBackingStore();
+ #endif
+diff -ruN a/Source/WebKit/UIProcess/cairo/BackingStoreCairo.cpp b/Source/WebKit/UIProcess/cairo/BackingStoreCairo.cpp
+--- a/Source/WebKit/UIProcess/cairo/BackingStoreCairo.cpp
++++ b/Source/WebKit/UIProcess/cairo/BackingStoreCairo.cpp
+@@ -34,6 +34,7 @@
+ #include <WebCore/IntRect.h>
+ #include <WebCore/ShareableBitmap.h>
+ #include <cairo.h>
++#include <cstring>
+ 
+ #if USE(CAIRO)
+ #include <WebCore/CairoUtilities.h>
+@@ -154,6 +155,32 @@
+     if (targetRect.isEmpty())
+         return;
+ 
++#if USE(CAIRO)
++    // Move the rows in place: memmove copes with the overlap, so the scrolled area goes over
++    // memory once instead of out to a scratch surface and back. (G4 Linux)
++    if (m_deviceScaleFactor == 1 && cairo_image_surface_get_format(m_surface.get()) == CAIRO_FORMAT_ARGB32) {
++        cairo_surface_flush(m_surface.get());
++        auto* data = cairo_image_surface_get_data(m_surface.get());
++        int stride = cairo_image_surface_get_stride(m_surface.get());
++        int dx = scrollOffset.width(), dy = scrollOffset.height();
++        size_t rowBytes = static_cast<size_t>(targetRect.width()) * 4;
++        auto moveRow = [&](int y) {
++            memmove(data + static_cast<size_t>(y) * stride + targetRect.x() * 4,
++                data + static_cast<size_t>(y - dy) * stride + (targetRect.x() - dx) * 4, rowBytes);
++        };
++        if (dy > 0) {
++            for (int y = targetRect.maxY() - 1; y >= targetRect.y(); --y)
++                moveRow(y);
++        } else {
++            for (int y = targetRect.y(); y < targetRect.maxY(); ++y)
++                moveRow(y);
++        }
++        cairo_surface_mark_dirty_rectangle(m_surface.get(), targetRect.x(), targetRect.y(), targetRect.width(), targetRect.height());
++        m_scrolledHysteresis.impulse();
++        return;
++    }
++#endif
++
+     if (!m_scrollSurface)
+         m_scrollSurface = createCairoImageSurfaceWithFastMalloc(m_size, m_deviceScaleFactor);
+ 
+diff -ruN a/Source/WebKit/UIProcess/gtk/ScrollBlitX11.cpp b/Source/WebKit/UIProcess/gtk/ScrollBlitX11.cpp
+--- a/Source/WebKit/UIProcess/gtk/ScrollBlitX11.cpp
++++ b/Source/WebKit/UIProcess/gtk/ScrollBlitX11.cpp
+@@ -0,0 +1,136 @@
++/*
++ * Copyright (C) 2026 G4 Linux
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHORS ``AS IS'' AND ANY EXPRESS OR
++ * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
++ * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
++ * IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
++ * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
++ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
++ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
++ * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++
++#include "config.h"
++#include "ScrollBlitX11.h"
++
++#if PLATFORM(GTK) && !USE(GTK4) && PLATFORM(X11)
++
++// X11 headers last, in a file of their own: their macros (None, Status, Bool...) clash with WebKit's.
++#include <gtk/gtk.h>
++#include <gdk/gdkx.h>
++
++namespace WebKit {
++
++static bool isWindowOrAncestorOf(GdkWindow* candidate, GdkWindow* window)
++{
++    for (GdkWindow* ancestor = window; ancestor; ancestor = gdk_window_get_parent(ancestor)) {
++        if (ancestor == candidate)
++            return true;
++    }
++    return false;
++}
++
++// Is any visible window that draws (not the view's own window or one of its ancestors) over
++// `area`? Coordinates are those of the native window; parentX/Y place `parent` in it. Windows
++// inside the view's own window always count (everything = true there).
++static bool otherWindowOverlaps(GdkWindow* parent, int parentX, int parentY, GdkWindow* view, const GdkRectangle& area, bool everything)
++{
++    for (GList* item = gdk_window_peek_children(parent); item; item = item->next) {
++        GdkWindow* child = GDK_WINDOW(item->data);
++        if (!gdk_window_is_visible(child))
++            continue;
++        int x, y;
++        gdk_window_get_position(child, &x, &y);
++        x += parentX;
++        y += parentY;
++        if (!everything && isWindowOrAncestorOf(child, view)) {
++            if (otherWindowOverlaps(child, x, y, view, area, child == view))
++                return true;
++            continue;
++        }
++        if (gdk_window_is_input_only(child))
++            continue;
++        GdkRectangle rect = { x, y, gdk_window_get_width(child), gdk_window_get_height(child) };
++        if (gdk_rectangle_intersect(&rect, &area, nullptr))
++            return true;
++    }
++    return false;
++}
++
++bool scrollWidgetPixelsX11(GtkWidget* widget, int x, int y, int width, int height, int dx, int dy)
++{
++    GdkDisplay* display = gtk_widget_get_display(widget);
++    GdkWindow* window = gtk_widget_get_window(widget);
++    if (!GDK_IS_X11_DISPLAY(display) || !window || !gdk_window_is_viewable(window) || (!dx && !dy))
++        return false;
++
++    // The area in its GdkWindow, then in the nearest window with an X window of its own.
++    if (!gtk_widget_get_has_window(widget)) {
++        GtkAllocation allocation;
++        gtk_widget_get_allocation(widget, &allocation);
++        x += allocation.x;
++        y += allocation.y;
++    }
++    GdkWindow* native = window;
++    int nativeX = x, nativeY = y;
++    while (!gdk_window_has_native(native)) {
++        int windowX, windowY;
++        gdk_window_get_position(native, &windowX, &windowY);
++        nativeX += windowX;
++        nativeY += windowY;
++        native = gdk_window_get_parent(native);
++        if (!native)
++            return false;
++    }
++    if (!GDK_IS_X11_WINDOW(native) || gdk_window_get_scale_factor(native) != 1)
++        return false;
++
++    GdkRectangle area = { nativeX, nativeY, width, height };
++    GdkRectangle moved = { nativeX + dx, nativeY + dy, width, height };
++    GdkRectangle destination;
++    if (!gdk_rectangle_intersect(&area, &moved, &destination))
++        return false;
++    if (otherWindowOverlaps(native, 0, 0, window, area, native == window))
++        return false;
++
++    // Redraws GDK hasn't done yet are of pixels that are about to move: they move along.
++    cairo_region_t* pending = gdk_window_get_update_area(window);
++
++    Display* xDisplay = GDK_DISPLAY_XDISPLAY(display);
++    ::Window xWindow = GDK_WINDOW_XID(native);
++    XGCValues values;
++    values.graphics_exposures = True;
++    GC gc = XCreateGC(xDisplay, xWindow, GCGraphicsExposures, &values);
++    XCopyArea(xDisplay, xWindow, xWindow, gc, destination.x - dx, destination.y - dy, destination.width, destination.height, destination.x, destination.y);
++    XFreeGC(xDisplay, gc);
++
++    if (pending) {
++        cairo_rectangle_int_t inWindow = { x, y, width, height };
++        cairo_region_t* carried = cairo_region_copy(pending);
++        cairo_region_intersect_rectangle(carried, &inWindow);
++        cairo_region_translate(carried, dx, dy);
++        cairo_region_intersect_rectangle(carried, &inWindow);
++        cairo_region_union(pending, carried);
++        gdk_window_invalidate_region(window, pending, TRUE);
++        cairo_region_destroy(carried);
++        cairo_region_destroy(pending);
++    }
++    return true;
++}
++
++} // namespace WebKit
++
++#endif
+diff -ruN a/Source/WebKit/UIProcess/gtk/ScrollBlitX11.h b/Source/WebKit/UIProcess/gtk/ScrollBlitX11.h
+--- a/Source/WebKit/UIProcess/gtk/ScrollBlitX11.h
++++ b/Source/WebKit/UIProcess/gtk/ScrollBlitX11.h
+@@ -0,0 +1,45 @@
++/*
++ * Copyright (C) 2026 G4 Linux
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHORS ``AS IS'' AND ANY EXPRESS OR
++ * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
++ * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
++ * IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
++ * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
++ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
++ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
++ * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#if PLATFORM(GTK) && !USE(GTK4) && PLATFORM(X11)
++
++typedef struct _GtkWidget GtkWidget;
++
++namespace WebKit {
++
++// Moves the pixels of a widget's area on the X server (an XCopyArea within the X window it draws
++// into), and carries GDK's pending redraws of that area along. GDK 3 no longer copies anything when
++// a window region moves (gdk_window_move_region and gdk_window_scroll only invalidate), so without
++// this every scroll step redraws and re-uploads the whole view. Parts the copy can't read (another
++// window over them, with no compositor) come back from the X server as GraphicsExpose events, which
++// GDK turns into redraws. Returns false, having done nothing, when it can't help: not X11, an
++// offscreen or scaled window, nothing left in view, or another window drawn over the area.
++// x, y, width, height: the area in widget coordinates; dx, dy: how far its pixels move.
++bool scrollWidgetPixelsX11(GtkWidget*, int x, int y, int width, int height, int dx, int dy);
++
++} // namespace WebKit
++
++#endif

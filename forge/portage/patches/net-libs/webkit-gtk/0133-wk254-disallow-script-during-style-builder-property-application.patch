@@ -1,0 +1,116 @@
+Disallow script during Style::Builder property application
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://185146218, rdar://186024085); WebKit bug 328350.
+Upstream: 324247303420 on webkitglib/2.54 = 23cfc1d1493e (321067.503@safari-7626-branch).
+Port:     as published; context fuzz only (2.52's surrounding code differs).
+Code:     WebCore/style/StyleBuilder.h
+Test:     fast/css/style-builder-script-reentry-crash.html. Included:
+          LayoutTests/fast/css/style-builder-script-reentry-crash-expected.txt,
+          LayoutTests/fast/css/style-builder-script-reentry-crash.html.
+
+---
+ .../fast/css/style-builder-script-reentry-crash-expected.txt    |  1 +
+ LayoutTests/fast/css/style-builder-script-reentry-crash.html    | 64 +++++++++++++++++++++++++++++
+ Source/WebCore/style/StyleBuilder.h                             |  4 ++
+ 3 files changed, 69 insertions(+)
+
+diff --git a/LayoutTests/fast/css/style-builder-script-reentry-crash-expected.txt b/LayoutTests/fast/css/style-builder-script-reentry-crash-expected.txt
+new file mode 100644
+index 0000000000..9ff67ccb36
+--- /dev/null
++++ b/LayoutTests/fast/css/style-builder-script-reentry-crash-expected.txt
+@@ -0,0 +1 @@
++PASS: script did not run during style resolution.
+diff --git a/LayoutTests/fast/css/style-builder-script-reentry-crash.html b/LayoutTests/fast/css/style-builder-script-reentry-crash.html
+new file mode 100644
+index 0000000000..6f3d1fa9d2
+--- /dev/null
++++ b/LayoutTests/fast/css/style-builder-script-reentry-crash.html
+@@ -0,0 +1,64 @@
++<!DOCTYPE html>
++<style>
++#hidden { display: none; }
++</style>
++<div id="hidden"></div>
++<pre id="log"></pre>
++<script>
++if (window.testRunner) {
++    testRunner.dumpAsText();
++    testRunner.waitUntilDone();
++}
++
++const target = document.createElement("p");
++target.style.setProperty("font-family", "StyleBuilderReentryFace");
++target.style.setProperty("font-size", "19px");
++target.style.setProperty("column-gap", "1ch");
++target.style.setProperty("rotate", "2 2 2 1deg");
++document.getElementById("hidden").appendChild(target);
++
++let insideGetComputedStyle = false;
++let reentered = false;
++let reenteredDuringStyleResolution = false;
++
++Object.defineProperty(FontFace.prototype, "then", {
++    configurable: true,
++    get() {
++        if (!reentered) {
++            reentered = true;
++            reenteredDuringStyleResolution = insideGetComputedStyle;
++            target.attributeStyleMap.delete("rotate");
++        }
++        return undefined;
++    },
++});
++
++function finish() {
++    if (!reentered)
++        log.textContent = "FAIL: font load promise was not resolved.";
++    else if (reenteredDuringStyleResolution)
++        log.textContent = "FAIL: script ran during style resolution.";
++    else
++        log.textContent = "PASS: script did not run during style resolution.";
++    if (window.testRunner)
++        testRunner.notifyDone();
++}
++
++addEventListener("load", () => {
++    const face = new FontFace("StyleBuilderReentryFace", 'local("Helvetica")');
++    document.fonts.add(face);
++    void face.loaded;
++
++    insideGetComputedStyle = true;
++    getComputedStyle(target).getPropertyValue("rotate");
++    insideGetComputedStyle = false;
++
++    (function waitForReentry(turnsLeft) {
++        if (reentered || !turnsLeft) {
++            finish();
++            return;
++        }
++        setTimeout(() => waitForReentry(turnsLeft - 1), 0);
++    })(50);
++});
++</script>
+diff --git a/Source/WebCore/style/StyleBuilder.h b/Source/WebCore/style/StyleBuilder.h
+index 41c7bcde77..1f34040dd5 100644
+--- a/Source/WebCore/style/StyleBuilder.h
++++ b/Source/WebCore/style/StyleBuilder.h
+@@ -26,6 +26,7 @@
+ #pragma once
+ 
+ #include "PropertyCascade.h"
++#include "ScriptDisallowedScope.h"
+ #include "StyleBuilderState.h"
+ #include <wtf/TZoneMalloc.h>
+ 
+@@ -87,6 +88,9 @@ private:
+     using RollbackCascadeKey = std::tuple<unsigned, unsigned, unsigned, bool>;
+     RollbackCascadeKey makeRollbackCascadeKey(PropertyCascade::Origin, ScopeOrdinal = ScopeOrdinal::Element, CascadeLayerPriority = 0);
+ 
++    // The cascade holds raw pointers to values in mutable declarations.
++    ScriptDisallowedScope::InMainThread m_scriptDisallowedScope;
++
+     const PropertyCascade m_cascade;
+     // Rollback cascades are build on demand to resolve 'revert' and 'revert-layer' keywords.
+     HashMap<RollbackCascadeKey, std::unique_ptr<const PropertyCascade>> m_rollbackCascades;

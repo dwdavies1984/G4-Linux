@@ -1,0 +1,71 @@
+Require a path-separator boundary when matching granted file:// paths
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://177382787); WebKit bug 323864.
+Upstream: 66d7cd3a55a0 on webkitglib/2.54 = 7f0222013a2f (316606.776@safari-7625-branch).
+Port:     as published.
+Code:     WTF/wtf/FileSystem.h, WebKit/UIProcess/WebPageProxy.cpp,
+          WebKit/UIProcess/WebProcessProxy.cpp
+Test:     Tools/TestWebKitAPI/Tests/WTF/FileSystem.cpp.
+
+---
+ Source/WTF/wtf/FileSystem.h                 | 10 ++++++++++
+ Source/WebKit/UIProcess/WebPageProxy.cpp    |  2 +-
+ Source/WebKit/UIProcess/WebProcessProxy.cpp |  3 ++-
+ 3 files changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/Source/WTF/wtf/FileSystem.h b/Source/WTF/wtf/FileSystem.h
+index a01ff7b2f8..4d3691ae4c 100644
+--- a/Source/WTF/wtf/FileSystem.h
++++ b/Source/WTF/wtf/FileSystem.h
+@@ -210,6 +210,16 @@ WTF_EXPORT_PRIVATE MappedFileData mapToFile(const String& path, size_t bytesSize
+ WTF_EXPORT_PRIVATE MappedFileData createMappedFileData(const String&, size_t, FileHandle* = nullptr);
+ WTF_EXPORT_PRIVATE void finalizeMappedFileData(MappedFileData&, size_t);
+ 
++// Purely lexical: unlike isAncestor(), "." and ".." components are not resolved.
++inline bool pathIsSameOrDescendantOf(StringView path, StringView ancestor)
++{
++    if (ancestor.length() > 1 && ancestor.endsWith('/'))
++        ancestor = ancestor.left(ancestor.length() - 1);
++    if (ancestor.isEmpty() || !path.startsWith(ancestor))
++        return false;
++    return path.length() == ancestor.length() || ancestor.endsWith('/') || path[ancestor.length()] == '/';
++}
++
+ } // namespace FileSystemImpl
+ } // namespace WTF
+ 
+diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
+index 3ed6c439ea..54e7478939 100644
+--- a/Source/WebKit/UIProcess/WebPageProxy.cpp
++++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
+@@ -15904,7 +15904,7 @@ bool WebPageProxy::checkURLReceivedFromCurrentOrPreviousWebProcess(WebProcessPro
+ 
+     String path = url.fileSystemPath();
+     auto startsWithURLPath = [&path](const String& visitedPath) {
+-        return path.startsWith(visitedPath);
++        return FileSystem::pathIsSameOrDescendantOf(path, visitedPath);
+     };
+ 
+     if (std::ranges::find_if(m_previouslyVisitedPaths, startsWithURLPath) != m_previouslyVisitedPaths.end())
+diff --git a/Source/WebKit/UIProcess/WebProcessProxy.cpp b/Source/WebKit/UIProcess/WebProcessProxy.cpp
+index 9235ed5878..74fadec8dc 100644
+--- a/Source/WebKit/UIProcess/WebProcessProxy.cpp
++++ b/Source/WebKit/UIProcess/WebProcessProxy.cpp
+@@ -109,6 +109,7 @@
+ #include <pal/system/Sound.h>
+ #include <ranges>
+ #include <stdio.h>
++#include <wtf/FileSystem.h>
+ #include <wtf/NeverDestroyed.h>
+ #include <wtf/ProcessPrivilege.h>
+ #include <wtf/RunLoop.h>
+@@ -1091,7 +1092,7 @@ bool WebProcessProxy::hasAssumedReadAccessToURL(const URL& url) const
+     auto startsWithURLPath = [&path, protectedThis = RefPtr { this }](const String& assumedAccessPath) {
+         // There are no ".." components, because URL removes those.
+         WEBPROCESSPROXY_RELEASE_LOG_WITH_THIS(Sandbox, protectedThis, "hasAssumedReadAccessToURL: checking if url is contained in url(%u) with assumed access", WTF::URLHash::hash(URL::fileURLWithFileSystemPath(assumedAccessPath)));
+-        return path.startsWith(assumedAccessPath);
++        return FileSystem::pathIsSameOrDescendantOf(path, assumedAccessPath);
+     };
+ 
+     auto& platformPaths = platformPathsWithAssumedReadAccess();

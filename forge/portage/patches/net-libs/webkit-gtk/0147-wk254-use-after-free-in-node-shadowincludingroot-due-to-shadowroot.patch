@@ -1,0 +1,172 @@
+Use-after-free in Node::shadowIncludingRoot due to ShadowRoot::m_shadowIncludingRoot
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://178311709); WebKit bug 321943.
+Upstream: d4579e7e0c5f on webkitglib/2.54 = 038ba366273c (316606.401@safari-7625-branch).
+Port:     by hand: ShadowRoot.h hunks redone for 2.52's layout; the removeShadowRootSlow() hunk
+          placed after setHost(nullptr) as upstream (fuzz had put it first).
+Code:     WebCore/dom/Element.cpp, WebCore/dom/Node.cpp, WebCore/dom/ShadowRoot.cpp,
+          WebCore/dom/ShadowRoot.h
+Test:     fast/shadow-dom/shadow-root-composed-root-after-host-destruction.html. Included:
+          LayoutTests/fast/shadow-dom/shadow-root-composed-root-after-host-destruction-expected.txt,
+          LayoutTests/fast/shadow-dom/shadow-root-composed-root-after-host-destruction.html.
+
+---
+ ...hadow-root-composed-root-after-host-destruction-expected.txt |  1 +
+ .../shadow-root-composed-root-after-host-destruction.html       | 38 +++++++++++++++++++++++++++++
+ Source/WebCore/dom/Element.cpp                                  | 13 +++++-----
+ Source/WebCore/dom/Node.cpp                                     |  4 +--
+ Source/WebCore/dom/ShadowRoot.cpp                               |  2 --
+ Source/WebCore/dom/ShadowRoot.h                                 |  5 ----
+ 6 files changed, 46 insertions(+), 17 deletions(-)
+
+diff --git a/LayoutTests/fast/shadow-dom/shadow-root-composed-root-after-host-destruction-expected.txt b/LayoutTests/fast/shadow-dom/shadow-root-composed-root-after-host-destruction-expected.txt
+new file mode 100644
+index 0000000000..7ef22e9a43
+--- /dev/null
++++ b/LayoutTests/fast/shadow-dom/shadow-root-composed-root-after-host-destruction-expected.txt
+@@ -0,0 +1 @@
++PASS
+diff --git a/LayoutTests/fast/shadow-dom/shadow-root-composed-root-after-host-destruction.html b/LayoutTests/fast/shadow-dom/shadow-root-composed-root-after-host-destruction.html
+new file mode 100644
+index 0000000000..a86e6dfa47
+--- /dev/null
++++ b/LayoutTests/fast/shadow-dom/shadow-root-composed-root-after-host-destruction.html
+@@ -0,0 +1,38 @@
++<!DOCTYPE html>
++<html>
++<body>
++<script>
++if (window.testRunner) {
++    testRunner.dumpAsText();
++    testRunner.waitUntilDone();
++}
++
++// Keep the shadow tree alive with a ChildNodeList, which holds a C++ reference to the
++// shadow root but is not traced as an opaque root by the garbage collector. Once the
++// detached host element is collected, Element::removeShadowRootSlow() detaches the shadow
++// root, and the cached Node::m_shadowIncludingRoot of nodes in the shadow tree must no
++// longer point at the freed host.
++let childNodes;
++(function () {
++    let host = document.createElement('div');
++    let shadowRoot = host.attachShadow({ mode: 'open' });
++    shadowRoot.innerHTML = '<span></span>';
++    childNodes = shadowRoot.childNodes;
++})();
++
++setTimeout(function () {
++    if (window.GCController)
++        GCController.collect();
++    setTimeout(function () {
++        if (window.GCController)
++            GCController.collect();
++        let child = childNodes.item(0);
++        let composedRoot = child.getRootNode({ composed: true });
++        document.write(composedRoot.nodeType == Node.DOCUMENT_FRAGMENT_NODE ? 'PASS' : 'FAIL');
++        if (window.testRunner)
++            testRunner.notifyDone();
++    }, 0);
++}, 0);
++</script>
++</body>
++</html>
+diff --git a/Source/WebCore/dom/Element.cpp b/Source/WebCore/dom/Element.cpp
+index 6aa6923c2e..47cb3cf37f 100644
+--- a/Source/WebCore/dom/Element.cpp
++++ b/Source/WebCore/dom/Element.cpp
+@@ -3286,12 +3286,6 @@ void Element::setInvokedPopover(RefPtr<Element>&& element)
+     invalidateStyleInternal();
+ }
+ 
+-inline void ShadowRoot::setHost(Element* host)
+-{
+-    m_host = host;
+-    m_shadowIncludingRoot = host ? &host->shadowIncludingRoot() : this;
+-}
+-
+ void Element::addShadowRoot(Ref<ShadowRoot>&& newShadowRoot)
+ {
+     ASSERT(!newShadowRoot->hasChildNodes());
+@@ -3306,7 +3300,7 @@ void Element::addShadowRoot(Ref<ShadowRoot>&& newShadowRoot)
+ 
+         ensureElementRareData().setShadowRoot(WTF::move(newShadowRoot));
+ 
+-        shadowRoot->setHost(this);
++        shadowRoot->setHost(*this);
+         shadowRoot->setParentTreeScope(treeScope());
+ 
+         NodeVector postInsertionNotificationTargets;
+@@ -3353,6 +3347,11 @@ void Element::removeShadowRootSlow(ShadowRoot& oldRoot)
+ 
+     oldRoot.setHost(nullptr);
+     oldRoot.setParentTreeScope(document());
++    // Nodes in the shadow tree cached Node::m_shadowIncludingRoot pointing at this host (or at an
++    // ancestor host). Now that the shadow tree is detached, those pointers would dangle if anything
++    // outside of ElementRareData keeps the shadow tree alive past this element's destruction.
++    if (!oldRoot.hasOneRef())
++        oldRoot.updateShadowIncludingRootForSubtree();
+ }
+ 
+ static bool canAttachAuthorShadowRoot(const Element& element)
+diff --git a/Source/WebCore/dom/Node.cpp b/Source/WebCore/dom/Node.cpp
+index b33fc19b61..559fb0e7fc 100644
+--- a/Source/WebCore/dom/Node.cpp
++++ b/Source/WebCore/dom/Node.cpp
+@@ -1523,9 +1523,7 @@ ALWAYS_INLINE void Node::updateShadowIncludingRoot()
+         m_shadowIncludingRoot = parent->m_shadowIncludingRoot;
+     else if (auto* shadowRoot = dynamicDowncast<ShadowRoot>(this)) [[unlikely]] {
+         auto* host = shadowRoot->host();
+-        auto* root = host ? host->m_shadowIncludingRoot : shadowRoot;
+-        shadowRoot->setShadowIncludingRoot(root);
+-        m_shadowIncludingRoot = root;
++        m_shadowIncludingRoot = host ? host->m_shadowIncludingRoot : shadowRoot;
+     } else
+         m_shadowIncludingRoot = this;
+     ASSERT(traverseToShadowIncludingRoot(this) == m_shadowIncludingRoot);
+diff --git a/Source/WebCore/dom/ShadowRoot.cpp b/Source/WebCore/dom/ShadowRoot.cpp
+index 5237303151..7587c117fe 100644
+--- a/Source/WebCore/dom/ShadowRoot.cpp
++++ b/Source/WebCore/dom/ShadowRoot.cpp
+@@ -62,7 +62,6 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(ShadowRoot);
+ struct SameSizeAsShadowRoot : public DocumentFragment, public TreeScope {
+     uint8_t flagsAndModes[3];
+     WeakPtr<Element, WeakPtrImplWithEventTargetData> host;
+-    void* shadowIncludingRoot;
+     void* styleSheetList;
+     void* styleScope;
+     void* slotAssignment;
+@@ -85,7 +84,6 @@ ShadowRoot::ShadowRoot(Document& document, ShadowRootMode mode, SlotAssignmentMo
+     , m_hasScopedCustomElementRegistry(scopedRegistry == ShadowRootScopedCustomElementRegistry::Yes)
+     , m_mode(mode)
+     , m_slotAssignmentMode(assignmentMode)
+-    , m_shadowIncludingRoot(this)
+     , m_styleScope(makeUnique<Style::Scope>(*this))
+     , m_referenceTarget(referenceTarget)
+ {
+diff --git a/Source/WebCore/dom/ShadowRoot.h b/Source/WebCore/dom/ShadowRoot.h
+index c1b7165557..a4d6156703 100644
+--- a/Source/WebCore/dom/ShadowRoot.h
++++ b/Source/WebCore/dom/ShadowRoot.h
+@@ -97,13 +97,9 @@ public:
+     void setIsDeclarativeShadowRoot(bool flag) { m_isDeclarativeShadowRoot = flag; }
+ 
+     Element* host() const { return m_host.get(); }
+-    inline void setHost(Element*); // Defined and only used in Element.cpp
+     RefPtr<Element> protectedHost() const { return m_host.get(); }
+     void setHost(WeakPtr<Element, WeakPtrImplWithEventTargetData>&& host) { m_host = WTF::move(host); }
+ 
+-    Node* shadowIncludingRoot() const { return m_shadowIncludingRoot; }
+-    inline void setShadowIncludingRoot(Node* root) { m_shadowIncludingRoot = root; }
+-
+     bool hasScopedCustomElementRegistry() const { return m_hasScopedCustomElementRegistry; }
+     CustomElementRegistry* registryForBindings() const;
+ 
+@@ -185,7 +181,6 @@ private:
+     SlotAssignmentMode m_slotAssignmentMode { SlotAssignmentMode::Named };
+ 
+     WeakPtr<Element, WeakPtrImplWithEventTargetData> m_host;
+-    Node* m_shadowIncludingRoot { nullptr };
+     RefPtr<StyleSheetList> m_styleSheetList;
+ 
+     std::unique_ptr<Style::Scope> m_styleScope;

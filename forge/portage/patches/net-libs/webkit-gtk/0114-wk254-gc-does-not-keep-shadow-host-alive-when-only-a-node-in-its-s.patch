@@ -1,0 +1,276 @@
+GC does not keep shadow host alive when only a node in its shadow tree is referenced by JS
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://178311709, rdar://183926406, rdar://183926623); WebKit bug 322208.
+Upstream: d0866cbd589a on webkitglib/2.54 = c01cc7d0deac (316606.425@safari-7625-branch).
+Port:     as published, context fuzz only; NODELETE dropped (2.52 has no such macro).
+Code:     WebCore/bindings/js/JSNodeCustom.h, WebCore/dom/ContainerNodeAlgorithms.cpp
+Test:     fast/shadow-dom/remove-shadow-host-keeps-shadow-tree-attached.html;
+          fast/shadow-dom/remove-shadow-host-stale-shadow-including-root-crash.html. Included:
+          LayoutTests/fast/shadow-dom/remove-shadow-host-keeps-shadow-tree-attached-expected.txt,
+          LayoutTests/fast/shadow-dom/remove-shadow-host-keeps-shadow-tree-attached.html,
+          LayoutTests/fast/shadow-dom/remove-shadow-host-stale-shadow-including-root-crash-expected.txt,
+          LayoutTests/fast/shadow-dom/remove-shadow-host-stale-shadow-including-root-crash.html.
+
+---
+ .../remove-shadow-host-keeps-shadow-tree-attached-expected.txt  |  21 ++++++
+ .../remove-shadow-host-keeps-shadow-tree-attached.html          | 101 ++++++++++++++++++++++++++++
+ ...e-shadow-host-stale-shadow-including-root-crash-expected.txt |  13 ++++
+ .../remove-shadow-host-stale-shadow-including-root-crash.html   |  46 +++++++++++++
+ Source/WebCore/bindings/js/JSNodeCustom.h                       |   2 +-
+ Source/WebCore/dom/ContainerNodeAlgorithms.cpp                  |  10 +++
+ 6 files changed, 192 insertions(+), 1 deletion(-)
+
+diff --git a/LayoutTests/fast/shadow-dom/remove-shadow-host-keeps-shadow-tree-attached-expected.txt b/LayoutTests/fast/shadow-dom/remove-shadow-host-keeps-shadow-tree-attached-expected.txt
+new file mode 100644
+index 0000000000..2fa2b213eb
+--- /dev/null
++++ b/LayoutTests/fast/shadow-dom/remove-shadow-host-keeps-shadow-tree-attached-expected.txt
+@@ -0,0 +1,21 @@
++This tests removing a shadow host element while there is a strong reference to a node within its shadow tree
++
++On success, you will see a series of "PASS" messages, followed by "TEST COMPLETE".
++
++
++PASS innerElementA is not null
++PASS shadowRootA instanceof ShadowRoot is true
++PASS shadowRootB instanceof ShadowRoot is true
++PASS lightChildC instanceof Element is true
++PASS shadowRootA.host is not null
++PASS innerElementA.getRootNode({composed: true}) is not shadowRootA
++PASS innerElementA.getRootNode({composed: true}) is shadowRootA.host
++PASS shadowRootB.host is not null
++PASS shadowRootB.getRootNode({composed: true}) is not shadowRootB
++PASS shadowRootB.getRootNode({composed: true}) is shadowRootB.host
++PASS lightChildC.parentNode instanceof Element is true
++PASS lightChildC.getRootNode({composed: true}) is lightChildC.parentNode
++PASS successfullyParsed is true
++
++TEST COMPLETE
++
+diff --git a/LayoutTests/fast/shadow-dom/remove-shadow-host-keeps-shadow-tree-attached.html b/LayoutTests/fast/shadow-dom/remove-shadow-host-keeps-shadow-tree-attached.html
+new file mode 100644
+index 0000000000..d1290cdc3f
+--- /dev/null
++++ b/LayoutTests/fast/shadow-dom/remove-shadow-host-keeps-shadow-tree-attached.html
+@@ -0,0 +1,101 @@
++<!DOCTYPE html>
++<html>
++<body>
++
++<!-- Scenario A: the host has no light DOM children at all, so hasChildNodes() is false. Script
++     holds a node *inside* the shadow tree, so observabilityOfRemovedNode() does report
++     MaybeObservableByRefPtr for it and only the hasChildNodes() gate can block the keep-alive. -->
++<div id="containerA"><div><template shadowrootmode="open"><x-inner-a></x-inner-a></template></div><img src="does-not-exist-a.png"></div>
++
++<!-- Scenario B: the host has a light DOM child, so hasChildNodes() is true and the gate would pass.
++     Script holds only the ShadowRoot itself, and nothing else in the removed subtree is referenced
++     from JS, so the only node that could report MaybeObservableByRefPtr is the ShadowRoot. -->
++<div id="containerB"><div><template shadowrootmode="open"><x-inner-b></x-inner-b></template><span></span></div><img src="does-not-exist-b.png"></div>
++
++<!-- Control C: no shadow root anywhere. Script holds a light DOM child of the removed host. -->
++<div id="containerC"><div><span></span></div><img src="does-not-exist-c.png"></div>
++
++<pre id="log"></pre>
++<script src="../../resources/js-test.js"></script>
++<script src="../../resources/gc.js"></script>
++<script>
++jsTestIsAsync = true;
++
++description('This tests removing a shadow host element while there is a strong reference to a node within its shadow tree');
++
++// Capture references without ever naming any of the three hosts in JS. Reading ShadowRoot.host (or
++// reaching a host any other way) before the removal creates a JS wrapper for it, which both fails
++// willCreatePossiblyOrphanedTreeByRemoval()'s !root.wrapper() gate and keeps the host alive by
++// itself. Either one masks the bug, so nothing below touches a host until after the removal.
++let innerElementA = null;
++let shadowRootA = null;
++let shadowRootB = null;
++const lightChildC = document.querySelector('#containerC span');
++
++customElements.define('x-inner-a', class extends HTMLElement {
++    connectedCallback() {
++        innerElementA = this;
++        shadowRootA = this.getRootNode();
++    }
++});
++
++customElements.define('x-inner-b', class extends HTMLElement {
++    connectedCallback() {
++        shadowRootB = this.getRootNode();
++    }
++});
++
++const results = [];
++
++function check(name, actual, expected)
++{
++    results.push(`${actual === expected ? 'PASS' : 'FAIL'}: ${name} (expected ${expected}, got ${actual})`);
++}
++
++function describe(node)
++{
++    if (node === null)
++        return 'null';
++    if (node === shadowRootA || node === shadowRootB)
++        return 'the shadow root';
++    if (node instanceof ShadowRoot)
++        return 'some other shadow root';
++    if (node instanceof Element)
++        return `<${node.localName}>`;
++    return String(node);
++}
++
++shouldNotBe('innerElementA', 'null');
++shouldBeTrue('shadowRootA instanceof ShadowRoot');
++shouldBeTrue('shadowRootB instanceof ShadowRoot');
++shouldBeTrue('lightChildC instanceof Element');
++
++// Drop scenario B's reference into the shadow tree so that the ShadowRoot is the only node in the
++// removed subtree that anything outside of it references.
++shadowRootB.replaceChildren();
++
++document.getElementById('containerA').textContent = '';
++document.getElementById('containerB').textContent = '';
++document.getElementById('containerC').textContent = '';
++
++gc();
++
++setTimeout(() => {
++    gc();
++
++    shouldNotBe('shadowRootA.host', 'null');
++    shouldNotBe('innerElementA.getRootNode({composed: true})', 'shadowRootA');
++    shouldBe('innerElementA.getRootNode({composed: true})', 'shadowRootA.host');
++
++    shouldNotBe('shadowRootB.host', 'null');
++    shouldNotBe('shadowRootB.getRootNode({composed: true})', 'shadowRootB');
++    shouldBe('shadowRootB.getRootNode({composed: true})', 'shadowRootB.host');
++
++    shouldBeTrue('lightChildC.parentNode instanceof Element');
++    shouldBe('lightChildC.getRootNode({composed: true})', 'lightChildC.parentNode');
++
++    finishJSTest();
++}, 0);
++</script>
++</body>
++</html>
+diff --git a/LayoutTests/fast/shadow-dom/remove-shadow-host-stale-shadow-including-root-crash-expected.txt b/LayoutTests/fast/shadow-dom/remove-shadow-host-stale-shadow-including-root-crash-expected.txt
+new file mode 100644
+index 0000000000..66b2bbdf55
+--- /dev/null
++++ b/LayoutTests/fast/shadow-dom/remove-shadow-host-stale-shadow-including-root-crash-expected.txt
+@@ -0,0 +1,13 @@
++Removing a shadow host must not leave the surviving shadow tree pointing at the freed host. This tests both the observability verdict for a removed shadow root and the shadow-including-root scrub in removeShadowRootSlow. The test passes if it does not crash.
++
++On success, you will see a series of "PASS" messages, followed by "TEST COMPLETE".
++
++
++PASS removedShadowRoot.host is not null
++PASS removedShadowRoot.getRootNode({composed: true}) is removedShadowRoot.host
++PASS child.getRootNode({composed: true}) is shadowRootWithChild.host
++PASS child.getRootNode({composed: true}) is shadowRootWithChild.host
++PASS successfullyParsed is true
++
++TEST COMPLETE
++
+diff --git a/LayoutTests/fast/shadow-dom/remove-shadow-host-stale-shadow-including-root-crash.html b/LayoutTests/fast/shadow-dom/remove-shadow-host-stale-shadow-including-root-crash.html
+new file mode 100644
+index 0000000000..fd74374616
+--- /dev/null
++++ b/LayoutTests/fast/shadow-dom/remove-shadow-host-stale-shadow-including-root-crash.html
+@@ -0,0 +1,46 @@
++<!DOCTYPE html>
++<html>
++<body>
++<script src="../../resources/js-test.js"></script>
++<script>
++description('Removing a shadow host must not leave the surviving shadow tree pointing at the freed host. '
++    + 'This tests both the observability verdict for a removed shadow root and the shadow-including-root scrub in removeShadowRootSlow. '
++    + 'The test passes if it does not crash.');
++
++function detachedShadowRootOf(markup)
++{
++    const outer = document.createElement('div');
++    document.body.appendChild(outer);
++    const outerShadow = outer.attachShadow({mode: 'open'});
++
++    outerShadow.setHTMLUnsafe(markup);
++
++    const lightChild = outerShadow.getElementById('lightChild');
++    const shadowRoot = lightChild.assignedSlot.getRootNode();
++
++    lightChild.remove();
++    shadowRoot.replaceChildren();
++
++    outerShadow.replaceChildren();
++    if (window.GCController)
++        GCController.collect();
++    return shadowRoot;
++}
++
++const markup = '<div><template shadowrootmode="open"><slot></slot></template><span id="lightChild"></span></div>';
++
++const removedShadowRoot = detachedShadowRootOf(markup);
++shouldNotBe('removedShadowRoot.host', 'null');
++shouldBe('removedShadowRoot.getRootNode({composed: true})', 'removedShadowRoot.host');
++
++const shadowRootWithChild = detachedShadowRootOf(markup);
++const child = document.createElement('b');
++shadowRootWithChild.appendChild(child);
++shouldBe('child.getRootNode({composed: true})', 'shadowRootWithChild.host');
++
++gc();
++
++shouldBe('child.getRootNode({composed: true})', 'shadowRootWithChild.host');
++</script>
++</body>
++</html>
+diff --git a/Source/WebCore/bindings/js/JSNodeCustom.h b/Source/WebCore/bindings/js/JSNodeCustom.h
+index ac6379f39e..643a5141ff 100644
+--- a/Source/WebCore/bindings/js/JSNodeCustom.h
++++ b/Source/WebCore/bindings/js/JSNodeCustom.h
+@@ -73,7 +73,7 @@ inline JSC::JSValue toJS(JSC::JSGlobalObject* lexicalGlobalObject, JSDOMGlobalOb
+ void willCreatePossiblyOrphanedTreeByRemovalSlowCase(Node& root);
+ inline void willCreatePossiblyOrphanedTreeByRemoval(Node& root)
+ {
+-    if (!root.wrapper() && root.hasChildNodes())
++    if (!root.wrapper() && (root.hasChildNodes() || root.shadowRoot()))
+         willCreatePossiblyOrphanedTreeByRemovalSlowCase(root);
+ }
+ 
+diff --git a/Source/WebCore/dom/ContainerNodeAlgorithms.cpp b/Source/WebCore/dom/ContainerNodeAlgorithms.cpp
+index 1067b8a53f..9e880eaeb8 100644
+--- a/Source/WebCore/dom/ContainerNodeAlgorithms.cpp
++++ b/Source/WebCore/dom/ContainerNodeAlgorithms.cpp
+@@ -96,6 +96,14 @@ inline RemovedSubtreeObservability observabilityOfRemovedNode(Node& node)
+     bool isRootOfRemovedTree = !node.parentNode();
+     return node.refCount() > 1 && !isRootOfRemovedTree ? RemovedSubtreeObservability::MaybeObservableByRefPtr : RemovedSubtreeObservability::NotObservable;
+ }
++inline RemovedSubtreeObservability observabilityOfRemovedShadowRoot(ShadowRoot& shadowRoot)
++{
++    constexpr unsigned referenceCountHeldByThisRemoval = 2;
++    ASSERT(!shadowRoot.parentNode());
++    ASSERT_WITH_SECURITY_IMPLICATION(shadowRoot.refCount() >= referenceCountHeldByThisRemoval);
++    return shadowRoot.refCount() > referenceCountHeldByThisRemoval ? RemovedSubtreeObservability::MaybeObservableByRefPtr : RemovedSubtreeObservability::NotObservable;
++}
++
+ 
+ inline void updateObservability(RemovedSubtreeObservability& currentObservability, RemovedSubtreeObservability newStatus)
+ {
+@@ -118,6 +126,7 @@ static RemovedSubtreeResult notifyNodeRemovedFromDocument(ContainerNode& oldPare
+         updateCanDelayNodeDeletion(canDelayNodeDeletion, AsyncNodeDeletionQueue::canNodeBeDeletedAsync(node));
+         updateObservability(observability, observabilityOfRemovedNode(*currentNode));
+         if (RefPtr root = currentNode->shadowRoot()) {
++            updateObservability(observability, observabilityOfRemovedShadowRoot(*root));
+             auto [shadowTreeSize, newObservability, canBeDelayed] = notifyNodeRemovedFromDocument(oldParentOfRemovedTree, TreeScopeChange::DidNotChange, *root);
+             subTreeSize += shadowTreeSize;
+             updateCanDelayNodeDeletion(canDelayNodeDeletion, canBeDelayed);
+@@ -140,6 +149,7 @@ static RemovedSubtreeResult notifyNodeRemovedFromTree(ContainerNode& oldParentOf
+         updateCanDelayNodeDeletion(canDelayNodeDeletion, AsyncNodeDeletionQueue::canNodeBeDeletedAsync(node));
+         updateObservability(observability, observabilityOfRemovedNode(*currentNode));
+         if (RefPtr root = currentNode->shadowRoot()) {
++            updateObservability(observability, observabilityOfRemovedShadowRoot(*root));
+             auto [shadowTreeSize, newObservability, canBeDelayed] = notifyNodeRemovedFromTree(oldParentOfRemovedTree, TreeScopeChange::DidNotChange, *root);
+             subTreeSize += shadowTreeSize;
+             updateCanDelayNodeDeletion(canDelayNodeDeletion, canBeDelayed);

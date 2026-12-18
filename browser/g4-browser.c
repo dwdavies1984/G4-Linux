@@ -53,6 +53,7 @@ static GPtrArray *filters;                   /* the blocker's lists, compiled */
 static GList *views;                         /* every tab, for lists that arrive late */
 static WebKitCookieManager *cookie_manager;
 static gboolean javascript = TRUE;
+static gboolean jit_forced_off;   /* /etc/g4linux/browser-no-jit: turned off for this Mac */
 static char *START_PAGE;   /* the person's own start page, or ours */
 
 static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *related, gboolean focus);
@@ -1151,6 +1152,47 @@ static void on_javascript(GtkCheckMenuItem *item, Browser *b)
 	webkit_settings_set_enable_javascript(lighter, javascript);
 }
 
+/* ---- The fast JavaScript engine (JIT) ----
+ * WebKit turns busy scripts' regular expressions into PowerPC code. Switched off, pages opened from
+ * then on run every script in the interpreter: slower, but a way round any trouble with the JIT.
+ * The choice is kept in settings.ini; /etc/g4linux/browser-no-jit (made from a Help session) turns
+ * it off on the whole Mac. */
+static char *settings_path(void)
+{
+	return g_build_filename(g_get_user_config_dir(), "g4-browser", "settings.ini", NULL);
+}
+
+static gboolean jit_wanted(void)
+{
+	if (jit_forced_off) return FALSE;
+	g_autoptr(GKeyFile) k = g_key_file_new();
+	g_autofree char *path = settings_path();
+	GError *err = NULL;
+	if (!g_key_file_load_from_file(k, path, G_KEY_FILE_NONE, NULL)) return TRUE;
+	gboolean on = g_key_file_get_boolean(k, "engine", "jit", &err);
+	if (err) { g_error_free(err); return TRUE; }
+	return on;
+}
+
+static void apply_jit(gboolean on)   /* for the web processes started from now on */
+{
+	if (on) g_unsetenv("JSC_useJIT");
+	else g_setenv("JSC_useJIT", "false", TRUE);
+}
+
+static void on_jit(GtkCheckMenuItem *item, Browser *b)
+{
+	(void)b;
+	gboolean on = gtk_check_menu_item_get_active(item);
+	g_autoptr(GKeyFile) k = g_key_file_new();
+	g_autofree char *path = settings_path(), *dir = g_path_get_dirname(path);
+	g_key_file_load_from_file(k, path, G_KEY_FILE_KEEP_COMMENTS, NULL);
+	g_key_file_set_boolean(k, "engine", "jit", on);
+	g_mkdir_with_parents(dir, 0700);
+	g_key_file_save_to_file(k, path, NULL);
+	apply_jit(on);
+}
+
 /* The blocker off (or on again) for the site in front: every tab of it, and this page again. */
 static void on_blocking(GtkMenuItem *i, Browser *b)
 {
@@ -1309,6 +1351,13 @@ static GtkWidget *build_menu(Browser *b)
 	g_signal_connect(js, "toggled", G_CALLBACK(on_javascript), b);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), js);
 	b->js_item = GTK_CHECK_MENU_ITEM(js);
+	GtkWidget *jit = gtk_check_menu_item_new_with_label("Fast JavaScript engine (JIT)");
+	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(jit), jit_wanted());
+	gtk_widget_set_tooltip_text(jit, jit_forced_off ? "Turned off for this Mac (/etc/g4linux/browser-no-jit)" :
+		"Off: pages opened from now on run their scripts without it. Slower; try it if a page misbehaves");
+	gtk_widget_set_sensitive(jit, !jit_forced_off);
+	g_signal_connect(jit, "toggled", G_CALLBACK(on_jit), b);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), jit);
 	GtkWidget *clear = gtk_menu_item_new_with_label("Clear history");
 	g_signal_connect(clear, "activate", G_CALLBACK(on_clear_history), b);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), clear);
@@ -1674,6 +1723,8 @@ static void setup(GApplication *app, gpointer data)
 	g_autofree char *scripts_dir = g_build_filename(cache_dir, "scripts", NULL);
 	g_mkdir_with_parents(scripts_dir, 0700);
 	g_setenv("WEBKIT_SCRIPT_CACHE_DIR", scripts_dir, TRUE);
+	jit_forced_off = g_file_test("/etc/g4linux/browser-no-jit", G_FILE_TEST_EXISTS);
+	apply_jit(jit_wanted());
 
 	context = WEBKIT_WEB_CONTEXT(g_object_new(WEBKIT_TYPE_WEB_CONTEXT,
 		"website-data-manager", data_mgr, "memory-pressure-settings", mem, NULL));

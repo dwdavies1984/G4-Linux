@@ -1,0 +1,51 @@
+FilterImage::copyPixelBuffer leaves its destination uninitialized when the copy fails
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://183176165); WebKit bug 324896.
+Upstream: d0bd9d768d3e on webkitglib/2.54 = 3fed1a0500b1 (316606.805@safari-7625-branch).
+Port:     as published; context fuzz only (2.52's surrounding code differs).
+Code:     WebCore/platform/graphics/filters/FilterImage.cpp,
+          WebCore/platform/graphics/filters/FilterImage.h
+Test:     none upstream.
+
+---
+ Source/WebCore/platform/graphics/filters/FilterImage.cpp | 11 +++++++++++
+ Source/WebCore/platform/graphics/filters/FilterImage.h   |  3 +++
+ 2 files changed, 14 insertions(+)
+
+diff --git a/Source/WebCore/platform/graphics/filters/FilterImage.cpp b/Source/WebCore/platform/graphics/filters/FilterImage.cpp
+index 5e7dbb9971..165aec7734 100644
+--- a/Source/WebCore/platform/graphics/filters/FilterImage.cpp
++++ b/Source/WebCore/platform/graphics/filters/FilterImage.cpp
+@@ -306,6 +306,17 @@ RefPtr<PixelBuffer> FilterImage::getPixelBuffer(AlphaPremultiplication alphaForm
+ }
+ 
+ bool FilterImage::copyPixelBuffer(PixelBuffer& destinationPixelBuffer, const IntRect& sourceRect)
++{
++    if (unsafeCopyPixelBuffer(destinationPixelBuffer, sourceRect))
++        return true;
++
++    // Callers treat a failed copy as "no input" and do not check the result, so the
++    // destination must read as transparent black rather than as uninitialized memory.
++    destinationPixelBuffer.zeroFill();
++    return false;
++}
++
++bool FilterImage::unsafeCopyPixelBuffer(PixelBuffer& destinationPixelBuffer, const IntRect& sourceRect)
+ {
+     auto alphaFormat = destinationPixelBuffer.format().alphaFormat;
+     auto& colorSpace = destinationPixelBuffer.format().colorSpace;
+diff --git a/Source/WebCore/platform/graphics/filters/FilterImage.h b/Source/WebCore/platform/graphics/filters/FilterImage.h
+index d0d50c91fa..14db318387 100644
+--- a/Source/WebCore/platform/graphics/filters/FilterImage.h
++++ b/Source/WebCore/platform/graphics/filters/FilterImage.h
+@@ -94,6 +94,9 @@ private:
+ 
+     RefPtr<PixelBuffer>& pixelBufferSlot(AlphaPremultiplication);
+ 
++    // Does not initialize destinationPixelBuffer when it returns false; use copyPixelBuffer().
++    bool unsafeCopyPixelBuffer(PixelBuffer& destinationPixelBuffer, const IntRect& sourceRect);
++
+     ImageBuffer* imageBufferFromPixelBuffer();
+ 
+     bool requiresPixelBufferColorSpaceConversion(std::optional<DestinationColorSpace>) const;

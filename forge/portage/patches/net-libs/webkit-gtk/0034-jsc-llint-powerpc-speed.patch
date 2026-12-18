@@ -1,0 +1,430 @@
+JavaScriptCore: PowerPC LLInt speed.
+
+JIT-only profiling and tier-up counters skipped when there is no JIT ("if JIT", like 0018 does
+for the C_LOOP); dispatch through the pinned opcode-map base; r21 kept equal to PB + PC so
+operand fetches are one load; a scaled index in r0 reused by the next access; no store-load
+fence in the write barrier (32-bit PowerPC runs without concurrent GC); op_enter's work in the
+lean C function 0020 added for the C_LOOP (llint_cloop_op_enter), now used by the PowerPC LLInt
+too, instead of a full slow path. (G4 Linux)
+
+diff --git a/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp b/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
+index a94601ce..47f156b9 100644
+--- a/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
++++ b/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
+@@ -2860,8 +2860,9 @@ extern "C" void SYSV_ABI llint_write_barrier_slow(CallFrame* callFrame, JSCell*
+     vm.writeBarrier(cell);
+ }
+ 
+-#if ENABLE(C_LOOP)
+-// What slow_path_enter does, called on every function entry in a C_LOOP build: the code
++#if ENABLE(C_LOOP) || CPU(PPC)
++// What slow_path_enter does, called on every function entry in a C_LOOP build (and by the
++// PowerPC assembly LLInt, G4 Linux): the code
+ // block's write barrier, the scope register and the taint flag. None of it can throw or
+ // look at the stack, so it needs no slow-path frame, no current-PC record and no
+ // exception check, which were most of the cost. The second argument is unused (C_LOOP C
+diff --git a/Source/JavaScriptCore/llint/LLIntSlowPaths.h b/Source/JavaScriptCore/llint/LLIntSlowPaths.h
+index 32eff985..1c9832e2 100644
+--- a/Source/JavaScriptCore/llint/LLIntSlowPaths.h
++++ b/Source/JavaScriptCore/llint/LLIntSlowPaths.h
+@@ -42,7 +42,7 @@ extern "C" UGPRPair SYSV_ABI llint_default_call(CallFrame*, CallLinkInfo*) REFER
+ extern "C" UGPRPair SYSV_ABI llint_virtual_call(CallFrame*, CallLinkInfo*) REFERENCED_FROM_ASM WTF_INTERNAL;
+ extern "C" UGPRPair SYSV_ABI llint_polymorphic_call(CallFrame*, CallLinkInfo*) REFERENCED_FROM_ASM WTF_INTERNAL;
+ extern "C" void SYSV_ABI llint_write_barrier_slow(CallFrame*, JSCell*) REFERENCED_FROM_ASM WTF_INTERNAL;
+-#if ENABLE(C_LOOP)
++#if ENABLE(C_LOOP) || CPU(PPC)
+ extern "C" void SYSV_ABI llint_cloop_op_enter(CallFrame*, JSCell*) REFERENCED_FROM_ASM WTF_INTERNAL;
+ #endif
+ 
+diff --git a/Source/JavaScriptCore/llint/LowLevelInterpreter.asm b/Source/JavaScriptCore/llint/LowLevelInterpreter.asm
+index 94098d3e..d2b954f3 100644
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter.asm
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter.asm
+@@ -479,20 +479,33 @@ end
+ 
+ macro nextInstruction()
+     loadb [PB, PC, 1], t0
+-    leap _os_script_config_storage, t1
+-    jmp JSC::LLInt::OpcodeConfig::opcodeMap[t1, t0, PtrSize]
++    if PPC
++        # csr2 holds &os_script_config_storage (set at every VM entry).
++        jmp JSC::LLInt::OpcodeConfig::opcodeMap[csr2, t0, PtrSize]
++    else
++        leap _os_script_config_storage, t1
++        jmp JSC::LLInt::OpcodeConfig::opcodeMap[t1, t0, PtrSize]
++    end
+ end
+ 
+ macro nextInstructionWide16()
+     loadb OpcodeIDNarrowSize[PB, PC, 1], t0
+-    leap _os_script_config_storage, t1
+-    jmp JSC::LLInt::OpcodeConfig::opcodeMapWide16[t1, t0, PtrSize]
++    if PPC
++        jmp JSC::LLInt::OpcodeConfig::opcodeMapWide16[csr2, t0, PtrSize]
++    else
++        leap _os_script_config_storage, t1
++        jmp JSC::LLInt::OpcodeConfig::opcodeMapWide16[t1, t0, PtrSize]
++    end
+ end
+ 
+ macro nextInstructionWide32()
+     loadb OpcodeIDNarrowSize[PB, PC, 1], t0
+-    leap _os_script_config_storage, t1
+-    jmp JSC::LLInt::OpcodeConfig::opcodeMapWide32[t1, t0, PtrSize]
++    if PPC
++        jmp JSC::LLInt::OpcodeConfig::opcodeMapWide32[csr2, t0, PtrSize]
++    else
++        leap _os_script_config_storage, t1
++        jmp JSC::LLInt::OpcodeConfig::opcodeMapWide32[t1, t0, PtrSize]
++    end
+ end
+ 
+ macro dispatch(advanceReg)
+@@ -910,7 +923,7 @@ if C_LOOP or ARM64 or ARM64E or X86_64 or RISCV64
+ elsif ARMv7
+     const CalleeSaveRegisterCount = 5 + 2 * 2 // 5 32-bit GPRs + 2 64-bit FPRs
+ elsif PPC
+-    const CalleeSaveRegisterCount = 7 + 2 * 2 // r14-r20 and f30, f31 (see ppc.rb)
++    const CalleeSaveRegisterCount = 8 + 2 * 2 // r14-r21 and f30, f31 (see ppc.rb)
+ end
+ 
+ const CalleeRegisterSaveSize = CalleeSaveRegisterCount * MachineRegisterSize
+@@ -929,7 +942,7 @@ macro pushCalleeSaves()
+         emit "vpush.64 {d14, d15}"
+         emit "push {r4-r6, r8-r9}"
+     elsif PPC
+-        # t4-t7 (r14-r17), csr0-csr2 (r18-r20) and the constants in f30, f31.
++        # t4-t7 (r14-r17), csr0-csr2 (r18-r20), r21 (PB + PC) and the constants in f30, f31.
+         emit "stfdu 31, -8(1)"
+         emit "stfdu 30, -8(1)"
+         emit "stwu 14, -4(1)"
+@@ -939,6 +952,7 @@ macro pushCalleeSaves()
+         emit "stwu 18, -4(1)"
+         emit "stwu 19, -4(1)"
+         emit "stwu 20, -4(1)"
++        emit "stwu 21, -4(1)"
+     end
+ end
+ 
+@@ -948,16 +962,17 @@ macro popCalleeSaves()
+         emit "pop {r4-r6, r8-r9}"
+         emit "vpop.64 {d14, d15}"
+     elsif PPC
+-        emit "lwz 20, 0(1)"
+-        emit "lwz 19, 4(1)"
+-        emit "lwz 18, 8(1)"
+-        emit "lwz 17, 12(1)"
+-        emit "lwz 16, 16(1)"
+-        emit "lwz 15, 20(1)"
+-        emit "lwz 14, 24(1)"
+-        emit "lfd 30, 28(1)"
+-        emit "lfd 31, 36(1)"
+-        emit "addi 1, 1, 44"
++        emit "lwz 21, 0(1)"
++        emit "lwz 20, 4(1)"
++        emit "lwz 19, 8(1)"
++        emit "lwz 18, 12(1)"
++        emit "lwz 17, 16(1)"
++        emit "lwz 16, 20(1)"
++        emit "lwz 15, 24(1)"
++        emit "lwz 14, 28(1)"
++        emit "lfd 30, 32(1)"
++        emit "lfd 31, 40(1)"
++        emit "addi 1, 1, 48"
+     end
+ end
+ 
+@@ -1460,8 +1475,8 @@ macro getterSetterOSRExitReturnPoint(opName, size)
+ end
+ 
+ macro arrayProfile(offset, cell, metadata, scratch)
+-    # No JIT reads this in a C_LOOP build (G4 Linux).
+-    if not C_LOOP
++    # No JIT reads this in a C_LOOP or JIT-less build (G4 Linux).
++    if JIT
+         loadi JSCell::m_structureID[cell], scratch
+         storei scratch, offset + ArrayProfile::m_lastSeenStructureID[metadata]
+     end
+@@ -1604,7 +1619,12 @@ macro getByValTypedArray(base, index, finishIntGetByVal, finishDoubleGetByVal, s
+ end
+ 
+ macro skipIfIsRememberedOrInEden(cell, slowPath)
+-    memfence
++    # The fence orders the barrier's store against a concurrent marker. 32-bit PowerPC runs
++    # without concurrent GC (Options.cpp turns it off off x86-64 and ARM64), and a G4's sync
++    # costs tens of cycles on every barrier. (G4 Linux)
++    if not PPC
++        memfence
++    end
+     bba JSCell::m_cellState[cell], BlackThreshold, .done
+     slowPath()
+ .done:
+@@ -1622,8 +1642,8 @@ macro varReadOnlyCheck(slowPath, scratch)
+ end
+ 
+ macro checkSwitchToJIT(increment, action)
+-    # No JIT reads this in a C_LOOP build (G4 Linux).
+-    if not C_LOOP
++    # No JIT reads this in a C_LOOP or JIT-less build (G4 Linux).
++    if JIT
+         loadp CodeBlock[cfr], t0
+         loadp CodeBlock::m_unlinkedCode[t0], t0
+         baddis increment, (UnlinkedCodeBlock::m_llintExecuteCounter + BaselineExecutionCounter::m_counter)[t0], .continue
+@@ -1692,7 +1712,8 @@ macro prologue(osrSlowPath, traceSlowPath)
+         addp maxFrameExtentForSlowPathCall, sp
+     end
+     loadp CodeBlock[cfr], t1
+-    if not C_LOOP
++    # Prologue tier-up check: only meaningful with a JIT (G4 Linux).
++    if JIT
+         loadp CodeBlock::m_unlinkedCode[t1], t0
+         baddis 5, (UnlinkedCodeBlock::m_llintExecuteCounter + BaselineExecutionCounter::m_counter)[t0], .continue
+         if JSVALUE64
+@@ -3107,8 +3128,8 @@ end
+ 
+ 
+ macro updateUnaryArithProfile(size, opcodeStruct, type, scratch1, scratch2)
+-    # No JIT reads this in a C_LOOP build (G4 Linux).
+-    if not C_LOOP
++    # No JIT reads this in a C_LOOP or JIT-less build (G4 Linux).
++    if JIT
+         getu(size, opcodeStruct, m_profileIndex, scratch1)
+         loadp CodeBlock[cfr], scratch2
+         loadp CodeBlock::m_unlinkedCode[scratch2], scratch2
+@@ -3118,8 +3139,8 @@ macro updateUnaryArithProfile(size, opcodeStruct, type, scratch1, scratch2)
+ end
+ 
+ macro updateBinaryArithProfile(size, opcodeStruct, type, scratch1, scratch2)
+-    # No JIT reads this in a C_LOOP build (G4 Linux).
+-    if not C_LOOP
++    # No JIT reads this in a C_LOOP or JIT-less build (G4 Linux).
++    if JIT
+         getu(size, opcodeStruct, m_profileIndex, scratch1)
+         loadp CodeBlock[cfr], scratch2
+         loadp CodeBlock::m_unlinkedCode[scratch2], scratch2
+diff --git a/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm b/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
+index 00356f59..323e765f 100644
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
+@@ -711,8 +711,8 @@ macro writeBarrierOnGlobalLexicalEnvironment(size, get, valueFieldName)
+ end
+ 
+ macro valueProfile(size, opcodeStruct, profileName, tag, payload, scratch)
+-    # No JIT reads this in a C_LOOP build (G4 Linux).
+-    if not C_LOOP
++    # No JIT reads this in a C_LOOP or JIT-less build (G4 Linux).
++    if JIT
+         getu(size, opcodeStruct, profileName, scratch)
+         muli constexpr (-sizeof(ValueProfile)), scratch
+         storeJSValueConcurrent(
+@@ -862,6 +862,10 @@ _llint_op_enter:
+         cCall2Void(_llint_cloop_op_enter)
+         addp 8, sp
+         pop PC, PB
++    elsif PPC
++        # The same lean entry; PB and PC are in callee-saved registers on PowerPC.
++        move cfr, a0
++        cCall2Void(_llint_cloop_op_enter)
+     else
+         callSlowPath(_slow_path_enter)
+     end
+@@ -2357,8 +2361,8 @@ end)
+ 
+ 
+ macro arrayProfileForCall(opcodeStruct, getu)
+-    # No JIT reads this in a C_LOOP build (G4 Linux).
+-    if not C_LOOP
++    # No JIT reads this in a C_LOOP or JIT-less build (G4 Linux).
++    if JIT
+         getu(m_argv, t3)
+         negi t3
+         bineq ThisArgumentOffset + TagOffset[cfr, t3, 8], CellTag, .done
+diff --git a/Source/JavaScriptCore/offlineasm/ppc.rb b/Source/JavaScriptCore/offlineasm/ppc.rb
+index 10f88eae..201711b9 100644
+--- a/Source/JavaScriptCore/offlineasm/ppc.rb
++++ b/Source/JavaScriptCore/offlineasm/ppc.rb
+@@ -108,6 +108,8 @@ class RegisterID
+             "19"
+         when "csr2"
+             "20"
++        when "csr3"
++            "21"
+         when "cfr"
+             "31"
+         when "sp"
+@@ -323,6 +325,36 @@ def ppcEmitLabelAddress(labelRef, dst)
+     end
+ end
+ 
++#
++# r0 reuse: a scaled index (slwi r0,index,shift) is often needed by two accesses in a row (a
++# JSValue's tag and payload). Loads, stores and leas remember what r0 holds; every other
++# instruction, and every label, forgets it.
++#
++
++$ppcR0Holds = nil
++
++PPC_R0_SAFE_OPCODES = ["loadi", "loadis", "loadp", "loadb", "loadbsi", "loadh", "loadhsi",
++                       "storei", "storep", "storeh", "storeb", "loadd", "stored", "loadf", "storef",
++                       "leap", "leai"]
++
++# Placed before every label by getModifiedListPPC: control flow can arrive there from elsewhere.
++class PPCForgetR0 < NoChildren
++    def initialize
++        super(nil)
++    end
++
++    def lower(name)
++        $ppcR0Holds = nil
++    end
++end
++
++def ppcEmitScaledIndex(index, shift)
++    unless $ppcR0Holds == [index, shift]
++        $asm.puts "slwi 0, #{index}, #{shift}"
++        $ppcR0Holds = [index, shift]
++    end
++end
++
+ #
+ # Addresses.
+ #
+@@ -345,11 +377,15 @@ def ppcEmitMemory(opD, opX, reg, address, gprLoad)
+         index = address.index.ppcOperand
+         shift = address.scaleShift
+         off = ppcAddressOffsetValue(address)
++        if ppcIsBytecodeAddress(address) and ppcS16?(off)
++            $asm.puts "#{opD} #{reg}, #{off}(#{PPC_PC_ABSOLUTE_REG})"
++            return
++        end
+         if off == 0
+             if shift == 0
+                 $asm.puts "#{opX} #{reg}, #{base}, #{index}"
+             else
+-                $asm.puts "slwi 0, #{index}, #{shift}"
++                ppcEmitScaledIndex(index, shift)
+                 $asm.puts "#{opX} #{reg}, #{base}, 0"
+             end
+         else
+@@ -357,7 +393,7 @@ def ppcEmitMemory(opD, opX, reg, address, gprLoad)
+             if shift == 0
+                 $asm.puts "add #{reg}, #{base}, #{index}"
+             else
+-                $asm.puts "slwi 0, #{index}, #{shift}"
++                ppcEmitScaledIndex(index, shift)
+                 $asm.puts "add #{reg}, #{base}, 0"
+             end
+             $asm.puts "#{opD} #{reg}, #{off}(#{reg})"
+@@ -391,7 +427,47 @@ def ppcEmitByteReversedLoad(op, reg, address)
+     end
+ end
+ 
++# r21 always holds PB + PC (the bytecode pointer): see ppcRecomputeBytecodePointer.
++PPC_PC_ABSOLUTE_REG = "21"
++
++def ppcIsBytecodeAddress(address)
++    address.is_a? BaseIndex and address.scaleShift == 0 and
++        address.base.is_a? RegisterID and address.index.is_a? RegisterID and
++        [address.base.ppcOperand, address.index.ppcOperand].sort == ["14", "19"]
++end
++
++# The registers an instruction writes (only what matters for PB and PC).
++def ppcWrittenRegisters(insn)
++    ops = insn.operands
++    case insn.opcode
++    when /\Astore/, /\Ab/, "jmp", "call", "ret", "push", "emit", "nop", "break", "memfence", "fence", "writefence", "transferi", "transferp", "poke"
++        []
++    when "pop"
++        ops
++    when "load2ia"
++        [ops[1], ops[2]]
++    when "fd2ii"
++        [ops[1], ops[2]]
++    when "smulli", "umulli"
++        [ops[2], ops[3]]
++    when /\Appc_(add|sub|mul|or)_/
++        [ops[2]]
++    else
++        ops.empty? ? [] : [ops[-1]]
++    end.select { | op | op.is_a? RegisterID and op.register? and not op.ppcIsLR }
++end
++
++def ppcRecomputeBytecodePointer(insn)
++    if ppcWrittenRegisters(insn).any? { | op | ["14", "19"].include? op.ppcOperand }
++        $asm.puts "add #{PPC_PC_ABSOLUTE_REG}, 19, 14"
++    end
++end
++
+ def ppcEmitLea(address, dst)
++    if ppcIsBytecodeAddress(address)
++        ppcEmitAddImm(dst, PPC_PC_ABSOLUTE_REG, ppcAddressOffsetValue(address))
++        return
++    end
+     case address
+     when Address
+         ppcEmitAddImm(dst, address.base.ppcOperand, ppcAddressOffsetValue(address))
+@@ -401,11 +477,12 @@ def ppcEmitLea(address, dst)
+         if address.scaleShift == 0
+             $asm.puts "add #{dst}, #{base}, #{index}"
+         else
+-            $asm.puts "slwi 0, #{index}, #{address.scaleShift}"
++            ppcEmitScaledIndex(index, address.scaleShift)
+             $asm.puts "add #{dst}, #{base}, 0"
+         end
+         ppcEmitAddImm(dst, dst, ppcAddressOffsetValue(address))
+     when LabelReference, LocalLabelReference
++        $ppcR0Holds = nil
+         if address.is_a? LabelReference and address.name == "_os_script_config_storage" and dst != PPC_OPCODE_CONFIG_REG
+             $asm.puts "mr #{dst}, #{PPC_OPCODE_CONFIG_REG}"
+             ppcEmitAddImm(dst, dst, address.offset) if address.offset != 0
+@@ -495,6 +572,7 @@ def ppcAddressIsValid(node, address)
+         end
+     elsif address.is_a? BaseIndex
+         off = ppcAddressOffsetValue(address)
++        return true if ppcIsBytecodeAddress(address) and ppcS16?(off) and not ["load2ia", "store2ia"].include?(node.opcode)
+         case node.opcode
+         when "load2ia", "store2ia"
+             false
+@@ -538,6 +616,7 @@ class PPCCaptureBegin < NoChildren
+     end
+ 
+     def lower(name)
++        $ppcR0Holds = nil
+         $ppcRealOutput = $asm.instance_variable_get(:@outp)
+         $ppcBuffer = StringIO.new
+         $asm.instance_variable_set(:@outp, $ppcBuffer)
+@@ -573,6 +652,10 @@ class Sequence
+         ppcCheckConditionProtocol(result)
+         result = assignRegistersToTemporaries(result, :gpr, PPC_EXTRA_GPRS)
+         result = assignRegistersToTemporaries(result, :fpr, PPC_EXTRA_FPRS)
++        result = result.flat_map {
++            | node |
++            (node.is_a? Label or node.is_a? LocalLabel) ? [PPCForgetR0.new, node] : [node]
++        }
+         if topLevel
+             result = [PPCCaptureBegin.new] + result + [PPCCaptureEnd.new]
+         end
+@@ -1061,6 +1144,23 @@ end
+ 
+ class Instruction
+     def lowerPPC
++        if PPC_R0_SAFE_OPCODES.include? opcode
++            lowerPPCInstruction
++            ppcRecomputeBytecodePointer(self)
++            # A load or lea that wrote the remembered index register invalidates r0's value.
++            if $ppcR0Holds and not opcode.start_with?("store")
++                dst = operands[-1]
++                $ppcR0Holds = nil if dst.respond_to?(:ppcIsLR) and not dst.ppcIsLR and dst.register? and dst.ppcOperand == $ppcR0Holds[0]
++            end
++        else
++            $ppcR0Holds = nil
++            lowerPPCInstruction
++            ppcRecomputeBytecodePointer(self)
++            $ppcR0Holds = nil
++        end
++    end
++
++    def lowerPPCInstruction
+         case opcode
+         when "addi", "addp"
+             ppcEmitCommutative("add", operands) { | d, x, v | ppcEmitAddImm(d, x, v) }

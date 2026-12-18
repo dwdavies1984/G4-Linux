@@ -1,0 +1,1530 @@
+JavaScriptCore: an offlineasm backend for 32-bit big-endian PowerPC ("PPC").
+
+offlineasm/ppc.rb lowers the LLInt to PowerPC for the SysV ABI Linux uses (JSVALUE32_64):
+register map, PIC label addresses (pc-relative, GOT for C++ data), overflow checks without XER,
+int/double conversion without fcfid, conditional-branch range fix-up over the whole interpreter,
+C calls on an aligned stack with their own linkage area. Wired into CMake (OFFLINE_ASM_BACKEND
+"PPC" when ENABLE_C_LOOP is off) and LowLevelInterpreter.cpp. See out/jsc-ppc/README.md. (G4 Linux)
+
+diff --git a/Source/JavaScriptCore/CMakeLists.txt b/Source/JavaScriptCore/CMakeLists.txt
+index c39e2335..7052abc4 100644
+--- a/Source/JavaScriptCore/CMakeLists.txt
++++ b/Source/JavaScriptCore/CMakeLists.txt
+@@ -234,6 +234,7 @@ set(OFFLINE_ASM
+     offlineasm/offsets.rb
+     offlineasm/opt.rb
+     offlineasm/parser.rb
++    offlineasm/ppc.rb
+     offlineasm/registers.rb
+     offlineasm/risc.rb
+     offlineasm/riscv64.rb
+@@ -284,6 +285,9 @@ elseif (ARM_THUMB2_DETECTED)
+     set(OFFLINE_ASM_BACKEND "ARMv7")
+ elseif (WTF_CPU_RISCV64)
+     set(OFFLINE_ASM_BACKEND "RISCV64")
++elseif (WTF_CPU_PPC)
++    # 32-bit big-endian PowerPC (G3/G4), SysV ABI: the assembly LLInt without a JIT. (G4 Linux)
++    set(OFFLINE_ASM_BACKEND "PPC")
+ endif ()
+ 
+ if (NOT ENABLE_JIT)
+diff --git a/Source/JavaScriptCore/llint/LLIntOfflineAsmConfig.h b/Source/JavaScriptCore/llint/LLIntOfflineAsmConfig.h
+index afe540b8..2264f1a6 100644
+--- a/Source/JavaScriptCore/llint/LLIntOfflineAsmConfig.h
++++ b/Source/JavaScriptCore/llint/LLIntOfflineAsmConfig.h
+@@ -42,6 +42,7 @@
+ #define OFFLINE_ASM_ARMv7k 0
+ #define OFFLINE_ASM_ARMv7s 0
+ #define OFFLINE_ASM_RISCV64 0
++#define OFFLINE_ASM_PPC 0
+ 
+ #else // ENABLE(C_LOOP)
+ 
+@@ -91,6 +92,12 @@
+ #define OFFLINE_ASM_RISCV64 0
+ #endif
+ 
++#if CPU(PPC)
++#define OFFLINE_ASM_PPC 1
++#else
++#define OFFLINE_ASM_PPC 0
++#endif
++
+ #endif // ENABLE(C_LOOP)
+ 
+ #if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
+diff --git a/Source/JavaScriptCore/llint/LowLevelInterpreter.cpp b/Source/JavaScriptCore/llint/LowLevelInterpreter.cpp
+index fcec367d..96299711 100644
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter.cpp
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter.cpp
+@@ -512,6 +512,8 @@ WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
+ #define OFFLINE_ASM_BEGIN_SPACER "brk #" STRINGIZE_VALUE_OF(WTF_FATAL_CRASH_CODE) "\n"
+ #elif CPU(X86_64)
+ #define OFFLINE_ASM_BEGIN_SPACER "int3\n"
++#elif CPU(PPC)
++#define OFFLINE_ASM_BEGIN_SPACER "trap\n"
+ #else
+ #define OFFLINE_ASM_BEGIN_SPACER ".int 0xbadbeef0\n"
+ #endif
+@@ -599,6 +601,8 @@ WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
+ #define OFFLINE_ASM_ALIGN_TRAP(align) OFFLINE_ASM_BEGIN_SPACER "\n .balignw " #align ", 0xde00\n" // pad with udf instructions
+ #elif CPU(RISCV64)
+ #define OFFLINE_ASM_ALIGN_TRAP(align) OFFLINE_ASM_BEGIN_SPACER "\n .balignw " #align ", 0x9002\n" // pad with c.ebreak instructions
++#elif CPU(PPC)
++#define OFFLINE_ASM_ALIGN_TRAP(align) OFFLINE_ASM_BEGIN_SPACER "\n .balignl " #align ", 0x7fe00008\n" // pad with trap instructions
+ #endif
+ 
+ #define OFFLINE_ASM_EXPORT_SYMBOL(symbol)
+diff --git a/Source/JavaScriptCore/offlineasm/backends.rb b/Source/JavaScriptCore/offlineasm/backends.rb
+index 5e4f6040..1fb9c358 100644
+--- a/Source/JavaScriptCore/offlineasm/backends.rb
++++ b/Source/JavaScriptCore/offlineasm/backends.rb
+@@ -27,6 +27,7 @@ require "arm64"
+ require "ast"
+ require "x86"
+ require "riscv64"
++require "ppc"
+ require "cloop"
+ 
+ begin
+@@ -41,6 +42,7 @@ BACKENDS =
+      "ARM64",
+      "ARM64E",
+      "RISCV64",
++     "PPC",
+      "C_LOOP"
+     ]
+ 
+@@ -56,6 +58,7 @@ WORKING_BACKENDS =
+      "ARM64",
+      "ARM64E",
+      "RISCV64",
++     "PPC",
+      "C_LOOP"
+     ]
+ 
+diff --git a/Source/JavaScriptCore/offlineasm/ppc.rb b/Source/JavaScriptCore/offlineasm/ppc.rb
+new file mode 100644
+index 00000000..10f88eae
+--- /dev/null
++++ b/Source/JavaScriptCore/offlineasm/ppc.rb
+@@ -0,0 +1,1419 @@
++# Copyright (C) 2026 G4 Linux contributors. All rights reserved.
++#
++# Redistribution and use in source and binary forms, with or without
++# modification, are permitted provided that the following conditions
++# are met:
++# 1. Redistributions of source code must retain the above copyright
++#    notice, this list of conditions and the following disclaimer.
++# 2. Redistributions in binary form must reproduce the above copyright
++#    notice, this list of conditions and the following disclaimer in the
++#    documentation and/or other materials provided with the distribution.
++#
++# THIS SOFTWARE IS PROVIDED BY THE AUTHORS ``AS IS'' AND ANY EXPRESS OR
++# IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
++# OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
++# IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++# INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
++# NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
++# DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
++# THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++# (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
++# THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++
++require "config"
++require "ast"
++require "opt"
++require "risc"
++require "set"
++require "stringio"
++
++# offlineasm backend for 32-bit big-endian PowerPC (G3/G4, SysV ABI as used
++# by Linux), JSVALUE32_64. Written for G4 Linux.
++#
++# GPR conventions (registers are emitted as plain numbers, as GCC does):
++#
++#   t0 = a0 = r0  => r3     t4 (PC) => r14       csr0 (metadataTable) => r18
++#   t1 = a1 = r1  => r4     t5      => r15       csr1 (PB)            => r19
++#   t2 = a2       => r5     t6      => r16       csr2 (&os_script_config_storage,
++#   t3 = a3       => r6     t7      => r17             set at every VM entry) => r20
++#   cfr => r31     sp => r1     lr => the link register
++#
++#   t4-t7 sit in callee-saved registers, as on ARMv7, so that the 32-bit LLInt
++#   sees the same register lifetimes it was written for. vmEntry saves them.
++#   r7-r10 and r12 are temporaries for lowering, r0 and r11 are this file's
++#   own scratch registers (r0 never as a base address: it reads as zero there).
++#   r2 (thread pointer) and r13 (small data) are never touched.
++#
++#   The LLInt keeps a returned JSValue as payload in r0 (r3) and tag in r1 (r4),
++#   but the C ABI returns an EncodedJSValue (int64) high word first: tag in r3,
++#   payload in r4. LowLevelInterpreter*.asm swaps the two wherever a value comes
++#   back from C++ or goes back to it. UGPRPair (two pointers in an int64) needs
++#   no swap: big-endian puts its first member in r3.
++#
++# FPR conventions:
++#
++#   ft0 = fa0 = fr => f1, ft1 = fa1 => f2, ft2..ft7 => f3..f8
++#   csfr0..csfr5 => f14..f19 (not used by the 32-bit LLInt)
++#   csfr10 => f30 = 2^52 and csfr11 => f31 = 2^52 + 2^31, set at every VM entry,
++#   for int32 to double conversion (the G4 has no fcfid).
++#   f9-f13 are temporaries for lowering, f0 is this file's scratch.
++#
++# Memory: 8(r1)..15(r1) is scratch for moving values between GPRs and FPRs
++# (no direct moves before POWER8). maxFrameExtentForSlowPathCall is 24 on
++# PowerPC, so every LLInt frame keeps 0(r1)..23(r1) free: 4(r1) is where a C
++# callee saves its return address.
++#
++# Branches: conditional branches reach +-32 KB, the interpreter is far bigger.
++# The lowering emits short forms; once the whole interpreter is lowered,
++# ppcFixBranchRanges() measures every branch and rewrites the far ones as an
++# inverted short branch over an unconditional one (+-32 MB).
++#
++# Integer overflow is computed from the operands' and result's signs, not from
++# XER[OV]: XER[SO] is sticky and clearing it (mtxer) serializes the G4.
++
++PPC_EXTRA_GPRS = [SpecialRegister.new("12"), SpecialRegister.new("10"), SpecialRegister.new("9"), SpecialRegister.new("8"), SpecialRegister.new("7")]
++PPC_EXTRA_FPRS = [SpecialRegister.new("13"), SpecialRegister.new("12"), SpecialRegister.new("11"), SpecialRegister.new("10"), SpecialRegister.new("9")]
++
++# The register holding &os_script_config_storage (opcode maps), see csr2.
++PPC_OPCODE_CONFIG_REG = "20"
++
++class SpecialRegister
++    def ppcOperand
++        @name
++    end
++end
++
++class RegisterID
++    def ppcOperand
++        case name
++        when "t0", "a0", "r0"
++            "3"
++        when "t1", "a1", "r1"
++            "4"
++        when "t2", "a2"
++            "5"
++        when "t3", "a3"
++            "6"
++        when "t4"
++            "14"
++        when "t5"
++            "15"
++        when "t6"
++            "16"
++        when "t7"
++            "17"
++        when "csr0"
++            "18"
++        when "csr1"
++            "19"
++        when "csr2"
++            "20"
++        when "cfr"
++            "31"
++        when "sp"
++            "1"
++        when "lr"
++            raise "lr can't be used as a general register on PowerPC at #{codeOriginString}"
++        else
++            raise "Bad register #{name} for PowerPC at #{codeOriginString}"
++        end
++    end
++
++    def ppcIsLR
++        name == "lr"
++    end
++end
++
++class FPRegisterID
++    def ppcOperand
++        case name
++        when "ft0", "fa0", "fr"
++            "1"
++        when "ft1", "fa1"
++            "2"
++        when "ft2", "fa2"
++            "3"
++        when "ft3", "fa3"
++            "4"
++        when "ft4"
++            "5"
++        when "ft5"
++            "6"
++        when "ft6"
++            "7"
++        when "ft7"
++            "8"
++        when "csfr0"
++            "14"
++        when "csfr1"
++            "15"
++        when "csfr2"
++            "16"
++        when "csfr3"
++            "17"
++        when "csfr4"
++            "18"
++        when "csfr5"
++            "19"
++        when "csfr10"
++            "30"
++        when "csfr11"
++            "31"
++        else
++            raise "Bad register #{name} for PowerPC at #{codeOriginString}"
++        end
++    end
++end
++
++class Node
++    def ppcIsLR
++        false
++    end
++end
++
++class Immediate
++    def ppcOperand
++        raise "Invalid immediate #{value} at #{codeOriginString}" unless value.is_a? Integer
++        "#{value}"
++    end
++end
++
++#
++# Small helpers.
++#
++
++def ppcS32(value)
++    v = value & 0xffffffff
++    v >= 0x80000000 ? v - 0x100000000 : v
++end
++
++def ppcS16?(value)
++    value.is_a?(Integer) and value >= -32768 and value <= 32767
++end
++
++def ppcU16?(value)
++    value.is_a?(Integer) and value >= 0 and value <= 65535
++end
++
++def ppcSext16(value)
++    ((value & 0xffff) ^ 0x8000) - 0x8000
++end
++
++# The [mb, me] of rlwinm for a mask of contiguous ones (which may wrap), or nil.
++def ppcMaskBits(value)
++    v = value & 0xffffffff
++    return nil if v == 0 or v == 0xffffffff
++    bits = (0..31).map { |i| (v >> (31 - i)) & 1 }   # bits[0] is the most significant
++    transitions = (0..31).count { |i| bits[i] != bits[(i + 1) % 32] }
++    return nil unless transitions == 2
++    mb = (0..31).find { |i| bits[i] == 1 and bits[(i + 31) % 32] == 0 }
++    me = (0..31).find { |i| bits[i] == 1 and bits[(i + 1) % 32] == 0 }
++    [mb, me]
++end
++
++def ppcEmitLoadImm(reg, value)
++    if value.is_a? String
++        # A link-time constant such as a difference of labels.
++        $asm.puts "lis #{reg}, (#{value})@h"
++        $asm.puts "ori #{reg}, #{reg}, (#{value})@l"
++        return
++    end
++    v = ppcS32(value)
++    if ppcS16?(v)
++        $asm.puts "li #{reg}, #{v}"
++    elsif (v & 0xffff) == 0
++        $asm.puts "lis #{reg}, #{v >> 16}"
++    else
++        $asm.puts "lis #{reg}, #{v >> 16}"
++        $asm.puts "ori #{reg}, #{reg}, #{v & 0xffff}"
++    end
++end
++
++# dst = src + value. dst must not be r0 when two instructions are needed.
++def ppcEmitAddImm(dst, src, value)
++    if value.is_a? String
++        raise "symbolic add into r0" if dst == "0"
++        $asm.puts "addis #{dst}, #{src}, (#{value})@ha"
++        $asm.puts "addi #{dst}, #{dst}, (#{value})@l"
++        return
++    end
++    v = ppcS32(value)
++    if v == 0
++        $asm.puts "mr #{dst}, #{src}" unless dst == src
++    elsif ppcS16?(v)
++        $asm.puts "addi #{dst}, #{src}, #{v}"
++    else
++        lo = ppcSext16(v)
++        hi = ppcSext16((v - lo) >> 16)
++        if dst == "0" and lo != 0
++            ppcEmitLoadImm("0", v)
++            $asm.puts "add 0, #{src}, 0"
++        else
++            $asm.puts "addis #{dst}, #{src}, #{hi}"
++            $asm.puts "addi #{dst}, #{dst}, #{lo}" unless lo == 0
++        end
++    end
++end
++
++def ppcEmitAndImm(dst, src, value)
++    v = value & 0xffffffff
++    if v == 0xffffffff
++        $asm.puts "mr #{dst}, #{src}" unless dst == src
++    elsif v == 0
++        $asm.puts "li #{dst}, 0"
++    elsif (bits = ppcMaskBits(v))
++        $asm.puts "rlwinm #{dst}, #{src}, 0, #{bits[0]}, #{bits[1]}"
++    elsif v <= 0xffff
++        $asm.puts "andi. #{dst}, #{src}, #{v}"
++    elsif (v & 0xffff) == 0
++        $asm.puts "andis. #{dst}, #{src}, #{v >> 16}"
++    else
++        ppcEmitLoadImm("0", v)
++        $asm.puts "and #{dst}, #{src}, 0"
++    end
++end
++
++def ppcEmitOrXorImm(opcode, dst, src, value)
++    v = value & 0xffffffff
++    if v == 0
++        $asm.puts "mr #{dst}, #{src}" unless dst == src
++        return
++    end
++    hi = v >> 16
++    lo = v & 0xffff
++    if hi != 0
++        $asm.puts "#{opcode}is #{dst}, #{src}, #{hi}"
++        $asm.puts "#{opcode}i #{dst}, #{dst}, #{lo}" if lo != 0
++    else
++        $asm.puts "#{opcode}i #{dst}, #{src}, #{lo}"
++    end
++end
++
++PPC_INVERSE_CONDITION = {
++    "eq" => "ne", "ne" => "eq", "lt" => "ge", "ge" => "lt",
++    "gt" => "le", "le" => "gt", "so" => "ns", "ns" => "so"
++}
++
++# All conditional branches to labels go through here (see ppcFixBranchRanges).
++def ppcEmitCondBranch(cond, target, cr = 0)
++    raise "Bad branch condition #{cond}" unless PPC_INVERSE_CONDITION[cond]
++    $asm.puts "b#{cond} #{cr}, #{target.asmLabel}"
++end
++
++# The address of a label: pc-relative for the interpreter's own labels, through
++# the GOT for anything else. Clobbers r0 (the link register is kept in it).
++def ppcEmitLabelAddress(labelRef, dst)
++    raise "label address into r0" if dst == "0"
++    $asm.puts "mflr 0"
++    $asm.puts "bcl 20, 31, 1f"
++    $asm.puts "1:"
++    $asm.puts "mflr #{dst}"
++    if labelRef.is_a? LabelReference and labelRef.extern?
++        $asm.puts "addis #{dst}, #{dst}, (_GLOBAL_OFFSET_TABLE_-1b)@ha"
++        $asm.puts "addi #{dst}, #{dst}, (_GLOBAL_OFFSET_TABLE_-1b)@l"
++        $asm.puts "addis #{dst}, #{dst}, #{labelRef.asmLabel}@got@ha"
++        $asm.puts "lwz #{dst}, #{labelRef.asmLabel}@got@l(#{dst})"
++    else
++        $asm.puts "addis #{dst}, #{dst}, (#{labelRef.asmLabel}-1b)@ha"
++        $asm.puts "addi #{dst}, #{dst}, (#{labelRef.asmLabel}-1b)@l"
++    end
++    $asm.puts "mtlr 0"
++    if labelRef.is_a? LabelReference and labelRef.offset != 0
++        ppcEmitAddImm(dst, dst, labelRef.offset)
++    end
++end
++
++#
++# Addresses.
++#
++
++def ppcAddressOffsetValue(address)
++    address.offset.value
++end
++
++# Loads and stores. opD is the D-form mnemonic (lwz), opX the X-form (lwzx).
++# BaseIndex addresses with a non-zero offset are only accepted for GPR loads,
++# where the destination doubles as the address register.
++def ppcEmitMemory(opD, opX, reg, address, gprLoad)
++    case address
++    when Address
++        off = ppcAddressOffsetValue(address)
++        raise "Bad offset #{off} at #{address.codeOriginString}" unless ppcS16?(off)
++        $asm.puts "#{opD} #{reg}, #{off}(#{address.base.ppcOperand})"
++    when BaseIndex
++        base = address.base.ppcOperand
++        index = address.index.ppcOperand
++        shift = address.scaleShift
++        off = ppcAddressOffsetValue(address)
++        if off == 0
++            if shift == 0
++                $asm.puts "#{opX} #{reg}, #{base}, #{index}"
++            else
++                $asm.puts "slwi 0, #{index}, #{shift}"
++                $asm.puts "#{opX} #{reg}, #{base}, 0"
++            end
++        else
++            raise "Bad BaseIndex offset at #{address.codeOriginString}" unless gprLoad and ppcS16?(off) and reg != "0"
++            if shift == 0
++                $asm.puts "add #{reg}, #{base}, #{index}"
++            else
++                $asm.puts "slwi 0, #{index}, #{shift}"
++                $asm.puts "add #{reg}, #{base}, 0"
++            end
++            $asm.puts "#{opD} #{reg}, #{off}(#{reg})"
++        end
++    else
++        raise "Unlowered address #{address.inspect} at #{address.codeOriginString}"
++    end
++end
++
++def ppcEmitByteReversedLoad(op, reg, address)
++    case address
++    when Address
++        off = ppcAddressOffsetValue(address)
++        if off == 0
++            $asm.puts "#{op} #{reg}, 0, #{address.base.ppcOperand}"
++        else
++            raise "Bad offset #{off}" unless ppcS16?(off)
++            $asm.puts "li 0, #{off}"
++            $asm.puts "#{op} #{reg}, #{address.base.ppcOperand}, 0"
++        end
++    when BaseIndex
++        raise "Bad BaseIndex offset" unless ppcAddressOffsetValue(address) == 0
++        if address.scaleShift == 0
++            $asm.puts "#{op} #{reg}, #{address.base.ppcOperand}, #{address.index.ppcOperand}"
++        else
++            $asm.puts "slwi 0, #{address.index.ppcOperand}, #{address.scaleShift}"
++            $asm.puts "#{op} #{reg}, #{address.base.ppcOperand}, 0"
++        end
++    else
++        raise "Unlowered address #{address.inspect}"
++    end
++end
++
++def ppcEmitLea(address, dst)
++    case address
++    when Address
++        ppcEmitAddImm(dst, address.base.ppcOperand, ppcAddressOffsetValue(address))
++    when BaseIndex
++        base = address.base.ppcOperand
++        index = address.index.ppcOperand
++        if address.scaleShift == 0
++            $asm.puts "add #{dst}, #{base}, #{index}"
++        else
++            $asm.puts "slwi 0, #{index}, #{address.scaleShift}"
++            $asm.puts "add #{dst}, #{base}, 0"
++        end
++        ppcEmitAddImm(dst, dst, ppcAddressOffsetValue(address))
++    when LabelReference, LocalLabelReference
++        if address.is_a? LabelReference and address.name == "_os_script_config_storage" and dst != PPC_OPCODE_CONFIG_REG
++            $asm.puts "mr #{dst}, #{PPC_OPCODE_CONFIG_REG}"
++            ppcEmitAddImm(dst, dst, address.offset) if address.offset != 0
++        else
++            ppcEmitLabelAddress(address, dst)
++        end
++    else
++        raise "Bad lea operand #{address.inspect}"
++    end
++end
++
++#
++# Lowering passes.
++#
++
++# b{add,sub,mul,or}{i,p}{o,s,z,nz} become a PowerPC-only operation that sets
++# cr0, an optional store of the result, and a branch on cr0. Memory operands
++# are loaded here, so the result can be stored before the branch.
++def ppcLowerBranchArith(list)
++    newList = []
++    list.each {
++        | node |
++        if node.is_a? Instruction and node.opcode =~ /\Ab(add|sub|mul|or)([ip])(o|s|z|nz)\z/
++            op = $1
++            mode = $3
++            ops = node.operands
++            label = ops[-1]
++            if ops.size == 3
++                srcA = ops[1]
++                srcB = ops[0]
++                dst = ops[1]
++            elsif ops.size == 4
++                srcA = ops[0]
++                srcB = ops[1]
++                dst = ops[2]
++            else
++                raise "Bad operands for #{node.opcode} at #{node.codeOriginString}"
++            end
++            post = []
++            if dst.address?
++                tmp = Tmp.new(node.codeOrigin, :gpr)
++                newList << Instruction.new(node.codeOrigin, "loadi", [dst, tmp])
++                post << Instruction.new(node.codeOrigin, "storei", [tmp, dst])
++                srcA = tmp if srcA.equal?(dst)
++                srcB = tmp if srcB.equal?(dst)
++                dst = tmp
++            end
++            if srcA.address?
++                tmp = Tmp.new(node.codeOrigin, :gpr)
++                newList << Instruction.new(node.codeOrigin, "loadi", [srcA, tmp])
++                srcA = tmp
++            end
++            if srcB.address?
++                tmp = Tmp.new(node.codeOrigin, :gpr)
++                newList << Instruction.new(node.codeOrigin, "loadi", [srcB, tmp])
++                srcB = tmp
++            end
++            raise "#{node.opcode} is not supported on PowerPC" if op == "or" and mode == "o"
++            newList << Instruction.new(node.codeOrigin, "ppc_#{op}_#{mode}", [srcA, srcB, dst], node.annotation)
++            newList += post
++            cond = case mode
++                   when "o" then (op == "mul" ? "ne" : "lt")
++                   when "s" then "lt"
++                   when "z" then "eq"
++                   when "nz" then "ne"
++                   end
++            newList << Instruction.new(node.codeOrigin, "ppc_bcc_#{cond}", [label])
++        else
++            newList << node
++        end
++    }
++    newList
++end
++
++PPC_GPR_LOADS = ["loadi", "loadis", "loadp", "loadb", "loadbsi", "loadh", "loadhsi", "jmp", "call"]
++
++def ppcAddressIsValid(node, address)
++    if address.is_a? Address
++        off = ppcAddressOffsetValue(address)
++        case node.opcode
++        when "load2ia", "store2ia"
++            ppcS16?(off) and ppcS16?(off + 4)
++        when "leap", "leai"
++            true
++        else
++            ppcS16?(off)
++        end
++    elsif address.is_a? BaseIndex
++        off = ppcAddressOffsetValue(address)
++        case node.opcode
++        when "load2ia", "store2ia"
++            false
++        when "leap", "leai"
++            true
++        else
++            if PPC_GPR_LOADS.include? node.opcode
++                ppcS16?(off)
++            else
++                off == 0
++            end
++        end
++    else
++        false
++    end
++end
++
++# Between a ppc_*_<mode> instruction and its ppc_bcc_* branch nothing may
++# change cr0: only the result's store (and its address arithmetic) is allowed.
++def ppcCheckConditionProtocol(list)
++    open = nil
++    list.each {
++        | node |
++        next unless node.is_a? Instruction
++        if node.opcode =~ /\Appc_(add|sub|mul|or)_/
++            open = node
++        elsif node.opcode =~ /\Appc_bcc_/
++            raise "ppc_bcc without a condition at #{node.codeOriginString}" unless open
++            open = nil
++        elsif open
++            unless ["storei", "storep", "move", "addp", "leap", "leai"].include? node.opcode
++                raise "#{node.opcode} between #{open.opcode} and its branch at #{node.codeOriginString}"
++            end
++        end
++    }
++end
++
++class PPCCaptureBegin < NoChildren
++    def initialize
++        super(nil)
++    end
++
++    def lower(name)
++        $ppcRealOutput = $asm.instance_variable_get(:@outp)
++        $ppcBuffer = StringIO.new
++        $asm.instance_variable_set(:@outp, $ppcBuffer)
++    end
++end
++
++class PPCCaptureEnd < NoChildren
++    def initialize
++        super(nil)
++    end
++
++    def lower(name)
++        text = $ppcBuffer.string
++        $asm.instance_variable_set(:@outp, $ppcRealOutput)
++        $ppcBuffer = nil
++        $ppcRealOutput.write(ppcFixBranchRanges(text))
++    end
++end
++
++class Sequence
++    def getModifiedListPPC
++        topLevel = $ppcBuffer.nil?
++        result = @list
++        result = riscDropTags(result)
++        result = ppcLowerBranchArith(result)
++        result = riscLowerShiftOps(result)
++        result = riscLowerMalformedAddresses(result) {
++            | node, address |
++            ppcAddressIsValid(node, address)
++        }
++        result = riscLowerMisplacedImmediates(result, ["storeb", "storeh", "storei", "storep", "store2ia"])
++        result = riscLowerMisplacedAddresses(result)
++        ppcCheckConditionProtocol(result)
++        result = assignRegistersToTemporaries(result, :gpr, PPC_EXTRA_GPRS)
++        result = assignRegistersToTemporaries(result, :fpr, PPC_EXTRA_FPRS)
++        if topLevel
++            result = [PPCCaptureBegin.new] + result + [PPCCaptureEnd.new]
++        end
++        result
++    end
++end
++
++#
++# Branch range fix-up, run over the whole lowered interpreter.
++#
++
++# With GCC_OFFLINEASM_SOURCE_MAP every line may start with a ".loc FILE LINE" string.
++PPC_LOC_PREFIX = /\A\s*"\.loc [^"]*"/
++PPC_BRANCH_LINE = /\A(\s*(?:"\.loc [^"]*"\s*)?)"b(eq|ne|lt|le|gt|ge|so|ns) (\d), " (LOCAL_LABEL_STRING|LABEL_REFERENCE)\(([A-Za-z0-9_]+)\) " \\n"(.*)\z/
++PPC_BRANCH_REACH = (ENV["PPC_BRANCH_REACH"] || (32767 - 4096)).to_i   # margin for what the size estimate cannot see; the variable is for testing
++
++def ppcLineSize(line, labels, pos, far)
++    s = line.sub(PPC_LOC_PREFIX, "").strip
++    return 0 if s.empty? or s.start_with?("//") or s.start_with?("#")
++    case s
++    when /\AOFFLINE_ASM_(?:GLOBAL_LABEL|UNALIGNED_GLOBAL_LABEL|GLOBAL_EXPORT_LABEL|UNALIGNED_GLOBAL_EXPORT_LABEL|GLUE_LABEL|LOCAL_LABEL)\((\w+)\)/
++        labels[$1] = pos
++        return 0
++    when /\AOFFLINE_ASM_OPCODE_LABEL\((\w+)\)/
++        labels["llint_" + $1] = pos
++        return 0
++    when /\AOFFLINE_ASM_ALIGNED_GLOBAL_LABEL\((\w+),\s*(\d+)\)/
++        pad = $2.to_i     # spacer + worst-case padding
++        labels[$1] = pos + pad
++        return pad
++    when /\AOFFLINE_ASM_ALIGN_TRAP\((\d+)\)/
++        return $1.to_i
++    when /\A"(.*) \\n"/
++        c = $1.strip
++        return 0 if c.empty? or c.end_with?(":")
++        if c.start_with?(".")
++            case c
++            when /\A\.(?:long|int|word|4byte)\s+(.*)/
++                return 4 * $1.split(",").size
++            when /\A\.(?:quad|8byte)\s+(.*)/
++                return 8 * $1.split(",").size
++            when /\A\.balign[lw]?\s+(\d+)/
++                return [$1.to_i - 4, 0].max
++            when /\A\.(?:p2align|align)\s+(\d+)/
++                return [(1 << $1.to_i) - 4, 0].max
++            else
++                return 0
++            end
++        end
++        return far ? 8 : 4
++    end
++    0
++end
++
++def ppcFixBranchRanges(text)
++    lines = text.split("\n", -1)
++    far = Set.new
++    loop {
++        labels = {}
++        positions = []
++        pos = 0
++        lines.each_with_index {
++            | line, index |
++            positions[index] = pos
++            pos += ppcLineSize(line, labels, pos, far.include?(index))
++        }
++        changed = false
++        lines.each_with_index {
++            | line, index |
++            next if far.include?(index)
++            m = PPC_BRANCH_LINE.match(line)
++            next unless m
++            target = labels[m[5]]
++            if target.nil? or (target - positions[index]).abs > PPC_BRANCH_REACH
++                far << index
++                changed = true
++            end
++        }
++        break unless changed
++    }
++    $stderr.puts "offlineasm: PowerPC: #{far.size} conditional branches made long" if far.size > 0 and ENV["PPC_OFFLINEASM_VERBOSE"]
++    lines.each_with_index.map {
++        | line, index |
++        if far.include?(index)
++            m = PPC_BRANCH_LINE.match(line)
++            indent = " " * m[1].length
++            "#{m[1]}\"b#{PPC_INVERSE_CONDITION[m[2]]} #{m[3]}, .+8 \\n\"\n#{indent}\"b \" #{m[4]}(#{m[5]}) \" \\n\"#{m[6]}"
++        else
++            line
++        end
++    }.join("\n")
++end
++
++#
++# Instruction selection.
++#
++
++def ppcTwoOrThree(operands)
++    # Returns [x, y, dst] for "op y, x" (x = x op y) and "op x, y, dst".
++    if operands.size == 2
++        [operands[1], operands[0], operands[1]]
++    elsif operands.size == 3
++        [operands[0], operands[1], operands[2]]
++    else
++        raise "Bad operand count #{operands.size}"
++    end
++end
++
++def ppcEmitCommutative(regOpcode, operands, &immediate)
++    x, y, dst = ppcTwoOrThree(operands)
++    x, y = y, x if x.immediate?
++    raise "Two immediates" if x.immediate?
++    if y.immediate?
++        immediate.call(dst.ppcOperand, x.ppcOperand, y.value)
++    else
++        $asm.puts "#{regOpcode} #{dst.ppcOperand}, #{x.ppcOperand}, #{y.ppcOperand}"
++    end
++end
++
++def ppcEmitShift(regOpcode, kind, operands)
++    if operands.size == 2
++        amount = operands[0]
++        value = operands[1]
++        dst = operands[1]
++    else
++        value = operands[0]
++        amount = operands[1]
++        dst = operands[2]
++    end
++    raise "Shift of an immediate" if value.immediate?
++    d = dst.ppcOperand
++    v = value.ppcOperand
++    if amount.immediate?
++        n = amount.value & 31
++        if n == 0
++            $asm.puts "mr #{d}, #{v}" unless d == v
++        else
++            case kind
++            when :left
++                $asm.puts "slwi #{d}, #{v}, #{n}"
++            when :right
++                $asm.puts "srawi #{d}, #{v}, #{n}"
++            when :uright
++                $asm.puts "srwi #{d}, #{v}, #{n}"
++            end
++        end
++    else
++        $asm.puts "#{regOpcode} #{d}, #{v}, #{amount.ppcOperand}"
++    end
++end
++
++# Integer compare of a and b into cr. Returns true if the operands were swapped.
++def ppcEmitIntCompare(a, b, signed, cr = 0)
++    swapped = false
++    if a.immediate? and not b.immediate?
++        a, b = b, a
++        swapped = true
++    end
++    if a.immediate?
++        ppcEmitLoadImm("11", a.value)
++        areg = "11"
++    else
++        areg = a.ppcOperand
++    end
++    if b.immediate?
++        if signed
++            v = ppcS32(b.value)
++            if ppcS16?(v)
++                $asm.puts "cmpwi #{cr}, #{areg}, #{v}"
++            else
++                ppcEmitLoadImm("0", v)
++                $asm.puts "cmpw #{cr}, #{areg}, 0"
++            end
++        else
++            v = b.value & 0xffffffff
++            if v <= 0xffff
++                $asm.puts "cmplwi #{cr}, #{areg}, #{v}"
++            else
++                ppcEmitLoadImm("0", v)
++                $asm.puts "cmplw #{cr}, #{areg}, 0"
++            end
++        end
++    else
++        $asm.puts "#{signed ? "cmpw" : "cmplw"} #{cr}, #{areg}, #{b.ppcOperand}"
++    end
++    swapped
++end
++
++# Byte compare: only the low eight bits of each operand count.
++def ppcEmitByteCompare(a, b, signed, cr = 0)
++    swapped = false
++    if a.immediate? and not b.immediate?
++        a, b = b, a
++        swapped = true
++    end
++    raise "Two immediates in a byte compare" if a.immediate?
++    if signed
++        $asm.puts "extsb 0, #{a.ppcOperand}"
++    else
++        $asm.puts "clrlwi 0, #{a.ppcOperand}, 24"
++    end
++    if b.immediate?
++        if signed
++            v = ((b.value & 0xff) ^ 0x80) - 0x80
++            $asm.puts "cmpwi #{cr}, 0, #{v}"
++        else
++            $asm.puts "cmplwi #{cr}, 0, #{b.value & 0xff}"
++        end
++    else
++        if signed
++            $asm.puts "extsb 11, #{b.ppcOperand}"
++        else
++            $asm.puts "clrlwi 11, #{b.ppcOperand}, 24"
++        end
++        $asm.puts "#{signed ? "cmpw" : "cmplw"} #{cr}, 0, 11"
++    end
++    swapped
++end
++
++PPC_INT_CONDITIONS = {
++    # name => [ppc condition, signed]
++    "eq" => ["eq", true], "neq" => ["ne", true],
++    "a" => ["gt", false], "aeq" => ["ge", false], "b" => ["lt", false], "beq" => ["le", false],
++    "gt" => ["gt", true], "gteq" => ["ge", true], "lt" => ["lt", true], "lteq" => ["le", true]
++}
++
++PPC_SWAPPED_CONDITION = {
++    "eq" => "eq", "ne" => "ne", "gt" => "lt", "lt" => "gt", "ge" => "le", "le" => "ge"
++}
++
++# Sets cr0 for an integer comparison opcode suffix; returns the condition to test.
++def ppcCompareFor(type, condName, a, b)
++    cond, signed = PPC_INT_CONDITIONS[condName]
++    raise "Unknown condition #{condName}" unless cond
++    if type == "b"
++        swapped = ppcEmitByteCompare(a, b, signed)
++    else
++        swapped = ppcEmitIntCompare(a, b, signed)
++    end
++    swapped ? PPC_SWAPPED_CONDITION[cond] : cond
++end
++
++# Sets cr0 from (value & mask); returns nothing. mask may be nil (all bits).
++def ppcEmitTest(type, value, mask)
++    raise "Test of an immediate" if value.immediate?
++    v = value.ppcOperand
++    if type == "b"
++        m = mask.nil? ? 0xff : (mask.immediate? ? (mask.value & 0xff) : nil)
++        if m.nil?
++            $asm.puts "and 0, #{v}, #{mask.ppcOperand}"
++            $asm.puts "andi. 0, 0, 255"
++        else
++            $asm.puts "andi. 0, #{v}, #{m}"
++        end
++        return
++    end
++    if mask.nil? or (mask.immediate? and (mask.value & 0xffffffff) == 0xffffffff)
++        $asm.puts "cmpwi 0, #{v}, 0"
++    elsif mask.immediate?
++        m = mask.value & 0xffffffff
++        if m <= 0xffff
++            $asm.puts "andi. 0, #{v}, #{m}"
++        elsif (m & 0xffff) == 0
++            $asm.puts "andis. 0, #{v}, #{m >> 16}"
++        else
++            ppcEmitLoadImm("0", m)
++            $asm.puts "and. 0, #{v}, 0"
++        end
++    else
++        $asm.puts "and. 0, #{v}, #{mask.ppcOperand}"
++    end
++end
++
++def ppcTestCondition(type, condName)
++    case condName
++    when "z"
++        "eq"
++    when "nz"
++        "ne"
++    when "s"
++        # A byte's sign: test bit 7 instead.
++        type == "b" ? "ne" : "lt"
++    end
++end
++
++def ppcTestOperands(operands)
++    # (value, label) or (value, mask, label); for sets the last is the destination.
++    if operands.size == 2
++        [operands[0], nil, operands[1]]
++    else
++        [operands[0], operands[1], operands[2]]
++    end
++end
++
++# Sets cr0.eq to the result of a floating-point comparison (fcmpu leaves
++# lt/gt/eq/unordered in bits 0-3 of cr0); returns the condition to test.
++def ppcFloatCondition(a, b, condName)
++    $asm.puts "fcmpu 0, #{a.ppcOperand}, #{b.ppcOperand}"
++    case condName
++    when "eq"
++        "eq"
++    when "neq"
++        $asm.puts "cror 2, 0, 1"
++        "eq"
++    when "gt"
++        "gt"
++    when "gteq"
++        $asm.puts "cror 2, 1, 2"
++        "eq"
++    when "lt"
++        "lt"
++    when "lteq"
++        $asm.puts "cror 2, 0, 2"
++        "eq"
++    when "equn"
++        $asm.puts "cror 2, 2, 3"
++        "eq"
++    when "nequn"
++        "ne"
++    when "gtun"
++        $asm.puts "cror 2, 1, 3"
++        "eq"
++    when "gtequn"
++        "ge"
++    when "ltun"
++        $asm.puts "cror 2, 0, 3"
++        "eq"
++    when "ltequn"
++        "le"
++    else
++        raise "Unknown floating-point condition #{condName}"
++    end
++end
++
++def ppcEmitSetFromCondition(cond, dst)
++    $asm.puts "li #{dst}, 1"
++    $asm.puts "b#{cond} 0, .+8"
++    $asm.puts "li #{dst}, 0"
++end
++
++# Signed int32 in a GPR to a double in an FPR, through 8(r1).
++def ppcEmitIntToDouble(src, dst, signed)
++    if signed
++        $asm.puts "xoris 0, #{src}, 0x8000"
++        $asm.puts "stw 0, 12(1)"
++    else
++        $asm.puts "stw #{src}, 12(1)"
++    end
++    $asm.puts "lis 0, 0x4330"
++    $asm.puts "stw 0, 8(1)"
++    $asm.puts "lfd #{dst}, 8(1)"
++    $asm.puts "fsub #{dst}, #{dst}, #{signed ? 31 : 30}"
++end
++
++def ppcEmitTruncateDoubleToInt(src, dst)
++    $asm.puts "fctiwz 0, #{src}"
++    $asm.puts "stfd 0, 8(1)"
++    $asm.puts "lwz #{dst}, 12(1)"
++end
++
++def ppcEmitOverflowArith(op, a, b, d)
++    case op
++    when "add"
++        a, b = b, a if a.immediate?
++        if b.immediate?
++            v = ppcS32(b.value)
++            if v == 0
++                $asm.puts "mr #{d}, #{a.ppcOperand}" unless d == a.ppcOperand
++                $asm.puts "crclr 0"
++                return
++            elsif ppcS16?(v)
++                $asm.puts "addi 0, #{a.ppcOperand}, #{v}"
++                if v > 0
++                    $asm.puts "cmpw 0, 0, #{a.ppcOperand}"   # overflow if the result is smaller
++                else
++                    $asm.puts "cmpw 0, #{a.ppcOperand}, 0"   # overflow if the result is larger
++                end
++                $asm.puts "mr #{d}, 0"
++                return
++            end
++            ppcEmitLoadImm("11", v)
++            breg = "11"
++        else
++            breg = b.ppcOperand
++        end
++        areg = a.ppcOperand
++        $asm.puts "eqv 11, #{areg}, #{breg}"        # sign set if a and b have the same sign
++        $asm.puts "add 0, #{areg}, #{breg}"
++        $asm.puts "xor #{d}, #{areg}, 0"            # sign set if the result's sign differs from a's
++        $asm.puts "and. #{d}, #{d}, 11"
++        $asm.puts "mr #{d}, 0"
++    when "sub"
++        if b.immediate?
++            v = ppcS32(b.value)
++            if v != -0x80000000
++                ppcEmitOverflowArith("add", a, Immediate.new(b.codeOrigin, -v), d)
++                return
++            end
++            ppcEmitLoadImm("11", v)
++            breg = "11"
++        else
++            breg = b.ppcOperand
++        end
++        if a.immediate?
++            raise "bsubio of two immediates" if breg == "11"
++            ppcEmitLoadImm("11", a.value)
++            $asm.puts "subf 0, #{breg}, 11"             # r0 = a - b
++            $asm.puts "xor #{d}, 11, #{breg}"           # b is not needed after this
++            $asm.puts "xor 11, 11, 0"
++            $asm.puts "and. #{d}, #{d}, 11"
++            $asm.puts "mr #{d}, 0"
++            return
++        end
++        areg = a.ppcOperand
++        $asm.puts "xor 11, #{areg}, #{breg}"        # sign set if a and b have different signs
++        $asm.puts "subf 0, #{breg}, #{areg}"
++        $asm.puts "xor #{d}, #{areg}, 0"            # sign set if the result's sign differs from a's
++        $asm.puts "and. #{d}, #{d}, 11"
++        $asm.puts "mr #{d}, 0"
++    when "mul"
++        a, b = b, a if a.immediate?
++        if b.immediate?
++            ppcEmitLoadImm("11", b.value)
++            breg = "11"
++        else
++            breg = b.ppcOperand
++        end
++        areg = a.ppcOperand
++        $asm.puts "mulhw 0, #{areg}, #{breg}"
++        $asm.puts "mullw #{d}, #{areg}, #{breg}"
++        $asm.puts "srawi 11, #{d}, 31"
++        $asm.puts "cmpw 0, 0, 11"                    # ne: the product doesn't fit in 32 bits
++    else
++        raise "No overflow check for #{op}"
++    end
++end
++
++def ppcEmitRecordArith(op, a, b, d)
++    case op
++    when "add"
++        a, b = b, a if a.immediate?
++        if b.immediate?
++            v = ppcS32(b.value)
++            if ppcS16?(v)
++                $asm.puts "addic. #{d}, #{a.ppcOperand}, #{v}"
++            else
++                ppcEmitLoadImm("0", v)
++                $asm.puts "add. #{d}, #{a.ppcOperand}, 0"
++            end
++        else
++            $asm.puts "add. #{d}, #{a.ppcOperand}, #{b.ppcOperand}"
++        end
++    when "sub"
++        if b.immediate?
++            v = ppcS32(b.value)
++            if ppcS16?(-v)
++                $asm.puts "addic. #{d}, #{a.ppcOperand}, #{-v}"
++            else
++                ppcEmitLoadImm("0", v)
++                $asm.puts "subf. #{d}, 0, #{a.ppcOperand}"
++            end
++        elsif a.immediate?
++            ppcEmitLoadImm("0", a.value)
++            $asm.puts "subf. #{d}, #{b.ppcOperand}, 0"
++        else
++            $asm.puts "subf. #{d}, #{b.ppcOperand}, #{a.ppcOperand}"
++        end
++    when "mul"
++        a, b = b, a if a.immediate?
++        if b.immediate?
++            ppcEmitLoadImm("0", b.value)
++            $asm.puts "mullw. #{d}, #{a.ppcOperand}, 0"
++        else
++            $asm.puts "mullw. #{d}, #{a.ppcOperand}, #{b.ppcOperand}"
++        end
++    when "or"
++        a, b = b, a if a.immediate?
++        if b.immediate?
++            ppcEmitLoadImm("0", b.value)
++            $asm.puts "or. #{d}, #{a.ppcOperand}, 0"
++        else
++            $asm.puts "or. #{d}, #{a.ppcOperand}, #{b.ppcOperand}"
++        end
++    end
++end
++
++class Instruction
++    def lowerPPC
++        case opcode
++        when "addi", "addp"
++            ppcEmitCommutative("add", operands) { | d, x, v | ppcEmitAddImm(d, x, v) }
++        when "subi", "subp"
++            if operands.size == 2
++                a = operands[0]
++                d = operands[1]
++                if a.immediate?
++                    ppcEmitAddImm(d.ppcOperand, d.ppcOperand, -ppcS32(a.value))
++                else
++                    $asm.puts "subf #{d.ppcOperand}, #{a.ppcOperand}, #{d.ppcOperand}"
++                end
++            else
++                a, b, d = operands
++                if b.immediate?
++                    raise "Two immediates" if a.immediate?
++                    ppcEmitAddImm(d.ppcOperand, a.ppcOperand, -ppcS32(b.value))
++                elsif a.immediate?
++                    v = ppcS32(a.value)
++                    if ppcS16?(v)
++                        $asm.puts "subfic #{d.ppcOperand}, #{b.ppcOperand}, #{v}"
++                    else
++                        ppcEmitLoadImm("0", v)
++                        $asm.puts "subf #{d.ppcOperand}, #{b.ppcOperand}, 0"
++                    end
++                else
++                    $asm.puts "subf #{d.ppcOperand}, #{b.ppcOperand}, #{a.ppcOperand}"
++                end
++            end
++        when "muli", "mulp"
++            ppcEmitCommutative("mullw", operands) {
++                | d, x, v |
++                v = ppcS32(v)
++                if ppcS16?(v)
++                    $asm.puts "mulli #{d}, #{x}, #{v}"
++                else
++                    ppcEmitLoadImm("0", v)
++                    $asm.puts "mullw #{d}, #{x}, 0"
++                end
++            }
++        when "andi", "andp"
++            ppcEmitCommutative("and", operands) { | d, x, v | ppcEmitAndImm(d, x, v) }
++        when "ori", "orp", "orh"
++            ppcEmitCommutative("or", operands) { | d, x, v | ppcEmitOrXorImm("or", d, x, v) }
++        when "xori", "xorp"
++            ppcEmitCommutative("xor", operands) { | d, x, v | ppcEmitOrXorImm("xor", d, x, v) }
++        when "clrbp"
++            a, mask, d = operands
++            if mask.immediate?
++                ppcEmitAndImm(d.ppcOperand, a.ppcOperand, ~mask.value)
++            else
++                $asm.puts "andc #{d.ppcOperand}, #{a.ppcOperand}, #{mask.ppcOperand}"
++            end
++        when "lshifti", "lshiftp"
++            ppcEmitShift("slw", :left, operands)
++        when "rshifti", "rshiftp"
++            ppcEmitShift("sraw", :right, operands)
++        when "urshifti", "urshiftp"
++            ppcEmitShift("srw", :uright, operands)
++        when "lrotatei"
++            amount, value = operands
++            if amount.immediate?
++                $asm.puts "rotlwi #{value.ppcOperand}, #{value.ppcOperand}, #{amount.value & 31}"
++            else
++                $asm.puts "rotlw #{value.ppcOperand}, #{value.ppcOperand}, #{amount.ppcOperand}"
++            end
++        when "rrotatei"
++            amount, value = operands
++            if amount.immediate?
++                $asm.puts "rotlwi #{value.ppcOperand}, #{value.ppcOperand}, #{(32 - (amount.value & 31)) & 31}"
++            else
++                $asm.puts "subfic 0, #{amount.ppcOperand}, 32"
++                $asm.puts "rotlw #{value.ppcOperand}, #{value.ppcOperand}, 0"
++            end
++        when "negi", "negp"
++            $asm.puts "neg #{operands[0].ppcOperand}, #{operands[0].ppcOperand}"
++        when "noti"
++            $asm.puts "not #{operands[0].ppcOperand}, #{operands[0].ppcOperand}"
++        when "lzcnti"
++            $asm.puts "cntlzw #{operands[1].ppcOperand}, #{operands[0].ppcOperand}"
++        when "tzcnti"
++            s = operands[0].ppcOperand
++            $asm.puts "addi 0, #{s}, -1"
++            $asm.puts "andc 0, 0, #{s}"
++            $asm.puts "cntlzw 0, 0"
++            $asm.puts "subfic #{operands[1].ppcOperand}, 0, 32"
++        when "sxb2i"
++            $asm.puts "extsb #{operands[1].ppcOperand}, #{operands[0].ppcOperand}"
++        when "sxh2i"
++            $asm.puts "extsh #{operands[1].ppcOperand}, #{operands[0].ppcOperand}"
++        when "smulli", "umulli"
++            a, b, lo, hi = operands
++            $asm.puts "#{opcode == "smulli" ? "mulhw" : "mulhwu"} 0, #{a.ppcOperand}, #{b.ppcOperand}"
++            $asm.puts "mullw #{lo.ppcOperand}, #{a.ppcOperand}, #{b.ppcOperand}"
++            $asm.puts "mr #{hi.ppcOperand}, 0"
++        when "divi", "divis"
++            x, y, d = ppcTwoOrThree(operands)
++            $asm.puts "#{opcode == "divis" ? "divw" : "divwu"} #{d.ppcOperand}, #{x.ppcOperand}, #{y.ppcOperand}"
++        when "remi", "remis"
++            x, y, d = ppcTwoOrThree(operands)
++            $asm.puts "#{opcode == "remis" ? "divw" : "divwu"} 0, #{x.ppcOperand}, #{y.ppcOperand}"
++            $asm.puts "mullw 0, 0, #{y.ppcOperand}"
++            $asm.puts "subf #{d.ppcOperand}, 0, #{x.ppcOperand}"
++
++        when /\Appc_(add|sub|mul|or)_(o|s|z|nz)\z/
++            op = $1
++            mode = $2
++            a, b, d = operands
++            if mode == "o"
++                ppcEmitOverflowArith(op, a, b, d.ppcOperand)
++            else
++                ppcEmitRecordArith(op, a, b, d.ppcOperand)
++            end
++        when /\Appc_bcc_(lt|eq|ne)\z/
++            ppcEmitCondBranch($1, operands[0])
++
++        when "loadi", "loadis", "loadp"
++            if operands[1].ppcIsLR
++                ppcEmitMemory("lwz", "lwzx", "11", operands[0], true)
++                $asm.puts "mtlr 11"
++            else
++                ppcEmitMemory("lwz", "lwzx", operands[1].ppcOperand, operands[0], true)
++            end
++        when "loadb"
++            ppcEmitMemory("lbz", "lbzx", operands[1].ppcOperand, operands[0], true)
++        when "loadbsi"
++            ppcEmitMemory("lbz", "lbzx", operands[1].ppcOperand, operands[0], true)
++            $asm.puts "extsb #{operands[1].ppcOperand}, #{operands[1].ppcOperand}"
++        when "loadh"
++            ppcEmitMemory("lhz", "lhzx", operands[1].ppcOperand, operands[0], true)
++        when "loadhsi"
++            ppcEmitMemory("lha", "lhax", operands[1].ppcOperand, operands[0], true)
++        when "loadhbr", "loadibr"
++            # Byte-reversed loads (little-endian TypedArray elements, 0025): X-form only.
++            ppcEmitByteReversedLoad(opcode == "loadhbr" ? "lhbrx" : "lwbrx", operands[1].ppcOperand, operands[0])
++        when "storei", "storep"
++            if operands[0].ppcIsLR
++                $asm.puts "mflr 11"
++                ppcEmitMemory("stw", "stwx", "11", operands[1], false)
++            else
++                ppcEmitMemory("stw", "stwx", operands[0].ppcOperand, operands[1], false)
++            end
++        when "storeh"
++            ppcEmitMemory("sth", "sthx", operands[0].ppcOperand, operands[1], false)
++        when "storeb"
++            ppcEmitMemory("stb", "stbx", operands[0].ppcOperand, operands[1], false)
++        when "load2ia"
++            # The first register gets the low word of the native 64-bit value
++            # (a JSValue's payload), at the higher address on big-endian.
++            address, lo, hi = operands
++            base = address.base.ppcOperand
++            off = ppcAddressOffsetValue(address)
++            if hi.ppcOperand == base
++                $asm.puts "lwz #{lo.ppcOperand}, #{off + 4}(#{base})"
++                $asm.puts "lwz #{hi.ppcOperand}, #{off}(#{base})"
++            else
++                $asm.puts "lwz #{hi.ppcOperand}, #{off}(#{base})"
++                $asm.puts "lwz #{lo.ppcOperand}, #{off + 4}(#{base})"
++            end
++        when "store2ia"
++            lo, hi, address = operands
++            base = address.base.ppcOperand
++            off = ppcAddressOffsetValue(address)
++            $asm.puts "stw #{hi.ppcOperand}, #{off}(#{base})"
++            $asm.puts "stw #{lo.ppcOperand}, #{off + 4}(#{base})"
++        when "transferi", "transferp"
++            ppcEmitMemory("lwz", "lwzx", "11", operands[0], true)
++            ppcEmitMemory("stw", "stwx", "11", operands[1], false)
++        when "loadd"
++            ppcEmitMemory("lfd", "lfdx", operands[1].ppcOperand, operands[0], false)
++        when "stored"
++            ppcEmitMemory("stfd", "stfdx", operands[0].ppcOperand, operands[1], false)
++        when "loadf"
++            ppcEmitMemory("lfs", "lfsx", operands[1].ppcOperand, operands[0], false)
++        when "storef"
++            ppcEmitMemory("stfs", "stfsx", operands[0].ppcOperand, operands[1], false)
++
++        when "addd", "subd", "muld", "divd", "addf", "subf", "mulf", "divf"
++            base = { "add" => "fadd", "sub" => "fsub", "mul" => "fmul", "div" => "fdiv" }[opcode[0..2]]
++            base += "s" if opcode[-1] == "f"
++            if operands.size == 2
++                $asm.puts "#{base} #{operands[1].ppcOperand}, #{operands[1].ppcOperand}, #{operands[0].ppcOperand}"
++            else
++                $asm.puts "#{base} #{operands[2].ppcOperand}, #{operands[0].ppcOperand}, #{operands[1].ppcOperand}"
++            end
++        when "moved"
++            $asm.puts "fmr #{operands[1].ppcOperand}, #{operands[0].ppcOperand}" unless operands[0].ppcOperand == operands[1].ppcOperand
++        when "absd", "absf"
++            $asm.puts "fabs #{operands[1].ppcOperand}, #{operands[0].ppcOperand}"
++        when "negd", "negf"
++            $asm.puts "fneg #{operands[1].ppcOperand}, #{operands[0].ppcOperand}"
++        when "cd2f"
++            $asm.puts "frsp #{operands[1].ppcOperand}, #{operands[0].ppcOperand}"
++        when "cf2d"
++            $asm.puts "fmr #{operands[1].ppcOperand}, #{operands[0].ppcOperand}" unless operands[0].ppcOperand == operands[1].ppcOperand
++        when "ci2ds"
++            ppcEmitIntToDouble(operands[0].ppcOperand, operands[1].ppcOperand, true)
++        when "ci2d"
++            ppcEmitIntToDouble(operands[0].ppcOperand, operands[1].ppcOperand, false)
++        when "ci2fs", "ci2f"
++            ppcEmitIntToDouble(operands[0].ppcOperand, operands[1].ppcOperand, opcode == "ci2fs")
++            $asm.puts "frsp #{operands[1].ppcOperand}, #{operands[1].ppcOperand}"
++        when "fii2d"
++            # fii2d <low word>, <high word>, <fpr>
++            $asm.puts "stw #{operands[1].ppcOperand}, 8(1)"
++            $asm.puts "stw #{operands[0].ppcOperand}, 12(1)"
++            $asm.puts "lfd #{operands[2].ppcOperand}, 8(1)"
++        when "fd2ii"
++            # fd2ii <fpr>, <low word>, <high word>
++            $asm.puts "stfd #{operands[0].ppcOperand}, 8(1)"
++            $asm.puts "lwz #{operands[1].ppcOperand}, 12(1)"
++            $asm.puts "lwz #{operands[2].ppcOperand}, 8(1)"
++        when "fi2f"
++            $asm.puts "stw #{operands[0].ppcOperand}, 8(1)"
++            $asm.puts "lfs #{operands[1].ppcOperand}, 8(1)"
++        when "ff2i"
++            $asm.puts "stfs #{operands[0].ppcOperand}, 8(1)"
++            $asm.puts "lwz #{operands[1].ppcOperand}, 8(1)"
++        when "td2i", "truncated2is"
++            ppcEmitTruncateDoubleToInt(operands[0].ppcOperand, operands[1].ppcOperand)
++        when "bcd2i"
++            # Branch to the slow path unless the double is exactly an int32 other than 0
++            # (0 could have been -0).
++            src = operands[0].ppcOperand
++            dst = operands[1].ppcOperand
++            ppcEmitTruncateDoubleToInt(src, dst)
++            ppcEmitIntToDouble(dst, "0", true)
++            $asm.puts "fcmpu 0, 0, #{src}"
++            ppcEmitCondBranch("ne", operands[2])
++            $asm.puts "cmpwi 0, #{dst}, 0"
++            ppcEmitCondBranch("eq", operands[2])
++        when /\Ab([df])(eq|neq|gt|gteq|lt|lteq|equn|nequn|gtun|gtequn|ltun|ltequn)\z/
++            cond = ppcFloatCondition(operands[0], operands[1], $2)
++            ppcEmitCondBranch(cond, operands[2])
++        when /\Ac([df])(eq|neq|nequn|gt|gteq|lt|lteq)\z/
++            cond = ppcFloatCondition(operands[0], operands[1], $2)
++            ppcEmitSetFromCondition(cond, operands[2].ppcOperand)
++
++        when /\Ab([ipb])(eq|neq|a|aeq|b|beq|gt|gteq|lt|lteq)\z/
++            cond = ppcCompareFor($1, $2, operands[0], operands[1])
++            ppcEmitCondBranch(cond, operands[2])
++        when /\Ac([ipb])(eq|neq|a|aeq|b|beq|gt|gteq|lt|lteq)\z/
++            cond = ppcCompareFor($1, $2, operands[0], operands[1])
++            ppcEmitSetFromCondition(cond, operands[2].ppcOperand)
++        when /\Abt([ipb])(z|nz|s)\z/
++            type = $1
++            condName = $2
++            value, mask, target = ppcTestOperands(operands)
++            if type == "b" and condName == "s"
++                mask = Immediate.new(codeOrigin, (mask.nil? ? 0xff : mask.value) & 0x80) if mask.nil? or mask.immediate?
++                raise "btbs with a register mask" unless mask.immediate?
++            end
++            ppcEmitTest(type, value, mask)
++            ppcEmitCondBranch(ppcTestCondition(type, condName), target)
++        when /\At([ipb])(z|nz|s)\z/
++            type = $1
++            condName = $2
++            value, mask, dst = ppcTestOperands(operands)
++            if type == "b" and condName == "s"
++                mask = Immediate.new(codeOrigin, (mask.nil? ? 0xff : mask.value) & 0x80) if mask.nil? or mask.immediate?
++                raise "tbs with a register mask" unless mask.immediate?
++            end
++            ppcEmitTest(type, value, mask)
++            ppcEmitSetFromCondition(ppcTestCondition(type, condName), dst.ppcOperand)
++
++        when "move"
++            src, dst = operands
++            if src.immediate?
++                if dst.ppcIsLR
++                    ppcEmitLoadImm("0", src.value)
++                    $asm.puts "mtlr 0"
++                else
++                    ppcEmitLoadImm(dst.ppcOperand, src.value)
++                end
++            elsif src.label?
++                ppcEmitEa(src, dst)
++            elsif dst.ppcIsLR
++                $asm.puts "mtlr #{src.ppcOperand}"
++            elsif src.ppcIsLR
++                $asm.puts "mflr #{dst.ppcOperand}"
++            else
++                $asm.puts "mr #{dst.ppcOperand}, #{src.ppcOperand}" unless src.ppcOperand == dst.ppcOperand
++            end
++        when "leai", "leap"
++            ppcEmitLea(operands[0], operands[1].ppcOperand)
++        when "push"
++            operands.each {
++                | op |
++                if op.ppcIsLR
++                    $asm.puts "mflr 0"
++                    $asm.puts "stwu 0, -4(1)"
++                else
++                    $asm.puts "stwu #{op.ppcOperand}, -4(1)"
++                end
++            }
++        when "pop"
++            operands.each {
++                | op |
++                if op.ppcIsLR
++                    $asm.puts "lwz 0, 0(1)"
++                    $asm.puts "addi 1, 1, 4"
++                    $asm.puts "mtlr 0"
++                else
++                    $asm.puts "lwz #{op.ppcOperand}, 0(1)"
++                    $asm.puts "addi 1, 1, 4"
++                end
++            }
++        when "peek"
++            $asm.puts "lwz #{operands[1].ppcOperand}, #{operands[0].value * 4}(1)"
++        when "poke"
++            $asm.puts "stw #{operands[1].ppcOperand}, #{operands[0].value * 4}(1)"
++        when "jmp"
++            if operands[0].label?
++                $asm.puts "b #{operands[0].asmLabel}"
++            else
++                $asm.puts "mtctr #{operands[0].ppcOperand}"
++                $asm.puts "bctr"
++            end
++        when "call"
++            if operands[0].label? and operands[0].is_a? LabelReference and operands[0].extern?
++                # A C function stores its return address at 4(r1) of its caller's frame, and
++                # the LLInt's r1 can point right at a pushed return address or frame header
++                # (trampolines call C straight after functionPrologue, with r1 8 bytes off a
++                # 16-byte boundary: fine for ARMv7's ABI, not for GCC's stvx spills here).
++                # Give every C call its own linkage area on an aligned r1; its back chain
++                # word brings r1 back.
++                $asm.puts "mr 11, 1"
++                $asm.puts "clrrwi 1, 1, 4"
++                $asm.puts "stwu 11, -16(1)"
++                $asm.puts "bl #{operands[0].asmLabel}"
++                $asm.puts "lwz 1, 0(1)"
++            elsif operands[0].label?
++                $asm.puts "bl #{operands[0].asmLabel}"
++            else
++                $asm.puts "mtctr #{operands[0].ppcOperand}"
++                $asm.puts "bctrl"
++            end
++        when "ret"
++            $asm.puts "blr"
++        when "break"
++            $asm.puts "trap"
++        when "nop"
++            $asm.puts "nop"
++        when "memfence", "fence"
++            $asm.puts "sync"
++        when "writefence"
++            $asm.puts "eieio"
++        else
++            lowerDefault
++        end
++    end
++end
++
++def ppcEmitEa(label, dst)
++    ppcEmitLea(label, dst.ppcOperand)
++end

@@ -1,0 +1,2938 @@
+JavaScriptCore: a MacroAssembler for 32-bit PowerPC (SysV, big-endian).
+
+PPCRegisters.h, PPCAssembler.h (instruction encoders, labels, linking, cache flushing) and
+MacroAssemblerPPC.h, with ARMv7's interface: r0, r11, r12, f0 and f13 are internal temporaries;
+conditional jumps are an inverted short branch over an unconditional one, so every jump reaches
+the whole 32 MB executable pool; calls go through CTR; integer overflow is computed from signs,
+never from XER (XER[SO] is sticky and clearing it serializes the G4); nothing is ever stored below
+r1 (Linux has no red zone on PPC32). Operations the G4 has no instruction for (fsqrt, the
+POWER5+ rounding instructions, 64-bit and vector operations) report as unsupported, as on ARMv7.
+Wired into MacroAssembler.h, TargetAssemblerDefinitions.h, RegisterInfo.h and the build. (G4 Linux)
+--- /dev/null
++++ b/Source/JavaScriptCore/assembler/PPCRegisters.h
+@@ -0,0 +1,125 @@
++/*
++ * Copyright (C) 2026 G4 Linux. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHORS ``AS IS'' AND ANY
++ * EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHORS OR
++ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
++ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
++ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
++ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
++ * OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#include <wtf/Platform.h>
++
++#if CPU(PPC)
++
++// 32-bit PowerPC, SysV ABI as Linux uses it. The macro arguments after the name are
++// (isSpecialRegister, isCalleeSaved), as in the other *Registers.h files.
++//   r0   scratch; reads as zero when used as a base register
++//   r1   stack pointer
++//   r2   thread pointer (TLS), never touched
++//   r3-r10 arguments / results, r11-r12 volatile scratch
++//   r13  small data area pointer, never touched
++//   r14-r31 callee-saved; r31 is the JIT's frame register (cfr), as in the LLInt
++#define RegisterNames PPCRegisters
++
++#define FOR_EACH_REGISTER(macro)                \
++    FOR_EACH_GP_REGISTER(macro)                 \
++    FOR_EACH_FP_REGISTER(macro)
++
++#define FOR_EACH_GP_REGISTER(macro)             \
++    macro(r0,  "r0"_s,  0, 0)                   \
++    macro(r1,  "sp"_s,  1, 0)                   \
++    macro(r2,  "r2"_s,  1, 0)                   \
++    macro(r3,  "r3"_s,  0, 0)                   \
++    macro(r4,  "r4"_s,  0, 0)                   \
++    macro(r5,  "r5"_s,  0, 0)                   \
++    macro(r6,  "r6"_s,  0, 0)                   \
++    macro(r7,  "r7"_s,  0, 0)                   \
++    macro(r8,  "r8"_s,  0, 0)                   \
++    macro(r9,  "r9"_s,  0, 0)                   \
++    macro(r10, "r10"_s, 0, 0)                   \
++    macro(r11, "r11"_s, 0, 0)                   \
++    macro(r12, "r12"_s, 0, 0)                   \
++    macro(r13, "r13"_s, 1, 0)                   \
++    macro(r14, "r14"_s, 0, 1)                   \
++    macro(r15, "r15"_s, 0, 1)                   \
++    macro(r16, "r16"_s, 0, 1)                   \
++    macro(r17, "r17"_s, 0, 1)                   \
++    macro(r18, "r18"_s, 0, 1)                   \
++    macro(r19, "r19"_s, 0, 1)                   \
++    macro(r20, "r20"_s, 0, 1)                   \
++    macro(r21, "r21"_s, 0, 1)                   \
++    macro(r22, "r22"_s, 0, 1)                   \
++    macro(r23, "r23"_s, 0, 1)                   \
++    macro(r24, "r24"_s, 0, 1)                   \
++    macro(r25, "r25"_s, 0, 1)                   \
++    macro(r26, "r26"_s, 0, 1)                   \
++    macro(r27, "r27"_s, 0, 1)                   \
++    macro(r28, "r28"_s, 0, 1)                   \
++    macro(r29, "r29"_s, 0, 1)                   \
++    macro(r30, "r30"_s, 0, 1)                   \
++    macro(r31, "r31"_s, 0, 1)
++
++#define FOR_EACH_REGISTER_ALIAS(macro)          \
++    macro(sp, "sp"_s, r1)                       \
++    macro(fp, "fp"_s, r31)
++
++#define FOR_EACH_SP_REGISTER(macro)             \
++    macro(lr,  "lr"_s)                          \
++    macro(ctr, "ctr"_s)                         \
++    macro(cr,  "cr"_s)                          \
++    macro(xer, "xer"_s)                         \
++    macro(pc,  "pc"_s)
++
++#define FOR_EACH_FP_REGISTER(macro)             \
++    macro(f0,  "f0"_s,  0, 0)                   \
++    macro(f1,  "f1"_s,  0, 0)                   \
++    macro(f2,  "f2"_s,  0, 0)                   \
++    macro(f3,  "f3"_s,  0, 0)                   \
++    macro(f4,  "f4"_s,  0, 0)                   \
++    macro(f5,  "f5"_s,  0, 0)                   \
++    macro(f6,  "f6"_s,  0, 0)                   \
++    macro(f7,  "f7"_s,  0, 0)                   \
++    macro(f8,  "f8"_s,  0, 0)                   \
++    macro(f9,  "f9"_s,  0, 0)                   \
++    macro(f10, "f10"_s, 0, 0)                   \
++    macro(f11, "f11"_s, 0, 0)                   \
++    macro(f12, "f12"_s, 0, 0)                   \
++    macro(f13, "f13"_s, 0, 0)                   \
++    macro(f14, "f14"_s, 0, 1)                   \
++    macro(f15, "f15"_s, 0, 1)                   \
++    macro(f16, "f16"_s, 0, 1)                   \
++    macro(f17, "f17"_s, 0, 1)                   \
++    macro(f18, "f18"_s, 0, 1)                   \
++    macro(f19, "f19"_s, 0, 1)                   \
++    macro(f20, "f20"_s, 0, 1)                   \
++    macro(f21, "f21"_s, 0, 1)                   \
++    macro(f22, "f22"_s, 0, 1)                   \
++    macro(f23, "f23"_s, 0, 1)                   \
++    macro(f24, "f24"_s, 0, 1)                   \
++    macro(f25, "f25"_s, 0, 1)                   \
++    macro(f26, "f26"_s, 0, 1)                   \
++    macro(f27, "f27"_s, 0, 1)                   \
++    macro(f28, "f28"_s, 0, 1)                   \
++    macro(f29, "f29"_s, 0, 1)                   \
++    macro(f30, "f30"_s, 0, 1)                   \
++    macro(f31, "f31"_s, 0, 1)
++
++#endif // CPU(PPC)
+--- /dev/null
++++ b/Source/JavaScriptCore/assembler/PPCAssembler.h
+@@ -0,0 +1,548 @@
++/*
++ * Copyright (C) 2026 G4 Linux. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHORS ``AS IS'' AND ANY
++ * EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHORS OR
++ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
++ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
++ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
++ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
++ * OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#if ENABLE(ASSEMBLER) && CPU(PPC)
++
++#include <JavaScriptCore/AssemblerBuffer.h>
++#include <JavaScriptCore/AssemblerCommon.h>
++#include <JavaScriptCore/RegisterInfo.h>
++#include <limits.h>
++#include <stdint.h>
++#include <wtf/Assertions.h>
++
++namespace JSC {
++
++namespace RegisterNames {
++
++typedef enum : int8_t {
++#define REGISTER_ID(id, name, r, cs) id,
++    FOR_EACH_GP_REGISTER(REGISTER_ID)
++#undef REGISTER_ID
++#define REGISTER_ALIAS(id, name, alias) id = alias,
++    FOR_EACH_REGISTER_ALIAS(REGISTER_ALIAS)
++#undef REGISTER_ALIAS
++    InvalidGPRReg = -1,
++} RegisterID;
++
++typedef enum : int8_t {
++#define REGISTER_ID(id, name) id,
++    FOR_EACH_SP_REGISTER(REGISTER_ID)
++#undef REGISTER_ID
++} SPRegisterID;
++
++typedef enum : int8_t {
++#define REGISTER_ID(id, name, r, cs) id,
++    FOR_EACH_FP_REGISTER(REGISTER_ID)
++#undef REGISTER_ID
++    InvalidFPRReg = -1,
++} FPRegisterID;
++
++} // namespace RegisterNames
++
++// 32-bit PowerPC (G3/G4: no fcfid, no fsqrt, no isel, no mfocrf). Every instruction is one
++// big-endian word. Conventions for patchable code, used by MacroAssemblerPPC:
++//  - A Jump's label is the offset just after its sequence; the "b" to patch is the last word.
++//    Unconditional: "b". Conditional: "bc !cond, .+8; b target" (reach: +-32 MB, the whole
++//    executable pool, so no jump ever needs a register).
++//  - A Call's label is just after "lis r12,hi; ori r12,r12,lo; mtctr r12; bctrl" (or "bctr" for
++//    a tail call): calls reach anything, including C++ in the library.
++//  - A DataLabelPtr / DataLabel32 label is just after "lis rD,hi; ori rD,rD,lo".
++class PPCAssembler {
++public:
++    typedef PPCRegisters::RegisterID RegisterID;
++    typedef PPCRegisters::SPRegisterID SPRegisterID;
++    typedef PPCRegisters::FPRegisterID FPRegisterID;
++
++    static constexpr RegisterID firstRegister() { return PPCRegisters::r0; }
++    static constexpr RegisterID lastRegister() { return PPCRegisters::r31; }
++    static constexpr unsigned numberOfRegisters() { return lastRegister() - firstRegister() + 1; }
++
++    static constexpr SPRegisterID firstSPRegister() { return PPCRegisters::lr; }
++    static constexpr SPRegisterID lastSPRegister() { return PPCRegisters::pc; }
++    static constexpr unsigned numberOfSPRegisters() { return lastSPRegister() - firstSPRegister() + 1; }
++
++    static constexpr FPRegisterID firstFPRegister() { return PPCRegisters::f0; }
++    static constexpr FPRegisterID lastFPRegister() { return PPCRegisters::f31; }
++    static constexpr unsigned numberOfFPRegisters() { return lastFPRegister() - firstFPRegister() + 1; }
++
++    static ASCIILiteral gprName(RegisterID id)
++    {
++        ASSERT(id >= firstRegister() && id <= lastRegister());
++        static constexpr ASCIILiteral nameForRegister[numberOfRegisters()] = {
++#define REGISTER_NAME(id, name, r, cs) name,
++        FOR_EACH_GP_REGISTER(REGISTER_NAME)
++#undef REGISTER_NAME
++        };
++        return nameForRegister[id];
++    }
++
++    static ASCIILiteral sprName(SPRegisterID id)
++    {
++        ASSERT(id >= firstSPRegister() && id <= lastSPRegister());
++        static constexpr ASCIILiteral nameForRegister[numberOfSPRegisters()] = {
++#define REGISTER_NAME(id, name) name,
++        FOR_EACH_SP_REGISTER(REGISTER_NAME)
++#undef REGISTER_NAME
++        };
++        return nameForRegister[id];
++    }
++
++    static ASCIILiteral fprName(FPRegisterID id)
++    {
++        ASSERT(id >= firstFPRegister() && id <= lastFPRegister());
++        static constexpr ASCIILiteral nameForRegister[numberOfFPRegisters()] = {
++#define REGISTER_NAME(id, name, r, cs) name,
++        FOR_EACH_FP_REGISTER(REGISTER_NAME)
++#undef REGISTER_NAME
++        };
++        return nameForRegister[id];
++    }
++
++    // Condition register bits within a field.
++    enum CRBit : int { LT = 0, GT = 1, EQ = 2, SO = 3 };
++    // BO field values.
++    enum BO : int { BranchIfFalse = 4, BranchIfTrue = 12, BranchAlways = 20 };
++
++    static constexpr int crBit(int field, CRBit bit) { return field * 4 + bit; }
++
++    static constexpr uint32_t nopInstruction = 0x60000000; // ori r0,r0,0
++    static constexpr uint32_t trapInstruction = 0x7fe00008; // tw 31,r0,r0
++
++    PPCAssembler() = default;
++
++    AssemblerBuffer& buffer() { return m_buffer; }
++    size_t codeSize() const { return m_buffer.codeSize(); }
++    unsigned debugOffset() { return m_buffer.debugOffset(); }
++
++    // ---- Formats ----
++    void emit(uint32_t instruction) { m_buffer.putInt(static_cast<int32_t>(instruction)); }
++
++    static constexpr uint32_t dForm(int op, int rt, int ra, int d)
++    {
++        return (static_cast<uint32_t>(op) << 26) | ((rt & 31) << 21) | ((ra & 31) << 16) | (static_cast<uint32_t>(d) & 0xffff);
++    }
++    static constexpr uint32_t xForm(int op, int rt, int ra, int rb, int xo, bool rc = false)
++    {
++        return (static_cast<uint32_t>(op) << 26) | ((rt & 31) << 21) | ((ra & 31) << 16) | ((rb & 31) << 11) | ((xo & 1023) << 1) | (rc ? 1 : 0);
++    }
++    static constexpr uint32_t xoForm(int rt, int ra, int rb, int xo, bool oe = false, bool rc = false)
++    {
++        return (31u << 26) | ((rt & 31) << 21) | ((ra & 31) << 16) | ((rb & 31) << 11) | ((oe ? 1 : 0) << 10) | ((xo & 511) << 1) | (rc ? 1 : 0);
++    }
++    static constexpr uint32_t mForm(int op, int rs, int ra, int sh, int mb, int me, bool rc = false)
++    {
++        return (static_cast<uint32_t>(op) << 26) | ((rs & 31) << 21) | ((ra & 31) << 16) | ((sh & 31) << 11) | ((mb & 31) << 6) | ((me & 31) << 1) | (rc ? 1 : 0);
++    }
++    static constexpr uint32_t aForm(int op, int frt, int fra, int frb, int frc, int xo, bool rc = false)
++    {
++        return (static_cast<uint32_t>(op) << 26) | ((frt & 31) << 21) | ((fra & 31) << 16) | ((frb & 31) << 11) | ((frc & 31) << 6) | ((xo & 31) << 1) | (rc ? 1 : 0);
++    }
++
++    static constexpr bool isInt16(intptr_t v) { return v >= -32768 && v <= 32767; }
++    static constexpr bool isUInt16(intptr_t v) { return v >= 0 && v <= 65535; }
++
++    // ---- Integer arithmetic ----
++    void addi(RegisterID rt, RegisterID ra, int16_t si) { emit(dForm(14, rt, ra, si)); } // ra == r0 means 0
++    void addis(RegisterID rt, RegisterID ra, int16_t si) { emit(dForm(15, rt, ra, si)); }
++    void li(RegisterID rt, int16_t si) { emit(dForm(14, rt, 0, si)); }
++    void lis(RegisterID rt, int16_t si) { emit(dForm(15, rt, 0, si)); }
++    void addic(RegisterID rt, RegisterID ra, int16_t si) { emit(dForm(12, rt, ra, si)); }
++    void addic_(RegisterID rt, RegisterID ra, int16_t si) { emit(dForm(13, rt, ra, si)); }
++    void subfic(RegisterID rt, RegisterID ra, int16_t si) { emit(dForm(8, rt, ra, si)); }
++    void mulli(RegisterID rt, RegisterID ra, int16_t si) { emit(dForm(7, rt, ra, si)); }
++
++    void add(RegisterID rt, RegisterID ra, RegisterID rb, bool rc = false) { emit(xoForm(rt, ra, rb, 266, false, rc)); }
++    void addo_(RegisterID rt, RegisterID ra, RegisterID rb) { emit(xoForm(rt, ra, rb, 266, true, true)); }
++    void addc(RegisterID rt, RegisterID ra, RegisterID rb) { emit(xoForm(rt, ra, rb, 10)); }
++    void adde(RegisterID rt, RegisterID ra, RegisterID rb) { emit(xoForm(rt, ra, rb, 138)); }
++    void addze(RegisterID rt, RegisterID ra) { emit(xoForm(rt, ra, 0, 202)); }
++    void subf(RegisterID rt, RegisterID ra, RegisterID rb, bool rc = false) { emit(xoForm(rt, ra, rb, 40, false, rc)); } // rt = rb - ra
++    void subfc(RegisterID rt, RegisterID ra, RegisterID rb) { emit(xoForm(rt, ra, rb, 8)); }
++    void subfe(RegisterID rt, RegisterID ra, RegisterID rb) { emit(xoForm(rt, ra, rb, 136)); }
++    void subfze(RegisterID rt, RegisterID ra) { emit(xoForm(rt, ra, 0, 200)); }
++    void neg(RegisterID rt, RegisterID ra, bool rc = false) { emit(xoForm(rt, ra, 0, 104, false, rc)); }
++    void mullw(RegisterID rt, RegisterID ra, RegisterID rb, bool rc = false) { emit(xoForm(rt, ra, rb, 235, false, rc)); }
++    void mulhw(RegisterID rt, RegisterID ra, RegisterID rb) { emit(xoForm(rt, ra, rb, 75)); }
++    void mulhwu(RegisterID rt, RegisterID ra, RegisterID rb) { emit(xoForm(rt, ra, rb, 11)); }
++    void divw(RegisterID rt, RegisterID ra, RegisterID rb) { emit(xoForm(rt, ra, rb, 491)); }
++    void divwu(RegisterID rt, RegisterID ra, RegisterID rb) { emit(xoForm(rt, ra, rb, 459)); }
++
++    // ---- Logical (note the operand order of the encodings: rA is the destination) ----
++    void ori(RegisterID ra, RegisterID rs, uint16_t ui) { emit(dForm(24, rs, ra, ui)); }
++    void oris(RegisterID ra, RegisterID rs, uint16_t ui) { emit(dForm(25, rs, ra, ui)); }
++    void xori(RegisterID ra, RegisterID rs, uint16_t ui) { emit(dForm(26, rs, ra, ui)); }
++    void xoris(RegisterID ra, RegisterID rs, uint16_t ui) { emit(dForm(27, rs, ra, ui)); }
++    void andi_(RegisterID ra, RegisterID rs, uint16_t ui) { emit(dForm(28, rs, ra, ui)); }
++    void andis_(RegisterID ra, RegisterID rs, uint16_t ui) { emit(dForm(29, rs, ra, ui)); }
++    void and_(RegisterID ra, RegisterID rs, RegisterID rb, bool rc = false) { emit(xForm(31, rs, ra, rb, 28, rc)); }
++    void andc(RegisterID ra, RegisterID rs, RegisterID rb, bool rc = false) { emit(xForm(31, rs, ra, rb, 60, rc)); }
++    void or_(RegisterID ra, RegisterID rs, RegisterID rb, bool rc = false) { emit(xForm(31, rs, ra, rb, 444, rc)); }
++    void orc(RegisterID ra, RegisterID rs, RegisterID rb) { emit(xForm(31, rs, ra, rb, 412)); }
++    void xor_(RegisterID ra, RegisterID rs, RegisterID rb, bool rc = false) { emit(xForm(31, rs, ra, rb, 316, rc)); }
++    void nor(RegisterID ra, RegisterID rs, RegisterID rb, bool rc = false) { emit(xForm(31, rs, ra, rb, 124, rc)); }
++    void eqv(RegisterID ra, RegisterID rs, RegisterID rb) { emit(xForm(31, rs, ra, rb, 284)); }
++    void mr(RegisterID ra, RegisterID rs) { if (ra != rs) or_(ra, rs, rs); }
++    void mr_(RegisterID ra, RegisterID rs) { or_(ra, rs, rs, true); }
++    void not_(RegisterID ra, RegisterID rs) { nor(ra, rs, rs); }
++    void slw(RegisterID ra, RegisterID rs, RegisterID rb, bool rc = false) { emit(xForm(31, rs, ra, rb, 24, rc)); }
++    void srw(RegisterID ra, RegisterID rs, RegisterID rb, bool rc = false) { emit(xForm(31, rs, ra, rb, 536, rc)); }
++    void sraw(RegisterID ra, RegisterID rs, RegisterID rb, bool rc = false) { emit(xForm(31, rs, ra, rb, 792, rc)); }
++    void srawi(RegisterID ra, RegisterID rs, int sh, bool rc = false) { emit(xForm(31, rs, ra, sh, 824, rc)); }
++    void cntlzw(RegisterID ra, RegisterID rs) { emit(xForm(31, rs, ra, 0, 26)); }
++    void extsb(RegisterID ra, RegisterID rs, bool rc = false) { emit(xForm(31, rs, ra, 0, 954, rc)); }
++    void extsh(RegisterID ra, RegisterID rs, bool rc = false) { emit(xForm(31, rs, ra, 0, 922, rc)); }
++    void rlwinm(RegisterID ra, RegisterID rs, int sh, int mb, int me, bool rc = false) { emit(mForm(21, rs, ra, sh, mb, me, rc)); }
++    void rlwimi(RegisterID ra, RegisterID rs, int sh, int mb, int me) { emit(mForm(20, rs, ra, sh, mb, me)); }
++    void rlwnm(RegisterID ra, RegisterID rs, RegisterID rb, int mb, int me) { emit(mForm(23, rs, ra, rb, mb, me)); }
++    void slwi(RegisterID ra, RegisterID rs, int n) { rlwinm(ra, rs, n & 31, 0, 31 - (n & 31)); }
++    void srwi(RegisterID ra, RegisterID rs, int n) { n &= 31; if (!n) mr(ra, rs); else rlwinm(ra, rs, 32 - n, n, 31); }
++    void rotlwi(RegisterID ra, RegisterID rs, int n) { rlwinm(ra, rs, n & 31, 0, 31); }
++    void clrlwi(RegisterID ra, RegisterID rs, int n) { rlwinm(ra, rs, 0, n, 31); }
++
++    // ---- Compares (into a CR field) ----
++    void cmpw(int crf, RegisterID ra, RegisterID rb) { emit((31u << 26) | (crf << 23) | (ra << 16) | (rb << 11) | (0 << 1)); }
++    void cmplw(int crf, RegisterID ra, RegisterID rb) { emit((31u << 26) | (crf << 23) | (ra << 16) | (rb << 11) | (32 << 1)); }
++    void cmpwi(int crf, RegisterID ra, int16_t si) { emit((11u << 26) | (crf << 23) | (ra << 16) | (static_cast<uint16_t>(si))); }
++    void cmplwi(int crf, RegisterID ra, uint16_t ui) { emit((10u << 26) | (crf << 23) | (ra << 16) | ui); }
++    void cror(int bt, int ba, int bb) { emit(xForm(19, bt, ba, bb, 449)); }
++    void crnor(int bt, int ba, int bb) { emit(xForm(19, bt, ba, bb, 33)); }
++    void crandc(int bt, int ba, int bb) { emit(xForm(19, bt, ba, bb, 129)); }
++    void mcrf(int bf, int bfa) { emit((19u << 26) | (bf << 23) | (bfa << 18)); }
++
++    // ---- Loads and stores ----
++    void lbz(RegisterID rt, RegisterID ra, int16_t d) { emit(dForm(34, rt, ra, d)); }
++    void lhz(RegisterID rt, RegisterID ra, int16_t d) { emit(dForm(40, rt, ra, d)); }
++    void lha(RegisterID rt, RegisterID ra, int16_t d) { emit(dForm(42, rt, ra, d)); }
++    void lwz(RegisterID rt, RegisterID ra, int16_t d) { emit(dForm(32, rt, ra, d)); }
++    void stb(RegisterID rs, RegisterID ra, int16_t d) { emit(dForm(38, rs, ra, d)); }
++    void sth(RegisterID rs, RegisterID ra, int16_t d) { emit(dForm(44, rs, ra, d)); }
++    void stw(RegisterID rs, RegisterID ra, int16_t d) { emit(dForm(36, rs, ra, d)); }
++    void stwu(RegisterID rs, RegisterID ra, int16_t d) { emit(dForm(37, rs, ra, d)); }
++    void lbzx(RegisterID rt, RegisterID ra, RegisterID rb) { emit(xForm(31, rt, ra, rb, 87)); }
++    void lhzx(RegisterID rt, RegisterID ra, RegisterID rb) { emit(xForm(31, rt, ra, rb, 279)); }
++    void lhax(RegisterID rt, RegisterID ra, RegisterID rb) { emit(xForm(31, rt, ra, rb, 343)); }
++    void lwzx(RegisterID rt, RegisterID ra, RegisterID rb) { emit(xForm(31, rt, ra, rb, 23)); }
++    void stbx(RegisterID rs, RegisterID ra, RegisterID rb) { emit(xForm(31, rs, ra, rb, 215)); }
++    void sthx(RegisterID rs, RegisterID ra, RegisterID rb) { emit(xForm(31, rs, ra, rb, 407)); }
++    void stwx(RegisterID rs, RegisterID ra, RegisterID rb) { emit(xForm(31, rs, ra, rb, 151)); }
++    void lwbrx(RegisterID rt, RegisterID ra, RegisterID rb) { emit(xForm(31, rt, ra, rb, 534)); }
++    void lhbrx(RegisterID rt, RegisterID ra, RegisterID rb) { emit(xForm(31, rt, ra, rb, 790)); }
++    void stwbrx(RegisterID rs, RegisterID ra, RegisterID rb) { emit(xForm(31, rs, ra, rb, 662)); }
++    void sthbrx(RegisterID rs, RegisterID ra, RegisterID rb) { emit(xForm(31, rs, ra, rb, 918)); }
++    void lwarx(RegisterID rt, RegisterID ra, RegisterID rb) { emit(xForm(31, rt, ra, rb, 20)); }
++    void stwcx_(RegisterID rs, RegisterID ra, RegisterID rb) { emit(xForm(31, rs, ra, rb, 150, true)); }
++
++    void lfd(FPRegisterID frt, RegisterID ra, int16_t d) { emit(dForm(50, frt, ra, d)); }
++    void lfs(FPRegisterID frt, RegisterID ra, int16_t d) { emit(dForm(48, frt, ra, d)); }
++    void stfd(FPRegisterID frs, RegisterID ra, int16_t d) { emit(dForm(54, frs, ra, d)); }
++    void stfs(FPRegisterID frs, RegisterID ra, int16_t d) { emit(dForm(52, frs, ra, d)); }
++    void lfdx(FPRegisterID frt, RegisterID ra, RegisterID rb) { emit(xForm(31, frt, ra, rb, 599)); }
++    void lfsx(FPRegisterID frt, RegisterID ra, RegisterID rb) { emit(xForm(31, frt, ra, rb, 535)); }
++    void stfdx(FPRegisterID frs, RegisterID ra, RegisterID rb) { emit(xForm(31, frs, ra, rb, 727)); }
++    void stfsx(FPRegisterID frs, RegisterID ra, RegisterID rb) { emit(xForm(31, frs, ra, rb, 663)); }
++
++    // ---- Floating point (no fsqrt, fcfid or fctiw-to-GPR on the G4) ----
++    void fmr(FPRegisterID frt, FPRegisterID frb) { if (frt != frb) emit(xForm(63, frt, 0, frb, 72)); }
++    void fneg(FPRegisterID frt, FPRegisterID frb) { emit(xForm(63, frt, 0, frb, 40)); }
++    void fabs(FPRegisterID frt, FPRegisterID frb) { emit(xForm(63, frt, 0, frb, 264)); }
++    void fnabs(FPRegisterID frt, FPRegisterID frb) { emit(xForm(63, frt, 0, frb, 136)); }
++    void frsp(FPRegisterID frt, FPRegisterID frb) { emit(xForm(63, frt, 0, frb, 12)); }
++    void fctiwz(FPRegisterID frt, FPRegisterID frb) { emit(xForm(63, frt, 0, frb, 15)); }
++    void fcmpu(int crf, FPRegisterID fra, FPRegisterID frb) { emit((63u << 26) | (crf << 23) | (fra << 16) | (frb << 11)); }
++    void fadd(FPRegisterID frt, FPRegisterID fra, FPRegisterID frb) { emit(aForm(63, frt, fra, frb, 0, 21)); }
++    void fsub(FPRegisterID frt, FPRegisterID fra, FPRegisterID frb) { emit(aForm(63, frt, fra, frb, 0, 20)); }
++    void fmul(FPRegisterID frt, FPRegisterID fra, FPRegisterID frc) { emit(aForm(63, frt, fra, 0, frc, 25)); }
++    void fdiv(FPRegisterID frt, FPRegisterID fra, FPRegisterID frb) { emit(aForm(63, frt, fra, frb, 0, 18)); }
++    void fmadd(FPRegisterID frt, FPRegisterID fra, FPRegisterID frc, FPRegisterID frb) { emit(aForm(63, frt, fra, frb, frc, 29)); }
++    void fsel(FPRegisterID frt, FPRegisterID fra, FPRegisterID frc, FPRegisterID frb) { emit(aForm(63, frt, fra, frb, frc, 23)); }
++    void fadds(FPRegisterID frt, FPRegisterID fra, FPRegisterID frb) { emit(aForm(59, frt, fra, frb, 0, 21)); }
++    void fsubs(FPRegisterID frt, FPRegisterID fra, FPRegisterID frb) { emit(aForm(59, frt, fra, frb, 0, 20)); }
++    void fmuls(FPRegisterID frt, FPRegisterID fra, FPRegisterID frc) { emit(aForm(59, frt, fra, 0, frc, 25)); }
++    void fdivs(FPRegisterID frt, FPRegisterID fra, FPRegisterID frb) { emit(aForm(59, frt, fra, frb, 0, 18)); }
++    void frsqrte(FPRegisterID frt, FPRegisterID frb) { emit(aForm(63, frt, 0, frb, 0, 26)); }
++
++    // ---- Special registers, branches, barriers ----
++    static constexpr int sprNumber(SPRegisterID spr) { return spr == PPCRegisters::lr ? 8 : spr == PPCRegisters::ctr ? 9 : 1; }
++    void mtspr(int spr, RegisterID rs) { emit((31u << 26) | (rs << 21) | (((spr & 31) << 5 | (spr >> 5)) << 11) | (467 << 1)); }
++    void mfspr(RegisterID rt, int spr) { emit((31u << 26) | (rt << 21) | (((spr & 31) << 5 | (spr >> 5)) << 11) | (339 << 1)); }
++    void mtctr(RegisterID rs) { mtspr(9, rs); }
++    void mtlr(RegisterID rs) { mtspr(8, rs); }
++    void mfctr(RegisterID rt) { mfspr(rt, 9); }
++    void mflr(RegisterID rt) { mfspr(rt, 8); }
++    void mfxer(RegisterID rt) { mfspr(rt, 1); }
++    void mtxer(RegisterID rs) { mtspr(1, rs); }
++    void mfcr(RegisterID rt) { emit((31u << 26) | (rt << 21) | (19 << 1)); }
++    void mtcrf(int fxm, RegisterID rs) { emit((31u << 26) | (rs << 21) | ((fxm & 0xff) << 12) | (144 << 1)); }
++
++    static constexpr uint32_t bInstruction(intptr_t displacement, bool link = false)
++    {
++        return (18u << 26) | (static_cast<uint32_t>(displacement) & 0x03fffffc) | (link ? 1 : 0);
++    }
++    static constexpr uint32_t bcInstruction(int bo, int bi, intptr_t displacement, bool link = false)
++    {
++        return (16u << 26) | (bo << 21) | (bi << 16) | (static_cast<uint32_t>(displacement) & 0xfffc) | (link ? 1 : 0);
++    }
++    void b(intptr_t displacement) { emit(bInstruction(displacement)); }
++    void bl(intptr_t displacement) { emit(bInstruction(displacement, true)); }
++    void bc(int bo, int bi, intptr_t displacement) { emit(bcInstruction(bo, bi, displacement)); }
++    void bclr(int bo, int bi, bool link = false) { emit((19u << 26) | (bo << 21) | (bi << 16) | (16 << 1) | (link ? 1 : 0)); }
++    void bcctr(int bo, int bi, bool link = false) { emit((19u << 26) | (bo << 21) | (bi << 16) | (528 << 1) | (link ? 1 : 0)); }
++    void blr() { bclr(BranchAlways, 0); }
++    void bctr() { bcctr(BranchAlways, 0); }
++    void bctrl() { bcctr(BranchAlways, 0, true); }
++
++    void sync() { emit(xForm(31, 0, 0, 0, 598)); }
++    void isync() { emit(xForm(19, 0, 0, 0, 150)); }
++    void eieio() { emit(xForm(31, 0, 0, 0, 854)); }
++    void dcbst(RegisterID ra, RegisterID rb) { emit(xForm(31, 0, ra, rb, 54)); }
++    void icbi(RegisterID ra, RegisterID rb) { emit(xForm(31, 0, ra, rb, 982)); }
++    void dcbz(RegisterID ra, RegisterID rb) { emit(xForm(31, 0, ra, rb, 1014)); }
++    void dcbt(RegisterID ra, RegisterID rb) { emit(xForm(31, 0, ra, rb, 278)); }
++    void trap() { emit(trapInstruction); }
++    void nop() { emit(nopInstruction); }
++
++    // ---- Labels ----
++    AssemblerLabel labelIgnoringWatchpoints() { return m_buffer.label(); }
++
++    AssemblerLabel labelForWatchpoint()
++    {
++        AssemblerLabel result = m_buffer.label();
++        if (static_cast<int>(result.offset()) != m_indexOfLastWatchpoint)
++            result = label();
++        m_indexOfLastWatchpoint = result.offset();
++        m_indexOfTailOfLastWatchpoint = result.offset() + maxJumpReplacementSize();
++        return result;
++    }
++
++    AssemblerLabel label()
++    {
++        AssemblerLabel result = m_buffer.label();
++        while (static_cast<int>(result.offset()) < m_indexOfTailOfLastWatchpoint) [[unlikely]] {
++            nop();
++            result = m_buffer.label();
++        }
++        return result;
++    }
++
++    AssemblerLabel align(int alignment)
++    {
++        while (!m_buffer.isAligned(alignment))
++            nop();
++        return label();
++    }
++
++    static void* getRelocatedAddress(void* code, AssemblerLabel label)
++    {
++        ASSERT(label.isSet());
++        return reinterpret_cast<char*>(code) + label.offset();
++    }
++
++    static int getDifferenceBetweenLabels(AssemblerLabel a, AssemblerLabel b) { return b.offset() - a.offset(); }
++
++    static unsigned getCallReturnOffset(AssemblerLabel call)
++    {
++        ASSERT(call.isSet());
++        return call.offset();
++    }
++
++    // ---- Patchable sequences ----
++    // lis rD,hi; ori rD,rD,lo (always two words, so the value can be patched).
++    void loadImm32Patchable(RegisterID rd, uint32_t value)
++    {
++        lis(rd, static_cast<int16_t>(value >> 16));
++        ori(rd, rd, static_cast<uint16_t>(value & 0xffff));
++    }
++
++    AssemblerLabel jumpPlaceholder()
++    {
++        b(0);
++        return m_buffer.label();
++    }
++
++    // "bc !cond, .+8; b <target>"
++    AssemblerLabel conditionalJumpPlaceholder(int bo, int bi)
++    {
++        bc(bo == BranchIfTrue ? BranchIfFalse : BranchIfTrue, bi, 8);
++        b(0);
++        return m_buffer.label();
++    }
++
++    // ---- Linking (code still in the assembler buffer) ----
++    void linkJump(AssemblerLabel from, AssemblerLabel to)
++    {
++        ASSERT(from.isSet() && to.isSet());
++        uint32_t* where = reinterpret_cast<uint32_t*>(reinterpret_cast<char*>(m_buffer.data()) + from.offset()) - 1;
++        intptr_t displacement = static_cast<intptr_t>(to.offset()) - static_cast<intptr_t>(from.offset() - 4);
++        RELEASE_ASSERT(isBranchDisplacement(displacement));
++        *where = bInstruction(displacement);
++    }
++
++    // ---- Linking (code copied to its final place) and repatching ----
++    static bool isBranchDisplacement(intptr_t displacement) { return displacement >= -(1 << 25) && displacement < (1 << 25) && !(displacement & 3); }
++
++    template<RepatchingInfo repatch>
++    static void setBranch(uint32_t* where, void* to)
++    {
++        intptr_t displacement = reinterpret_cast<intptr_t>(to) - reinterpret_cast<intptr_t>(where);
++        RELEASE_ASSERT(isBranchDisplacement(displacement));
++        uint32_t instruction = bInstruction(displacement);
++        machineCodeCopy<noFlush(repatch)>(where, &instruction, sizeof(instruction));
++        if constexpr ((*repatch).contains(RepatchingFlag::Flush))
++            cacheFlush(where, sizeof(instruction));
++    }
++
++    template<RepatchingInfo repatch>
++    static void setImm32Pair(uint32_t* lisAddress, uint32_t value)
++    {
++        uint32_t instructions[2] = { lisAddress[0], lisAddress[1] };
++        instructions[0] = (instructions[0] & 0xffff0000) | (value >> 16);
++        instructions[1] = (instructions[1] & 0xffff0000) | (value & 0xffff);
++        machineCodeCopy<noFlush(repatch)>(lisAddress, instructions, sizeof(instructions));
++        if constexpr ((*repatch).contains(RepatchingFlag::Flush))
++            cacheFlush(lisAddress, sizeof(instructions));
++    }
++
++    static uint32_t readImm32Pair(const uint32_t* lisAddress)
++    {
++        return ((lisAddress[0] & 0xffff) << 16) | (lisAddress[1] & 0xffff);
++    }
++
++    static void linkJump(void* code, AssemblerLabel from, void* to)
++    {
++        ASSERT(from.isSet());
++        setBranch<jitMemcpyRepatch>(reinterpret_cast<uint32_t*>(reinterpret_cast<char*>(code) + from.offset()) - 1, to);
++    }
++
++    static void linkCall(void* code, AssemblerLabel from, void* to)
++    {
++        ASSERT(from.isSet());
++        setImm32Pair<jitMemcpyRepatch>(reinterpret_cast<uint32_t*>(reinterpret_cast<char*>(code) + from.offset()) - 4, reinterpret_cast<uint32_t>(to));
++    }
++
++    static void linkTailCall(void* code, AssemblerLabel from, void* to) { linkCall(code, from, to); }
++
++    // Near calls are "bl" / "b" within the executable pool.
++    static void linkNearCall(void* code, AssemblerLabel from, void* to)
++    {
++        ASSERT(from.isSet());
++        uint32_t* where = reinterpret_cast<uint32_t*>(reinterpret_cast<char*>(code) + from.offset()) - 1;
++        intptr_t displacement = reinterpret_cast<intptr_t>(to) - reinterpret_cast<intptr_t>(where);
++        RELEASE_ASSERT(isBranchDisplacement(displacement));
++        uint32_t instruction = bInstruction(displacement, true);
++        machineCodeCopy<jitMemcpyRepatch>(where, &instruction, sizeof(instruction));
++    }
++    static void linkNearTailCall(void* code, AssemblerLabel from, void* to)
++    {
++        ASSERT(from.isSet());
++        setBranch<jitMemcpyRepatch>(reinterpret_cast<uint32_t*>(reinterpret_cast<char*>(code) + from.offset()) - 1, to);
++    }
++
++    static bool isRelativeBranch(const uint32_t* instruction) { return (*instruction >> 26) == 18; }
++
++    static void linkPointer(void* code, AssemblerLabel where, void* value)
++    {
++        setImm32Pair<jitMemcpyRepatch>(reinterpret_cast<uint32_t*>(reinterpret_cast<char*>(code) + where.offset()) - 2, reinterpret_cast<uint32_t>(value));
++    }
++
++    static void relinkJump(void* from, void* to) { setBranch<jitMemcpyRepatchFlush>(reinterpret_cast<uint32_t*>(from) - 1, to); }
++    static void relinkCall(void* from, void* to)
++    {
++        uint32_t* last = reinterpret_cast<uint32_t*>(from) - 1;
++        if (isRelativeBranch(last)) {
++            intptr_t displacement = reinterpret_cast<intptr_t>(to) - reinterpret_cast<intptr_t>(last);
++            RELEASE_ASSERT(isBranchDisplacement(displacement));
++            uint32_t instruction = bInstruction(displacement, *last & 1);
++            machineCodeCopy<jitMemcpyRepatch>(last, &instruction, sizeof(instruction));
++            cacheFlush(last, sizeof(instruction));
++            return;
++        }
++        setImm32Pair<jitMemcpyRepatchFlush>(reinterpret_cast<uint32_t*>(from) - 4, reinterpret_cast<uint32_t>(to));
++    }
++    static void relinkTailCall(void* from, void* to) { relinkCall(from, to); }
++
++    static void* readCallTarget(void* from)
++    {
++        uint32_t* last = reinterpret_cast<uint32_t*>(from) - 1;
++        if (isRelativeBranch(last)) {
++            int32_t displacement = static_cast<int32_t>(*last << 6) >> 6;
++            return reinterpret_cast<char*>(last) + (displacement & ~3);
++        }
++        return reinterpret_cast<void*>(readImm32Pair(reinterpret_cast<uint32_t*>(from) - 4));
++    }
++
++    static void repatchPointer(void* where, void* value) { setImm32Pair<jitMemcpyRepatchFlush>(reinterpret_cast<uint32_t*>(where) - 2, reinterpret_cast<uint32_t>(value)); }
++    static void repatchInt32(void* where, int32_t value) { setImm32Pair<jitMemcpyRepatchFlush>(reinterpret_cast<uint32_t*>(where) - 2, static_cast<uint32_t>(value)); }
++    static void* readPointer(void* where) { return reinterpret_cast<void*>(readImm32Pair(reinterpret_cast<uint32_t*>(where) - 2)); }
++
++    static void replaceWithJump(void* instructionStart, void* to) { setBranch<jitMemcpyRepatchFlush>(reinterpret_cast<uint32_t*>(instructionStart), to); }
++
++    template<RepatchingInfo repatch>
++    static void fillNops(void* base, size_t size)
++    {
++        RELEASE_ASSERT(!(size % sizeof(uint32_t)));
++        uint32_t* ptr = static_cast<uint32_t*>(base);
++        for (size_t i = 0; i < size / sizeof(uint32_t); ++i) {
++            uint32_t instruction = nopInstruction;
++            machineCodeCopy<repatch>(ptr + i, &instruction, sizeof(instruction));
++        }
++    }
++
++    // Into the assembler buffer (plain memory).
++    static void fillNops(void* base, size_t size) { fillNops<memcpyRepatch>(base, size); }
++
++    static void replaceWithNops(void* instructionStart, size_t size)
++    {
++        fillNops<jitMemcpyRepatch>(instructionStart, size);
++        cacheFlush(instructionStart, size);
++    }
++
++    static constexpr ptrdiff_t maxJumpReplacementSize() { return 4; }
++    static constexpr ptrdiff_t patchableJumpSize() { return 4; }
++
++    // The G3/G4 have 32-byte cache lines (the G5 128: stepping by 32 is still correct there).
++    static void cacheFlush(void* code, size_t size)
++    {
++        constexpr uintptr_t line = 32;
++        uintptr_t start = reinterpret_cast<uintptr_t>(code) & ~(line - 1);
++        uintptr_t end = reinterpret_cast<uintptr_t>(code) + size;
++        for (uintptr_t p = start; p < end; p += line)
++            asm volatile("dcbst 0,%0" : : "r"(p) : "memory");
++        asm volatile("sync" : : : "memory");
++        for (uintptr_t p = start; p < end; p += line)
++            asm volatile("icbi 0,%0" : : "r"(p) : "memory");
++        asm volatile("sync\n\tisync" : : : "memory");
++    }
++
++private:
++    AssemblerBuffer m_buffer;
++    int m_indexOfLastWatchpoint { INT_MIN };
++    int m_indexOfTailOfLastWatchpoint { INT_MIN };
++};
++
++} // namespace JSC
++
++#endif // ENABLE(ASSEMBLER) && CPU(PPC)
+--- /dev/null
++++ b/Source/JavaScriptCore/assembler/MacroAssemblerPPC.h
+@@ -0,0 +1,2040 @@
++/*
++ * Copyright (C) 2026 G4 Linux. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHORS ``AS IS'' AND ANY
++ * EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHORS OR
++ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
++ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
++ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
++ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
++ * OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#include <wtf/Platform.h>
++
++#if ENABLE(ASSEMBLER) && CPU(PPC)
++
++#include <JavaScriptCore/AbstractMacroAssembler.h>
++#include <JavaScriptCore/PPCAssembler.h>
++#include <initializer_list>
++#include <optional>
++
++namespace JSC {
++
++using Assembler = TARGET_ASSEMBLER;
++
++// The MacroAssembler for 32-bit big-endian PowerPC (G3/G4), modelled on MacroAssemblerARMv7:
++// the same interface for the same 32-bit JIT tiers. Internal temporaries:
++//   r0  immediates and scaled indexes (never a base register: it reads as 0 there)
++//   r11 dataTempRegister
++//   r12 addressTempRegister (= scratchRegister(); also holds call targets)
++//   f0, f13 FP temporaries
++// GPR<->FPR moves go through memory (nothing before POWER8 can move between the register
++// files): a 16-byte slot pushed below r1 for the move and popped after it, which is safe
++// against signals because PPC32 Linux has no red zone and nothing is stored below r1.
++class MacroAssemblerPPC : public AbstractMacroAssembler<Assembler> {
++public:
++    static constexpr size_t nearJumpRange = 32 * MB;
++
++    static constexpr RegisterID immTempRegister = PPCRegisters::r0;
++    static constexpr RegisterID dataTempRegister = PPCRegisters::r11;
++    static constexpr RegisterID addressTempRegister = PPCRegisters::r12;
++    static constexpr FPRegisterID fpTempRegister = PPCRegisters::f0;
++    static constexpr FPRegisterID fpTempRegister2 = PPCRegisters::f13;
++
++#define DUMMY_REGISTER_VALUE(id, name, r, cs) 0,
++    static constexpr unsigned numGPRs = std::initializer_list<int>({ FOR_EACH_GP_REGISTER(DUMMY_REGISTER_VALUE) }).size();
++    static constexpr unsigned numFPRs = std::initializer_list<int>({ FOR_EACH_FP_REGISTER(DUMMY_REGISTER_VALUE) }).size();
++#undef DUMMY_REGISTER_VALUE
++
++    static constexpr RegisterID s_scratchRegister = addressTempRegister;
++    RegisterID scratchRegister()
++    {
++        RELEASE_ASSERT(m_allowScratchRegister);
++        return s_scratchRegister;
++    }
++
++    MacroAssemblerPPC() = default;
++
++    static bool isCompactPtrAlignedAddressOffset(ptrdiff_t value) { return value >= -32768 && value <= 32767; }
++
++    // Condition encoding: bits 0-1 the CR0 bit (LT 0, GT 1, EQ 2), bit 2 "branch if set",
++    // bit 3 unsigned compare (cmplw), bit 4 overflow/carry needs computing first.
++    enum : unsigned { CondLT = 0, CondGT = 1, CondEQ = 2, CondSet = 4, CondUnsigned = 8, CondOverflow = 16, CondCarry = 32 };
++
++    enum RelationalCondition {
++        Equal = CondEQ | CondSet,
++        NotEqual = CondEQ,
++        Above = CondGT | CondSet | CondUnsigned,
++        AboveOrEqual = CondLT | CondUnsigned,
++        Below = CondLT | CondSet | CondUnsigned,
++        BelowOrEqual = CondGT | CondUnsigned,
++        GreaterThan = CondGT | CondSet,
++        GreaterThanOrEqual = CondLT,
++        LessThan = CondLT | CondSet,
++        LessThanOrEqual = CondGT,
++    };
++
++    enum ResultCondition {
++        Carry = CondEQ | CondCarry,       // computed into CR0.EQ = !carry, branch if clear
++        Overflow = CondLT | CondSet | CondOverflow,
++        Signed = CondLT | CondSet,
++        PositiveOrZero = CondLT,
++        Zero = CondEQ | CondSet,
++        NonZero = CondEQ,
++    };
++
++    enum DoubleCondition {
++        DoubleEqualAndOrdered,
++        DoubleNotEqualAndOrdered,
++        DoubleGreaterThanAndOrdered,
++        DoubleGreaterThanOrEqualAndOrdered,
++        DoubleLessThanAndOrdered,
++        DoubleLessThanOrEqualAndOrdered,
++        DoubleEqualOrUnordered,
++        DoubleNotEqualOrUnordered,
++        DoubleGreaterThanOrUnordered,
++        DoubleGreaterThanOrEqualOrUnordered,
++        DoubleLessThanOrUnordered,
++        DoubleLessThanOrEqualOrUnordered,
++    };
++
++    static constexpr RegisterID stackPointerRegister = PPCRegisters::sp;
++    static constexpr RegisterID framePointerRegister = PPCRegisters::r31;
++
++    static RelationalCondition invert(RelationalCondition cond) { return static_cast<RelationalCondition>(cond ^ CondSet); }
++    static ResultCondition invert(ResultCondition cond)
++    {
++        ASSERT(cond == Zero || cond == NonZero || cond == Signed || cond == PositiveOrZero);
++        return static_cast<ResultCondition>(cond ^ CondSet);
++    }
++
++    static std::optional<ResultCondition> commuteCompareToZeroIntoTest(RelationalCondition cond)
++    {
++        switch (cond) {
++        case Equal: return Zero;
++        case NotEqual: return NonZero;
++        case LessThan: return Signed;
++        case GreaterThanOrEqual: return PositiveOrZero;
++        default: return std::nullopt;
++        }
++    }
++
++    static bool supportsFloatingPoint() { return true; }
++    static bool supportsFloatingPointTruncate() { return true; }
++    static bool supportsFloatingPointSqrt() { return false; }
++    static bool supportsFloatingPointAbs() { return true; }
++    static bool supportsFloatingPointRounding() { return false; }
++    static bool supportsCountPopulation() { return false; }
++    static bool supportsFloat16() { return false; }
++    static bool supportsMoveDoubleTo32() { return true; }
++    static bool shouldBlindForSpecificArch(uint32_t value) { return value >= 0x00ffffff; }
++
++    // ------------------------------------------------------------------------------------
++    // Helpers
++    // ------------------------------------------------------------------------------------
++private:
++    static constexpr bool isInt16(int64_t v) { return v >= -32768 && v <= 32767; }
++    static constexpr bool isUInt16(int64_t v) { return v >= 0 && v <= 65535; }
++    static constexpr int16_t lo16(int32_t v) { return static_cast<int16_t>(v & 0xffff); }
++    static constexpr int16_t ha16(int32_t v) { return static_cast<int16_t>((v - lo16(v)) >> 16); }
++
++    // A temporary that is none of the given registers (r12, then r11).
++    static RegisterID tempAvoiding(RegisterID a, RegisterID b = PPCRegisters::InvalidGPRReg, RegisterID c = PPCRegisters::InvalidGPRReg)
++    {
++        if (addressTempRegister != a && addressTempRegister != b && addressTempRegister != c)
++            return addressTempRegister;
++        ASSERT(dataTempRegister != a && dataTempRegister != b && dataTempRegister != c);
++        return dataTempRegister;
++    }
++
++public:
++    void moveImm(int32_t value, RegisterID dest)
++    {
++        if (isInt16(value)) {
++            m_assembler.li(dest, static_cast<int16_t>(value));
++            return;
++        }
++        m_assembler.lis(dest, static_cast<int16_t>(static_cast<uint32_t>(value) >> 16));
++        if (value & 0xffff)
++            m_assembler.ori(dest, dest, static_cast<uint16_t>(value & 0xffff));
++    }
++
++private:
++    // Reduce base+offset to a D-form (base, 16-bit offset), with addis into temp when needed.
++    void dForm(Address address, RegisterID temp, RegisterID& base, int16_t& offset)
++    {
++        ASSERT(address.base != immTempRegister);
++        if (isInt16(address.offset)) {
++            base = address.base;
++            offset = static_cast<int16_t>(address.offset);
++            return;
++        }
++        m_assembler.addis(temp, address.base, ha16(address.offset));
++        base = temp;
++        offset = lo16(address.offset);
++    }
++
++    // Reduce a BaseIndex to an X-form (rA, rB): the scaled index in r0 (or the index itself),
++    // base+offset in temp when the offset is not zero.
++    void xForm(BaseIndex address, RegisterID temp, RegisterID& ra, RegisterID& rb)
++    {
++        ASSERT(address.base != immTempRegister);
++        if (address.scale == TimesOne)
++            rb = address.index;
++        else {
++            m_assembler.slwi(immTempRegister, address.index, static_cast<int>(address.scale));
++            rb = immTempRegister;
++        }
++        if (!address.offset) {
++            ra = address.base;
++            return;
++        }
++        if (isInt16(address.offset))
++            m_assembler.addi(temp, address.base, static_cast<int16_t>(address.offset));
++        else {
++            m_assembler.addis(temp, address.base, ha16(address.offset));
++            if (lo16(address.offset))
++                m_assembler.addi(temp, temp, lo16(address.offset));
++        }
++        ra = temp;
++    }
++
++    void absoluteBase(const void* address, RegisterID temp, int16_t& offset)
++    {
++        int32_t value = static_cast<int32_t>(reinterpret_cast<uintptr_t>(address));
++        m_assembler.lis(temp, ha16(value));
++        offset = lo16(value);
++    }
++
++    // Loads: a temp that may be the destination, unless the destination is used for the address.
++    RegisterID loadTemp(RegisterID dest, RegisterID index = PPCRegisters::InvalidGPRReg)
++    {
++        if (dest != immTempRegister && dest != index)
++            return dest;
++        return tempAvoiding(index);
++    }
++
++    template<typename DForm, typename XForm>
++    void loadAny(BaseIndex address, RegisterID dest, DForm, XForm xop)
++    {
++        RegisterID ra, rb;
++        xForm(address, loadTemp(dest, address.index), ra, rb);
++        (m_assembler.*xop)(dest, ra, rb);
++    }
++
++public:
++    // ------------------------------------------------------------------------------------
++    // Integer arithmetic
++    // ------------------------------------------------------------------------------------
++    void add32(RegisterID a, RegisterID b, RegisterID dest) { m_assembler.add(dest, a, b); }
++    void add32(RegisterID src, RegisterID dest) { m_assembler.add(dest, dest, src); }
++
++    void add32(TrustedImm32 imm, RegisterID src, RegisterID dest)
++    {
++        if (!imm.m_value) {
++            move(src, dest);
++            return;
++        }
++        if (isInt16(imm.m_value) && src != immTempRegister) {
++            m_assembler.addi(dest, src, static_cast<int16_t>(imm.m_value));
++            return;
++        }
++        if (!lo16(imm.m_value) && src != immTempRegister) {
++            m_assembler.addis(dest, src, ha16(imm.m_value));
++            return;
++        }
++        moveImm(imm.m_value, immTempRegister);
++        m_assembler.add(dest, src, immTempRegister);
++    }
++    void add32(TrustedImm32 imm, RegisterID dest) { add32(imm, dest, dest); }
++    void add32(RegisterID src, TrustedImm32 imm, RegisterID dest) { add32(imm, src, dest); }
++
++    void add32(TrustedImm32 imm, Address address)
++    {
++        load32(address, dataTempRegister);
++        add32(imm, dataTempRegister);
++        store32(dataTempRegister, address);
++    }
++    void add32(Address src, RegisterID dest)
++    {
++        load32(src, dataTempRegister);
++        add32(dataTempRegister, dest);
++    }
++    void add32(TrustedImm32 imm, AbsoluteAddress address)
++    {
++        load32(address.m_ptr, dataTempRegister);
++        add32(imm, dataTempRegister);
++        store32(dataTempRegister, address.m_ptr);
++    }
++    void add32(AbsoluteAddress src, RegisterID dest)
++    {
++        load32(src.m_ptr, dataTempRegister);
++        add32(dataTempRegister, dest);
++    }
++    void add8(TrustedImm32 imm, Address address)
++    {
++        load8(address, dataTempRegister);
++        add32(imm, dataTempRegister);
++        store8(dataTempRegister, address);
++    }
++
++    void addPtrNoFlags(TrustedImm32 imm, RegisterID srcDest) { add32(imm, srcDest); }
++
++    // 64-bit adds on a pair (used by profiling counters): memory += imm.
++    void add64(TrustedImm32 imm, AbsoluteAddress address)
++    {
++        // low word at +4 on big-endian
++        move(TrustedImmPtr(address.m_ptr), addressTempRegister);
++        m_assembler.lwz(dataTempRegister, addressTempRegister, 4);
++        moveImm(imm.m_value, immTempRegister);
++        m_assembler.addc(dataTempRegister, dataTempRegister, immTempRegister);
++        m_assembler.stw(dataTempRegister, addressTempRegister, 4);
++        m_assembler.lwz(dataTempRegister, addressTempRegister, 0);
++        if (imm.m_value < 0) {
++            m_assembler.li(immTempRegister, -1);
++            m_assembler.adde(dataTempRegister, dataTempRegister, immTempRegister);
++        } else
++            m_assembler.addze(dataTempRegister, dataTempRegister);
++        m_assembler.stw(dataTempRegister, addressTempRegister, 0);
++    }
++    void add64(RegisterID, RegisterID, RegisterID, RegisterID) { UNREACHABLE_FOR_PLATFORM(); }
++
++    void sub32(RegisterID a, RegisterID b, RegisterID dest) { m_assembler.subf(dest, b, a); }
++    void sub32(RegisterID src, RegisterID dest) { m_assembler.subf(dest, src, dest); }
++    void sub32(TrustedImm32 imm, RegisterID dest) { add32(TrustedImm32(-imm.m_value), dest); }
++    void sub32(RegisterID src, TrustedImm32 imm, RegisterID dest) { add32(TrustedImm32(-imm.m_value), src, dest); }
++    void sub32(TrustedImm32 imm, RegisterID src, RegisterID dest)
++    {
++        // dest = imm - src
++        if (isInt16(imm.m_value) && src != immTempRegister) {
++            m_assembler.subfic(dest, src, static_cast<int16_t>(imm.m_value));
++            return;
++        }
++        moveImm(imm.m_value, immTempRegister);
++        m_assembler.subf(dest, src, immTempRegister);
++    }
++    void sub32(TrustedImm32 imm, Address address)
++    {
++        load32(address, dataTempRegister);
++        sub32(imm, dataTempRegister);
++        store32(dataTempRegister, address);
++    }
++    void sub32(TrustedImm32 imm, AbsoluteAddress address)
++    {
++        load32(address.m_ptr, dataTempRegister);
++        sub32(imm, dataTempRegister);
++        store32(dataTempRegister, address.m_ptr);
++    }
++    void sub32(Address src, RegisterID dest)
++    {
++        load32(src, dataTempRegister);
++        sub32(dataTempRegister, dest);
++    }
++    void sub64(RegisterID, RegisterID, RegisterID, RegisterID) { UNREACHABLE_FOR_PLATFORM(); }
++
++    void mul32(RegisterID a, RegisterID b, RegisterID dest) { m_assembler.mullw(dest, a, b); }
++    void mul32(RegisterID src, RegisterID dest) { m_assembler.mullw(dest, dest, src); }
++    void mul32(TrustedImm32 imm, RegisterID src, RegisterID dest)
++    {
++        if (isInt16(imm.m_value) && src != immTempRegister) {
++            m_assembler.mulli(dest, src, static_cast<int16_t>(imm.m_value));
++            return;
++        }
++        moveImm(imm.m_value, immTempRegister);
++        m_assembler.mullw(dest, src, immTempRegister);
++    }
++    void uMull32(RegisterID a, RegisterID b, RegisterID destHi, RegisterID destLo)
++    {
++        m_assembler.mulhwu(immTempRegister, a, b);
++        m_assembler.mullw(destLo, a, b);
++        move(immTempRegister, destHi);
++    }
++
++    void div32(RegisterID a, RegisterID b, RegisterID dest) { m_assembler.divw(dest, a, b); }
++    void uDiv32(RegisterID a, RegisterID b, RegisterID dest) { m_assembler.divwu(dest, a, b); }
++
++    void neg32(RegisterID srcDest) { m_assembler.neg(srcDest, srcDest); }
++    void neg32(RegisterID src, RegisterID dest) { m_assembler.neg(dest, src); }
++
++    void and32(RegisterID a, RegisterID b, RegisterID dest) { m_assembler.and_(dest, a, b); }
++    void and32(RegisterID src, RegisterID dest) { m_assembler.and_(dest, dest, src); }
++    void and32(TrustedImm32 imm, RegisterID src, RegisterID dest)
++    {
++        uint32_t v = static_cast<uint32_t>(imm.m_value);
++        if (v == 0xffffffff) {
++            move(src, dest);
++            return;
++        }
++        // Contiguous masks (possibly wrapping) are one rlwinm.
++        if (int mb, me; v && contiguousMask(v, mb, me)) {
++            m_assembler.rlwinm(dest, src, 0, mb, me);
++            return;
++        }
++        if (isUInt16(v)) {
++            m_assembler.andi_(dest, src, static_cast<uint16_t>(v));
++            return;
++        }
++        if (!(v & 0xffff)) {
++            m_assembler.andis_(dest, src, static_cast<uint16_t>(v >> 16));
++            return;
++        }
++        moveImm(imm.m_value, immTempRegister);
++        m_assembler.and_(dest, src, immTempRegister);
++    }
++    void and32(TrustedImm32 imm, RegisterID dest) { and32(imm, dest, dest); }
++    void and32(Address src, RegisterID dest)
++    {
++        load32(src, dataTempRegister);
++        and32(dataTempRegister, dest);
++    }
++    void and16(Address src, RegisterID dest)
++    {
++        load16(src, dataTempRegister);
++        and32(dataTempRegister, dest);
++    }
++
++    static bool contiguousMask(uint32_t v, int& mb, int& me)
++    {
++        // Ones from bit mb to bit me (big-endian bit numbering), wrapping allowed.
++        uint32_t x = v;
++        bool wrap = (x & 1) && (x & 0x80000000);
++        if (wrap)
++            x = ~x;
++        if (!x)
++            return false;
++        // x must be one run of ones.
++        uint32_t lowestSet = x & (~x + 1);
++        if (((x + lowestSet) & x))
++            return false;
++        int first = __builtin_clz(x);           // first one, from the top
++        int last = 31 - __builtin_ctz(x);       // last one
++        if (wrap) {
++            mb = last + 1;
++            me = first - 1;
++            return mb <= 31 && me >= 0;
++        }
++        mb = first;
++        me = last;
++        return true;
++    }
++
++    void or32(RegisterID a, RegisterID b, RegisterID dest) { m_assembler.or_(dest, a, b); }
++    void or32(RegisterID src, RegisterID dest) { m_assembler.or_(dest, dest, src); }
++    void or32(TrustedImm32 imm, RegisterID src, RegisterID dest)
++    {
++        uint32_t v = static_cast<uint32_t>(imm.m_value);
++        if (isUInt16(v)) {
++            m_assembler.ori(dest, src, static_cast<uint16_t>(v));
++            return;
++        }
++        if (!(v & 0xffff)) {
++            m_assembler.oris(dest, src, static_cast<uint16_t>(v >> 16));
++            return;
++        }
++        m_assembler.oris(dest, src, static_cast<uint16_t>(v >> 16));
++        m_assembler.ori(dest, dest, static_cast<uint16_t>(v & 0xffff));
++    }
++    void or32(TrustedImm32 imm, RegisterID dest) { or32(imm, dest, dest); }
++    void or32(RegisterID src, AbsoluteAddress dest)
++    {
++        load32(dest.m_ptr, dataTempRegister);
++        or32(src, dataTempRegister);
++        store32(dataTempRegister, dest.m_ptr);
++    }
++    void or32(TrustedImm32 imm, AbsoluteAddress dest)
++    {
++        load32(dest.m_ptr, dataTempRegister);
++        or32(imm, dataTempRegister);
++        store32(dataTempRegister, dest.m_ptr);
++    }
++    void or32(TrustedImm32 imm, Address address)
++    {
++        load32(address, dataTempRegister);
++        or32(imm, dataTempRegister);
++        store32(dataTempRegister, address);
++    }
++    void or32(RegisterID src, Address address)
++    {
++        load32(address, dataTempRegister);
++        or32(src, dataTempRegister);
++        store32(dataTempRegister, address);
++    }
++    void or8(RegisterID src, AbsoluteAddress dest)
++    {
++        load8(dest.m_ptr, dataTempRegister);
++        or32(src, dataTempRegister);
++        store8(dataTempRegister, dest.m_ptr);
++    }
++    void or8(TrustedImm32 imm, AbsoluteAddress dest)
++    {
++        load8(dest.m_ptr, dataTempRegister);
++        or32(imm, dataTempRegister);
++        store8(dataTempRegister, dest.m_ptr);
++    }
++    void or16(TrustedImm32 imm, AbsoluteAddress dest)
++    {
++        load16(dest.m_ptr, dataTempRegister);
++        or32(imm, dataTempRegister);
++        store16(dataTempRegister, dest.m_ptr);
++    }
++    void or16(RegisterID src, AbsoluteAddress dest)
++    {
++        load16(dest.m_ptr, dataTempRegister);
++        or32(src, dataTempRegister);
++        store16(dataTempRegister, dest.m_ptr);
++    }
++
++    void xor32(RegisterID a, RegisterID b, RegisterID dest) { m_assembler.xor_(dest, a, b); }
++    void xor32(RegisterID src, RegisterID dest) { m_assembler.xor_(dest, dest, src); }
++    void xor32(TrustedImm32 imm, RegisterID src, RegisterID dest)
++    {
++        if (imm.m_value == -1) {
++            m_assembler.not_(dest, src);
++            return;
++        }
++        uint32_t v = static_cast<uint32_t>(imm.m_value);
++        if (isUInt16(v)) {
++            m_assembler.xori(dest, src, static_cast<uint16_t>(v));
++            return;
++        }
++        if (!(v & 0xffff)) {
++            m_assembler.xoris(dest, src, static_cast<uint16_t>(v >> 16));
++            return;
++        }
++        m_assembler.xoris(dest, src, static_cast<uint16_t>(v >> 16));
++        m_assembler.xori(dest, dest, static_cast<uint16_t>(v & 0xffff));
++    }
++    void xor32(TrustedImm32 imm, RegisterID dest) { xor32(imm, dest, dest); }
++    void xor32(Address src, RegisterID dest)
++    {
++        load32(src, dataTempRegister);
++        xor32(dataTempRegister, dest);
++    }
++
++    void not32(RegisterID srcDest) { m_assembler.not_(srcDest, srcDest); }
++    void not32(RegisterID src, RegisterID dest) { m_assembler.not_(dest, src); }
++
++    // Shifts: JS semantics take the count mod 32; slw/srw/sraw use 6 bits, so mask first.
++    void lshift32(RegisterID src, RegisterID shiftAmount, RegisterID dest)
++    {
++        m_assembler.andi_(immTempRegister, shiftAmount, 31);
++        m_assembler.slw(dest, src, immTempRegister);
++    }
++    void lshift32(RegisterID shiftAmount, RegisterID dest) { lshift32(dest, shiftAmount, dest); }
++    void lshift32(RegisterID src, TrustedImm32 imm, RegisterID dest) { m_assembler.slwi(dest, src, imm.m_value & 31); }
++    void lshift32(TrustedImm32 imm, RegisterID dest) { lshift32(dest, imm, dest); }
++    void lshift32(Address src, RegisterID shiftAmount, RegisterID dest)
++    {
++        load32(src, dataTempRegister);
++        lshift32(dataTempRegister, shiftAmount, dest);
++    }
++
++    void rshift32(RegisterID src, RegisterID shiftAmount, RegisterID dest)
++    {
++        m_assembler.andi_(immTempRegister, shiftAmount, 31);
++        m_assembler.sraw(dest, src, immTempRegister);
++    }
++    void rshift32(RegisterID shiftAmount, RegisterID dest) { rshift32(dest, shiftAmount, dest); }
++    void rshift32(RegisterID src, TrustedImm32 imm, RegisterID dest)
++    {
++        if (!(imm.m_value & 31))
++            move(src, dest);
++        else
++            m_assembler.srawi(dest, src, imm.m_value & 31);
++    }
++    void rshift32(TrustedImm32 imm, RegisterID dest) { rshift32(dest, imm, dest); }
++
++    void urshift32(RegisterID src, RegisterID shiftAmount, RegisterID dest)
++    {
++        m_assembler.andi_(immTempRegister, shiftAmount, 31);
++        m_assembler.srw(dest, src, immTempRegister);
++    }
++    void urshift32(RegisterID shiftAmount, RegisterID dest) { urshift32(dest, shiftAmount, dest); }
++    void urshift32(RegisterID src, TrustedImm32 imm, RegisterID dest) { m_assembler.srwi(dest, src, imm.m_value & 31); }
++    void urshift32(TrustedImm32 imm, RegisterID dest) { urshift32(dest, imm, dest); }
++
++    // dest = imm shifted by a register amount.
++    void lshift32(TrustedImm32 imm, RegisterID shiftAmount, RegisterID dest)
++    {
++        moveImm(imm.m_value, dataTempRegister);
++        lshift32(dataTempRegister, shiftAmount, dest);
++    }
++    void rshift32(TrustedImm32 imm, RegisterID shiftAmount, RegisterID dest)
++    {
++        moveImm(imm.m_value, dataTempRegister);
++        rshift32(dataTempRegister, shiftAmount, dest);
++    }
++    void urshift32(TrustedImm32 imm, RegisterID shiftAmount, RegisterID dest)
++    {
++        moveImm(imm.m_value, dataTempRegister);
++        urshift32(dataTempRegister, shiftAmount, dest);
++    }
++
++    void rotateRight32(RegisterID src, TrustedImm32 imm, RegisterID dest) { m_assembler.rotlwi(dest, src, (32 - (imm.m_value & 31)) & 31); }
++    void rotateRight32(TrustedImm32 imm, RegisterID srcDest) { rotateRight32(srcDest, imm, srcDest); }
++    void rotateRight32(RegisterID src, RegisterID shiftAmount, RegisterID dest)
++    {
++        m_assembler.neg(immTempRegister, shiftAmount);
++        m_assembler.rlwnm(dest, src, immTempRegister, 0, 31);
++    }
++    void rotateLeft32(RegisterID src, TrustedImm32 imm, RegisterID dest) { m_assembler.rotlwi(dest, src, imm.m_value & 31); }
++    void rotateLeft32(RegisterID src, RegisterID shiftAmount, RegisterID dest) { m_assembler.rlwnm(dest, src, shiftAmount, 0, 31); }
++
++    void countLeadingZeros32(RegisterID src, RegisterID dest) { m_assembler.cntlzw(dest, src); }
++    void countTrailingZeros32(RegisterID src, RegisterID dest)
++    {
++        // ctz(x) = 32 - clz(~x & (x - 1))
++        m_assembler.addi(immTempRegister, src, -1);
++        m_assembler.andc(immTempRegister, immTempRegister, src);
++        m_assembler.cntlzw(immTempRegister, immTempRegister);
++        m_assembler.subfic(dest, immTempRegister, 32);
++    }
++
++    void signExtend8To32(RegisterID src, RegisterID dest) { m_assembler.extsb(dest, src); }
++    void signExtend16To32(RegisterID src, RegisterID dest) { m_assembler.extsh(dest, src); }
++    void zeroExtend8To32(RegisterID src, RegisterID dest) { m_assembler.clrlwi(dest, src, 24); }
++    void zeroExtend16To32(RegisterID src, RegisterID dest) { m_assembler.clrlwi(dest, src, 16); }
++    void zeroExtend32ToWord(RegisterID src, RegisterID dest) { move(src, dest); }
++    void signExtend32ToPtr(RegisterID src, RegisterID dest) { move(src, dest); }
++    void signExtend32ToPtr(TrustedImm32 imm, RegisterID dest) { move(imm, dest); }
++
++    // ------------------------------------------------------------------------------------
++    // Moves
++    // ------------------------------------------------------------------------------------
++    void move(RegisterID src, RegisterID dest) { m_assembler.mr(dest, src); }
++    void move(TrustedImm32 imm, RegisterID dest) { moveImm(imm.m_value, dest); }
++    void move(TrustedImmPtr imm, RegisterID dest) { moveImm(static_cast<int32_t>(imm.asIntptr()), dest); }
++
++    void swap(RegisterID a, RegisterID b)
++    {
++        if (a == b)
++            return;
++        move(a, immTempRegister);
++        move(b, a);
++        move(immTempRegister, b);
++    }
++
++    // ------------------------------------------------------------------------------------
++    // Loads
++    // ------------------------------------------------------------------------------------
++#define PPC_LOAD(name, dop, xop) \
++    void name(Address address, RegisterID dest) \
++    { \
++        RegisterID base; int16_t offset; \
++        dForm(address, loadTemp(dest), base, offset); \
++        m_assembler.dop(dest, base, offset); \
++    } \
++    void name(BaseIndex address, RegisterID dest) \
++    { \
++        RegisterID ra, rb; \
++        xForm(address, loadTemp(dest, address.index), ra, rb); \
++        m_assembler.xop(dest, ra, rb); \
++    } \
++    void name(const void* address, RegisterID dest) \
++    { \
++        int16_t offset; \
++        RegisterID temp = loadTemp(dest); \
++        absoluteBase(address, temp, offset); \
++        m_assembler.dop(dest, temp, offset); \
++    }
++
++    PPC_LOAD(load32, lwz, lwzx)
++    PPC_LOAD(load16, lhz, lhzx)
++    PPC_LOAD(load16SignedExtendTo32, lha, lhax)
++    PPC_LOAD(load8, lbz, lbzx)
++#undef PPC_LOAD
++
++    void load8SignedExtendTo32(Address address, RegisterID dest) { load8(address, dest); m_assembler.extsb(dest, dest); }
++    void load8SignedExtendTo32(BaseIndex address, RegisterID dest) { load8(address, dest); m_assembler.extsb(dest, dest); }
++    void load8SignedExtendTo32(const void* address, RegisterID dest) { load8(address, dest); m_assembler.extsb(dest, dest); }
++    void load8(ExtendedAddress address, RegisterID dest) { load8(Address(address.base, static_cast<int32_t>(address.offset)), dest); }
++    void load32(AbsoluteAddress address, RegisterID dest) { load32(address.m_ptr, dest); }
++    void load16(ExtendedAddress address, RegisterID dest) { load16(Address(address.base, static_cast<int32_t>(address.offset)), dest); }
++
++    void load32WithUnalignedHalfWords(BaseIndex address, RegisterID dest) { load32(address, dest); }
++    void load16Unaligned(BaseIndex address, RegisterID dest) { load16(address, dest); }
++
++    ConvertibleLoadLabel convertibleLoadPtr(Address address, RegisterID dest)
++    {
++        ConvertibleLoadLabel result(this);
++        load32(address, dest);
++        return result;
++    }
++
++    DataLabel32 load32WithAddressOffsetPatch(Address address, RegisterID dest)
++    {
++        RegisterID temp = tempAvoiding(address.base);
++        m_assembler.loadImm32Patchable(temp, static_cast<uint32_t>(address.offset));
++        DataLabel32 label(this);
++        m_assembler.lwzx(dest, address.base, temp);
++        return label;
++    }
++
++    DataLabelCompact load32WithCompactAddressOffsetPatch(Address address, RegisterID dest)
++    {
++        RELEASE_ASSERT(isInt16(address.offset));
++        DataLabelCompact label(this);
++        m_assembler.lwz(dest, address.base, static_cast<int16_t>(address.offset));
++        return label;
++    }
++
++    // Pairs: a JSValue is (tag at +0, payload at +4) on big-endian; loadPair32(addr, a, b)
++    // loads a from +0 and b from +4, like the other ports.
++    void loadPair32(RegisterID src, RegisterID dest1, RegisterID dest2) { loadPair32(Address(src), dest1, dest2); }
++    void loadPair32(RegisterID src, TrustedImm32 offset, RegisterID dest1, RegisterID dest2) { loadPair32(Address(src, offset.m_value), dest1, dest2); }
++    void loadPair32(Address address, RegisterID dest1, RegisterID dest2)
++    {
++        ASSERT(dest1 != dest2);
++        RegisterID base; int16_t offset;
++        dForm(address, tempAvoiding(dest1, dest2, address.base), base, offset);
++        if (isInt16(static_cast<int32_t>(offset) + 4)) {
++            if (base == dest1) {
++                m_assembler.lwz(dest2, base, offset + 4);
++                m_assembler.lwz(dest1, base, offset);
++            } else {
++                m_assembler.lwz(dest1, base, offset);
++                m_assembler.lwz(dest2, base, offset + 4);
++            }
++            return;
++        }
++        RegisterID temp = tempAvoiding(dest1, dest2, base);
++        m_assembler.addi(temp, base, offset);
++        m_assembler.lwz(dest1, temp, 0);
++        m_assembler.lwz(dest2, temp, 4);
++    }
++    void loadPair32(BaseIndex address, RegisterID dest1, RegisterID dest2)
++    {
++        RegisterID temp = tempAvoiding(dest1, dest2, address.base);
++        computeEffectiveAddress(address, temp);
++        loadPair32(Address(temp), dest1, dest2);
++    }
++    void loadPair32(AbsoluteAddress address, RegisterID dest1, RegisterID dest2)
++    {
++        move(TrustedImmPtr(address.m_ptr), addressTempRegister);
++        loadPair32(Address(addressTempRegister), dest1, dest2);
++    }
++
++    // ------------------------------------------------------------------------------------
++    // Stores
++    // ------------------------------------------------------------------------------------
++#define PPC_STORE(name, dop, xop) \
++    void name(RegisterID src, Address address) \
++    { \
++        RegisterID base; int16_t offset; \
++        dForm(address, tempAvoiding(src, address.base), base, offset); \
++        m_assembler.dop(src, base, offset); \
++    } \
++    void name(RegisterID src, BaseIndex address) \
++    { \
++        RegisterID ra, rb; \
++        xForm(address, tempAvoiding(src, address.base, address.index), ra, rb); \
++        m_assembler.xop(src, ra, rb); \
++    } \
++    void name(RegisterID src, const void* address) \
++    { \
++        int16_t offset; \
++        RegisterID temp = tempAvoiding(src); \
++        absoluteBase(address, temp, offset); \
++        m_assembler.dop(src, temp, offset); \
++    }
++
++    PPC_STORE(store32, stw, stwx)
++    PPC_STORE(store16, sth, sthx)
++    PPC_STORE(store8, stb, stbx)
++#undef PPC_STORE
++
++    // Immediate stores use dataTempRegister for the value (address temps are r12 and r0).
++    template<typename A>
++    void storeImm32(TrustedImm32 imm, A address)
++    {
++        moveImm(imm.m_value, dataTempRegister);
++        store32(dataTempRegister, address);
++    }
++    void store32(TrustedImm32 imm, Address address) { storeImm32(imm, address); }
++    void store32(TrustedImm32 imm, BaseIndex address) { storeImm32(imm, address); }
++    void store32(TrustedImm32 imm, const void* address) { storeImm32(imm, address); }
++    void store32(TrustedImmPtr imm, Address address) { storeImm32(TrustedImm32(static_cast<int32_t>(imm.asIntptr())), address); }
++    void store32(TrustedImmPtr imm, BaseIndex address) { storeImm32(TrustedImm32(static_cast<int32_t>(imm.asIntptr())), address); }
++    void store32(RegisterID src, AbsoluteAddress address) { store32(src, address.m_ptr); }
++    void store32(TrustedImm32 imm, AbsoluteAddress address) { store32(imm, address.m_ptr); }
++    void store16(TrustedImm32 imm, Address address) { moveImm(imm.m_value, dataTempRegister); store16(dataTempRegister, address); }
++    void store16(TrustedImm32 imm, BaseIndex address) { moveImm(imm.m_value, dataTempRegister); store16(dataTempRegister, address); }
++    void store16(TrustedImm32 imm, const void* address) { moveImm(imm.m_value, dataTempRegister); store16(dataTempRegister, address); }
++    void store8(TrustedImm32 imm, Address address) { moveImm(static_cast<int8_t>(imm.m_value), dataTempRegister); store8(dataTempRegister, address); }
++    void store8(TrustedImm32 imm, BaseIndex address) { moveImm(static_cast<int8_t>(imm.m_value), dataTempRegister); store8(dataTempRegister, address); }
++    void store8(TrustedImm32 imm, const void* address) { moveImm(static_cast<int8_t>(imm.m_value), dataTempRegister); store8(dataTempRegister, address); }
++    void store8(RegisterID src, AbsoluteAddress address) { store8(src, address.m_ptr); }
++    void store8(TrustedImm32 imm, AbsoluteAddress address) { store8(imm, address.m_ptr); }
++
++    void storePair32(RegisterID src1, RegisterID src2, RegisterID dest) { storePair32(src1, src2, Address(dest)); }
++    void storePair32(RegisterID src1, RegisterID src2, RegisterID dest, TrustedImm32 offset) { storePair32(src1, src2, Address(dest, offset.m_value)); }
++    void storePair32(RegisterID src1, RegisterID src2, Address address)
++    {
++        if (isInt16(address.offset) && isInt16(address.offset + 4)) {
++            m_assembler.stw(src1, address.base, static_cast<int16_t>(address.offset));
++            m_assembler.stw(src2, address.base, static_cast<int16_t>(address.offset + 4));
++            return;
++        }
++        RegisterID temp = tempAvoiding(src1, src2, address.base);
++        add32(TrustedImm32(address.offset), address.base, temp);
++        m_assembler.stw(src1, temp, 0);
++        m_assembler.stw(src2, temp, 4);
++    }
++    void storePair32(RegisterID src1, RegisterID src2, BaseIndex address)
++    {
++        RegisterID temp = tempAvoiding(src1, src2, address.base);
++        ASSERT(temp != address.index);
++        computeEffectiveAddress(address, temp);
++        m_assembler.stw(src1, temp, 0);
++        m_assembler.stw(src2, temp, 4);
++    }
++    void storePair32(RegisterID src1, RegisterID src2, const void* address)
++    {
++        RegisterID temp = tempAvoiding(src1, src2);
++        move(TrustedImmPtr(address), temp);
++        m_assembler.stw(src1, temp, 0);
++        m_assembler.stw(src2, temp, 4);
++    }
++    void storePair32(TrustedImm32 imm1, TrustedImm32 imm2, Address address)
++    {
++        storeImm32(imm1, address);
++        storeImm32(imm2, address.withOffset(4));
++    }
++
++
++    template<typename A> void loadPair32Aligned(A address, RegisterID dest1, RegisterID dest2) { loadPair32(address, dest1, dest2); }
++    template<typename A> void storePair32Aligned(RegisterID src1, RegisterID src2, A address) { storePair32(src1, src2, address); }
++    template<typename A> void storePair32Aligned(TrustedImm32 imm1, TrustedImm32 imm2, A address) { storePair32(imm1, imm2, address); }
++    template<typename A> void storePair32Aligned(TrustedImm32 imm1, RegisterID src2, A address) { storePair32(imm1, src2, address); }
++    template<typename A> void storePair32Aligned(RegisterID src1, TrustedImm32 imm2, A address) { storePair32(src1, imm2, address); }
++
++    // Pairs with immediates: the immediate goes through dataTempRegister.
++    template<typename A> void storePair32(TrustedImm32 imm1, RegisterID src2, A address)
++    {
++        ASSERT(src2 != dataTempRegister);
++        moveImm(imm1.m_value, dataTempRegister);
++        storePair32(dataTempRegister, src2, address);
++    }
++    template<typename A> void storePair32(RegisterID src1, TrustedImm32 imm2, A address)
++    {
++        ASSERT(src1 != dataTempRegister);
++        moveImm(imm2.m_value, dataTempRegister);
++        storePair32(src1, dataTempRegister, address);
++    }
++    void storePair32(TrustedImm32 imm1, TrustedImm32 imm2, const void* address)
++    {
++        storeImm32(imm1, address);
++        storeImm32(imm2, static_cast<const char*>(address) + 4);
++    }
++    void storePair32(TrustedImm32 imm1, TrustedImm32 imm2, BaseIndex address)
++    {
++        storeImm32(imm1, address);
++        storeImm32(imm2, address.withOffset(4));
++    }
++
++    template<typename S, typename D>
++    void transfer32(S src, D dest)
++    {
++        load32(src, dataTempRegister);
++        store32(dataTempRegister, dest);
++    }
++    template<typename S, typename D>
++    void transferPtr(S src, D dest) { transfer32(src, dest); }
++
++    void computeEffectiveAddress(BaseIndex address, RegisterID dest)
++    {
++        if (address.scale == TimesOne)
++            m_assembler.add(dest, address.base, address.index);
++        else {
++            m_assembler.slwi(immTempRegister, address.index, static_cast<int>(address.scale));
++            m_assembler.add(dest, address.base, immTempRegister);
++        }
++        if (address.offset)
++            add32(TrustedImm32(address.offset), dest);
++    }
++    void computeEffectiveAddress(Address address, RegisterID dest) { add32(TrustedImm32(address.offset), address.base, dest); }
++    void getEffectiveAddress(BaseIndex address, RegisterID dest) { computeEffectiveAddress(address, dest); }
++
++    // ------------------------------------------------------------------------------------
++    // Stack
++    // ------------------------------------------------------------------------------------
++    // Never store below r1: signal frames go there (PPC32 Linux has no red zone).
++    void push(RegisterID src)
++    {
++        ASSERT(src != stackPointerRegister);
++        m_assembler.stwu(src, stackPointerRegister, -4);
++    }
++    void pop(RegisterID dest)
++    {
++        m_assembler.lwz(dest, stackPointerRegister, 0);
++        m_assembler.addi(stackPointerRegister, stackPointerRegister, 4);
++    }
++    void push(TrustedImm32 imm)
++    {
++        moveImm(imm.m_value, dataTempRegister);
++        push(dataTempRegister);
++    }
++    void push(Address address)
++    {
++        load32(address, dataTempRegister);
++        push(dataTempRegister);
++    }
++    void pushPair(RegisterID src1, RegisterID src2)
++    {
++        m_assembler.stwu(src1, stackPointerRegister, -8);
++        m_assembler.stw(src2, stackPointerRegister, 4);
++    }
++    void popPair(RegisterID dest1, RegisterID dest2)
++    {
++        m_assembler.lwz(dest1, stackPointerRegister, 0);
++        m_assembler.lwz(dest2, stackPointerRegister, 4);
++        m_assembler.addi(stackPointerRegister, stackPointerRegister, 8);
++    }
++
++    // ------------------------------------------------------------------------------------
++    // Compares and branches
++    // ------------------------------------------------------------------------------------
++private:
++    static bool isUnsigned(RelationalCondition cond) { return cond & CondUnsigned; }
++
++    void compareForCondition(RelationalCondition cond, RegisterID left, RegisterID right)
++    {
++        if (isUnsigned(cond))
++            m_assembler.cmplw(0, left, right);
++        else
++            m_assembler.cmpw(0, left, right);
++    }
++
++    void compareForCondition(RelationalCondition cond, RegisterID left, TrustedImm32 right)
++    {
++        if (isUnsigned(cond)) {
++            if (isUInt16(static_cast<uint32_t>(right.m_value)) && right.m_value >= 0) {
++                m_assembler.cmplwi(0, left, static_cast<uint16_t>(right.m_value));
++                return;
++            }
++        } else if (isInt16(right.m_value)) {
++            m_assembler.cmpwi(0, left, static_cast<int16_t>(right.m_value));
++            return;
++        }
++        RegisterID temp = left == immTempRegister ? tempAvoiding(left) : immTempRegister;
++        moveImm(right.m_value, temp);
++        compareForCondition(cond, left, temp);
++    }
++
++    Jump makeBranchOnCR0(unsigned cond)
++    {
++        int bo = (cond & CondSet) ? PPCAssembler::BranchIfTrue : PPCAssembler::BranchIfFalse;
++        return Jump(m_assembler.conditionalJumpPlaceholder(bo, cond & 3));
++    }
++
++    void setFromCR0(unsigned cond, RegisterID dest)
++    {
++        // dest = CR0 bit (cond & 3) == (cond & CondSet)
++        m_assembler.mfcr(dest);
++        m_assembler.rlwinm(dest, dest, (cond & 3) + 1, 31, 31);
++        if (!(cond & CondSet))
++            m_assembler.xori(dest, dest, 1);
++    }
++
++public:
++    Jump branch32(RelationalCondition cond, RegisterID left, RegisterID right)
++    {
++        compareForCondition(cond, left, right);
++        return makeBranchOnCR0(cond);
++    }
++    Jump branch32(RelationalCondition cond, RegisterID left, TrustedImm32 right)
++    {
++        compareForCondition(cond, left, right);
++        return makeBranchOnCR0(cond);
++    }
++    Jump branch32(RelationalCondition cond, RegisterID left, Address right)
++    {
++        load32(right, dataTempRegister);
++        return branch32(cond, left, dataTempRegister);
++    }
++    Jump branch32(RelationalCondition cond, Address left, RegisterID right)
++    {
++        load32(left, dataTempRegister);
++        return branch32(cond, dataTempRegister, right);
++    }
++    Jump branch32(RelationalCondition cond, Address left, TrustedImm32 right)
++    {
++        load32(left, dataTempRegister);
++        return branch32(cond, dataTempRegister, right);
++    }
++    Jump branch32(RelationalCondition cond, BaseIndex left, TrustedImm32 right)
++    {
++        load32(left, dataTempRegister);
++        return branch32(cond, dataTempRegister, right);
++    }
++    Jump branch32(RelationalCondition cond, AbsoluteAddress left, RegisterID right)
++    {
++        load32(left.m_ptr, dataTempRegister);
++        return branch32(cond, dataTempRegister, right);
++    }
++    Jump branch32(RelationalCondition cond, AbsoluteAddress left, TrustedImm32 right)
++    {
++        load32(left.m_ptr, dataTempRegister);
++        return branch32(cond, dataTempRegister, right);
++    }
++    Jump branch32WithUnalignedHalfWords(RelationalCondition cond, BaseIndex left, TrustedImm32 right) { return branch32(cond, left, right); }
++
++    Jump branch16(RelationalCondition cond, BaseIndex left, RegisterID right)
++    {
++        load16(left, dataTempRegister);
++        return branch32(cond, dataTempRegister, right);
++    }
++    Jump branch16(RelationalCondition cond, BaseIndex left, TrustedImm32 right)
++    {
++        load16(left, dataTempRegister);
++        return branch32(cond, dataTempRegister, right);
++    }
++    Jump branch16(RelationalCondition cond, Address left, TrustedImm32 right)
++    {
++        load16(left, dataTempRegister);
++        return branch32(cond, dataTempRegister, right);
++    }
++    Jump branch16(RelationalCondition cond, AbsoluteAddress left, TrustedImm32 right)
++    {
++        load16(left.m_ptr, dataTempRegister);
++        return branch32(cond, dataTempRegister, right);
++    }
++
++    Jump branch8(RelationalCondition cond, RegisterID left, TrustedImm32 right)
++    {
++        return branch32(cond, left, TrustedImm32(isUnsigned(cond) ? static_cast<int32_t>(static_cast<uint8_t>(right.m_value)) : right.m_value));
++    }
++    Jump branch8(RelationalCondition cond, Address left, TrustedImm32 right)
++    {
++        TrustedImm32 right8 = MacroAssemblerHelpers::mask8OnCondition(*this, cond, right);
++        MacroAssemblerHelpers::load8OnCondition(*this, cond, left, dataTempRegister);
++        return branch32(cond, dataTempRegister, right8);
++    }
++    Jump branch8(RelationalCondition cond, BaseIndex left, TrustedImm32 right)
++    {
++        TrustedImm32 right8 = MacroAssemblerHelpers::mask8OnCondition(*this, cond, right);
++        MacroAssemblerHelpers::load8OnCondition(*this, cond, left, dataTempRegister);
++        return branch32(cond, dataTempRegister, right8);
++    }
++    Jump branch8(RelationalCondition cond, AbsoluteAddress left, TrustedImm32 right)
++    {
++        TrustedImm32 right8 = MacroAssemblerHelpers::mask8OnCondition(*this, cond, right);
++        MacroAssemblerHelpers::load8OnCondition(*this, cond, left.m_ptr, dataTempRegister);
++        return branch32(cond, dataTempRegister, right8);
++    }
++
++    Jump branchPtr(RelationalCondition cond, BaseIndex left, RegisterID right)
++    {
++        load32(left, dataTempRegister);
++        return branch32(cond, dataTempRegister, right);
++    }
++
++    // Tests: and. into r0 sets CR0.
++    Jump branchTest32(ResultCondition cond, RegisterID reg, RegisterID mask)
++    {
++        ASSERT(cond == Zero || cond == NonZero || cond == Signed || cond == PositiveOrZero);
++        m_assembler.and_(immTempRegister, reg, mask, true);
++        return makeBranchOnCR0(cond);
++    }
++    Jump branchTest32(ResultCondition cond, RegisterID reg, TrustedImm32 mask = TrustedImm32(-1))
++    {
++        ASSERT(cond == Zero || cond == NonZero || cond == Signed || cond == PositiveOrZero);
++        testForCondition(reg, mask);
++        return makeBranchOnCR0(cond);
++    }
++    Jump branchTest32(ResultCondition cond, Address address, TrustedImm32 mask = TrustedImm32(-1))
++    {
++        load32(address, dataTempRegister);
++        return branchTest32(cond, dataTempRegister, mask);
++    }
++    Jump branchTest32(ResultCondition cond, BaseIndex address, TrustedImm32 mask = TrustedImm32(-1))
++    {
++        load32(address, dataTempRegister);
++        return branchTest32(cond, dataTempRegister, mask);
++    }
++    Jump branchTest32(ResultCondition cond, AbsoluteAddress address, TrustedImm32 mask = TrustedImm32(-1))
++    {
++        load32(address.m_ptr, dataTempRegister);
++        return branchTest32(cond, dataTempRegister, mask);
++    }
++    Jump branchTest16(ResultCondition cond, Address address, TrustedImm32 mask = TrustedImm32(-1))
++    {
++        load16(address, dataTempRegister);
++        return branchTest32(cond, dataTempRegister, TrustedImm32(static_cast<int16_t>(mask.m_value)));
++    }
++    Jump branchTest16(ResultCondition cond, BaseIndex address, TrustedImm32 mask = TrustedImm32(-1))
++    {
++        load16(address, dataTempRegister);
++        return branchTest32(cond, dataTempRegister, TrustedImm32(static_cast<int16_t>(mask.m_value)));
++    }
++    Jump branchTest16(ResultCondition cond, AbsoluteAddress address, TrustedImm32 mask = TrustedImm32(-1))
++    {
++        load16(address.m_ptr, dataTempRegister);
++        return branchTest32(cond, dataTempRegister, TrustedImm32(static_cast<int16_t>(mask.m_value)));
++    }
++    Jump branchTest8(ResultCondition cond, RegisterID reg, TrustedImm32 mask = TrustedImm32(-1))
++    {
++        TrustedImm32 mask8 = MacroAssemblerHelpers::mask8OnCondition(*this, cond, mask);
++        return branchTest32(cond, reg, mask8);
++    }
++    Jump branchTest8(ResultCondition cond, Address address, TrustedImm32 mask = TrustedImm32(-1))
++    {
++        TrustedImm32 mask8 = MacroAssemblerHelpers::mask8OnCondition(*this, cond, mask);
++        MacroAssemblerHelpers::load8OnCondition(*this, cond, address, dataTempRegister);
++        return branchTest32(cond, dataTempRegister, mask8);
++    }
++    Jump branchTest8(ResultCondition cond, BaseIndex address, TrustedImm32 mask = TrustedImm32(-1))
++    {
++        TrustedImm32 mask8 = MacroAssemblerHelpers::mask8OnCondition(*this, cond, mask);
++        MacroAssemblerHelpers::load8OnCondition(*this, cond, address, dataTempRegister);
++        return branchTest32(cond, dataTempRegister, mask8);
++    }
++    Jump branchTest8(ResultCondition cond, AbsoluteAddress address, TrustedImm32 mask = TrustedImm32(-1))
++    {
++        TrustedImm32 mask8 = MacroAssemblerHelpers::mask8OnCondition(*this, cond, mask);
++        MacroAssemblerHelpers::load8OnCondition(*this, cond, address.m_ptr, dataTempRegister);
++        return branchTest32(cond, dataTempRegister, mask8);
++    }
++
++private:
++    void testForCondition(RegisterID reg, TrustedImm32 mask)
++    {
++        uint32_t v = static_cast<uint32_t>(mask.m_value);
++        if (v == 0xffffffff)
++            m_assembler.mr_(immTempRegister, reg);
++        else if (isUInt16(v))
++            m_assembler.andi_(immTempRegister, reg, static_cast<uint16_t>(v));
++        else if (!(v & 0xffff))
++            m_assembler.andis_(immTempRegister, reg, static_cast<uint16_t>(v >> 16));
++        else if (int mb, me; contiguousMask(v, mb, me))
++            m_assembler.rlwinm(immTempRegister, reg, 0, mb, me, true);
++        else {
++            RegisterID temp = tempAvoiding(reg);
++            moveImm(mask.m_value, temp);
++            m_assembler.and_(immTempRegister, reg, temp, true);
++        }
++    }
++
++public:
++    void compare32(RelationalCondition cond, RegisterID left, RegisterID right, RegisterID dest)
++    {
++        compareForCondition(cond, left, right);
++        setFromCR0(cond, dest);
++    }
++    void compare32(RelationalCondition cond, RegisterID left, TrustedImm32 right, RegisterID dest)
++    {
++        compareForCondition(cond, left, right);
++        setFromCR0(cond, dest);
++    }
++    void compare32(RelationalCondition cond, Address left, RegisterID right, RegisterID dest)
++    {
++        load32(left, dataTempRegister);
++        compare32(cond, dataTempRegister, right, dest);
++    }
++    void compare8(RelationalCondition cond, Address left, TrustedImm32 right, RegisterID dest)
++    {
++        TrustedImm32 right8 = MacroAssemblerHelpers::mask8OnCondition(*this, cond, right);
++        MacroAssemblerHelpers::load8OnCondition(*this, cond, left, dataTempRegister);
++        compare32(cond, dataTempRegister, right8, dest);
++    }
++    void test32(ResultCondition cond, RegisterID reg, TrustedImm32 mask, RegisterID dest)
++    {
++        testForCondition(reg, mask);
++        setFromCR0(cond, dest);
++    }
++    void test32(ResultCondition cond, RegisterID reg, RegisterID mask, RegisterID dest)
++    {
++        m_assembler.and_(immTempRegister, reg, mask, true);
++        setFromCR0(cond, dest);
++    }
++    void test32(ResultCondition cond, Address address, TrustedImm32 mask, RegisterID dest)
++    {
++        load32(address, dataTempRegister);
++        test32(cond, dataTempRegister, mask, dest);
++    }
++    void test8(ResultCondition cond, Address address, TrustedImm32 mask, RegisterID dest)
++    {
++        TrustedImm32 mask8 = MacroAssemblerHelpers::mask8OnCondition(*this, cond, mask);
++        MacroAssemblerHelpers::load8OnCondition(*this, cond, address, dataTempRegister);
++        test32(cond, dataTempRegister, mask8, dest);
++    }
++
++    // Conditional moves: a short forward branch around a move (no isel on the G4).
++    void moveConditionally32(RelationalCondition cond, RegisterID left, RegisterID right, RegisterID src, RegisterID dest)
++    {
++        Jump skip = branch32(invert(cond), left, right);
++        move(src, dest);
++        skip.link(this);
++    }
++    void moveConditionally32(RelationalCondition cond, RegisterID left, RegisterID right, RegisterID thenCase, RegisterID elseCase, RegisterID dest)
++    {
++        if (dest == elseCase) {
++            moveConditionally32(cond, left, right, thenCase, dest);
++            return;
++        }
++        if (dest == thenCase) {
++            moveConditionally32(invert(cond), left, right, elseCase, dest);
++            return;
++        }
++        Jump isThen = branch32(cond, left, right);
++        move(elseCase, dest);
++        Jump done = jump();
++        isThen.link(this);
++        move(thenCase, dest);
++        done.link(this);
++    }
++    void moveConditionally32(RelationalCondition cond, RegisterID left, TrustedImm32 right, RegisterID thenCase, RegisterID elseCase, RegisterID dest)
++    {
++        moveImm(right.m_value, dataTempRegister);
++        moveConditionally32(cond, left, dataTempRegister, thenCase, elseCase, dest);
++    }
++    void moveConditionallyTest32(ResultCondition cond, RegisterID testReg, RegisterID mask, RegisterID src, RegisterID dest)
++    {
++        Jump skip = branchTest32(invert(cond), testReg, mask);
++        move(src, dest);
++        skip.link(this);
++    }
++    void moveConditionallyTest32(ResultCondition cond, RegisterID left, RegisterID right, RegisterID thenCase, RegisterID elseCase, RegisterID dest)
++    {
++        if (dest == elseCase) {
++            moveConditionallyTest32(cond, left, right, thenCase, dest);
++            return;
++        }
++        Jump isThen = branchTest32(cond, left, right);
++        move(elseCase, dest);
++        Jump done = jump();
++        isThen.link(this);
++        move(thenCase, dest);
++        done.link(this);
++    }
++    void moveConditionallyTest32(ResultCondition cond, RegisterID left, TrustedImm32 right, RegisterID thenCase, RegisterID elseCase, RegisterID dest)
++    {
++        Jump isThen = branchTest32(cond, left, right);
++        move(elseCase, dest);
++        Jump done = jump();
++        isThen.link(this);
++        move(thenCase, dest);
++        done.link(this);
++    }
++
++    // Arithmetic with overflow / result checks. Overflow is computed from signs into CR0.LT
++    // (XER[OV]/[SO] would need clearing first, and mtxer serializes the G4).
++    Jump branchAdd32(ResultCondition cond, RegisterID op1, RegisterID op2, RegisterID dest)
++    {
++        if (cond == Overflow) {
++            // Overflow iff the sum's sign differs from both operands'. Any operand may be r11/r12.
++            RegisterID t1 = op1 == addressTempRegister ? dataTempRegister : addressTempRegister;
++            RegisterID t2 = t1 == addressTempRegister ? dataTempRegister : addressTempRegister;
++            m_assembler.add(immTempRegister, op1, op2);
++            m_assembler.xor_(t1, op2, immTempRegister);
++            m_assembler.xor_(t2, op1, immTempRegister);
++            m_assembler.and_(t1, t1, t2, true);                   // CR0.LT = overflow
++            move(immTempRegister, dest);
++            return makeBranchOnCR0(cond);
++        }
++        if (cond == Carry) {
++            m_assembler.addc(dest, op1, op2);
++            m_assembler.li(immTempRegister, 0);
++            m_assembler.addze(immTempRegister, immTempRegister);
++            m_assembler.cmpwi(0, immTempRegister, 0);             // EQ = no carry
++            return makeBranchOnCR0(cond);
++        }
++        m_assembler.add(dest, op1, op2, true);
++        return makeBranchOnCR0(cond);
++    }
++    Jump branchAdd32(ResultCondition cond, RegisterID src, RegisterID dest) { return branchAdd32(cond, dest, src, dest); }
++    Jump branchAdd32(ResultCondition cond, RegisterID op1, TrustedImm32 imm, RegisterID dest)
++    {
++        RegisterID temp = tempAvoiding(op1, dest);
++        moveImm(imm.m_value, temp);
++        return branchAdd32(cond, op1, temp, dest);
++    }
++    Jump branchAdd32(ResultCondition cond, TrustedImm32 imm, RegisterID dest) { return branchAdd32(cond, dest, imm, dest); }
++    Jump branchAdd32(ResultCondition cond, Address src, RegisterID dest)
++    {
++        load32(src, addressTempRegister);
++        return branchAdd32(cond, dest, addressTempRegister, dest);
++    }
++    Jump branchAdd32(ResultCondition cond, TrustedImm32 imm, Address dest)
++    {
++        load32(dest, addressTempRegister);
++        Jump result = branchAdd32(cond, addressTempRegister, imm, addressTempRegister);
++        store32(addressTempRegister, dest);
++        return result;
++    }
++    Jump branchAdd32(ResultCondition cond, TrustedImm32 imm, AbsoluteAddress dest)
++    {
++        load32(dest.m_ptr, addressTempRegister);
++        Jump result = branchAdd32(cond, addressTempRegister, imm, addressTempRegister);
++        store32(addressTempRegister, dest.m_ptr);
++        return result;
++    }
++
++    Jump branchSub32(ResultCondition cond, RegisterID op1, RegisterID op2, RegisterID dest)
++    {
++        if (cond == Overflow) {
++            // Overflow iff the operands' signs differ and the result's sign differs from op1's.
++            RegisterID t1 = op1 == addressTempRegister ? dataTempRegister : addressTempRegister;
++            RegisterID t2 = t1 == addressTempRegister ? dataTempRegister : addressTempRegister;
++            m_assembler.subf(immTempRegister, op2, op1);          // op1 - op2
++            m_assembler.xor_(t1, op1, op2);
++            m_assembler.xor_(t2, op1, immTempRegister);
++            m_assembler.and_(t1, t1, t2, true);                   // CR0.LT = overflow
++            move(immTempRegister, dest);
++            return makeBranchOnCR0(cond);
++        }
++        ASSERT(cond != Carry);
++        m_assembler.subf(dest, op2, op1, true);
++        return makeBranchOnCR0(cond);
++    }
++    Jump branchSub32(ResultCondition cond, RegisterID src, RegisterID dest) { return branchSub32(cond, dest, src, dest); }
++    Jump branchSub32(ResultCondition cond, RegisterID op1, TrustedImm32 imm, RegisterID dest)
++    {
++        RegisterID temp = tempAvoiding(op1, dest);
++        moveImm(imm.m_value, temp);
++        return branchSub32(cond, op1, temp, dest);
++    }
++    Jump branchSub32(ResultCondition cond, TrustedImm32 imm, RegisterID dest) { return branchSub32(cond, dest, imm, dest); }
++
++    Jump branchMul32(ResultCondition cond, RegisterID src1, RegisterID src2, RegisterID dest)
++    {
++        if (cond == Overflow) {
++            m_assembler.mullw(immTempRegister, src1, src2);
++            m_assembler.mulhw(addressTempRegister, src1, src2);
++            m_assembler.srawi(dataTempRegister, immTempRegister, 31);
++            m_assembler.cmpw(0, addressTempRegister, dataTempRegister);
++            move(immTempRegister, dest);
++            return makeBranchOnCR0(NonZero);                      // high word != sign of low word
++        }
++        m_assembler.mullw(dest, src1, src2, true);
++        return makeBranchOnCR0(cond);
++    }
++    Jump branchMul32(ResultCondition cond, RegisterID src, RegisterID dest) { return branchMul32(cond, src, dest, dest); }
++    Jump branchMul32(ResultCondition cond, RegisterID src, TrustedImm32 imm, RegisterID dest)
++    {
++        RegisterID temp = tempAvoiding(src, dest);
++        moveImm(imm.m_value, temp);
++        return branchMul32(cond, src, temp, dest);
++    }
++
++    Jump branchNeg32(ResultCondition cond, RegisterID srcDest)
++    {
++        if (cond == Overflow) {
++            // Only INT_MIN overflows.
++            moveImm(INT32_MIN, immTempRegister);
++            m_assembler.cmpw(0, srcDest, immTempRegister);
++            m_assembler.neg(srcDest, srcDest);
++            return makeBranchOnCR0(Zero);
++        }
++        m_assembler.neg(srcDest, srcDest, true);
++        return makeBranchOnCR0(cond);
++    }
++
++    Jump branchOr32(ResultCondition cond, RegisterID src, RegisterID dest)
++    {
++        m_assembler.or_(dest, dest, src, true);
++        return makeBranchOnCR0(cond);
++    }
++
++    // ------------------------------------------------------------------------------------
++    // Jumps and calls
++    // ------------------------------------------------------------------------------------
++    Jump jump() { return Jump(m_assembler.jumpPlaceholder()); }
++
++    void farJump(RegisterID target, PtrTag)
++    {
++        m_assembler.mtctr(target);
++        m_assembler.bctr();
++    }
++    void farJump(TrustedImmPtr target, PtrTag)
++    {
++        move(target, addressTempRegister);
++        farJump(addressTempRegister, NoPtrTag);
++    }
++    void farJump(Address address, PtrTag)
++    {
++        load32(address, addressTempRegister);
++        farJump(addressTempRegister, NoPtrTag);
++    }
++    void farJump(AbsoluteAddress address, PtrTag)
++    {
++        load32(address.m_ptr, addressTempRegister);
++        farJump(addressTempRegister, NoPtrTag);
++    }
++    void farJump(BaseIndex address, PtrTag)
++    {
++        load32(address, addressTempRegister);
++        farJump(addressTempRegister, NoPtrTag);
++    }
++    ALWAYS_INLINE void farJump(RegisterID target, RegisterID jumpTag) { UNUSED_PARAM(jumpTag), farJump(target, NoPtrTag); }
++    ALWAYS_INLINE void farJump(Address address, RegisterID jumpTag) { UNUSED_PARAM(jumpTag), farJump(address, NoPtrTag); }
++    ALWAYS_INLINE void farJump(AbsoluteAddress address, RegisterID jumpTag) { UNUSED_PARAM(jumpTag), farJump(address, NoPtrTag); }
++    ALWAYS_INLINE void farJump(BaseIndex address, RegisterID jumpTag) { UNUSED_PARAM(jumpTag), farJump(address, NoPtrTag); }
++
++    // LR is the return address; JSC's frames keep it like ARMv7's: pushed by the prologue.
++    ALWAYS_INLINE Call nearCall()
++    {
++        m_assembler.bl(0);
++        return Call(m_assembler.labelIgnoringWatchpoints(), Call::LinkableNear);
++    }
++    ALWAYS_INLINE Call nearTailCall()
++    {
++        m_assembler.b(0);
++        return Call(m_assembler.labelIgnoringWatchpoints(), Call::LinkableNearTail);
++    }
++    ALWAYS_INLINE Call threadSafePatchableNearCall() { return nearCall(); }
++    ALWAYS_INLINE Call threadSafePatchableNearTailCall() { return nearTailCall(); }
++
++    // See CCallHelpers::markResultWordsForNextCall: after a call to an operation returning an
++    // EncodedJSValue, swap r3/r4 so the payload is in returnValueGPR.
++    void swapResultWordsAfterNextCall(bool swap) { m_swapResultWordsAfterNextCall = swap; }
++
++    ALWAYS_INLINE Call call(PtrTag)
++    {
++        m_assembler.loadImm32Patchable(addressTempRegister, 0);
++        m_assembler.mtctr(addressTempRegister);
++        m_assembler.bctrl();
++        Call result(m_assembler.labelIgnoringWatchpoints(), Call::Linkable);
++        afterCall();
++        return result;
++    }
++    ALWAYS_INLINE Call call(RegisterID target, PtrTag)
++    {
++        m_assembler.mtctr(target);
++        m_assembler.bctrl();
++        Call result(m_assembler.labelIgnoringWatchpoints(), Call::None);
++        afterCall();
++        return result;
++    }
++    ALWAYS_INLINE Call call(Address address, PtrTag)
++    {
++        load32(address, addressTempRegister);
++        return call(addressTempRegister, NoPtrTag);
++    }
++    ALWAYS_INLINE Call call(RegisterID callTag) { return UNUSED_PARAM(callTag), call(NoPtrTag); }
++    ALWAYS_INLINE Call call(RegisterID target, RegisterID callTag) { return UNUSED_PARAM(callTag), call(target, NoPtrTag); }
++    ALWAYS_INLINE Call call(Address address, RegisterID callTag) { return UNUSED_PARAM(callTag), call(address, NoPtrTag); }
++
++    template<PtrTag tag>
++    ALWAYS_INLINE void callOperation(const CodePtr<tag> operation)
++    {
++        move(TrustedImmPtr(operation.taggedPtr()), addressTempRegister);
++        call(addressTempRegister, tag);
++    }
++
++    ALWAYS_INLINE void ret() { m_assembler.blr(); }
++
++    void relativeTableJump(RegisterID, int) { UNREACHABLE_FOR_PLATFORM(); }
++
++    // ------------------------------------------------------------------------------------
++    // Patching
++    // ------------------------------------------------------------------------------------
++    ALWAYS_INLINE DataLabelPtr moveWithPatch(TrustedImmPtr imm, RegisterID dst)
++    {
++        m_assembler.loadImm32Patchable(dst, static_cast<uint32_t>(imm.asIntptr()));
++        return DataLabelPtr(this);
++    }
++    ALWAYS_INLINE DataLabel32 moveWithPatch(TrustedImm32 imm, RegisterID dst)
++    {
++        m_assembler.loadImm32Patchable(dst, static_cast<uint32_t>(imm.m_value));
++        return DataLabel32(this);
++    }
++    ALWAYS_INLINE Jump branchPtrWithPatch(RelationalCondition cond, RegisterID left, DataLabelPtr& dataLabel, TrustedImmPtr initialRightValue = TrustedImmPtr(nullptr))
++    {
++        dataLabel = moveWithPatch(initialRightValue, dataTempRegister);
++        return branch32(cond, left, dataTempRegister);
++    }
++    ALWAYS_INLINE Jump branchPtrWithPatch(RelationalCondition cond, Address left, DataLabelPtr& dataLabel, TrustedImmPtr initialRightValue = TrustedImmPtr(nullptr))
++    {
++        load32(left, addressTempRegister);
++        dataLabel = moveWithPatch(initialRightValue, dataTempRegister);
++        return branch32(cond, addressTempRegister, dataTempRegister);
++    }
++    ALWAYS_INLINE Jump branch32WithPatch(RelationalCondition cond, Address left, DataLabel32& dataLabel, TrustedImm32 initialRightValue = TrustedImm32(0))
++    {
++        load32(left, addressTempRegister);
++        dataLabel = moveWithPatch(initialRightValue, dataTempRegister);
++        return branch32(cond, addressTempRegister, dataTempRegister);
++    }
++    PatchableJump patchableBranchPtr(RelationalCondition cond, Address left, TrustedImmPtr right = TrustedImmPtr(nullptr))
++    {
++        return PatchableJump(branch32(cond, left, TrustedImm32(static_cast<int32_t>(right.asIntptr()))));
++    }
++    PatchableJump patchableBranchTest32(ResultCondition cond, RegisterID reg, TrustedImm32 mask = TrustedImm32(-1)) { return PatchableJump(branchTest32(cond, reg, mask)); }
++    PatchableJump patchableBranch8(RelationalCondition cond, Address left, TrustedImm32 imm) { return PatchableJump(branch8(cond, left, imm)); }
++    PatchableJump patchableBranch16(RelationalCondition cond, Address left, TrustedImm32 imm) { return PatchableJump(branch16(cond, left, imm)); }
++    PatchableJump patchableBranch32(RelationalCondition cond, RegisterID reg, TrustedImm32 imm) { return PatchableJump(branch32(cond, reg, imm)); }
++    PatchableJump patchableBranch32(RelationalCondition cond, Address left, TrustedImm32 imm) { return PatchableJump(branch32(cond, left, imm)); }
++    PatchableJump patchableBranchPtrWithPatch(RelationalCondition cond, Address left, DataLabelPtr& dataLabel, TrustedImmPtr initialRightValue = TrustedImmPtr(nullptr))
++    {
++        return PatchableJump(branchPtrWithPatch(cond, left, dataLabel, initialRightValue));
++    }
++    PatchableJump patchableBranch32WithPatch(RelationalCondition cond, Address left, DataLabel32& dataLabel, TrustedImm32 initialRightValue = TrustedImm32(0))
++    {
++        return PatchableJump(branch32WithPatch(cond, left, dataLabel, initialRightValue));
++    }
++    PatchableJump patchableJump() { return PatchableJump(jump()); }
++
++    ALWAYS_INLINE DataLabelPtr storePtrWithPatch(TrustedImmPtr initialValue, Address address)
++    {
++        DataLabelPtr label = moveWithPatch(initialValue, dataTempRegister);
++        store32(dataTempRegister, address);
++        return label;
++    }
++    ALWAYS_INLINE DataLabelPtr storePtrWithPatch(Address address) { return storePtrWithPatch(TrustedImmPtr(nullptr), address); }
++
++    template<PtrTag resultTag, PtrTag locationTag>
++    static CodePtr<resultTag> readCallTarget(CodeLocationCall<locationTag> call)
++    {
++        return CodePtr<resultTag>(reinterpret_cast<void(*)()>(PPCAssembler::readCallTarget(call.dataLocation())));
++    }
++
++    static bool canJumpReplacePatchableBranchPtrWithPatch() { return false; }
++    static bool canJumpReplacePatchableBranch32WithPatch() { return false; }
++
++    template<PtrTag tag>
++    static CodeLocationLabel<tag> startOfBranchPtrWithPatchOnRegister(CodeLocationDataLabelPtr<tag> label) { return label.labelAtOffset(-8); }
++
++    template<PtrTag tag>
++    static void revertJumpReplacementToBranchPtrWithPatch(CodeLocationLabel<tag> instructionStart, RegisterID, void* initialValue)
++    {
++        // The replaced word was the "lis" of "lis r11,hi; ori r11,r11,lo".
++        uint32_t lis = PPCAssembler::dForm(15, dataTempRegister, 0, static_cast<int16_t>(reinterpret_cast<uint32_t>(initialValue) >> 16));
++        machineCodeCopy<jitMemcpyRepatch>(instructionStart.dataLocation(), &lis, sizeof(lis));
++        PPCAssembler::cacheFlush(instructionStart.dataLocation(), sizeof(lis));
++    }
++
++    template<PtrTag tag>
++    static CodeLocationLabel<tag> startOfPatchableBranchPtrWithPatchOnAddress(CodeLocationDataLabelPtr<tag>) { UNREACHABLE_FOR_PLATFORM(); return CodeLocationLabel<tag>(); }
++    template<PtrTag tag>
++    static CodeLocationLabel<tag> startOfPatchableBranch32WithPatchOnAddress(CodeLocationDataLabel32<tag>) { UNREACHABLE_FOR_PLATFORM(); return CodeLocationLabel<tag>(); }
++    template<PtrTag tag>
++    static void revertJumpReplacementToPatchableBranchPtrWithPatch(CodeLocationLabel<tag>, Address, void*) { UNREACHABLE_FOR_PLATFORM(); }
++    template<PtrTag tag>
++    static void revertJumpReplacementToPatchableBranch32WithPatch(CodeLocationLabel<tag>, Address, int32_t) { UNREACHABLE_FOR_PLATFORM(); }
++
++    template<PtrTag callTag, PtrTag destTag>
++    static void repatchCall(CodeLocationCall<callTag> call, CodeLocationLabel<destTag> destination) { PPCAssembler::relinkCall(call.dataLocation(), destination.taggedPtr()); }
++    template<PtrTag callTag, PtrTag destTag>
++    static void repatchCall(CodeLocationCall<callTag> call, CodePtr<destTag> destination) { PPCAssembler::relinkCall(call.dataLocation(), destination.taggedPtr()); }
++
++    template<PtrTag startTag, PtrTag destTag>
++    static void replaceWithJump(CodeLocationLabel<startTag> instructionStart, CodeLocationLabel<destTag> destination)
++    {
++        PPCAssembler::replaceWithJump(instructionStart.dataLocation(), destination.dataLocation());
++    }
++    template<PtrTag startTag>
++    static void replaceWithNops(CodeLocationLabel<startTag> instructionStart, size_t memoryToFillWithNopsInBytes)
++    {
++        PPCAssembler::replaceWithNops(instructionStart.dataLocation(), memoryToFillWithNopsInBytes);
++    }
++    static ptrdiff_t maxJumpReplacementSize() { return PPCAssembler::maxJumpReplacementSize(); }
++    static ptrdiff_t patchableJumpSize() { return PPCAssembler::patchableJumpSize(); }
++
++    // ------------------------------------------------------------------------------------
++    // Misc
++    // ------------------------------------------------------------------------------------
++    void nop() { m_assembler.nop(); }
++    void memoryFence() { m_assembler.sync(); }
++    void storeFence() { m_assembler.sync(); }
++    void loadFence() { m_assembler.isync(); }
++    void breakpoint(uint8_t = 0) { m_assembler.trap(); }
++    static bool isBreakpoint(void* address) { return *reinterpret_cast<uint32_t*>(address) == PPCAssembler::trapInstruction; }
++
++    void abortWithReason(AbortReason reason)
++    {
++        move(TrustedImm32(reason), dataTempRegister);
++        breakpoint();
++    }
++    void abortWithReason(AbortReason reason, intptr_t misc)
++    {
++        move(TrustedImm32(misc), immTempRegister);
++        abortWithReason(reason);
++    }
++
++    ALWAYS_INLINE void padBeforePatch() { }
++
++    // LR is not a GPR on PowerPC.
++    void moveFromLinkRegister(RegisterID dest) { m_assembler.mflr(dest); }
++    void moveToLinkRegister(RegisterID src) { m_assembler.mtlr(src); }
++
++    // ------------------------------------------------------------------------------------
++    // Floating point
++    // ------------------------------------------------------------------------------------
++#define PPC_FLOAD(name, dop, xop) \
++    void name(Address address, FPRegisterID dest) \
++    { \
++        RegisterID base; int16_t offset; \
++        dForm(address, addressTempRegister, base, offset); \
++        m_assembler.dop(dest, base, offset); \
++    } \
++    void name(BaseIndex address, FPRegisterID dest) \
++    { \
++        RegisterID ra, rb; \
++        xForm(address, addressTempRegister, ra, rb); \
++        m_assembler.xop(dest, ra, rb); \
++    } \
++    void name(TrustedImmPtr address, FPRegisterID dest) \
++    { \
++        int16_t offset; \
++        absoluteBase(address.asPtr(), addressTempRegister, offset); \
++        m_assembler.dop(dest, addressTempRegister, offset); \
++    }
++    PPC_FLOAD(loadDouble, lfd, lfdx)
++    PPC_FLOAD(loadFloat, lfs, lfsx)
++#undef PPC_FLOAD
++
++#define PPC_FSTORE(name, dop, xop) \
++    void name(FPRegisterID src, Address address) \
++    { \
++        RegisterID base; int16_t offset; \
++        dForm(address, addressTempRegister, base, offset); \
++        m_assembler.dop(src, base, offset); \
++    } \
++    void name(FPRegisterID src, BaseIndex address) \
++    { \
++        RegisterID ra, rb; \
++        xForm(address, addressTempRegister, ra, rb); \
++        m_assembler.xop(src, ra, rb); \
++    } \
++    void name(FPRegisterID src, TrustedImmPtr address) \
++    { \
++        int16_t offset; \
++        absoluteBase(address.asPtr(), addressTempRegister, offset); \
++        m_assembler.dop(src, addressTempRegister, offset); \
++    }
++    PPC_FSTORE(storeDouble, stfd, stfdx)
++    PPC_FSTORE(storeFloat, stfs, stfsx)
++#undef PPC_FSTORE
++
++    void moveDouble(FPRegisterID src, FPRegisterID dest) { m_assembler.fmr(dest, src); }
++    void moveZeroToDouble(FPRegisterID reg)
++    {
++        // fsub of a register from itself is not 0 for infinities/NaNs: build +0.0 from memory.
++        moveIntsToDoubleImpl(PPCRegisters::r0, PPCRegisters::r0, reg, true);
++    }
++    void moveZeroToFloat(FPRegisterID reg) { moveZeroToDouble(reg); }
++
++    void addDouble(FPRegisterID src, FPRegisterID dest) { m_assembler.fadd(dest, dest, src); }
++    void addDouble(FPRegisterID op1, FPRegisterID op2, FPRegisterID dest) { m_assembler.fadd(dest, op1, op2); }
++    void addDouble(Address src, FPRegisterID dest) { loadDouble(src, fpTempRegister); addDouble(fpTempRegister, dest); }
++    void addDouble(AbsoluteAddress address, FPRegisterID dest) { loadDouble(TrustedImmPtr(address.m_ptr), fpTempRegister); addDouble(fpTempRegister, dest); }
++    void subDouble(FPRegisterID src, FPRegisterID dest) { m_assembler.fsub(dest, dest, src); }
++    void subDouble(FPRegisterID op1, FPRegisterID op2, FPRegisterID dest) { m_assembler.fsub(dest, op1, op2); }
++    void subDouble(Address src, FPRegisterID dest) { loadDouble(src, fpTempRegister); subDouble(fpTempRegister, dest); }
++    void mulDouble(FPRegisterID src, FPRegisterID dest) { m_assembler.fmul(dest, dest, src); }
++    void mulDouble(FPRegisterID op1, FPRegisterID op2, FPRegisterID dest) { m_assembler.fmul(dest, op1, op2); }
++    void mulDouble(Address src, FPRegisterID dest) { loadDouble(src, fpTempRegister); mulDouble(fpTempRegister, dest); }
++    void divDouble(FPRegisterID src, FPRegisterID dest) { m_assembler.fdiv(dest, dest, src); }
++    void divDouble(FPRegisterID op1, FPRegisterID op2, FPRegisterID dest) { m_assembler.fdiv(dest, op1, op2); }
++    void addFloat(FPRegisterID op1, FPRegisterID op2, FPRegisterID dest) { m_assembler.fadds(dest, op1, op2); }
++    void subFloat(FPRegisterID op1, FPRegisterID op2, FPRegisterID dest) { m_assembler.fsubs(dest, op1, op2); }
++    void mulFloat(FPRegisterID op1, FPRegisterID op2, FPRegisterID dest) { m_assembler.fmuls(dest, op1, op2); }
++    void divFloat(FPRegisterID op1, FPRegisterID op2, FPRegisterID dest) { m_assembler.fdivs(dest, op1, op2); }
++    void negateDouble(FPRegisterID src, FPRegisterID dest) { m_assembler.fneg(dest, src); }
++    void negateFloat(FPRegisterID src, FPRegisterID dest) { m_assembler.fneg(dest, src); }
++    void absDouble(FPRegisterID src, FPRegisterID dest) { m_assembler.fabs(dest, src); }
++    void absFloat(FPRegisterID src, FPRegisterID dest) { m_assembler.fabs(dest, src); }
++    // Bitwise AND/OR of two doubles' bit patterns, through a stack slot (no FP logic ops and no
++    // GPR<->FPR moves on the G4).
++    void andDouble(FPRegisterID op1, FPRegisterID op2, FPRegisterID dest) { bitwiseDouble(op1, op2, dest, true); }
++    void orDouble(FPRegisterID op1, FPRegisterID op2, FPRegisterID dest) { bitwiseDouble(op1, op2, dest, false); }
++    void andFloat(FPRegisterID op1, FPRegisterID op2, FPRegisterID dest) { bitwiseFloat(op1, op2, dest, true); }
++    void orFloat(FPRegisterID op1, FPRegisterID op2, FPRegisterID dest) { bitwiseFloat(op1, op2, dest, false); }
++    void sqrtDouble(FPRegisterID, FPRegisterID) { UNREACHABLE_FOR_PLATFORM(); }
++    void sqrtFloat(FPRegisterID, FPRegisterID) { UNREACHABLE_FOR_PLATFORM(); }
++    void convertDoubleToFloat(FPRegisterID src, FPRegisterID dest) { m_assembler.frsp(dest, src); }
++    void convertFloatToDouble(FPRegisterID src, FPRegisterID dest) { m_assembler.fmr(dest, src); }
++
++    // Moving between GPRs and FPRs: through a 16-byte slot pushed below r1.
++    void moveIntsToDoubleImpl(RegisterID hi, RegisterID lo, FPRegisterID dest, bool zero)
++    {
++        m_assembler.stwu(stackPointerRegister, stackPointerRegister, -16);
++        if (zero) {
++            m_assembler.li(immTempRegister, 0);
++            hi = lo = immTempRegister;
++        }
++        m_assembler.stw(hi, stackPointerRegister, 8);
++        m_assembler.stw(lo, stackPointerRegister, 12);
++        m_assembler.lfd(dest, stackPointerRegister, 8);
++        m_assembler.addi(stackPointerRegister, stackPointerRegister, 16);
++    }
++    // JSC's argument order on 32-bit is (payload/low, tag/high).
++    void moveIntsToDouble(RegisterID lo, RegisterID hi, FPRegisterID dest) { moveIntsToDoubleImpl(hi, lo, dest, false); }
++    void moveDoubleToInts(FPRegisterID src, RegisterID lo, RegisterID hi)
++    {
++        m_assembler.stwu(stackPointerRegister, stackPointerRegister, -16);
++        m_assembler.stfd(src, stackPointerRegister, 8);
++        m_assembler.lwz(hi, stackPointerRegister, 8);
++        m_assembler.lwz(lo, stackPointerRegister, 12);
++        m_assembler.addi(stackPointerRegister, stackPointerRegister, 16);
++    }
++    void moveDoubleHiTo32(FPRegisterID src, RegisterID dest)
++    {
++        m_assembler.stwu(stackPointerRegister, stackPointerRegister, -16);
++        m_assembler.stfd(src, stackPointerRegister, 8);
++        m_assembler.lwz(dest, stackPointerRegister, 8);
++        m_assembler.addi(stackPointerRegister, stackPointerRegister, 16);
++    }
++    void moveFloatTo32(FPRegisterID src, RegisterID dest)
++    {
++        m_assembler.stwu(stackPointerRegister, stackPointerRegister, -16);
++        m_assembler.stfs(src, stackPointerRegister, 8);
++        m_assembler.lwz(dest, stackPointerRegister, 8);
++        m_assembler.addi(stackPointerRegister, stackPointerRegister, 16);
++    }
++    void move32ToFloat(RegisterID src, FPRegisterID dest)
++    {
++        m_assembler.stwu(stackPointerRegister, stackPointerRegister, -16);
++        m_assembler.stw(src, stackPointerRegister, 8);
++        m_assembler.lfs(dest, stackPointerRegister, 8);
++        m_assembler.addi(stackPointerRegister, stackPointerRegister, 16);
++    }
++    void move32ToFloat(TrustedImm32 imm, FPRegisterID dest)
++    {
++        moveImm(imm.m_value, dataTempRegister);
++        move32ToFloat(dataTempRegister, dest);
++    }
++    void move32ToDoubleHi(RegisterID src, FPRegisterID dest)
++    {
++        m_assembler.stwu(stackPointerRegister, stackPointerRegister, -16);
++        m_assembler.stfd(dest, stackPointerRegister, 8);
++        m_assembler.stw(src, stackPointerRegister, 8);
++        m_assembler.lfd(dest, stackPointerRegister, 8);
++        m_assembler.addi(stackPointerRegister, stackPointerRegister, 16);
++    }
++
++    // int32 -> double without fcfid: (0x43300000 << 32 | (x ^ 0x80000000)) - (2^52 + 2^31).
++    void convertInt32ToDouble(RegisterID src, FPRegisterID dest)
++    {
++        m_assembler.stwu(stackPointerRegister, stackPointerRegister, -16);
++        m_assembler.xoris(immTempRegister, src, 0x8000);
++        m_assembler.stw(immTempRegister, stackPointerRegister, 12);
++        m_assembler.lis(immTempRegister, 0x4330);
++        m_assembler.stw(immTempRegister, stackPointerRegister, 8);
++        m_assembler.lfd(dest, stackPointerRegister, 8);
++        m_assembler.lis(immTempRegister, static_cast<int16_t>(0x8000));
++        m_assembler.stw(immTempRegister, stackPointerRegister, 12);
++        m_assembler.lfd(fpTempRegister, stackPointerRegister, 8);
++        m_assembler.fsub(dest, dest, fpTempRegister);
++        m_assembler.addi(stackPointerRegister, stackPointerRegister, 16);
++    }
++    void convertInt32ToDouble(TrustedImm32 imm, FPRegisterID dest)
++    {
++        moveImm(imm.m_value, dataTempRegister);
++        convertInt32ToDouble(dataTempRegister, dest);
++    }
++    void convertInt32ToDouble(Address address, FPRegisterID dest)
++    {
++        load32(address, dataTempRegister);
++        convertInt32ToDouble(dataTempRegister, dest);
++    }
++    void convertInt32ToDouble(AbsoluteAddress address, FPRegisterID dest)
++    {
++        load32(address.m_ptr, dataTempRegister);
++        convertInt32ToDouble(dataTempRegister, dest);
++    }
++    void convertUInt32ToDouble(RegisterID src, FPRegisterID dest, RegisterID)
++    {
++        m_assembler.stwu(stackPointerRegister, stackPointerRegister, -16);
++        m_assembler.stw(src, stackPointerRegister, 12);
++        m_assembler.lis(immTempRegister, 0x4330);
++        m_assembler.stw(immTempRegister, stackPointerRegister, 8);
++        m_assembler.lfd(dest, stackPointerRegister, 8);
++        m_assembler.li(immTempRegister, 0);
++        m_assembler.stw(immTempRegister, stackPointerRegister, 12);
++        m_assembler.lfd(fpTempRegister, stackPointerRegister, 8);
++        m_assembler.fsub(dest, dest, fpTempRegister);
++        m_assembler.addi(stackPointerRegister, stackPointerRegister, 16);
++    }
++    void convertUInt32ToDouble(RegisterID src, FPRegisterID dest) { convertUInt32ToDouble(src, dest, PPCRegisters::InvalidGPRReg); }
++
++    // No half-precision hardware; Float16Array accesses stay out of JIT code (supportsFloat16()).
++    template<typename A> void loadFloat16(A, FPRegisterID) { UNREACHABLE_FOR_PLATFORM(); }
++    template<typename A> void storeFloat16(FPRegisterID, A) { UNREACHABLE_FOR_PLATFORM(); }
++
++    void convertInt32ToFloat(RegisterID src, FPRegisterID dest)
++    {
++        convertInt32ToDouble(src, dest);
++        m_assembler.frsp(dest, dest);
++    }
++    void convertUInt32ToFloat(RegisterID src, FPRegisterID dest)
++    {
++        convertUInt32ToDouble(src, dest, PPCRegisters::InvalidGPRReg);
++        m_assembler.frsp(dest, dest);
++    }
++
++    // double -> int32, truncating (fctiwz saturates; JS callers check the range themselves).
++    void truncateDoubleToInt32(FPRegisterID src, RegisterID dest)
++    {
++        m_assembler.fctiwz(fpTempRegister, src);
++        m_assembler.stwu(stackPointerRegister, stackPointerRegister, -16);
++        m_assembler.stfd(fpTempRegister, stackPointerRegister, 8);
++        m_assembler.lwz(dest, stackPointerRegister, 12);
++        m_assembler.addi(stackPointerRegister, stackPointerRegister, 16);
++    }
++    void truncateFloatToInt32(FPRegisterID src, RegisterID dest) { truncateDoubleToInt32(src, dest); }
++
++    enum BranchTruncateType { BranchIfTruncateFailed, BranchIfTruncateSuccessful };
++    Jump branchTruncateDoubleToInt32(FPRegisterID src, RegisterID dest, BranchTruncateType branchType = BranchIfTruncateFailed)
++    {
++        // Succeeds when the result is not one of the saturated values.
++        truncateDoubleToInt32(src, dest);
++        moveImm(0x7fffffff, dataTempRegister);
++        m_assembler.cmpw(0, dest, dataTempRegister);
++        m_assembler.cror(PPCAssembler::crBit(0, PPCAssembler::SO), PPCAssembler::crBit(0, PPCAssembler::EQ), PPCAssembler::crBit(0, PPCAssembler::EQ));
++        m_assembler.addi(dataTempRegister, dataTempRegister, 1);   // 0x80000000
++        m_assembler.cmpw(1, dest, dataTempRegister);
++        m_assembler.cror(PPCAssembler::crBit(0, PPCAssembler::EQ), PPCAssembler::crBit(0, PPCAssembler::SO), PPCAssembler::crBit(1, PPCAssembler::EQ));
++        return makeBranchOnCR0(branchType == BranchIfTruncateFailed ? Equal : NotEqual);
++    }
++
++    // Converts, and branches if the double was not exactly an int32 (or was -0 / NaN).
++    void branchConvertDoubleToInt32(FPRegisterID src, RegisterID dest, JumpList& failureCases, FPRegisterID, bool negZeroCheck = true)
++    {
++        truncateDoubleToInt32(src, dest);
++        convertInt32ToDouble(dest, fpTempRegister2);
++        failureCases.append(branchDouble(DoubleNotEqualOrUnordered, src, fpTempRegister2));
++        if (negZeroCheck) {
++            Jump nonZero = branchTest32(NonZero, dest);
++            moveDoubleHiTo32(src, dataTempRegister);
++            failureCases.append(branchTest32(Signed, dataTempRegister));
++            nonZero.link(this);
++        }
++    }
++
++    Jump branchDouble(DoubleCondition cond, FPRegisterID left, FPRegisterID right)
++    {
++        m_assembler.fcmpu(0, left, right);
++        return makeFPBranch(cond);
++    }
++    Jump branchFloat(DoubleCondition cond, FPRegisterID left, FPRegisterID right) { return branchDouble(cond, left, right); }
++
++    Jump branchDoubleNonZero(FPRegisterID reg, FPRegisterID)
++    {
++        moveZeroToDouble(fpTempRegister2);
++        return branchDouble(DoubleNotEqualAndOrdered, reg, fpTempRegister2);
++    }
++    Jump branchDoubleZeroOrNaN(FPRegisterID reg, FPRegisterID)
++    {
++        moveZeroToDouble(fpTempRegister2);
++        return branchDouble(DoubleEqualOrUnordered, reg, fpTempRegister2);
++    }
++    Jump branchDoubleWithZero(DoubleCondition cond, FPRegisterID left)
++    {
++        moveZeroToDouble(fpTempRegister2);
++        return branchDouble(cond, left, fpTempRegister2);
++    }
++    Jump branchFloatWithZero(DoubleCondition cond, FPRegisterID left) { return branchDoubleWithZero(cond, left); }
++
++    void compareDouble(DoubleCondition cond, FPRegisterID left, FPRegisterID right, RegisterID dest)
++    {
++        move(TrustedImm32(0), dest);
++        Jump falseCase = branchDouble(invert(cond), left, right);
++        move(TrustedImm32(1), dest);
++        falseCase.link(this);
++    }
++    void compareFloat(DoubleCondition cond, FPRegisterID left, FPRegisterID right, RegisterID dest) { compareDouble(cond, left, right, dest); }
++
++    void moveDoubleConditionally32(RelationalCondition cond, RegisterID left, RegisterID right, FPRegisterID thenCase, FPRegisterID elseCase, FPRegisterID dest)
++    {
++        Jump isThen = branch32(cond, left, right);
++        moveDouble(elseCase, dest);
++        Jump done = jump();
++        isThen.link(this);
++        moveDouble(thenCase, dest);
++        done.link(this);
++    }
++    void moveDoubleConditionallyTest32(ResultCondition cond, RegisterID left, RegisterID right, FPRegisterID thenCase, FPRegisterID elseCase, FPRegisterID dest)
++    {
++        Jump isThen = branchTest32(cond, left, right);
++        moveDouble(elseCase, dest);
++        Jump done = jump();
++        isThen.link(this);
++        moveDouble(thenCase, dest);
++        done.link(this);
++    }
++
++    // Conditional moves on a double (or float: FPRs hold floats as doubles) comparison. No fsel
++    // tricks: fsel can't tell NaN apart, so these branch. Each path does a single move, so dest
++    // may alias either case.
++    void moveConditionallyDouble(DoubleCondition cond, FPRegisterID left, FPRegisterID right, RegisterID src, RegisterID dest)
++    {
++        Jump skip = branchDouble(invert(cond), left, right);
++        move(src, dest);
++        skip.link(this);
++    }
++    void moveConditionallyDouble(DoubleCondition cond, FPRegisterID left, FPRegisterID right, RegisterID thenCase, RegisterID elseCase, RegisterID dest)
++    {
++        Jump isThen = branchDouble(cond, left, right);
++        move(elseCase, dest);
++        Jump done = jump();
++        isThen.link(this);
++        move(thenCase, dest);
++        done.link(this);
++    }
++    void moveConditionallyFloat(DoubleCondition cond, FPRegisterID left, FPRegisterID right, RegisterID src, RegisterID dest) { moveConditionallyDouble(cond, left, right, src, dest); }
++    void moveConditionallyFloat(DoubleCondition cond, FPRegisterID left, FPRegisterID right, RegisterID thenCase, RegisterID elseCase, RegisterID dest) { moveConditionallyDouble(cond, left, right, thenCase, elseCase, dest); }
++    void moveDoubleConditionallyDouble(DoubleCondition cond, FPRegisterID left, FPRegisterID right, FPRegisterID thenCase, FPRegisterID elseCase, FPRegisterID dest)
++    {
++        Jump isThen = branchDouble(cond, left, right);
++        moveDouble(elseCase, dest);
++        Jump done = jump();
++        isThen.link(this);
++        moveDouble(thenCase, dest);
++        done.link(this);
++    }
++    void moveDoubleConditionallyFloat(DoubleCondition cond, FPRegisterID left, FPRegisterID right, FPRegisterID thenCase, FPRegisterID elseCase, FPRegisterID dest) { moveDoubleConditionallyDouble(cond, left, right, thenCase, elseCase, dest); }
++
++private:
++    static DoubleCondition invertDouble(DoubleCondition cond)
++    {
++        switch (cond) {
++        case DoubleEqualAndOrdered: return DoubleNotEqualOrUnordered;
++        case DoubleNotEqualAndOrdered: return DoubleEqualOrUnordered;
++        case DoubleGreaterThanAndOrdered: return DoubleLessThanOrEqualOrUnordered;
++        case DoubleGreaterThanOrEqualAndOrdered: return DoubleLessThanOrUnordered;
++        case DoubleLessThanAndOrdered: return DoubleGreaterThanOrEqualOrUnordered;
++        case DoubleLessThanOrEqualAndOrdered: return DoubleGreaterThanOrUnordered;
++        case DoubleEqualOrUnordered: return DoubleNotEqualAndOrdered;
++        case DoubleNotEqualOrUnordered: return DoubleEqualAndOrdered;
++        case DoubleGreaterThanOrUnordered: return DoubleLessThanOrEqualAndOrdered;
++        case DoubleGreaterThanOrEqualOrUnordered: return DoubleLessThanAndOrdered;
++        case DoubleLessThanOrUnordered: return DoubleGreaterThanOrEqualAndOrdered;
++        case DoubleLessThanOrEqualOrUnordered: return DoubleGreaterThanAndOrdered;
++        }
++        RELEASE_ASSERT_NOT_REACHED();
++        return DoubleEqualAndOrdered;
++    }
++
++public:
++    static DoubleCondition invert(DoubleCondition cond) { return invertDouble(cond); }
++
++private:
++    // After fcmpu cr0: LT, GT, EQ, SO (= unordered). Fold the condition into one bit and branch.
++    Jump makeFPBranch(DoubleCondition cond)
++    {
++        using A = PPCAssembler;
++        constexpr int lt = A::crBit(0, A::LT), gt = A::crBit(0, A::GT), eq = A::crBit(0, A::EQ), un = A::crBit(0, A::SO);
++        auto branchOn = [&](int bit, bool ifSet) {
++            return Jump(m_assembler.conditionalJumpPlaceholder(ifSet ? A::BranchIfTrue : A::BranchIfFalse, bit));
++        };
++        switch (cond) {
++        case DoubleEqualAndOrdered: return branchOn(eq, true);
++        case DoubleNotEqualAndOrdered: m_assembler.cror(un, lt, gt); return branchOn(un, true);
++        case DoubleGreaterThanAndOrdered: return branchOn(gt, true);
++        case DoubleGreaterThanOrEqualAndOrdered: m_assembler.cror(un, gt, eq); return branchOn(un, true);
++        case DoubleLessThanAndOrdered: return branchOn(lt, true);
++        case DoubleLessThanOrEqualAndOrdered: m_assembler.cror(un, lt, eq); return branchOn(un, true);
++        case DoubleEqualOrUnordered: m_assembler.cror(eq, eq, un); return branchOn(eq, true);
++        case DoubleNotEqualOrUnordered: return branchOn(eq, false);
++        case DoubleGreaterThanOrUnordered: m_assembler.cror(gt, gt, un); return branchOn(gt, true);
++        case DoubleGreaterThanOrEqualOrUnordered: return branchOn(lt, false);
++        case DoubleLessThanOrUnordered: m_assembler.cror(lt, lt, un); return branchOn(lt, true);
++        case DoubleLessThanOrEqualOrUnordered: return branchOn(gt, false);
++        }
++        RELEASE_ASSERT_NOT_REACHED();
++        return Jump();
++    }
++
++public:
++    // ------------------------------------------------------------------------------------
++    // Not available on 32-bit PowerPC (callers are 64-bit, Wasm or SIMD paths).
++    // ------------------------------------------------------------------------------------
++    void sqrtDouble(Address, FPRegisterID) { UNREACHABLE_FOR_PLATFORM(); }
++    void roundTowardNearestIntDouble(FPRegisterID, FPRegisterID) { UNREACHABLE_FOR_PLATFORM(); }
++    // No frin/friz/frip/frim before POWER5+ (supportsFloatingPointRounding() is false).
++    void floorDouble(FPRegisterID, FPRegisterID) { UNREACHABLE_FOR_PLATFORM(); }
++    void ceilDouble(FPRegisterID, FPRegisterID) { UNREACHABLE_FOR_PLATFORM(); }
++    void roundTowardZeroDouble(FPRegisterID, FPRegisterID) { UNREACHABLE_FOR_PLATFORM(); }
++    void floorFloat(FPRegisterID, FPRegisterID) { UNREACHABLE_FOR_PLATFORM(); }
++    void ceilFloat(FPRegisterID, FPRegisterID) { UNREACHABLE_FOR_PLATFORM(); }
++    void roundTowardZeroFloat(FPRegisterID, FPRegisterID) { UNREACHABLE_FOR_PLATFORM(); }
++    void convertDoubleToFloat16(FPRegisterID, FPRegisterID) { UNREACHABLE_FOR_PLATFORM(); }
++    void convertFloat16ToDouble(FPRegisterID, FPRegisterID) { UNREACHABLE_FOR_PLATFORM(); }
++    void countLeadingZeros64(RegisterID, RegisterID) { UNREACHABLE_FOR_PLATFORM(); }
++    void move64ToDouble(RegisterID, FPRegisterID) { UNREACHABLE_FOR_PLATFORM(); }
++    void move64ToDouble(TrustedImm64, FPRegisterID) { UNREACHABLE_FOR_PLATFORM(); }
++    void moveDoubleTo64(FPRegisterID, RegisterID) { UNREACHABLE_FOR_PLATFORM(); }
++    void moveVector(FPRegisterID, FPRegisterID) { UNREACHABLE_FOR_PLATFORM(); }
++    template<typename A> void loadVector(A, FPRegisterID) { UNREACHABLE_FOR_PLATFORM(); }
++    template<typename A> void storeVector(FPRegisterID, A) { UNREACHABLE_FOR_PLATFORM(); }
++    void countTrailingZeros64(RegisterID, RegisterID) { UNREACHABLE_FOR_PLATFORM(); }
++
++private:
++    void bitwiseWords(int offset, bool isAnd)
++    {
++        m_assembler.lwz(dataTempRegister, stackPointerRegister, offset);
++        m_assembler.lwz(addressTempRegister, stackPointerRegister, offset + 8);
++        if (isAnd)
++            m_assembler.and_(dataTempRegister, dataTempRegister, addressTempRegister);
++        else
++            m_assembler.or_(dataTempRegister, dataTempRegister, addressTempRegister);
++        m_assembler.stw(dataTempRegister, stackPointerRegister, offset);
++    }
++    void bitwiseDouble(FPRegisterID op1, FPRegisterID op2, FPRegisterID dest, bool isAnd)
++    {
++        // Frame: 0 back chain, 4 pad, 8..15 op1 (result), 16..23 op2, 24..31 pad.
++        m_assembler.stwu(stackPointerRegister, stackPointerRegister, -32);
++        m_assembler.stfd(op1, stackPointerRegister, 8);
++        m_assembler.stfd(op2, stackPointerRegister, 16);
++        bitwiseWords(8, isAnd);
++        bitwiseWords(12, isAnd);
++        m_assembler.lfd(dest, stackPointerRegister, 8);
++        m_assembler.addi(stackPointerRegister, stackPointerRegister, 32);
++    }
++    void bitwiseFloat(FPRegisterID op1, FPRegisterID op2, FPRegisterID dest, bool isAnd)
++    {
++        m_assembler.stwu(stackPointerRegister, stackPointerRegister, -32);
++        m_assembler.stfs(op1, stackPointerRegister, 8);
++        m_assembler.stfs(op2, stackPointerRegister, 16);
++        bitwiseWords(8, isAnd);
++        m_assembler.lfs(dest, stackPointerRegister, 8);
++        m_assembler.addi(stackPointerRegister, stackPointerRegister, 32);
++    }
++
++    void afterCall()
++    {
++        if (!m_swapResultWordsAfterNextCall)
++            return;
++        m_swapResultWordsAfterNextCall = false;
++        swap(PPCRegisters::r3, PPCRegisters::r4);
++    }
++
++    bool m_swapResultWordsAfterNextCall { false };
++
++protected:
++    friend class LinkBuffer;
++
++    template<PtrTag tag>
++    static void linkCall(void* code, Call call, CodePtr<tag> function)
++    {
++        if (call.isFlagSet(Call::Near)) {
++            if (call.isFlagSet(Call::Tail))
++                PPCAssembler::linkNearTailCall(code, call.m_label, function.taggedPtr());
++            else
++                PPCAssembler::linkNearCall(code, call.m_label, function.taggedPtr());
++        } else
++            PPCAssembler::linkCall(code, call.m_label, function.taggedPtr());
++    }
++};
++
++} // namespace JSC
++
++#endif // ENABLE(ASSEMBLER) && CPU(PPC)
+--- /dev/null
++++ b/Source/JavaScriptCore/assembler/MacroAssemblerPPC.cpp
+@@ -0,0 +1,44 @@
++/*
++ * Copyright (C) 2026 G4 Linux. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHORS ``AS IS'' AND ANY
++ * EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHORS OR
++ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
++ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
++ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
++ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
++ * OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#include "config.h"
++
++#if ENABLE(ASSEMBLER) && CPU(PPC)
++#include "MacroAssembler.h"
++
++#include "ProbeContext.h"
++
++namespace JSC {
++
++// The probe (a debugging aid that calls C++ with every register saved) needs a hand-written
++// trampoline; not written yet for PowerPC, so a probe stops at a trap.
++void MacroAssembler::probe(Probe::Function, void*)
++{
++    breakpoint();
++}
++
++} // namespace JSC
++
++#endif // ENABLE(ASSEMBLER) && CPU(PPC)
+--- a/Source/JavaScriptCore/assembler/MacroAssembler.h
++++ b/Source/JavaScriptCore/assembler/MacroAssembler.h
+@@ -53,6 +53,10 @@
+ #define TARGET_MACROASSEMBLER MacroAssemblerRISCV64
+ #include "MacroAssemblerRISCV64.h"
+ 
++#elif CPU(PPC)
++#define TARGET_MACROASSEMBLER MacroAssemblerPPC
++#include <JavaScriptCore/MacroAssemblerPPC.h>
++
+ #else
+ #error "The MacroAssembler is not supported on this platform."
+ #endif
+@@ -136,7 +140,7 @@
+     using MacroAssemblerBase::and32;
+     using MacroAssemblerBase::branchAdd32;
+     using MacroAssemblerBase::branchMul32;
+-#if CPU(ARM64) || CPU(ARM_THUMB2) || CPU(X86_64) || CPU(RISCV64)
++#if CPU(ARM64) || CPU(ARM_THUMB2) || CPU(X86_64) || CPU(RISCV64) || CPU(PPC)
+     using MacroAssemblerBase::branchPtr;
+ #endif
+ #if CPU(X86_64)
+@@ -154,7 +158,7 @@
+     using MacroAssemblerBase::urshift32;
+     using MacroAssemblerBase::xor32;
+ 
+-#if CPU(ARM64) || CPU(X86_64) || CPU(RISCV64) || CPU(ARM_THUMB2)
++#if CPU(ARM64) || CPU(X86_64) || CPU(RISCV64) || CPU(ARM_THUMB2) || CPU(PPC)
+     using MacroAssemblerBase::convertInt32ToDouble;
+ #endif
+ #if CPU(ARM64) || CPU(X86_64) || CPU(RISCV64)
+@@ -429,7 +433,7 @@
+         branchTestPtr(cond, reg).linkTo(target, this);
+     }
+ 
+-#if !CPU(ARM_THUMB2) && !CPU(ARM64)
++#if !CPU(ARM_THUMB2) && !CPU(ARM64) && !CPU(PPC)
+     PatchableJump patchableBranchPtr(RelationalCondition cond, Address left, TrustedImmPtr right = TrustedImmPtr(nullptr))
+     {
+         padBeforePatch();
+@@ -528,7 +532,7 @@
+     // consumes some register in some way.
+     void retVoid() { ret(); }
+     void ret32(RegisterID) { ret(); }
+-#if CPU(ARM_THUMB2)
++#if CPU(ARM_THUMB2) || CPU(PPC)
+     void ret64(RegisterID, RegisterID) { ret(); }
+ #else
+     void ret64(RegisterID) { ret(); }
+--- a/Source/JavaScriptCore/assembler/TargetAssemblerDefinitions.h
++++ b/Source/JavaScriptCore/assembler/TargetAssemblerDefinitions.h
+@@ -85,6 +85,9 @@
+ #elif CPU(RISCV64)
+ #define TARGET_ASSEMBLER RISCV64Assembler
+ 
++#elif CPU(PPC)
++#define TARGET_ASSEMBLER PPCAssembler
++
+ #else
+ #error "The MacroAssembler is not supported on this platform."
+ #endif
+--- a/Source/JavaScriptCore/assembler/RegisterInfo.h
++++ b/Source/JavaScriptCore/assembler/RegisterInfo.h
+@@ -53,6 +53,8 @@
+ #include <JavaScriptCore/ARMv7Registers.h>
+ #elif CPU(ARM64)
+ #include <JavaScriptCore/ARM64Registers.h>
++#elif CPU(PPC)
++#include <JavaScriptCore/PPCRegisters.h>
+ #else
+     UNREACHABLE_FOR_PLATFORM();
+ #endif
+--- a/Source/JavaScriptCore/assembler/ProbeContext.h
++++ b/Source/JavaScriptCore/assembler/ProbeContext.h
+@@ -142,6 +142,8 @@
+     return *reinterpret_cast<void**>(&gpr(ARMRegisters::pc));
+ #elif CPU(RISCV64)
+     return *reinterpret_cast<void**>(&spr(RISCV64Registers::pc));
++#elif CPU(PPC)
++    return *reinterpret_cast<void**>(&spr(PPCRegisters::pc));
+ #else
+ #error "Unsupported CPU"
+ #endif
+@@ -157,6 +159,8 @@
+     return *reinterpret_cast<void**>(&gpr(ARMRegisters::fp));
+ #elif CPU(RISCV64)
+     return *reinterpret_cast<void**>(&gpr(RISCV64Registers::fp));
++#elif CPU(PPC)
++    return *reinterpret_cast<void**>(&gpr(PPCRegisters::r31));
+ #else
+ #error "Unsupported CPU"
+ #endif
+@@ -172,6 +176,8 @@
+     return *reinterpret_cast<void**>(&gpr(ARMRegisters::sp));
+ #elif CPU(RISCV64)
+     return *reinterpret_cast<void**>(&gpr(RISCV64Registers::sp));
++#elif CPU(PPC)
++    return *reinterpret_cast<void**>(&gpr(PPCRegisters::sp));
+ #else
+ #error "Unsupported CPU"
+ #endif
+--- a/Source/JavaScriptCore/assembler/PerfLog.cpp
++++ b/Source/JavaScriptCore/assembler/PerfLog.cpp
+@@ -101,6 +101,8 @@
+ static constexpr uint32_t elfMachine = 0x28;
+ #elif CPU(RISCV64)
+ static constexpr uint32_t elfMachine = 0xF3;
++#elif CPU(PPC)
++static constexpr uint32_t elfMachine = 0x14; // EM_PPC
+ #endif
+ 
+ } // namespace Constants
+--- a/Source/JavaScriptCore/assembler/CPU.h
++++ b/Source/JavaScriptCore/assembler/CPU.h
+@@ -138,6 +138,15 @@
+ #endif
+ }
+ 
++constexpr bool isPPC()
++{
++#if CPU(PPC)
++    return true;
++#else
++    return false;
++#endif
++}
++
+ constexpr bool is64Bit()
+ {
+ #if USE(JSVALUE64)
+--- a/Source/JavaScriptCore/Sources.txt
++++ b/Source/JavaScriptCore/Sources.txt
+@@ -54,6 +54,7 @@
+ assembler/MacroAssembler.cpp
+ assembler/MacroAssemblerARM64.cpp @no-unify
+ assembler/MacroAssemblerARMv7.cpp @no-unify
++assembler/MacroAssemblerPPC.cpp @no-unify
+ assembler/MacroAssemblerCodeRef.cpp
+ assembler/MacroAssemblerPrinter.cpp
+ assembler/MacroAssemblerRISCV64.cpp @no-unify
+--- a/Source/JavaScriptCore/CMakeLists.txt
++++ b/Source/JavaScriptCore/CMakeLists.txt
+@@ -612,6 +612,8 @@
+     assembler/ARM64Registers.h
+     assembler/ARMv7Assembler.h
+     assembler/ARMv7Registers.h
++    assembler/PPCAssembler.h
++    assembler/PPCRegisters.h
+     assembler/AbortReason.h
+     assembler/AbstractMacroAssembler.h
+     assembler/AllowMacroScratchRegisterUsage.h
+@@ -628,6 +630,7 @@
+     assembler/MacroAssembler.h
+     assembler/MacroAssemblerARM64.h
+     assembler/MacroAssemblerARMv7.h
++    assembler/MacroAssemblerPPC.h
+     assembler/MacroAssemblerCodeRef.h
+     assembler/MacroAssemblerHelpers.h
+     assembler/MacroAssemblerX86_64.h
