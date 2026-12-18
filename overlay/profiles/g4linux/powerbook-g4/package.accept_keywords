@@ -48,16 +48,6 @@ media-libs/libresidfp ~ppc
 # Needed by the apps above (testing on ppc).
 dev-libs/yyjson ~ppc
 
-# VLC 3.0.24, the first VLC 3 with a Qt 6 interface, is only keyworded for
-# other architectures so far; its Qt 6 libraries are in ppc testing.
-dev-qt/qtbase ~ppc
-dev-qt/qtdeclarative ~ppc
-dev-qt/qtsvg ~ppc
-dev-qt/qtshadertools ~ppc
-dev-qt/qttools ~ppc
-dev-qt/qtimageformats ~ppc
-dev-qt/qtwayland ~ppc
-dev-qt/qttranslations ~ppc
 
 # WebKitGTK, the browser engine (see package.unmask).
 =net-libs/webkit-gtk-2.52.6* ~ppc
