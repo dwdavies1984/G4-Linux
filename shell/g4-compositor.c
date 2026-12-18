@@ -125,6 +125,8 @@ static int root_pw, root_ph;             /* its own size (not the screen's, as t
 static GLXPixmap root_glxpm;             /* (zero copy) the wallpaper's pixmap as root_tex */
 static Pixmap root_bound;                /* the pixmap root_glxpm is of */
 static int effects_light;                /* too little video memory for the kept pictures: see the budget */
+static unsigned int video_mb;             /* the card's video memory, as GL says (0: not said) */
+static GLint max_rect, max_vp[2];         /* the largest picture and drawing area the chip takes */
 static GLuint root_tex, shadow_tex[MAX_CORNER + 1], corner_tex[MAX_CORNER + 1];
 static int multitex;              /* a second texture unit: rounded corners are drawn smooth */
 static int root_full;
@@ -332,6 +334,38 @@ static void die(const char *why)
 {
 	fprintf(stderr, "g4-compositor: %s: the desktop is drawn without it\n", why);
 	exit(1);
+}
+
+/* What this screen allows, at its size now: 2 all the effects, 1 light ones, 0 none (X
+ * draws the desktop), and why. The whole screen, every display of it side by side, is one
+ * picture and one drawing area, so it must fit the chip's largest (2048 on the Radeon
+ * 7000 to 9200 and the GeForce2 to 4, the dual-display Power Macs' cards: two displays
+ * side by side are wider), and its buffers its video memory. The screen's size in bytes,
+ * S: the screen itself, the back buffer and the wallpaper, 3S; the windows on show, 2S
+ * more; the overview's kept pictures and the Spaces bar's, S more. Under 85% of the
+ * memory: all of it. Without the kept pictures: light (the overview drawn as it goes, the
+ * Spaces bar's desktops as plain tiles). Not even that: nothing is composited. (The Mac
+ * mini's Radeon 9200 has 32 MB: at 1920x1080, 3S alone is 24 MB; the 12-inch
+ * PowerBook's 32 MB at 1024x768 needs 18.) G4_EFFECTS_MEMORY=full, light or none says
+ * which, for tests. */
+static int screen_allows(const char **why)
+{
+	static char msg[160];
+	if ((max_rect && (sw > max_rect || sh > max_rect)) || (max_vp[0] && (sw > max_vp[0] || sh > max_vp[1]))) {
+		snprintf(msg, sizeof msg, "the screen, %dx%d, is larger than this chip can composite (%dx%d)",
+			 sw, sh, max_rect ? max_rect : max_vp[0], max_rect ? max_rect : max_vp[1]);
+		*why = msg;
+		return 0;
+	}
+	double S = (double)sw * sh * 4 / (1024 * 1024), full_mb = 6 * S, light_mb = 5 * S;
+	const char *want = getenv("G4_EFFECTS_MEMORY");
+	int mode = want ? (!strcmp(want, "none") ? 0 : !strcmp(want, "light") ? 1 : 2)
+		   : !video_mb || full_mb <= 0.85 * video_mb ? 2 : light_mb <= 0.85 * video_mb ? 1 : 0;
+	snprintf(msg, sizeof msg, "video memory: %u MB%s; the effects need %.0f MB (%.0f light): %s", video_mb,
+		 video_mb ? "" : " (not said)", full_mb, light_mb,
+		 mode == 2 ? "all of them" : mode == 1 ? "light: no kept pictures" : "too little to composite");
+	*why = msg;
+	return mode;
 }
 
 static int ignore_errors(Display *d, XErrorEvent *e) { (void)d; (void)e; return 0; }
@@ -3658,26 +3692,20 @@ int main(int argc, char **argv)
 		}
 	}
 	{
-		/* The effects as the card's video memory allows. The screen's size in bytes, S:
-		 * the screen itself, the back buffer and the wallpaper, 3S; the windows on show,
-		 * 2S more; the overview's kept pictures and the Spaces bar's, S more. Under 85% of
-		 * the memory: all of it. Without the kept pictures: light (the overview drawn as
-		 * it goes, the Spaces bar's desktops as plain tiles). Not even that: nothing is
-		 * composited, X draws the desktop. (The Mac mini's Radeon 9200 has 32 MB: at
-		 * 1920x1080, 3S alone is 24 MB; the 12-inch PowerBook's 32 MB at 1024x768
-		 * needs 18.) G4_EFFECTS_MEMORY=full, light or none says which, for tests. */
-		unsigned int mb = 0;
+		/* The effects as the chip and its video memory allow (screen_allows). */
 		typedef Bool (*QueryRenderer)(int attribute, unsigned int *value);
 		QueryRenderer q = glx && strstr(glx, "GLX_MESA_query_renderer") ?
 			(QueryRenderer)glXGetProcAddress((const GLubyte *)"glXQueryCurrentRendererIntegerMESA") : NULL;
-		if (q) q(0x8187 /* GLX_RENDERER_VIDEO_MEMORY_MESA */, &mb);
-		double S = (double)sw * sh * 4 / (1024 * 1024), full_mb = 6 * S, light_mb = 5 * S;
-		const char *want = getenv("G4_EFFECTS_MEMORY");
-		int mode = want ? (!strcmp(want, "none") ? 0 : !strcmp(want, "light") ? 1 : 2)
-			   : !mb || full_mb <= 0.85 * mb ? 2 : light_mb <= 0.85 * mb ? 1 : 0;
-		say("video memory: %u MB%s; the effects need %.0f MB (%.0f light): %s", mb, mb ? "" : " (not said)", full_mb, light_mb,
-		    mode == 2 ? "all of them" : mode == 1 ? "light: no kept pictures" : "too little to composite");
-		if (mode == 0) { XUngrabServer(dpy); die("too little video memory to composite this screen"); }
+		if (q) q(0x8187 /* GLX_RENDERER_VIDEO_MEMORY_MESA */, &video_mb);
+		glGetIntegerv(0x84F8 /* GL_MAX_RECTANGLE_TEXTURE_SIZE_ARB, _NV */, &max_rect);
+		glGetIntegerv(GL_MAX_VIEWPORT_DIMS, max_vp);
+		while (glGetError() != GL_NO_ERROR) ;
+		if (getenv("G4_CHIP_MAX"))   /* (for tests: a chip whose largest picture is this) */
+			max_rect = max_vp[0] = max_vp[1] = atoi(getenv("G4_CHIP_MAX"));
+		const char *why;
+		int mode = screen_allows(&why);
+		say("%s", why);
+		if (mode == 0) { XUngrabServer(dpy); die(max_rect && (sw > max_rect || sh > max_rect) ? why : "too little video memory to composite this screen"); }
 		effects_light = mode == 1;
 	}
 	say("renderer %s, OpenGL %s, buffer age %s, zero copy %s, kept screen %s", renderer, glGetString(GL_VERSION), buffer_age ? "yes" : "no", tfp ? "yes" : "no",
@@ -3762,6 +3790,16 @@ int main(int argc, char **argv)
 					 * a projector, Displays): everything kept at the old size goes. */
 					say("the screen is %dx%d now (it was %dx%d)", e.xconfigure.width, e.xconfigure.height, sw, sh);
 					sw = e.xconfigure.width; sh = e.xconfigure.height;
+					{
+						/* (A second display, or a larger one, can take the screen past
+						 * what the chip can composite: then X draws the desktop, and the
+						 * effects come back at the next login.) */
+						const char *why;
+						int mode = screen_allows(&why);
+						say("%s", why);
+						if (mode == 0) die(why);
+						effects_light = mode == 1;
+					}
 					/* (The overlay window follows the root, but GL's buffers may not: with
 					 * region copies only, software GL kept them at the old size, and at
 					 * 800x600 everything was drawn 168 pixels low. One whole swap has it

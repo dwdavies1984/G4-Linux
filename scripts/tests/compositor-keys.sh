@@ -8,7 +8,7 @@ cd "$(dirname "$0")/../.."
 SRC=${1:-shell/g4-compositor.c}
 T=$(mktemp -d /tmp/compositor-keys.XXXXXX); mkdir -p $T/home/.config/g4linux $T/wm; chmod 700 $T/home
 # (The compositor runs as a watchdog and its child: both go, by their path.)
-stop() { pkill -f "$T/g4-compositor" 2>/dev/null; for k in 1 2 3 4 5 6 7 8 9 10; do pgrep -f "$T/g4-compositor" >/dev/null || break; sleep 0.2; done; }
+stop() { pkill -f "$T/g4-compositor" 2>/dev/null; for k in $(seq 1 50); do pgrep -f "$T/g4-compositor" >/dev/null || break; sleep 0.2; done; }
 cleanup() { stop; kill $XT $WM 2>/dev/null; sleep 0.3; kill $X 2>/dev/null; wait 2>/dev/null; rm -rf $T; }
 trap cleanup EXIT
 sed 's/if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) {/if (0) {/' "$SRC" > $T/c.c
@@ -24,7 +24,13 @@ xterm -geometry 40x10+100+100 & XT=$!; sleep 1.5
 xdotool search --class xterm windowactivate 2>/dev/null; sleep 0.5
 fail=0
 start() {
-	stop; env "$@" $T/g4-compositor --debug 2>$T/comp.log & C=$!; sleep 1.5
+	# (On a busy VM the last one can still hold the screen a moment after it's gone: tried
+	# again, as compositor-rest.sh does.)
+	for try in 1 2 3; do
+		stop; env "$@" $T/g4-compositor --debug 2>$T/comp.log & C=$!; sleep 1.5
+		grep -q "another compositor" $T/comp.log || break
+		sleep 1
+	done
 	grep -q "renderer" $T/comp.log || { echo "   the compositor didn't start: $(tail -1 $T/comp.log)"; exit 2; }
 	grep "shortcuts" $T/comp.log | tail -1 | sed 's/^g4-compositor: /   /'
 }

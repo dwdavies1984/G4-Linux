@@ -11,7 +11,9 @@
 # to date (compositor-fade.sh); at rest nothing wakes, and a frame that never ends is still
 # ended by the watchdog (compositor-rest.sh); a wobbly window leaves nothing behind
 # (compositor-wobbly.sh); a dragged window is drawn where g4-wm says it's going
-# (_G4_MOVE_TO, compositor-moveto.sh). Frames keep coming with a refresh that never does
+# (_G4_MOVE_TO, compositor-moveto.sh); a screen larger than the chip can composite (two
+# displays side by side) isn't drawn as garbage (compositor-screen-limits.sh). Frames keep
+# coming with a refresh that never does
 # (G4_FAKE_DEAD_VBLANK=1). Exits 0 only if all pass.
 #   scripts/tests/compositor-gate.sh [COMPOSITOR.c]
 cd "$(dirname "$0")/../.."
@@ -23,6 +25,7 @@ run scripts/tests/compositor-lock.sh "$SRC" G4_PACE=33
 run scripts/tests/compositor-lock.sh "$SRC" BYPASS=1
 run scripts/tests/compositor-bypass.sh "$SRC"
 run scripts/tests/compositor-screensize.sh "$SRC"
+run scripts/tests/compositor-screen-limits.sh "$SRC"
 run scripts/tests/compositor-truth.sh "$SRC" G4_PACE=33
 run scripts/tests/compositor-truth.sh "$SRC" G4_PACE=150
 run scripts/tests/compositor-truth.sh "$SRC" G4_PACE=33 EFFECTS=1
