@@ -39,5 +39,6 @@ run scripts/tests/compositor-fade.sh "$SRC"
 run scripts/tests/compositor-rest.sh "$SRC"
 run scripts/tests/compositor-wobbly.sh "$SRC"
 run scripts/tests/compositor-moveto.sh "$SRC"
+run scripts/tests/compositor-glass.sh "$SRC"
 [ $fail = 0 ] && echo "GATE: passed" || echo "GATE: FAILED"
 exit $fail

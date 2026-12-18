@@ -11,7 +11,8 @@
  * soft shadows, windows that fade and grow in and out, the Genie into the Dock,
  * the desktop cube between workspaces, and (for fun) wobbly windows. Each can be
  * switched on or off in ~/.config/g4linux/effects (shadows=0 fade=1 genie=1 cube=1
- * wobbly=0, the defaults); SIGUSR1 reads it again. SIGUSR2 plays the cube by hand by itself (for films).
+ * wobbly=0, the defaults); SIGUSR1 reads it again. And glass: a program's sidebar or menu
+ * that asks for it (_G4_GLASS_REGION) has the desktop under it, frosted (glass=0 turns it off). SIGUSR2 plays the cube by hand by itself (for films).
  *
  * (Not texture-from-pixmap: sharing X's own buffers with a second GPU channel
  * deadlocked nouveau on the 12-inch's 32 MB GeForce FX Go5200. Textures the
@@ -39,6 +40,7 @@
 #include <X11/extensions/dpms.h>
 #include <X11/extensions/sync.h>
 #include <cairo.h>
+#include <stdint.h>
 #include <dirent.h>
 #include <math.h>
 #include <signal.h>
@@ -112,6 +114,7 @@ typedef struct Win {
 	int icon[4];               /* where the Genie goes: the Dock icon */
 	int wob, grab;
 	float px[NODES * NODES], py[NODES * NODES], vx[NODES * NODES], vy[NODES * NODES];
+	int glass[8][5], nglass;   /* its glass (_G4_GLASS_REGION): x y w h radius, in its picture */
 	struct Win *next;          /* bottom to top */
 } Win;
 
@@ -199,7 +202,7 @@ static PFNGLXRELEASETEXIMAGEEXTPROC release_tex;
 static double slow = 1;
 static int asleep;          /* the screen is off (DPMS): nothing is drawn, nothing waits for it */
 static volatile sig_atomic_t reread = 1;
-static struct { int shadows, fade, genie, cube, wobbly; } fx;
+static struct { int shadows, fade, genie, cube, wobbly, glass; } fx;
 static long cur_desktop = -1;
 static struct { int on, dir; long from, to; double t0; } cube;
 /* The cube turned by hand: Control and a drag on the desktop turns it any way. */
@@ -330,8 +333,11 @@ static void trace_cpu(double *xm, double *wmm, double *shm, double *mem, double 
 	last_x = x; last_wm = w; last_sh = h; last_me = m; last_all = a; last_io = io;
 }
 
+static Atom atom_glass;
+
 static void die(const char *why)
 {
+	if (dpy && atom_glass) { XDeleteProperty(dpy, root, atom_glass); XSync(dpy, False); }   /* (programs draw their glass solid again) */
 	fprintf(stderr, "g4-compositor: %s: the desktop is drawn without it\n", why);
 	exit(1);
 }
@@ -386,9 +392,11 @@ static double ease_out(double t) { t = clamp01(t); return 1 - (1 - t) * (1 - t) 
 
 /* ---- Settings ---- */
 
+static void glass_announce(void);
+
 static void read_effects(void)
 {
-	fx.fade = fx.genie = fx.cube = 1; fx.shadows = fx.wobbly = 0;   /* shadows off by default: cleaner, and less drawing */
+	fx.fade = fx.genie = fx.cube = fx.glass = 1; fx.shadows = fx.wobbly = 0;   /* shadows off by default: cleaner, and less drawing */
 	const char *home = getenv("HOME");
 	char path[512], line[128];
 	snprintf(path, sizeof path, "%s/.config/g4linux/effects", home ? home : "");
@@ -403,6 +411,7 @@ static void read_effects(void)
 			else if (!strcmp(line, "genie")) fx.genie = v;
 			else if (!strcmp(line, "cube")) fx.cube = v;
 			else if (!strcmp(line, "wobbly")) fx.wobbly = v;
+			else if (!strcmp(line, "glass")) fx.glass = v;
 		}
 		fclose(f);
 	}
@@ -410,7 +419,8 @@ static void read_effects(void)
 	snprintf(path, sizeof path, "%s/.config/g4linux/no-genie", home ? home : "");
 	if (access(path, F_OK) == 0) fx.genie = 0;
 	full_damage = dirty = 1;
-	say("effects: shadows %d fade %d genie %d cube %d wobbly %d", fx.shadows, fx.fade, fx.genie, fx.cube, fx.wobbly);
+	say("effects: shadows %d fade %d genie %d cube %d wobbly %d glass %d", fx.shadows, fx.fade, fx.genie, fx.cube, fx.wobbly, fx.glass);
+	glass_announce();
 	if (!use_boxes || getenv("G4_PACE")) say("damage: %s%s%s", use_boxes ? "separate boxes" : "one box (G4_BOXES=0)",
 						getenv("G4_PACE") ? ", frames paced at ms " : "", getenv("G4_PACE") ? getenv("G4_PACE") : "");
 }
@@ -837,6 +847,8 @@ static int picture(Win *w)
 	return 1;
 }
 
+static int frost_stale = 1;     /* the glass's frosted wallpaper is to be made again (glass_frost) */
+
 /* ---- The wallpaper (Esetroot's convention: _XROOTPMAP_ID) ---- */
 
 static void wallpaper(void)
@@ -853,6 +865,7 @@ static void wallpaper(void)
 	}
 	if (data) XFree(data);
 	bd_desk_ok = bd_bar_ok = 0;
+	frost_stale = 1;
 	full_damage = dirty = 1;
 }
 
@@ -996,6 +1009,7 @@ static GLuint corner_mask(int r)
 	return corner_tex[r];
 }
 
+
 /* ---- Drawing ---- */
 
 static void textured(GLuint tex)
@@ -1011,6 +1025,294 @@ static void quad(float x, float y, float w, float h, float u0, float v0, float u
 	glTexCoord2f(u1, v1); glVertex2f(x + w, y + h);
 	glTexCoord2f(u0, v1); glVertex2f(x, y + h);
 }
+
+/* ---- Glass ----
+ * A program's sidebar, or a menu, can be glass: it draws itself there see-through (a 32-bit
+ * window, the theme's tint), says where (_G4_GLASS_REGION on its own window: x y w h and a
+ * corner radius for each part, in its coordinates), and the desktop shows under it, frosted.
+ * The frost is the wallpaper, blurred, its colours a little stronger: made once for each
+ * wallpaper, at a quarter of the screen's size (it's blurred anyway: 192 KB of video memory
+ * at 1024x768), and drawn under the glass from where it is on the screen. So a glass window
+ * costs nothing more to move than any other. (Only the desktop shows through, not the
+ * windows behind: blurring them as they change is more than a G4 can do each frame.)
+ * Programs know there's glass from _G4_GLASS on the root window, set while it's on. */
+#define FROST_K 4          /* the frost's pixels, each FROST_K screen pixels square */
+#define FROST_R 6          /* its blur: three box blurs this wide each side (about 26 screen pixels) */
+#define FROST_SAT 1.4f     /* and its colours' strength, as the Mac's glass has them */
+/* Its brightness, kept within the look's own range: Light's glass stays light over a dark
+ * wallpaper (only its colour comes through), Dark's stays dark over a light one. So a menu
+ * never goes a dirty grey. (Brightness 0-255 becomes LO + K x it.) */
+#define FROST_LIGHT_LO 196
+#define FROST_LIGHT_K 0.23f
+#define FROST_DARK_LO 24
+#define FROST_DARK_K 0.30f
+static Atom atom_appearance;
+static Atom atom_glass_region;
+static GLuint frost_tex;
+static int frost_w, frost_h;
+static int x_servers_own(Window id);
+
+/* Dark (_G4_APPEARANCE "dark ..."), or Light. */
+static int glass_dark(void)
+{
+	Atom type; int fmt, dark = 0; unsigned long n = 0, after; unsigned char *data = NULL;
+	if (XGetWindowProperty(dpy, root, atom_appearance, 0, 4, False, AnyPropertyType, &type, &fmt, &n, &after, &data) == Success &&
+	    data && fmt == 8 && n >= 4)
+		dark = !strncmp((char *)data, "dark", 4);
+	if (data) XFree(data);
+	return dark;
+}
+
+/* Glass on or off for the programs: _G4_GLASS on the root window (as the effects say). */
+static void glass_announce(void)
+{
+	static int said = -1;
+	if (!atom_glass || said == fx.glass) return;
+	said = fx.glass;
+	if (fx.glass) {
+		long one = 1;
+		XChangeProperty(dpy, root, atom_glass, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&one, 1);
+	} else {
+		XDeleteProperty(dpy, root, atom_glass);
+	}
+	say("glass: %s", fx.glass ? "on (_G4_GLASS)" : "off");
+}
+
+/* Where a window's glass is, in its picture: from its own window, or (in g4-wm's frame) its
+ * program's, moved to where that sits in the frame. Never the lock screen's, nor X's own. */
+static void learn_glass(Win *w)
+{
+	int had = w->nglass;
+	w->nglass = 0;
+	if (!w->input_only && !w->lock_cover && !x_servers_own(w->id)) {
+		Window c = w->client ? w->client : w->id;
+		Atom type = None; int fmt = 0; unsigned long n = 0, after; unsigned char *data = NULL;
+		if (XGetWindowProperty(dpy, c, atom_glass_region, 0, 5 * 8, False, XA_CARDINAL, &type, &fmt, &n, &after, &data) == Success &&
+		    data && type == XA_CARDINAL && fmt == 32) {
+			int ox = w->bw, oy = w->bw, tw = w->w + 2 * w->bw, th = w->h + 2 * w->bw, ok = 1;
+			if (c != w->id) {
+				Window child; int cx = 0, cy = 0;
+				ok = XTranslateCoordinates(dpy, c, w->id, 0, 0, &cx, &cy, &child);
+				ox += cx; oy += cy;
+			}
+			long *v = (long *)data;
+			for (unsigned long i = 0; ok && i + 5 <= n && w->nglass < 8; i += 5) {
+				/* (A part at the very top of a framed program's window goes on up to the frame's
+				 * top: a sidebar the full height of the window, g4-wm's lights over it. Where the
+				 * frame has a title bar instead, that's opaque and drawn over the frost again.) */
+				int up = c != w->id && v[i + 1] == 0;
+				int x0 = MAX((int)v[i] + ox, 0), y0 = up ? 0 : MAX((int)v[i + 1] + oy, 0);
+				int x1 = MIN((int)(v[i] + v[i + 2]) + ox, tw), y1 = MIN((int)(v[i + 1] + v[i + 3]) + oy, th);
+				if (x1 <= x0 || y1 <= y0) continue;
+				int *g = w->glass[w->nglass++];
+				g[0] = x0; g[1] = y0; g[2] = x1 - x0; g[3] = y1 - y0;
+				g[4] = MAX(0, MIN((int)v[i + 4], MIN(x1 - x0, y1 - y0) / 2));
+			}
+		}
+		if (data) XFree(data);
+	}
+	if (had || w->nglass) { damage_win(w); dirty = 1; }
+}
+
+/* Its glass is drawn: glass is on, the frost made, and it's drawn plainly (not the Genie's
+ * or the jelly's mesh: those show what's behind, for the moment they last). */
+static int glass_here(Win *w)
+{
+	return fx.glass && frost_tex && w->nglass && !w->wob;
+}
+
+/* The frost made again, from the wallpaper (read once, a quarter at a time through the shared
+ * memory image, averaged into FROST_K-square cells as it comes). */
+static void glass_frost(void)
+{
+	double t0 = now();
+	frost_stale = 0;
+	int W = (sw + FROST_K - 1) / FROST_K, H = (sh + FROST_K - 1) / FROST_K;
+	unsigned int *sum = calloc((size_t)W * H * 4, sizeof *sum);
+	unsigned char *c = malloc((size_t)W * H * 3);
+	unsigned int *px = malloc((size_t)W * H * 4);
+	unsigned char *tmp = malloc((size_t)MAX(W, H));
+	if (!sum || !c || !px || !tmp) { free(sum); free(c); free(px); free(tmp); return; }
+	int pw = root_pixmap ? MIN(sw, root_pw) : 0, ph = root_pixmap ? MIN(sh, root_ph) : 0;
+	for (int top = 0; top < ph; top += shot24->height) {
+		int rows = MIN(shot24->height, ph - top), ow = shot24->width, oh = shot24->height;
+		shot24->width = pw; shot24->height = rows;
+		Bool ok = XShmGetImage(dpy, root_pixmap, shot24, 0, top, AllPlanes);
+		shot24->width = ow; shot24->height = oh;
+		if (!ok) break;
+		for (int y = 0; y < rows; y++) {
+			const uint32_t *row = (const uint32_t *)(void *)(shot24->data + (size_t)y * pw * 4);   /* (packed to the width asked for) */
+			unsigned int *cell = sum + (size_t)((top + y) / FROST_K) * W * 4;
+			for (int x = 0; x < pw; x++) {
+				uint32_t v = row[x];
+				unsigned int *s = cell + (x / FROST_K) * 4;
+				s[0] += v >> 16 & 255; s[1] += v >> 8 & 255; s[2] += v & 255; s[3]++;
+			}
+		}
+	}
+	for (int i = 0; i < W * H; i++) {
+		unsigned int *s = sum + 4 * i;
+		if (s[3]) { c[3 * i] = s[0] / s[3]; c[3 * i + 1] = s[1] / s[3]; c[3 * i + 2] = s[2] / s[3]; }
+		else { c[3 * i] = 31; c[3 * i + 1] = 36; c[3 * i + 2] = 51; }   /* (no wallpaper there: the plain desktop's colour) */
+	}
+	/* Three box blurs across and down: near enough a Gaussian. */
+	for (int pass = 0; pass < 3; pass++)
+		for (int ch = 0; ch < 3; ch++) {
+			for (int dir = 0; dir < 2; dir++) {
+				int n = dir ? H : W, lines = dir ? W : H, step = dir ? W * 3 : 3, along = dir ? 3 : W * 3;
+				for (int l = 0; l < lines; l++) {
+					unsigned char *p = c + (size_t)l * along + ch;
+					int acc = 0, r = FROST_R;
+					for (int i = -r; i <= r; i++) acc += p[MAX(0, MIN(i, n - 1)) * step];
+					for (int i = 0; i < n; i++) {
+						tmp[i] = (unsigned char)(acc / (2 * r + 1));
+						acc += p[MIN(i + r + 1, n - 1) * step] - p[MAX(i - r, 0) * step];
+					}
+					for (int i = 0; i < n; i++) p[i * step] = tmp[i];
+				}
+			}
+		}
+	int dark = glass_dark();
+	float lo = dark ? FROST_DARK_LO : FROST_LIGHT_LO, k = dark ? FROST_DARK_K : FROST_LIGHT_K;
+	for (int i = 0; i < W * H; i++) {
+		float r = c[3 * i], g = c[3 * i + 1], b = c[3 * i + 2], y = 0.299f * r + 0.587f * g + 0.114f * b, Y = lo + k * y;
+		int R = (int)(Y + (r - y) * FROST_SAT + 0.5f), G = (int)(Y + (g - y) * FROST_SAT + 0.5f), B = (int)(Y + (b - y) * FROST_SAT + 0.5f);
+		px[i] = 0xff000000u | (unsigned)MAX(0, MIN(R, 255)) << 16 | (unsigned)MAX(0, MIN(G, 255)) << 8 | (unsigned)MAX(0, MIN(B, 255));
+	}
+	if (frost_tex && (frost_w != W || frost_h != H)) { glDeleteTextures(1, &frost_tex); frost_tex = 0; }
+	if (!frost_tex) frost_tex = new_texture(W, H, 0);
+	frost_w = W; frost_h = H;
+	glBindTexture(GL_TEXTURE_RECTANGLE_ARB, frost_tex);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, W);
+	glTexSubImage2D(GL_TEXTURE_RECTANGLE_ARB, 0, 0, 0, W, H, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, px);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+	free(sum); free(c); free(px); free(tmp);
+	say("glass: the frost made from the wallpaper, %dx%d, %s, in %.0f ms", W, H, dark ? "Dark" : "Light", (now() - t0) * 1e3);
+}
+
+/* A part of the frost, where it is on the screen: a rectangle, or rounded (a menu). */
+static void frost_part(float x, float y, float w, float h, float r)
+{
+	const float k = 1.0f / FROST_K;
+	if (r < 1) {
+		glBegin(GL_QUADS); quad(x, y, w, h, x * k, y * k, (x + w) * k, (y + h) * k); glEnd();
+		return;
+	}
+	glBegin(GL_POLYGON);
+	for (int c = 0; c < 4; c++) {
+		float cx = c == 0 || c == 3 ? x + r : x + w - r, cy = c < 2 ? y + r : y + h - r;
+		for (int s = 0; s <= 6; s++) {
+			double a = M_PI + c * M_PI / 2 + s * M_PI / 12;
+			float vx = cx + r * (float)cos(a), vy = cy + r * (float)sin(a);
+			glTexCoord2f(vx * k, vy * k); glVertex2f(vx, vy);
+		}
+	}
+	glEnd();
+}
+
+/* A glass part less a window's rounded top corners (the squares R wide at its top left and
+ * right, in its picture's pixels): up to five rectangles, x y w h. Those corners are drawn
+ * through their masks instead (draw_frost_corners, draw_corners). */
+static int glass_pieces(const int *g, int R, int tw, float out[5][4])
+{
+	float in[4] = {g[0], g[1], g[2], g[3]}, cut[2][4] = {{0, 0, R, R}, {tw - R, 0, R, R}};
+	float a[5][4], b[5][4];
+	int na = 1;
+	memcpy(a[0], in, sizeof in);
+	for (int c = 0; c < 2 && R > 0; c++) {
+		int nb = 0;
+		const float *s = cut[c];
+		for (int i = 0; i < na; i++) {
+			const float *p = a[i];
+			float px1 = p[0] + p[2], py1 = p[1] + p[3], sx1 = s[0] + s[2], sy1 = s[1] + s[3];
+			if (px1 <= s[0] || sx1 <= p[0] || py1 <= s[1] || sy1 <= p[1]) { if (nb < 5) memcpy(b[nb++], p, sizeof b[0]); continue; }
+			/* (The square sits at the top: what's below it, and either side of it beside it.) */
+			if (py1 > sy1 && nb < 5) { b[nb][0] = p[0]; b[nb][1] = sy1; b[nb][2] = p[2]; b[nb][3] = py1 - sy1; nb++; }
+			float ty0 = MAX(p[1], s[1]), ty1 = MIN(py1, sy1);
+			if (p[0] < s[0] && nb < 5) { b[nb][0] = p[0]; b[nb][1] = ty0; b[nb][2] = s[0] - p[0]; b[nb][3] = ty1 - ty0; nb++; }
+			if (px1 > sx1 && nb < 5) { b[nb][0] = sx1; b[nb][1] = ty0; b[nb][2] = px1 - sx1; b[nb][3] = ty1 - ty0; nb++; }
+		}
+		memcpy(a, b, sizeof b);
+		na = nb;
+	}
+	memcpy(out, a, sizeof(float) * 4 * na);
+	return na;
+}
+
+/* The window's top corners (of radius R, in its picture) that are glass: a part that covers
+ * the corner's square, or all but a pixel or two of it (a frame's border beside the program). */
+static int glass_corner(Win *w, int R, int right)
+{
+	int cx = right ? w->tw - R : 0;
+	for (int i = 0; i < w->nglass; i++) {
+		int *g = w->glass[i];
+		if (g[0] <= cx + 2 && g[0] + g[2] >= cx + R - 2 && g[1] <= 0 && g[1] + g[3] >= R) return 1;
+	}
+	return 0;
+}
+
+/* The frost under a window's glass, drawn at (x, y), scaled, faded by alpha; R: its rounded
+ * top corners' radius (0: none), where the frost goes through the corner's mask. */
+static void draw_frost(Win *w, float x, float y, float scale, float alpha, int R)
+{
+	textured(frost_tex);
+	if (alpha < 0.999f) { glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); }
+	glColor4f(alpha * tint, alpha * tint, alpha * tint, alpha);
+	for (int i = 0; i < w->nglass; i++) {
+		int *g = w->glass[i];
+		float p[5][4];
+		int n = R ? glass_pieces(g, R, w->tw, p) : 0;
+		if (!R) frost_part(x + g[0] * scale, y + g[1] * scale, g[2] * scale, g[3] * scale, g[4] * scale);
+		for (int k = 0; k < n; k++) frost_part(x + p[k][0] * scale, y + p[k][1] * scale, p[k][2] * scale, p[k][3] * scale, 0);
+	}
+	if (R && (glass_corner(w, R, 0) || glass_corner(w, R, 1))) {
+		/* The frost times the corner's mask, over what's behind: none outside the curve. */
+		const float k = 1.0f / FROST_K, S = R * scale;
+		glActiveTexture(GL_TEXTURE1);
+		glEnable(GL_TEXTURE_RECTANGLE_ARB);
+		glBindTexture(GL_TEXTURE_RECTANGLE_ARB, corner_mask(R));
+		glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+		glActiveTexture(GL_TEXTURE0);
+		glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+		glBegin(GL_QUADS);
+		for (int right = 0; right < 2; right++) {
+			if (!glass_corner(w, R, right)) continue;
+			float cx = right ? x + w->tw * scale - S : x, m0 = right ? R : 0, m1 = right ? 0 : R;
+			glMultiTexCoord2f(GL_TEXTURE1, m0, 0); glTexCoord2f(cx * k, y * k); glVertex2f(cx, y);
+			glMultiTexCoord2f(GL_TEXTURE1, m1, 0); glTexCoord2f((cx + S) * k, y * k); glVertex2f(cx + S, y);
+			glMultiTexCoord2f(GL_TEXTURE1, m1, R); glTexCoord2f((cx + S) * k, (y + S) * k); glVertex2f(cx + S, y + S);
+			glMultiTexCoord2f(GL_TEXTURE1, m0, R); glTexCoord2f(cx * k, (y + S) * k); glVertex2f(cx, y + S);
+		}
+		glEnd();
+		glActiveTexture(GL_TEXTURE1);
+		glDisable(GL_TEXTURE_RECTANGLE_ARB);
+		glActiveTexture(GL_TEXTURE0);
+	}
+	glColor4f(1, 1, 1, 1);
+	glDisable(GL_BLEND);
+	glDisable(GL_TEXTURE_RECTANGLE_ARB);
+}
+
+/* A glass window's own picture again, just over its glass, see-through over the frost (less
+ * its rounded top corners: draw_corners draws those after). */
+static void draw_over_frost(Win *w, float x, float y, float scale, int R)
+{
+	textured(w->tex);
+	glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+	glColor4f(tint, tint, tint, 1);
+	glBegin(GL_QUADS);
+	for (int i = 0; i < w->nglass; i++) {
+		float p[5][4];
+		int n = glass_pieces(w->glass[i], R, w->tw, p);
+		for (int k = 0; k < n; k++)
+			quad(x + p[k][0] * scale, y + p[k][1] * scale, p[k][2] * scale, p[k][3] * scale, p[k][0], p[k][1], p[k][0] + p[k][2], p[k][1] + p[k][3]);
+	}
+	glEnd();
+	glColor4f(1, 1, 1, 1);
+	glDisable(GL_BLEND);
+	glDisable(GL_TEXTURE_RECTANGLE_ARB);
+}
+
 
 /* A window's shadow, around corners of radius r at the top and rb at the bottom: its
  * corner pieces reach the radius under the window, so its rounded corners have the
@@ -1091,9 +1393,17 @@ static void draw_at(Win *w, float x, float y, float scale, float alpha)
 {
 	float ww = w->tw * scale, hh = w->th * scale;
 	int r = corner_radius(w);
-	if (w->managed) draw_shadow(x, y, ww, hh, alpha, w->argb ? 0 : r, w->argb || w->top_only ? 0 : r);
+	/* Glass: a framed program's window is opaque but for its glass, so it's drawn as an
+	 * opaque one (no blending: half the cost on the GeForce FX), then the frost over its
+	 * glass and its picture again there, see-through. Anything else with glass (a menu),
+	 * or a window fading: the frost first, then the window over it as ever. */
+	int glass = glass_here(w), solid = glass && w->managed && alpha >= 0.999f;
+	int argb = w->argb && !(glass && w->managed);
+	if (w->managed) draw_shadow(x, y, ww, hh, alpha, argb ? 0 : r, argb || w->top_only ? 0 : r);
+	int R = r && w->top_only ? r : 0;     /* (g4-wm's top corners: the glass goes round them) */
+	if (glass && !solid) draw_frost(w, x, y, scale, alpha, R);
 	textured(w->tex);
-	int blend = w->argb || alpha < 0.999f;
+	int blend = (w->argb && !solid) || alpha < 0.999f;
 	if (blend) { glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); }
 	glColor4f(alpha * tint, alpha * tint, alpha * tint, alpha);
 	glBegin(GL_QUADS);
@@ -1119,6 +1429,14 @@ static void draw_at(Win *w, float x, float y, float scale, float alpha)
 		quad(x, y, ww, hh, 0, 0, w->tw, w->th);
 	}
 	glEnd();
+	if (solid) {
+		/* (Before the corners: they're drawn over the frost, through their masks.) */
+		glDisable(GL_TEXTURE_RECTANGLE_ARB);
+		draw_frost(w, x, y, scale, 1, R);
+		draw_over_frost(w, x, y, scale, R);
+		textured(w->tex);
+		glColor4f(alpha * tint, alpha * tint, alpha * tint, alpha);
+	}
 	if (r) draw_corners(w, x, y, ww, hh, scale, r);
 	glColor4f(1, 1, 1, 1);
 	if (blend || r) glDisable(GL_BLEND);
@@ -2798,6 +3116,10 @@ static void paint(void)
 		glXQueryDrawable(dpy, overlay, GLX_BACK_BUFFER_AGE_EXT, &a);
 		age = (int)a;
 	}
+	/* The frost, made again (a new wallpaper, or screen size) before the frame that shows it. */
+	if (fx.glass && frost_stale)
+		for (Win *w = wins; w; w = w->next)
+			if (w->nglass && (w->mapped || showing(w))) { glass_frost(); break; }   /* (mapped: about to show) */
 	/* Bring every picture up to date first. */
 	double tu = now();
 	for (Win *w = wins; w; w = w->next)
@@ -3099,6 +3421,7 @@ static void on_map(Win *w)
 		free_pixmap(w);
 	}
 	learn_client(w);
+	learn_glass(w);
 	int was_hidden = w->hide_at > 0;
 	w->hide_at = 0;
 	if (w->anim == A_MIN) {
@@ -3705,7 +4028,7 @@ int main(int argc, char **argv)
 		const char *why;
 		int mode = screen_allows(&why);
 		say("%s", why);
-		if (mode == 0) { XUngrabServer(dpy); die(max_rect && (sw > max_rect || sh > max_rect) ? why : "too little video memory to composite this screen"); }
+		if (mode == 0) { XUngrabServer(dpy); die((max_rect && (sw > max_rect || sh > max_rect)) || (max_vp[0] && (sw > max_vp[0] || sh > max_vp[1])) ? why : "too little video memory to composite this screen"); }
 		effects_light = mode == 1;
 	}
 	say("renderer %s, OpenGL %s, buffer age %s, zero copy %s, kept screen %s", renderer, glGetString(GL_VERSION), buffer_age ? "yes" : "no", tfp ? "yes" : "no",
@@ -3735,6 +4058,8 @@ int main(int argc, char **argv)
 	atom_opacity = XInternAtom(dpy, "_NET_WM_WINDOW_OPACITY", False);
 	atom_zoom = XInternAtom(dpy, "_G4_WINDOW_ZOOM", False);
 	atom_move_to = XInternAtom(dpy, "_G4_MOVE_TO", False);
+	atom_glass = XInternAtom(dpy, "_G4_GLASS", False);
+	atom_glass_region = XInternAtom(dpy, "_G4_GLASS_REGION", False);
 	read_keys();
 	XSelectInput(dpy, root, SubstructureNotifyMask | ExposureMask | StructureNotifyMask | PropertyChangeMask);
 	/* (The cube by hand's clicks are taken with the keys: read_keys, grab_cube.) */
@@ -3814,6 +4139,7 @@ int main(int argc, char **argv)
 					glOrtho(0, sw, sh, 0, -1, 1); glMatrixMode(GL_MODELVIEW);
 					root_unbind();
 					if (root_tex) { glDeleteTextures(1, &root_tex); root_tex = 0; root_full = 1; }
+					frost_stale = 1;
 					/* (The kept screen, made again at the new size: whole frames till then.) */
 					scene_ok = 0;
 					if (scene_fbo) {
@@ -3849,7 +4175,10 @@ int main(int argc, char **argv)
 					unlink_win(w); insert_above(w, e.xconfigure.above);
 					if (moved_ && !resized && w->mapped) { moved(w); w->moved_at = now(); }
 					if (resized) w->wob = 0;
+					if (resized && w->nglass) learn_glass(w);
 					damage_win(w);
+				} else if ((w = find_by_client(e.xconfigure.window)) && w->nglass) {
+					learn_glass(w);    /* (its program's window moved in the frame: its glass with it) */
 				}
 				break;
 			case CirculateNotify:
@@ -3864,6 +4193,7 @@ int main(int argc, char **argv)
 			case PropertyNotify:
 				if (e.xproperty.window == root) {
 					if (e.xproperty.atom == atom_rootpmap || e.xproperty.atom == atom_esetroot) { wallpaper(); under_ok = 0; }
+					else if (e.xproperty.atom == atom_appearance) { frost_stale = 1; full_damage = dirty = 1; }   /* (the frost is Light's or Dark's) */
 					else if (e.xproperty.atom == atom_cur_desktop) { desktop_changed(); direct_check = 1; under_ok = 0; }
 					else if (e.xproperty.atom == atom_active) direct_check = 1;
 					else if (e.xproperty.atom == atom_shortcuts) read_keys();   /* (g4-shell has read them again) */
@@ -3887,6 +4217,9 @@ int main(int argc, char **argv)
 					damage_look(w);      /* (where it was drawn, and where it will be) */
 					learn_look(w);
 					damage_look(w);
+				} else if (e.xproperty.atom == atom_glass_region &&
+					   ((w = find(e.xproperty.window)) || (w = find_by_client(e.xproperty.window)))) {
+					learn_glass(w);
 				} else if (e.xproperty.atom == atom_move_to && (w = find(e.xproperty.window))) {
 					learn_move(w);
 				} else if (e.xproperty.atom == atom_desk_icons &&
