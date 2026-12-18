@@ -117,7 +117,7 @@ Dylan wants G4 Linux 27 to look and work like macOS 10.15 Catalina, "a nice vers
 | Mail | done | apps/mail; WebKit only for HTML messages (ca6f7ec); passwords in the keychain. IMAP and SMTP (TLS), a light G4 Linux client: three panes, threads, search, attachments opened in our apps. |
 | Calendar and Contacts | done | apps/calendar, apps/contacts, apps/dav. Local, with CalDAV and CardDAV (iCloud, Fastmail, Google): month, week and day; people with pictures. |
 | Dashboard and Stickies | done | Today panel (apps/today) in place of Dashboard; apps/stickies. Widgets over a dimmed desktop on a key (clock, weather, calculator, dictionary, unit converter), and Stickies notes. |
-| Printing and Bluetooth | not in Tasman | Recommended out of Tasman (CUPS and BlueZ are large new stacks; the disc fits a CD): later, as App Store add-ons. Awaiting Dylan. CUPS with a Printers pane; Bluetooth (BlueZ) for mice, keyboards and headphones on PowerBooks that have it, with a menu-bar item. |
+| Printing and Bluetooth | in progress | Dylan (18 December): essential for a real OS, so both are in Tasman. Printing: CUPS with driverless printing (IPP Everywhere, AirPrint), rendering through MuPDF, a Printers & Scanners pane, File > Print in our apps. Bluetooth: BlueZ with bluez-alsa (ALSA, no sound server), a Bluetooth pane and menu-bar item, mice, keyboards and headphones. |
 
 ## 3. Polish what 2026.12.5 brought
 
