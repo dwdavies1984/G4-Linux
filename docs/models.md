@@ -391,7 +391,7 @@ effects when 6 screens' worth fits in 85% of video memory, light ones at 5, none
 
 | Chip (models) | Kernel driver | X driver | 3D | Effects at the built-in screen | Effects default: today, proposed |
 |---|---|---|---|---|---|
-| Rage 128 M3 (3,2) | offb today (aty128fb doesn't bind on 7.3.9: to-test 0015) | fbdev on /dev/fb0 | software only | none: 8 MB, and the compositor stops on a software renderer | off; stays off |
+| Rage 128 M3 (3,2) | offb today (aty128fb doesn't bind on 7.3.9; to-test 0015 fixes it, binds in QEMU) | fbdev on /dev/fb0 | software only | none: 8 MB, and the compositor stops on a software renderer | off; stays off |
 | Radeon M6 RV100 (3,3) | radeon | radeon, DRI2 | Mesa Amber r100 | none: 16 MB at 1152x768 | off; stays off |
 | Radeon 7500 RV200 (3,4) | radeon | radeon, DRI2 | Amber r100 | all (32 MB; needs 20) | off; off until a tester |
 | Radeon 9000 RV250 (3,5) | radeon | radeon, DRI2 | Amber r200 | all (32 MB; needs 25 at 1280x854) | off; off until a tester |
@@ -406,7 +406,10 @@ effects when 6 screens' worth fits in 85% of video memory, light ones at 5, none
   the way this file first said. aty128fb is built in, but on 7.3.9 it never binds to any
   Rage 128: it treats `pcim_request_region()`'s 0 (success) as a failure ("cannot reserve
   frame buffer memory"), so the Mac stays on Open Firmware's offb (the desktop-graphics
-  builder found it in QEMU's mac99 with a Rage 128 Pro; the fix is to-test 0015). X is on
+  builder found it in QEMU's mac99 with a Rage 128 Pro; the fix is to-test 0015, which
+  binds there: built as a module on the release kernel, it took over from offb, claimed
+  both BARs ("aty128fb FB" and "aty128fb MMIO" in /proc/iomem) and fb0 became "ATY Rage128"
+  at 1024x768; a real Rage 128 Mac still has to confirm it). X is on
   fbdev on /dev/fb0 either way (g4-graphics now sends an unbound Rage 128 there too);
   gpu_proven trusts only the GeForce FX, and g4-compositor exits on a software renderer
   ("no OpenGL hardware"). Until 0015, the 3,2 has no aty128fb backlight (its brightness
@@ -511,7 +514,8 @@ Per family, also:
   whether the CD started without the Open Firmware workaround.
 - **By graphics chip** (the desktop-graphics builder's list, minutes 2 to 4):
   - Rage 128: `/sys/class/graphics/fb0/name` "ATY Rage128" (with 0015), not "OFfb";
-    no "cannot reserve" in dmesg; `fbset -i` for the depth.
+    no "cannot reserve" in dmesg; `fbset -i` for the depth (the console at 8 bpp is
+    aty128fb's default, not a fault: X sets its own depth).
   - NV1x/NV2x: dmesg's "NVIDIA NV1x/NV2x" and DCB lines; `glxinfo -B` renderer
     "Mesa DRI nv11/nv17/nv25"; glxgears' gears red, green and blue, as with
     LIBGL_ALWAYS_SOFTWARE=1; both outputs on two-head cards (`xrandr`); the iMac G4's
