@@ -1,8 +1,9 @@
 /* g4-activity-altivec: how hard AltiVec is working, for Activity Monitor, from the G4's own
  * performance counters (perf events; Linux's arch/powerpc/perf/mpc7450-pmu.c).
  *
- * AltiVec's instructions are those its four units complete, each counted on its own
- * (MPC7450 events 8-11, which only PMC1, PMC2 and PMC4 can count):
+ * AltiVec's instructions are those its four units complete, each counted on its own; on
+ * the 7450 family (MPC7450 events 8-11, which only PMC1, PMC2 and PMC4 can count; the 7400
+ * and 7410's are in FAMILIES):
  *   0x008  VPU, permute            0x009  VFPU, floating point
  *   0x00a  VIU1, simple integer    0x00b  VIU2, complex integer
  * (Its loads and stores are the load/store unit's, and not among them. PMC3's event 10,
@@ -32,13 +33,17 @@
  *   ...                                             and a process's instructions: its own
  *   .                                               processes only)
  *
- * It says "no REASON" and exits 1 if there are no counters (not a 7450-family G4, or no
- * perf events). End of input ends it, and its counters with it: while Activity Monitor's
- * window is closed, nothing counts.
+ * It says "no REASON" and exits 1 if there are no counters: a processor whose events it
+ * doesn't know, or one Linux can't count on (the 7400 and 7410: see FAMILIES). End of
+ * input ends it, and its counters with it: while Activity Monitor's window is closed,
+ * nothing counts.
  *
  *   g4-activity-altivec --once SECONDS     count for SECONDS and print one answer (tests)
+ *   g4-activity-altivec --events           which family this processor is, and its events
  *   G4_ALTIVEC_TEST=software               (tests on a PC, unprivileged only: every event the
- *                                           kernel's task clock, any processor)
+ *                                           kernel's task clock, any processor; =nopmu: as if
+ *                                           Linux had no counters)
+ *   G4_ALTIVEC_TEST_PVR=800c               (tests, unprivileged only: as if this PVR's)
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -65,8 +70,34 @@
 #define MAX_THREADS 768         /* (own processes: five counters a thread) */
 
 enum { VPU, VFPU, VIU1, VIU2, N_UNITS, INSNS = N_UNITS, CYCLES, N_EV };
-static const uint64_t CONFIG[N_EV] = {0x008, 0x009, 0x00a, 0x00b, 0x002, 0x001};
+
+/* Each G4 family's events, by its PVR's version (/proc/cpuinfo's "(pvr VVVV RRRR)"): the
+ * units' (permute, float, simple integer, complex integer), instructions completed, cycles. */
+enum { FAMILY_NONE, FAMILY_7450, FAMILY_7400 };
+static const struct {
+	const char *name;
+	uint64_t config[N_EV];
+	int pin;                        /* instructions and cycles have counters of their own */
+	const char *no_driver;          /* what's said when Linux has no counters for it */
+} FAMILIES[] = {
+	[FAMILY_NONE] = {"none", {0}, 0, NULL},
+	/* 7450, 7455, 7447/7457, 7447A, 7448: events 8-11 on PMC1, 2 or 4; six counters. */
+	[FAMILY_7450] = {"7450", {0x008, 0x009, 0x00a, 0x00b, 0x002, 0x001}, 1,
+			 "Linux's counters for its processor aren't there"},
+	/* 7400 and 7410 (MPC7400 user's manual; Shark's 7400 tables): each unit's on its own
+	 * counter, event 7 of each: PMC1 VPU, PMC4 VFPU, PMC2 VSIU (simple), PMC3 VCIU
+	 * (complex), written as Linux writes a counter's own event, (PMC << 8) | event. Four
+	 * counters, all the units': instructions and cycles take turns with them. Linux has
+	 * no counter driver for this family (arch/powerpc/perf has the 7450's only), so these
+	 * count nothing until it has one: a Titanium PowerBook, an early Power Mac G4 or the
+	 * Cube would test them. */
+	[FAMILY_7400] = {"7400", {0x107, 0x407, 0x207, 0x307, 0x002, 0x001}, 0,
+			 "Linux has no counter driver for its processor, a 7400 or 7410, yet"},
+};
+static int family;
+static unsigned pvr;            /* its version, 0 if not known */
 static int software;            /* G4_ALTIVEC_TEST=software */
+static int no_pmu;              /* G4_ALTIVEC_TEST=nopmu: as if Linux had no counters (tests) */
 
 typedef struct {
 	uint64_t value, enabled, running;
@@ -104,8 +135,12 @@ static int open_event(int which, int pid, int cpu, int sample)
 	struct perf_event_attr a;
 	memset(&a, 0, sizeof a);
 	a.size = sizeof a;
+	if (no_pmu) {
+		errno = ENOENT;
+		return -1;
+	}
 	a.type = software ? PERF_TYPE_SOFTWARE : PERF_TYPE_RAW;
-	a.config = software ? PERF_COUNT_SW_TASK_CLOCK : CONFIG[which];
+	a.config = software ? PERF_COUNT_SW_TASK_CLOCK : FAMILIES[family].config[which];
 	a.exclude_hv = 1;
 	a.exclude_kernel = pid >= 0;    /* (a process's own: what anyone may count of theirs) */
 	a.read_format = PERF_FORMAT_TOTAL_TIME_ENABLED | PERF_FORMAT_TOTAL_TIME_RUNNING;
@@ -114,13 +149,13 @@ static int open_event(int which, int pid, int cpu, int sample)
 		a.sample_type = PERF_SAMPLE_TID | PERF_SAMPLE_PERIOD;
 		a.wakeup_events = 1u << 30;     /* (never woken: the rings are read when asked) */
 	}
-	a.pinned = pid < 0 && which >= N_UNITS;   /* (always counting: the units take turns around them) */
+	/* (Always counting where they have counters of their own: the units take turns around them.) */
+	a.pinned = pid < 0 && which >= N_UNITS && FAMILIES[family].pin;
 	return (int)syscall(SYS_perf_event_open, &a, pid, cpu, -1, PERF_FLAG_FD_CLOEXEC);
 }
 
-/* The raw codes are the 7450 family's (7447, 7447A, 7448, 7450, 7455, 7457): another
- * processor's would count something else. */
-static int is_7450_family(void)
+/* The processor's PVR version, from /proc/cpuinfo's "revision : 1.2 (pvr 8002 0102)". */
+static unsigned read_pvr(void)
 {
 	char buf[4096];
 	FILE *f = fopen("/proc/cpuinfo", "r");
@@ -129,17 +164,24 @@ static int is_7450_family(void)
 	size_t n = fread(buf, 1, sizeof buf - 1, f);
 	fclose(f);
 	buf[n] = 0;
-	for (char *l = buf; l && *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL) {
-		if (strncmp(l, "cpu", 3) || (l[3] != ' ' && l[3] != '\t'))
-			continue;
-		char *v = strchr(l, ':');
-		if (!v)
-			return 0;
-		while (*++v == ' ')
-			;
-		return !strncmp(v, "744", 3) || !strncmp(v, "745", 3);
+	const char *p = strstr(buf, "(pvr ");
+	return p ? (unsigned)strtoul(p + 5, NULL, 16) : 0;
+}
+
+static int family_of(unsigned version)
+{
+	switch (version) {
+	case 0x8000:            /* 7450 */
+	case 0x8001:            /* 7455 */
+	case 0x8002:            /* 7447, 7457 */
+	case 0x8003:            /* 7447A */
+	case 0x8004:            /* 7448 */
+		return FAMILY_7450;
+	case 0x000c:            /* 7400 */
+	case 0x800c:            /* 7410 */
+		return FAMILY_7400;
 	}
-	return 0;
+	return FAMILY_NONE;
 }
 
 static void close_all(void)
@@ -155,8 +197,8 @@ static void close_all(void)
 /* Every processor's counters; or, without the permission for that, none yet (own). */
 static const char *open_all(void)
 {
-	if (!software && !is_7450_family())
-		return "not a 7450-family G4";
+	if (!software && family == FAMILY_NONE)
+		return "its processor isn't a G4 whose counters this knows";
 	long n = sysconf(_SC_NPROCESSORS_ONLN);
 	n_cpus = n < 1 ? 1 : n > MAX_CPUS ? MAX_CPUS : (int)n;
 	page_size = sysconf(_SC_PAGESIZE);
@@ -172,7 +214,7 @@ static const char *open_all(void)
 					own = 1;
 					return NULL;
 				}
-				return errno == ENOENT || errno == EOPNOTSUPP || errno == ENODEV ? "this processor's counters aren't there"
+				return errno == ENOENT || errno == EOPNOTSUPP || errno == ENODEV ? FAMILIES[family].no_driver
 				       : strerror(errno);
 			}
 			if (e < N_UNITS) {
@@ -389,16 +431,30 @@ static void answer(void)
 
 int main(int argc, char **argv)
 {
-	int once = 0;
+	int once = 0, events = 0;
 	if (argc == 3 && !strcmp(argv[1], "--once"))
 		once = atoi(argv[2]);
+	else if (argc == 2 && !strcmp(argv[1], "--events"))
+		events = 1;
 	else if (argc != 1) {
-		fprintf(stderr, "usage: g4-activity-altivec [--once SECONDS]\n");
+		fprintf(stderr, "usage: g4-activity-altivec [--once SECONDS | --events]\n");
 		return 2;
 	}
 	/* (secure_getenv: never for a program that was given a privilege) */
 	const char *test = secure_getenv("G4_ALTIVEC_TEST");
 	software = test && !strcmp(test, "software");
+	no_pmu = test && !strcmp(test, "nopmu");
+	const char *forced = secure_getenv("G4_ALTIVEC_TEST_PVR");     /* (tests: "800c", a 7410) */
+	pvr = forced ? (unsigned)strtoul(forced, NULL, 16) : read_pvr();
+	family = family_of(pvr);
+	if (events) {
+		printf("pvr %04x: %s", pvr, FAMILIES[family].name);
+		for (int e = 0; family != FAMILY_NONE && e < N_EV; e++)
+			printf(" %s=0x%03llx", (const char *[]){"vpu", "vfpu", "viu1", "viu2", "insns", "cycles"}[e],
+			       (unsigned long long)FAMILIES[family].config[e]);
+		printf("%s\n", family == FAMILY_NONE ? "" : FAMILIES[family].pin ? " (insns, cycles pinned)" : " (all take turns)");
+		return 0;
+	}
 	for (int c = 0; c < MAX_CPUS; c++)
 		for (int e = 0; e < N_EV; e++)
 			cpus[c].fd[e] = -1;

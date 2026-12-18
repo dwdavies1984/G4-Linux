@@ -212,25 +212,37 @@ static const char *energy_saver_name(const char *mode)
  * processor's work was AltiVec, and (in the tooltip) how much of its instructions. */
 static void altivec_shown(Panel *p)
 {
-	gboolean on = sys.have_altivec;
-	if (gtk_widget_get_visible(p->graph2_box) != on) {
-		gtk_widget_set_size_request(gtk_widget_get_parent(p->graph), on ? 168 : 196, -1);
-		gtk_widget_set_visible(p->divider2, on);
-		gtk_widget_set_visible(p->graph2_box, on);
-		gtk_widget_set_visible(p->rows[ALTIVEC_ROW], on);
+	gboolean on = sys.have_altivec, none = !on && sys.altivec_why[0];
+	if (gtk_widget_get_visible(p->graph2_box) != (on || none)) {
+		gtk_widget_set_size_request(gtk_widget_get_parent(p->graph), on || none ? 168 : 196, -1);
+		gtk_widget_set_visible(p->divider2, on || none);
+		gtk_widget_set_visible(p->graph2_box, on || none);
+		gtk_widget_set_visible(p->rows[ALTIVEC_ROW], on || none);
 		GtkStyleContext *idle = gtk_widget_get_style_context(p->rows[ALTIVEC_ROW - 1]);
-		if (on)
+		if (on || none)
 			gtk_style_context_remove_class(idle, "last");
 		else
 			gtk_style_context_add_class(idle, "last");
 	}
-	if (!on)
+	GtkStyleContext *val = gtk_widget_get_style_context(p->vals[ALTIVEC_ROW]);
+	g_autofree char *tip = NULL;
+	if (none) {
+		/* A G4 whose counters can't be read (a 7400 or 7410, for one): said, not hidden. */
+		set(p, ALTIVEC_ROW, "%s", "Not available");
+		gtk_style_context_remove_class(val, "green");
+		gtk_style_context_add_class(val, "dim");
+		tip = g_strdup_printf("Not available on this G4: %c%s.", g_ascii_toupper(sys.altivec_why[0]), sys.altivec_why + 1);
+	} else if (on) {
+		set(p, ALTIVEC_ROW, "%.2f%%", sys.altivec);
+		gtk_style_context_remove_class(val, "dim");
+		gtk_style_context_add_class(val, "green");
+		tip = g_strdup_printf("The share of the processor's work that was AltiVec: %.1f%% of its "
+				      "instructions, %.1f million a second.%s", sys.altivec_share,
+				      sys.altivec_rate / 1e6, sys.altivec_own ? " Your own processes only: "
+				      "Activity Monitor's AltiVec helper hasn't its permission to count every process." : "");
+	} else {
 		return;
-	set(p, ALTIVEC_ROW, "%.2f%%", sys.altivec);
-	g_autofree char *tip = g_strdup_printf("The share of the processor's work that was AltiVec: %.1f%% of its "
-					       "instructions, %.1f million a second.%s", sys.altivec_share,
-					       sys.altivec_rate / 1e6, sys.altivec_own ? " Your own processes only: "
-					       "Activity Monitor's AltiVec helper hasn't its permission to count every process." : "");
+	}
 	gtk_widget_set_tooltip_text(p->rows[ALTIVEC_ROW], tip);
 	gtk_widget_set_tooltip_text(p->graph2_box, tip);
 }
@@ -418,6 +430,24 @@ static gboolean draw_graph(GtkWidget *w, cairo_t *cr, gpointer data)
 	double W = gtk_widget_get_allocated_width(w), H = gtk_widget_get_allocated_height(w);
 	switch (tab) {
 	case GRAPH_ALTIVEC:
+		if (!sys.have_altivec) {
+			/* (no counters on this G4: said in the graph's place) */
+			GdkRGBA c = {.5, .5, .53, 1};
+			gtk_style_context_lookup_color(gtk_widget_get_style_context(w), "g4_text_secondary", &c);
+			PangoLayout *l = pango_cairo_create_layout(cr);
+			PangoFontDescription *f = pango_font_description_from_string("Inter 9.5");
+			pango_layout_set_font_description(l, f);
+			pango_layout_set_alignment(l, PANGO_ALIGN_CENTER);
+			pango_layout_set_text(l, "Not available\non this G4", -1);
+			int tw, th;
+			pango_layout_get_pixel_size(l, &tw, &th);
+			gdk_cairo_set_source_rgba(cr, &c);
+			cairo_move_to(cr, (W - tw) / 2, (H - th) / 2);
+			pango_cairo_show_layout(cr, l);
+			pango_font_description_free(f);
+			g_object_unref(l);
+			break;
+		}
 		/* Of the whole processor, as the CPU load beside it: the part of it that was AltiVec. */
 		area(cr, W, H, H_ALTIVEC, N_H, 100, 0, .30, .76, .33);
 		break;
