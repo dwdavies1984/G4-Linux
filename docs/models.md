@@ -711,11 +711,22 @@ be heard in emulation; scripts/tests/sound-models.sh runs g4-sound on pretend Ma
 ### Installer naming
 
 Setup, the installer and models.txt name every G4 Mac (625893f: "Your iMac Is Ready", the
-mouse button on desktops). Corrections for models.txt from the kernel's table and Apple's
-specifications: PowerMac6,1 is the 17-inch 1 GHz iMac G4 of early 2003 (USB 1.1), and 6,3
-all three USB 2.0 iMac G4s (15", 17" and 20", late 2003); 6,4 is both the 2004 and the 2005
-eMac; 3,5 is both QuickSilvers (2001, 2002); 3,6 both Mirrored Drive Doors (2002, 2003);
-PowerMac5,2 isn't in the kernel's table (the Cube is 5,1) †.
+mouse button on desktops). Patch 76 put models.txt's years right, from the kernel's
+pmac_feature table (feature.c: the ids that exist) and EveryMac's model-identifier lists
+with Apple's own specifications and developer notes (the years):
+
+- PowerMac3,5 is both QuickSilvers (733/867 MHz and dual 800, 2001; 800/933 MHz and dual
+  1 GHz, 2002); PowerMac3,6 both Mirrored Drive Doors (2002, and the FireWire 800 models of
+  2003).
+- PowerMac5,1 is every Cube (450 and 500 MHz). PowerMac5,2 is in neither the kernel's
+  table nor EveryMac's list, so its row went.
+- PowerMac6,1 is the 17-inch 1 GHz iMac G4 of early 2003 ("17-inch"); PowerMac6,3 the USB
+  2.0 iMac G4s of late 2003 (15", 17" and 20": the size can't be told from the id; early
+  USB 2.0 15" and 17" units may still say 6,1, EveryMac notes).
+- PowerMac4,4 is the eMac of 2002 and 2003 (700 and 800 MHz, then 800 MHz and 1 GHz with
+  ATI graphics); PowerMac6,4 the USB 2.0 eMacs of 2004 (1.25 GHz) and 2005 (1.42 GHz).
+- Still †: PowerMac3,2, which the kernel names "PowerMac G4 AGP Graphics" but EveryMac
+  doesn't list.
 
 ## 11. The first G4s: processors, Titanium Wi-Fi and sound, the first 17-inch
 

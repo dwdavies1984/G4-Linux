@@ -23,16 +23,15 @@ PowerMac3,1|power-mac-g4|Power Mac G4|AGP Graphics, 1999
 PowerMac3,2|power-mac-g4|Power Mac G4|AGP Graphics, 2000
 PowerMac3,3|power-mac-g4|Power Mac G4|Gigabit Ethernet, 2000
 PowerMac3,4|power-mac-g4|Power Mac G4|Digital Audio, 2001
-PowerMac3,5|power-mac-g4|Power Mac G4|QuickSilver, 2001
-PowerMac3,6|power-mac-g4-mdd|Power Mac G4|Mirrored Drive Doors, 2002
+PowerMac3,5|power-mac-g4|Power Mac G4|QuickSilver, 2001-2002
+PowerMac3,6|power-mac-g4-mdd|Power Mac G4|Mirrored Drive Doors, 2002-2003
 PowerMac5,1|power-mac-g4-cube|Power Mac G4 Cube|2000
-PowerMac5,2|power-mac-g4-cube|Power Mac G4 Cube|2001
 PowerMac4,2|imac-g4|iMac G4|15-inch, 2002
 PowerMac4,5|imac-g4|iMac G4|17-inch, 2002
-PowerMac6,1|imac-g4|iMac G4|USB 2.0, 2003
-PowerMac6,3|imac-g4|iMac G4|20-inch, 2003
-PowerMac4,4|emac|eMac|2002
-PowerMac6,4|emac|eMac|USB 2.0, 2005
+PowerMac6,1|imac-g4|iMac G4|17-inch, 2003
+PowerMac6,3|imac-g4|iMac G4|USB 2.0, 2003
+PowerMac4,4|emac|eMac|2002-2003
+PowerMac6,4|emac|eMac|USB 2.0, 2004-2005
 RackMac1,1|xserve-g4|Xserve G4|2002
 RackMac1,2|xserve-g4|Xserve G4|Slot Load, 2003
 PowerMac10,1|mac-mini-g4|Mac mini G4|Early 2005
