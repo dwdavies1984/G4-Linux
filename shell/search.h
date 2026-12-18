@@ -1984,7 +1984,7 @@ static void search_toggle(void)
 	GdkScreen *s = gtk_widget_get_screen(sr.win);
 	if (gdk_screen_is_composited(s) && gdk_screen_get_rgba_visual(s))
 		gtk_widget_set_visual(sr.win, gdk_screen_get_rgba_visual(s));
-	gtk_window_move(GTK_WINDOW(sr.win), sr.x, sr.y);
+	gtk_window_move(GTK_WINDOW(sr.win), MX + sr.x, MY + sr.y);   /* (the main display) */
 	g_signal_connect(sr.win, "draw", G_CALLBACK(sr_win_draw), NULL);
 	g_signal_connect(sr.win, "key-press-event", G_CALLBACK(sr_key), NULL);
 	gtk_widget_add_events(sr.win, GDK_BUTTON_PRESS_MASK);

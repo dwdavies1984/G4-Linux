@@ -1405,7 +1405,7 @@ static void lp_shape(void)
 		GdkWindow *dw = gtk_widget_get_window(dock);
 		int x, y;
 		gdk_window_get_origin(dw, &x, &y);
-		GdkRectangle r = {x, y, gdk_window_get_width(dw), gdk_window_get_height(dw)};
+		GdkRectangle r = {x - MX, y - MY, gdk_window_get_width(dw), gdk_window_get_height(dw)};
 		int kind = gdk_screen_is_composited(gdk_screen_get_default()) ? ShapeInput : ShapeBounding;
 		cairo_region_t *bar = shape_region(GDK_WINDOW_XID(dw), kind, &r);
 		cairo_region_subtract(reg, bar);
@@ -1445,7 +1445,7 @@ static void launchpad_open(void)
 	lp.win = gtk_window_new(GTK_WINDOW_POPUP);
 	gtk_style_context_add_class(gtk_widget_get_style_context(lp.win), "g4-lp");
 	gtk_widget_set_app_paintable(lp.win, TRUE);
-	gtk_window_move(GTK_WINDOW(lp.win), 0, 0);
+	gtk_window_move(GTK_WINDOW(lp.win), MX, MY);     /* (the main display) */
 	gtk_window_set_default_size(GTK_WINDOW(lp.win), SW, SH);
 	gtk_widget_set_size_request(lp.win, SW, SH);
 	gtk_widget_add_events(lp.win, GDK_POINTER_MOTION_MASK | GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK |

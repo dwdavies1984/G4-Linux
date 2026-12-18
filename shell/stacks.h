@@ -876,9 +876,10 @@ static void sp_place(void)
 		grid_layout(ax, top);
 	gtk_widget_set_size_request(sp.win, sp.w, sp.h);
 	gtk_window_resize(GTK_WINDOW(sp.win), sp.w, sp.h);
-	gtk_window_move(GTK_WINDOW(sp.win), sp.x, sp.y);
+	/* (Over the Dock, on the main display: sp.x and sp.y count from its corner.) */
+	gtk_window_move(GTK_WINDOW(sp.win), MX + sp.x, MY + sp.y);
 	if (gtk_widget_get_realized(sp.win))
-		gdk_window_move_resize(gtk_widget_get_window(sp.win), sp.x, sp.y, sp.w, sp.h);
+		gdk_window_move_resize(gtk_widget_get_window(sp.win), MX + sp.x, MY + sp.y, sp.w, sp.h);
 	if (!sp_glass()) {
 		if (!gtk_widget_get_visible(sp.win)) {
 			g_clear_pointer(&sp.back, cairo_surface_destroy);

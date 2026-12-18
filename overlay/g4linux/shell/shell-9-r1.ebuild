@@ -32,6 +32,7 @@ DEPEND="
 	x11-libs/libXdamage
 	x11-libs/libXfixes
 	x11-libs/libXext
+	x11-libs/libXrandr
 	media-libs/libglvnd[X]
 	media-libs/alsa-lib
 "

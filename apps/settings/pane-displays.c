@@ -96,6 +96,30 @@ static int by_area(gconstpointer a, gconstpointer b)
 	return y[0] * y[1] - x[0] * x[1];
 }
 
+/* An all-in-one Mac's own screen, whose connector doesn't say it's built in as a laptop's
+ * LVDS does: the iMac G4's flat panel, on its digital output (DVI), and the eMac's tube,
+ * on its first VGA. The kind of Mac from Open Firmware's model and models.txt. */
+static const char *allinone_panel(void)
+{
+	static const char *prefix;
+	static gboolean read;
+	if (read)
+		return prefix;
+	read = TRUE;
+	g_autofree char *mf = sys_path("/proc/device-tree/model"), *model = NULL;
+	g_autofree char *tf = sys_path(DATA "/models.txt"), *table = NULL;
+	if (!g_file_get_contents(mf, &model, NULL, NULL) || !g_file_get_contents(tf, &table, NULL, NULL))
+		return NULL;
+	g_strstrip(model);
+	g_auto(GStrv) lines = g_strsplit(table, "\n", -1);
+	for (char **l = lines; *l && !prefix; l++) {
+		g_auto(GStrv) f = g_strsplit(*l, "|", 4);
+		if (g_strv_length(f) == 4 && !strcmp(f[0], model))
+			prefix = !strcmp(f[1], "imac-g4") ? "DVI" : !strcmp(f[1], "emac") ? "VGA" : NULL;
+	}
+	return prefix;
+}
+
 static void read_screens(gboolean probe)
 {
 	for (int i = 0; i < n_screens; i++)
@@ -142,6 +166,18 @@ static void read_screens(gboolean probe)
 		XRRFreeOutputInfo(o);
 	}
 	XRRFreeScreenResources(res);
+	/* (On an iMac G4 or an eMac nothing says "built in": the first of its panel's kind,
+	 * in the order the graphics driver gives its connectors, is.) */
+	gboolean have_builtin = FALSE;
+	for (int i = 0; i < n_screens; i++)
+		have_builtin |= screens[i].builtin;
+	const char *panel = have_builtin ? NULL : allinone_panel();
+	for (int i = 0; panel && i < n_screens; i++)
+		if (g_str_has_prefix(screens[i].name, panel)) {
+			screens[i].builtin = TRUE;
+			g_strlcpy(screens[i].label, "Built-in Display", sizeof screens[i].label);
+			break;
+		}
 	if (selected >= n_screens)
 		selected = 0;
 }

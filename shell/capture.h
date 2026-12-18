@@ -290,10 +290,13 @@ static void grab_release(void)
 /* ------------------------------------------------------------- Grabbing -- */
 
 /* What is on the screen in a rectangle: read straight from the X server (cairo uses
- * shared memory for it), so it is one copy, however busy the screen. */
+ * shared memory for it), so it is one copy, however busy the screen. (Screenshots, like
+ * everything of the shell's, are of the main display: x and y count from its corner.) */
 static cairo_surface_t *grab_screen(int x, int y, int w, int h)
 {
-	cairo_surface_t *src = cairo_xlib_surface_create(dpy, root, DefaultVisual(dpy, DefaultScreen(dpy)), SW, SH);
+	x += MX;
+	y += MY;
+	cairo_surface_t *src = cairo_xlib_surface_create(dpy, root, DefaultVisual(dpy, DefaultScreen(dpy)), RW, RH);
 	cairo_surface_t *img = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
 	cairo_t *cr = cairo_create(img);
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
@@ -353,7 +356,7 @@ static gboolean thumb_step(gpointer u)
 	(void)u;
 	int d = th.tx - th.x;
 	th.x += abs(d) <= 2 ? d : d * 2 / 7;
-	gtk_window_move(GTK_WINDOW(th.win), th.x, th.y);
+	gtk_window_move(GTK_WINDOW(th.win), MX + th.x, MY + th.y);
 	if (th.x != th.tx)
 		return G_SOURCE_CONTINUE;
 	th.anim = 0;
@@ -539,7 +542,7 @@ static void thumb_show(cairo_surface_t *shot, const char *file, gboolean video)
 	th.y = SH - th.h - 14;
 	if ((SW + dock_w) / 2 + 4 > th.tx)
 		th.y = SH - DOCK_H - DOCK_UP - th.h - 10;
-	gtk_window_move(GTK_WINDOW(th.win), th.x, th.y);
+	gtk_window_move(GTK_WINDOW(th.win), MX + th.x, MY + th.y);
 	gtk_widget_realize(th.win);
 	if (!gdk_screen_is_composited(s))
 		cut(gtk_widget_get_window(th.win), th.w, th.h, 7);
@@ -726,7 +729,7 @@ static void after_timer(int seconds, void (*fn)(gpointer), gpointer data)
 	if (gdk_screen_is_composited(s) && gdk_screen_get_rgba_visual(s))
 		gtk_widget_set_visual(cd.win, gdk_screen_get_rgba_visual(s));
 	gtk_window_set_default_size(GTK_WINDOW(cd.win), 120, 120);
-	gtk_window_move(GTK_WINDOW(cd.win), (SW - 120) / 2, (SH - 120) / 2);
+	gtk_window_move(GTK_WINDOW(cd.win), MX + (SW - 120) / 2, MY + (SH - 120) / 2);
 	g_signal_connect(cd.win, "draw", G_CALLBACK(cd_draw), NULL);
 	gtk_widget_realize(cd.win);
 	if (!gdk_screen_is_composited(s))
@@ -830,7 +833,8 @@ static GArray *windows_now(void)
 				continue;
 			if (has_atom(kids[i], "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DESKTOP") || own_tool(kids[i]))
 				continue;
-			PickWin p = {kids[i], {a.x, a.y, a.width + 2 * a.border_width, a.height + 2 * a.border_width}, NULL};
+			/* (As the main display has it: the picking window covers that.) */
+			PickWin p = {kids[i], {a.x - MX, a.y - MY, a.width + 2 * a.border_width, a.height + 2 * a.border_width}, NULL};
 			p.hit = shape_region(kids[i], ShapeInput, &p.r);
 			g_array_append_val(out, p);
 		}
@@ -1420,13 +1424,13 @@ static void pick_open(int mode, gboolean clip, cairo_surface_t *frozen, gboolean
 	int rx = 0, ry = 0, wx, wy;
 	unsigned int mask;
 	XQueryPointer(dpy, root, &rr, &cc, &rx, &ry, &wx, &wy, &mask);
-	pk.px = rx;
-	pk.py = ry;
+	pk.px = rx - MX;          /* (the picking window's own terms: it covers the main display) */
+	pk.py = ry - MY;
 	if (mode == PICK_WINDOW)
-		pk.hover = pick_window_at(rx, ry);
+		pk.hover = pick_window_at(pk.px, pk.py);
 
 	pk.win = gtk_window_new(GTK_WINDOW_POPUP);
-	gtk_window_move(GTK_WINDOW(pk.win), 0, 0);
+	gtk_window_move(GTK_WINDOW(pk.win), MX, MY);
 	gtk_window_set_default_size(GTK_WINDOW(pk.win), SW, SH);
 	gtk_widget_set_app_paintable(pk.win, TRUE);
 	gtk_widget_add_events(pk.win, GDK_POINTER_MOTION_MASK | GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK |
@@ -1676,9 +1680,9 @@ static void stopper_place(void)
 		int tx = 0, ty = 0, ox = 0, oy = 0;
 		gtk_widget_translate_coordinates(rec.menubar, top, 0, 0, &tx, &ty);
 		gdk_window_get_origin(gtk_widget_get_window(top), &ox, &oy);
-		right = ox + tx;
+		right = ox + tx - MX;
 	}
-	int x = CLAMP(right - w - 6, 4, SW - w - 4);
+	int x = MX + CLAMP(right - w - 6, 4, SW - w - 4);
 	if (w != stopper.w) {
 		stopper.w = w;
 		gtk_widget_set_size_request(stopper.win, w, PILL_H);
@@ -1686,7 +1690,7 @@ static void stopper_place(void)
 		if (gtk_widget_get_realized(stopper.win) && !gdk_screen_is_composited(gtk_widget_get_screen(stopper.win)))
 			cut(gtk_widget_get_window(stopper.win), w, PILL_H, PILL_H / 2);
 	}
-	gtk_window_move(GTK_WINDOW(stopper.win), x, (BAR - PILL_H) / 2);
+	gtk_window_move(GTK_WINDOW(stopper.win), x, MY + (BAR - PILL_H) / 2);
 	gtk_widget_queue_draw(stopper.win);
 }
 
@@ -2101,7 +2105,7 @@ static void rec_start_now(gpointer data)
 	g_ptr_array_add(a, g_strdup("-video_size"));
 	g_ptr_array_add(a, g_strdup_printf("%dx%d", w, h));
 	g_ptr_array_add(a, g_strdup("-i"));
-	g_ptr_array_add(a, g_strdup_printf("%s+%d,%d", DisplayString(dpy), x, y));
+	g_ptr_array_add(a, g_strdup_printf("%s+%d,%d", DisplayString(dpy), MX + x, MY + y));
 	if (mic) {
 		const char *m[] = {"-f", "alsa", "-thread_queue_size", "1024", "-sample_rate", "44100", "-channels", "2", "-i"};
 		for (guint i = 0; i < G_N_ELEMENTS(m); i++)
@@ -2566,7 +2570,7 @@ static void tb_place(void)
 	gtk_widget_set_size_request(tb.win, tb.width, TB_H);
 	gtk_window_resize(GTK_WINDOW(tb.win), tb.width, TB_H);
 	int y = SH - DOCK_H - DOCK_UP - TB_H - 18;
-	gtk_window_move(GTK_WINDOW(tb.win), (SW - tb.width) / 2, y);
+	gtk_window_move(GTK_WINDOW(tb.win), MX + (SW - tb.width) / 2, MY + y);
 	if (gtk_widget_get_realized(tb.win) && !gdk_screen_is_composited(gtk_widget_get_screen(tb.win)))
 		cut(gtk_widget_get_window(tb.win), tb.width, TB_H, 12);
 	gtk_widget_queue_draw(tb.win);
