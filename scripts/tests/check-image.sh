@@ -178,7 +178,14 @@ for p in $programs; do
   have_program "$p" || bad "program $p is missing"
 done
 for f in $files; do
-  [ -e "$IMG$f" ] || bad "missing $f"
+  # (A link is followed inside the image: /etc/runlevels/boot/g4-update-boot points at
+  # /etc/init.d/g4-update-boot, the image's, not this machine's.)
+  if [ -L "$IMG$f" ]; then
+    t="$(readlink "$IMG$f")"; case "$t" in /*) t="$IMG$t" ;; *) t="$(dirname "$IMG$f")/$t" ;; esac
+    [ -e "$t" ] || bad "missing $f (what its link points at)"
+  else
+    [ -e "$IMG$f" ] || bad "missing $f"
+  fi
 done
 
 size=$(sudo du -sm "$IMG" | cut -f1)
