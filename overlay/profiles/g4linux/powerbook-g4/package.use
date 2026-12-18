@@ -47,8 +47,6 @@ app-crypt/pinentry -gtk
 dev-vcs/git -rust -perforce -subversion -tk
 media-libs/libplacebo -shaderc opengl
 
-# VLC with its Qt 6 interface and Winamp-style skins; DVD menus, no encoders.
-
 # WebKitGTK for the GTK 3 browser: CPU rendering, no JIT (none exists for
 # 32-bit PowerPC), AVIF pictures (JPEG XL's library is broken on big-endian). Its sandbox
 # needs seccomp, which the PowerPC profile turns on in any case.
@@ -74,9 +72,6 @@ media-video/ffmpeg speex soxr openmpt gme dav1d opus vorbis theora webp libass
 # thumbnails: AVIF and HEIC (iPhone photos). Decoders only.
 media-libs/libavif gdk-pixbuf dav1d -aom -rav1e -svt-av1
 media-libs/libheif gdk-pixbuf de265 dav1d -aom -kvazaar -x265 -rav1e -svt-av1 -openh264
-# Torrents: qBittorrent, with its search tab; no web interface.
-net-p2p/qbittorrent gui dbus -webui
-# Qt programs (VLC, qBittorrent) draw like the GTK ones: GTK's colours, fonts and dialogs.
 # Claws Mail without the tray indicator (its library has no PowerPC keyword).
 mail-client/claws-mail -notification
 
