@@ -67,12 +67,6 @@ check_command() {
   done
 }
 
-WM="$IMG/etc/X11/WindowMaker"
-for f in WindowMaker WMState WMRootMenu WMWindowAttributes; do
-  [ -f "$WM/$f" ] || bad "missing $WM/$f"
-  # Window Maker rejects a whole settings file over one comment.
-  grep -qE '^[[:space:]]*(//|/\*)|[^:]//[^/]' "$WM/$f" 2>/dev/null && bad "$WM/$f has a comment: Window Maker would ignore the whole file"
-done
 DATA="$IMG/usr/share/g4linux"
 EDITION="$(cat "$IMG/etc/g4linux-edition" 2>/dev/null || echo personal)"
 
@@ -82,7 +76,14 @@ for dock in "$DATA/shell/dock.conf" "$DATA/live/dock.conf"; do
   [ -f "$dock" ] || { bad "missing ${dock#$IMG}"; continue; }
   while IFS= read -r cmd; do check_command "the Dock (${dock#$IMG})" "$cmd"; done < <(sed -n 's/^Exec=//p' "$dock")
   while IFS= read -r icon; do
-    [ -f "$DATA/icons/apps/$icon.png" ] || [ -f "$DATA/icons/mac/$icon.png" ] || bad "the Dock's icon $icon has no picture"
+    # (as the shell finds them, shell/g4-shell.c: a path; G4 Linux's Mac, Dock and own
+    # pictures, with or without "g4-"; an icon theme's; Launchpad's it draws itself)
+    s="${icon#g4-}"
+    case "$icon" in /*) [ -f "$IMG$icon" ] ;;
+      launchpad) true ;;
+      *) for d in mac dock apps; do [ -f "$DATA/icons/$d/$icon.png" ] || [ -f "$DATA/icons/$d/$s.png" ] && break; done ||
+         [ -n "$(find "$IMG/usr/share/icons" \( -name "$icon.png" -o -name "$icon.svg" \) -print -quit 2>/dev/null)" ] ;;
+    esac || bad "the Dock's icon $icon has no picture"
   done < <(sed -n 's/^Icon=//p' "$dock")
 done
 [ -f "$DATA/shell/menu.conf" ] || bad "missing /usr/share/g4linux/shell/menu.conf"
@@ -94,10 +95,6 @@ for f in "$IMG"/Applications/*.desktop "$IMG"/Applications/Utilities/*.desktop; 
   check_command "${f#$IMG}" "$(sed -n 's/^Exec=//p' "$f" | sed 's/ %[UFuf]//')"
 done
 
-# Menu entries in Window Maker's own menu: ("Label", EXEC, "command").
-while IFS= read -r cmd; do
-  check_command "Window Maker's menu" "$cmd"
-done < <(sed -n 's/.*EXEC, "\([^"]*\)".*/\1/p' "$WM/WMRootMenu")
 
 # Services in runlevels point at real init scripts.
 for link in "$IMG"/etc/runlevels/*/*; do
@@ -121,7 +118,7 @@ ls "$IMG"/var/db/pkg/x11-wm/windowmaker-* >/dev/null 2>&1 && bad "Window Maker (
 
 # The look, Software Update's key, the browser's post-quantum TLS.
 for f in /usr/share/g4linux/icons/menu-g4.png /usr/share/g4linux/welcome-g4.png /usr/share/g4linux/sounds/welcome.wav \
-         /usr/share/g4linux/wallpapers/mac-wallpapers.list /usr/share/themes/G4/gtk-3.0/gtk.css /usr/share/icons/G4/index.theme \
+         /usr/share/themes/G4/gtk-3.0/gtk.css /usr/share/icons/G4/index.theme \
          /usr/share/icons/G4-Own/index.theme /usr/share/icons/macOS/index.theme /usr/share/icons/default/index.theme \
          /etc/fonts/conf.d/11-g4-rendering.conf /etc/gnutls/config /usr/share/g4linux/keys/g4linux-release.gpg \
          /lib/firmware/radeon/R300_cp.bin /lib/firmware/rt2870.bin /usr/share/g4linux/models.txt; do
@@ -130,12 +127,27 @@ done
 ls "$IMG"/usr/share/g4linux/wallpapers/*.jpg >/dev/null 2>&1 || bad "there are no wallpapers"
 sudo test -r "$IMG/etc/portage/g4linux-gnupg/pubring.kbx" || bad "Software Update has no keyring for G4 Linux's signed packages"
 ls "$IMG"/etc/portage/g4linux-gnupg/S.* >/dev/null 2>&1 && bad "a gpg-agent's sockets were left in Software Update's keyring"
-if [ "$EDITION" = personal ]; then
-  [ -e "$IMG/lib/firmware/b43/ucode5.fw" ] || bad "the personal edition has no AirPort Extreme firmware"
-else
-  [ -e "$IMG/lib/firmware/b43/ucode5.fw" ] && bad "the public edition holds Broadcom's firmware"
+# The AirPort Extreme's firmware, active on both editions (b963fde: Wi-Fi never came up on
+# the public discs while it was switched off).
+[ -e "$IMG/lib/firmware/b43/ucode5.fw" ] || bad "no AirPort Extreme firmware in /lib/firmware/b43"
+if [ "$EDITION" != personal ]; then
   ls "$IMG"/var/cache/distfiles/g4-personal-* >/dev/null 2>&1 && bad "the public edition holds the personal extras' sources"
   ls "$IMG"/usr/share/fonts/apple-sf >/dev/null 2>&1 && bad "the public edition holds Apple's fonts"
+  # Nothing of the personal build's (the build root is one: g4linux/personal brings Apple's
+  # wallpapers, icons and fonts; the Mac Look, Apple's fonts and pictures fetched on a Mac).
+  for p in g4linux/personal g4linux/mac-look; do
+    installed_pvr "$IMG" "$p" >/dev/null && bad "the public edition holds $p"
+  done
+  for d in usr/share/icons/G4-Mac usr/share/g4linux/icons/mac usr/share/g4linux/icons/models \
+           usr/share/fonts/g4-mac-look etc/fonts/conf.d/90-g4-mac-fonts.conf; do
+    sudo test -e "$IMG/$d" && bad "the public edition holds /$d (the personal build's)"
+  done
+  # Every wallpaper is a package's own: none left from the personal build's, which put
+  # Apple's in the same folder as G4 Linux's.
+  owned="$(sudo cat "$IMG"/var/db/pkg/*/*/CONTENTS 2>/dev/null | awk '$1 == "obj" { print $2 }' | grep '^/usr/share/g4linux/wallpapers/' | sort -u)"
+  stray="$( (cd "$IMG" && sudo find usr/share/g4linux/wallpapers -type f 2>/dev/null) | sed 's|^|/|' | sort |
+            comm -23 - <(printf '%s\n' "$owned"))"
+  [ -z "$stray" ] || bad "the public edition holds wallpapers no package owns (the personal build's?): $(echo $stray | head -c 300)"
 fi
 
 # The kernel, its modules, and the programs that make G4 Linux what it is.
@@ -149,13 +161,13 @@ programs="g4-session g4-install g4-splash g4-get g4-run g4-update g4-wifi-firmwa
           g4-shell g4-login g4-welcome claude-g4 fastfetch g4-wm g4-dm startx xterm g4-terminal g4-files g4-text g4-pictures iwctl dhcpcd
           nft sudo grub-install grub-mkconfig parted hformat rsync dialog ntfs-3g udisksctl gcc openssl gpgv
           b43-fwcutter aplay curl"
-files="/etc/skel/.config/audacious/plugin-registry /etc/skel/.config/gtk-3.0/bookmarks"
+files="/etc/skel/.config/gtk-3.0/bookmarks"
 # Software Update's year's releases in place (docs/park/major-updates.md).
 files="$files /usr/libexec/g4linux/g4-major /usr/libexec/g4linux/g4-update-pick /usr/libexec/g4linux/g4-migrate
        /usr/libexec/g4linux/migrate-lib.sh /etc/init.d/g4-update-boot /etc/runlevels/boot/g4-update-boot
        /etc/grub.d/45_g4linux_update"
 if has_set apps; then
-  programs="$programs g4-music audacious mpv cmus weechat mupdf netsurf-gtk3 qjs qbittorrent"
+  programs="$programs g4-music mpv mupdf qjs"
 fi
 has_set media && programs="$programs vlc"
 if has_set web; then

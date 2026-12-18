@@ -18,7 +18,8 @@
 # it. The default is personal where personal/ exists:
 #   bin/forge image [--public|--personal]
 #
-# G4_PARTIAL=1 makes a test image from whatever is built so far.
+# G4_PARTIAL=1 makes a test image from whatever is built so far. G4_SKIP_OWN=1 skips
+# rebuilding G4 Linux's own packages (after a run that stopped later did it).
 # G4_SETS="g4linux/system g4linux/desktop" makes a smaller edition that
 # fits a CD; the rest then comes from the iMac with g4-get. From macOS:
 #   bin/forge run env G4_SETS="g4linux/system g4linux/desktop" forge/image.sh
@@ -73,9 +74,15 @@ for d in "$ROOT"/forge/portage/patches/*/*/; do
   newest="$(find "$d" -type f -printf '%T@\n' | sort -n | tail -n 1)"
   if [ "${newest%.*}" -gt "$built" ]; then own="$own =$p-$pvr"; fi
 done
+if [ "${G4_SKIP_OWN:-0}" = 1 ]; then
+  # (G4_SKIP_OWN=1: they were rebuilt from these same sources by a run that stopped
+  # later, so not again: an hour under emulation)
+  log "Not rebuilding (G4_SKIP_OWN=1):$(printf ' %s' $own | sed 's|g4linux/||g; s|sys-kernel/||')"
+else
 log "Rebuilding from the current sources:$(printf ' %s' $own | sed 's|g4linux/||g; s|sys-kernel/||')"
 in_chroot "$BR" "emerge --oneshot --usepkg=n --quiet-build=y --color=n $own" \
   > "$ROOT/out/logs/own-packages.log" 2>&1 || { echo "rebuilding them failed: see out/logs/own-packages.log" >&2; exit 1; }
+fi
 
 [ -f "$KOUT/release" ] || { echo "no kernel: run bin/forge kernel" >&2; exit 1; }
 release="$(cat "$KOUT/release")"
@@ -160,9 +167,65 @@ sudo truncate -s 0 "$IMG/var/lib/portage/world_sets" 2>/dev/null || true
 mkdir -p "$ROOT/out/logs"
 chroot_mount "$IMG"
 trap 'chroot_umount "$IMG"' EXIT
-log "Removing build-only packages (emerge --depclean, emulated: takes a while)"
-in_chroot "$IMG" "emerge --depclean --with-bdeps=n --color=n" > "$ROOT/out/logs/image-depclean.log" 2>&1 ||
-  { echo "depclean failed: see out/logs/image-depclean.log" >&2; exit 1; }
+# Each package removed runs its caches again (the icon theme's, the .desktop files',
+# MIME's, GSettings', the GIO and pixbuf modules'), under emulation, a minute or more
+# each: 484 removals took hours, most of it caches rebuilt to be rebuilt again. During
+# the removals they do nothing; after, the real ones run once.
+CACHE_TOOLS="gtk-update-icon-cache gtk4-update-icon-cache update-desktop-database update-mime-database glib-compile-schemas gio-querymodules gdk-pixbuf-query-loaders"
+caches_off() {
+  for t in $CACHE_TOOLS; do
+    [ -e "$IMG/usr/bin/$t" ] && [ ! -e "$IMG/usr/bin/.$t.real" ] || continue
+    sudo mv "$IMG/usr/bin/$t" "$IMG/usr/bin/.$t.real"
+    printf '#!/bin/sh\n# (image.sh: no caches while packages are removed; see caches_on)\nexit 0\n' | sudo tee "$IMG/usr/bin/$t" >/dev/null
+    sudo chmod 755 "$IMG/usr/bin/$t"
+  done
+}
+caches_on() {
+  for t in $CACHE_TOOLS; do
+    [ -e "$IMG/usr/bin/.$t.real" ] && sudo mv -f "$IMG/usr/bin/.$t.real" "$IMG/usr/bin/$t"
+  done
+  log "Bringing the caches up to date, once"
+  in_chroot "$IMG" 'for d in /usr/share/icons/*/; do [ -f "$d/index.theme" ] && gtk-update-icon-cache -qf "$d"; done
+    command -v update-desktop-database >/dev/null && update-desktop-database -q /usr/share/applications
+    command -v update-mime-database >/dev/null && update-mime-database /usr/share/mime
+    command -v glib-compile-schemas >/dev/null && glib-compile-schemas /usr/share/glib-2.0/schemas
+    for m in /usr/lib*/gio/modules; do [ -d "$m" ] && gio-querymodules "$m"; done
+    command -v gdk-pixbuf-query-loaders >/dev/null && gdk-pixbuf-query-loaders --update-cache
+    true' > "$ROOT/out/logs/image-caches.log" 2>&1 || { echo "the caches failed: see out/logs/image-caches.log" >&2; exit 1; }
+}
+caches_off
+# The depclean itself runs natively: Portage in the amd64 cross root (forge/distcc.sh's)
+# works on the image as ROOT, with its settings (PORTAGE_CONFIGROOT) and its repositories.
+# Emulated, each of ~480 removals took a minute (Portage and each package's pkg_prerm and
+# pkg_postrm under qemu): 8 hours. Natively, minutes. Portage wants the packages' install-
+# time dependencies (IDEPEND: eselect modules and the like) on the machine it runs on, so
+# they're installed in the cross root first.
+log "Removing build-only packages (emerge --depclean, natively in the cross root)"
+XM="$XR/mnt/g4img"
+chroot_mount "$XR"
+sudo mkdir -p "$XM" "$IMG/var/db/repos/g4linux"
+mountpoint -q "$XM" || sudo mount --bind "$IMG" "$XM"
+mountpoint -q "$XM/var/db/repos/g4linux" || sudo mount --bind "$ROOT/overlay" "$XM/var/db/repos/g4linux"
+idep="$(sudo sh -c "cat '$IMG'/var/db/pkg/*/*/IDEPEND 2>/dev/null" | tr ' ' '\n' | grep -E '^[a-z0-9-]+/' | sed 's/:.*//' | sort -u | tr '\n' ' ')"
+[ -z "$idep" ] || in_chroot "$XR" "emerge --oneshot --noreplace --quiet --color=n $idep" > "$ROOT/out/logs/image-depclean-idepend.log" 2>&1 ||
+  { sudo umount "$XM/var/db/repos/g4linux" "$XM"; echo "the cross root could not take the image's install-time dependencies: see out/logs/image-depclean-idepend.log" >&2; exit 1; }
+XREPOS='[DEFAULT]
+main-repo = gentoo
+[gentoo]
+location = /mnt/g4img/var/db/repos/gentoo
+[g4linux]
+location = /mnt/g4img/var/db/repos/g4linux'
+rc=0
+in_chroot "$XR" "export PORTAGE_REPOSITORIES='$XREPOS'; ROOT=/mnt/g4img PORTAGE_CONFIGROOT=/mnt/g4img emerge --depclean --with-bdeps=n --color=n" \
+  > "$ROOT/out/logs/image-depclean.log" 2>&1 || rc=$?
+sudo umount "$XM/var/db/repos/g4linux" "$XM"
+[ "$rc" = 0 ] || { caches_on; echo "depclean failed: see out/logs/image-depclean.log" >&2; exit 1; }
+# (The library search cache and environment, as the image's own tools write them: big-
+# endian, which a native ldconfig wouldn't.)
+in_chroot "$IMG" "env-update >/dev/null 2>&1; ldconfig" >/dev/null 2>&1 || true
+# (The Applications folder, kept in step by a Portage hook after each removal (/etc/portage/
+# bashrc: g4-applications-sync), which runs only on the machine itself, not for a ROOT: once.)
+in_chroot "$IMG" "[ -x /usr/libexec/g4linux/g4-applications-sync ] && /usr/libexec/g4linux/g4-applications-sync" >/dev/null 2>&1 || true
 grep -E '^Number removed' "$ROOT/out/logs/image-depclean.log" | sed 's/^/   /' || true
 # This release's kernel only. The build root keeps the kernels before it, side by side,
 # for its own updates (each 20 MB on the disc: 2026.12.5 carried three).
@@ -173,6 +236,7 @@ for d in "$IMG"/var/db/pkg/sys-kernel/g4linux-kernel-*; do
     { echo "could not remove ${d##*/} from the image" >&2; exit 1; }
   echo "   removed ${d##*/} (not this release's kernel)"
 done
+caches_on
 # Games and office programs are App Store downloads, never on the disc. The build
 # root holds them (that is where the App Store's packages are made), so depclean
 # must have taken them all: one left behind means a list above asks for it.
@@ -190,7 +254,9 @@ if [ "$EDITION" = public ]; then
   # packages go: an empty folder gives nothing away, so it goes too. Anything in one is
   # still refused below.
   for d in usr/share/fonts/apple-sf usr/share/icons/G4-Mac usr/share/g4linux/icons/mac usr/share/fonts/g4-mac-look; do
-    if sudo test -d "$IMG/$d"; then sudo find "$IMG/$d" -depth -type d -empty -delete; fi
+    # (an icon theme's icon-theme.cache is generated, owned by no package: it stays when
+    # the icons go)
+    if sudo test -d "$IMG/$d"; then sudo rm -f "$IMG/$d/icon-theme.cache"; sudo find "$IMG/$d" -depth -type d -empty -delete; fi
   done
   for d in usr/share/fonts/apple-sf usr/share/icons/G4-Mac usr/share/g4linux/icons/mac \
            usr/share/fonts/g4-mac-look var/lib/g4linux/mac-look.files; do
@@ -201,9 +267,14 @@ if [ "$EDITION" = public ]; then
   done
   # (An "if", not "&&": under set -e and pipefail a last name rightly absent
   # would otherwise end the script without a word.)
-  grep -v '^#' "$ROOT/branding/art/wallpapers/mac-wallpapers.list" | cut -d'|' -f1 | while read -r w; do
-    if sudo test -e "$IMG/usr/share/g4linux/wallpapers/$w.jpg"; then echo "/usr/share/g4linux/wallpapers/$w.jpg"; fi
-  done > "$ROOT/out/logs/public-check.txt"
+  # (Apple's wallpapers by their list, where there still is one; scripts/tests/check-image.sh
+  # also refuses any wallpaper no package owns, which catches them without it.)
+  : > "$ROOT/out/logs/public-check.txt"
+  if [ -f "$ROOT/branding/art/wallpapers/mac-wallpapers.list" ]; then
+    grep -v '^#' "$ROOT/branding/art/wallpapers/mac-wallpapers.list" | cut -d'|' -f1 | while read -r w; do
+      if sudo test -e "$IMG/usr/share/g4linux/wallpapers/$w.jpg"; then echo "/usr/share/g4linux/wallpapers/$w.jpg"; fi
+    done > "$ROOT/out/logs/public-check.txt"
+  fi
   [ -s "$ROOT/out/logs/public-check.txt" ] && left="$left (Apple's wallpapers: out/logs/public-check.txt)"
   [ -z "$left" ] || { echo "the public image still holds:$left" >&2; exit 1; }
   log "Public edition: nothing personal in it"
