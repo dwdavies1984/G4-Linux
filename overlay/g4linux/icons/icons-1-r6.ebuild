@@ -341,6 +341,14 @@ src_install() {
 			g4_symbolic_pngs "${ctx}" "${ws}/${name}/${size}" "${size}"
 		done
 	done
+	# At 2x, its NAME@2x/SIZE folders are links to the NAME/SIZE ones (whose SVGs draw at any
+	# scale), so the SIZE-pixel glyphs just made there would be taken for 2x pictures and drawn
+	# at half size (a 2x screen's sidebars and buttons; the launch page's 2x screenshots): those
+	# folders out of its list (ScaledDirectories), and 2x draws the glyphs from their SVGs.
+	for size in ${SYMBOLIC_SIZES}; do
+		sed -i -e "/^ScaledDirectories=/{s|,[a-z]*@2x/${size}\b||g;s|=[a-z]*@2x/${size},|=|}" "${ws}/index.theme" || die
+		grep -E "^ScaledDirectories=.*@2x/${size}(,|$)" "${ws}/index.theme" && die "WhiteSur's ${size}-pixel 2x folders are still listed"
+	done
 	# Its icon cache made again, with the new folders (install.sh made one before them, and
 	# GTK goes by the cache: what isn't in it isn't looked for).
 	gtk-update-icon-cache -q -f -t "${ws}" || die
