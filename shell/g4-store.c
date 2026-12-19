@@ -209,6 +209,13 @@ static void load_store(void)
 			app_free(a);
 			continue;
 		}
+		/* Not yet tried on a real G4 (and perhaps not built yet): the website's copy leaves
+		 * these out, and so does the copy that comes with the system. G4_STORE_UNTESTED=1
+		 * shows them, for testing. */
+		if (g_key_file_get_boolean(k, *g, "untested", NULL) && !g_getenv("G4_STORE_UNTESTED")) {
+			app_free(a);
+			continue;
+		}
 		if (a->package)
 			g_ptr_array_add(apps, a);
 		else
