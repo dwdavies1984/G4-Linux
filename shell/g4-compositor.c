@@ -3198,6 +3198,82 @@ static void draw_scene(double t)
 	}
 }
 
+static void damage_drawn(Win *w, int x, int y, int width, int height);
+
+/* A window's program has drawn in it (its DamageNotify): where, into the frame's boxes. */
+static void on_damage(XDamageNotifyEvent *d)
+{
+	Win *dw = find(d->drawable);
+	if (dw && dw->direct) {     /* (X draws it: nothing for us to do) */
+		XDamageSubtract(dpy, d->damage, None, None);
+		return;
+	}
+	/* A held window's program drawing its own window (most of it): its new
+	 * picture is ready a moment later. */
+	Win *held = NULL;
+	for (Win *w = wins; w && !held; w = w->next)
+		if (w->hold_damage && w->hold_damage == d->damage) held = w;
+	if (held) {
+		/* (A program draws in pieces, the sidebar, the toolbar, the rest: counted together.) */
+		held->hold_drawn += (long)d->area.width * d->area.height;
+		if ((held->hold_until > 0 || held->first_until > 0) && !held->drawn_at &&
+		    2 * held->hold_drawn >= (long)held->hold_cw * held->hold_ch)
+			held->drawn_at = now();
+		XDamageSubtract(dpy, d->damage, None, None);
+		return;
+	}
+	if (dw) dw->rebind = 1;     /* (its picture to be attached again: see paint) */
+	/* Another workspace's (parked, its program still drawing): its picture
+	 * kept up to date, but nothing on this screen changed. */
+	int away = dw && dw->managed && !here(dw);
+	if (dw && !away) under_changed(dw);
+	if (dw && dw->is_desk) bd_desk_ok = 0;      /* (Files' icons: in the overview's backdrop) */
+	/* (Without a frame to tell apart: most of the window, its pieces counted together.) */
+	if (dw && dw->hold_until > 0 && !dw->drawn_at && !dw->hold_damage &&
+	    2 * (dw->hold_drawn += (long)d->area.width * d->area.height) >= (long)dw->tw * dw->th)
+		dw->drawn_at = now();
+	if (dw && dw->pending) {
+		/* (Subtract sets its region to the parts: merge them into what's pending.) */
+		static XserverRegion parts;
+		if (!parts) parts = XFixesCreateRegion(dpy, NULL, 0);
+		XDamageSubtract(dpy, d->damage, None, parts);
+		XFixesUnionRegion(dpy, dw->pending, dw->pending, parts);
+		dw->dmg = 1;
+		/* (Where it was drawn; all of it while an effect, the jelly or a zoom draws it
+		 * elsewhere than its place.) */
+		if (away) ;
+		else if (dw->anim || dw->wob || dw->zoom != 1.0f)
+			damage_drawn(dw, dw->x, dw->y, dw->w + 2 * dw->bw, dw->h + 2 * dw->bw);
+		else
+			damage_drawn(dw, dw->x + dw->bw + d->area.x, dw->y + dw->bw + d->area.y, d->area.width, d->area.height);
+	} else {
+		XDamageSubtract(dpy, d->damage, None, None);
+	}
+	/* (Another workspace's drawing: its picture is attached again at the next
+	 * frame there is, the cube's or the overview's; none needed for it.) */
+	if (!away) dirty = 1;
+}
+
+/* A window's picture attached as its texture again (zero copy). */
+static void attach_picture(Win *w)
+{
+	double b0 = tracing ? now() : 0;
+	glBindTexture(GL_TEXTURE_RECTANGLE_ARB, w->tex);
+	if (w->attached) release_tex(dpy, w->glxpm, GLX_FRONT_LEFT_EXT);
+	bind_tex(dpy, w->glxpm, GLX_FRONT_LEFT_EXT, NULL);
+	w->attached = 1;
+	w->rebind = 0;
+	if (tracing) {
+		double b = now() - b0;
+		bind_s += b;
+		if (b > 0.002) trace("bound %lx %dx%d: %.1f ms", w->id, w->tw, w->th, b * 1e3);
+	}
+	glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+}
+
+static int late_damage;     /* (this frame: damage taken in after its pictures were attached) */
+
 static void paint(void)
 {
 	double t = now();
@@ -3232,20 +3308,29 @@ static void paint(void)
 	if (tfp)
 		for (Win *w = wins; w; w = w->next)
 			if (bound(w) && (w->rebind || !w->attached || rebind_all)) {
-				double b0 = tracing ? now() : 0;
-				glBindTexture(GL_TEXTURE_RECTANGLE_ARB, w->tex);
-				if (w->attached && !rebind_all) release_tex(dpy, w->glxpm, GLX_FRONT_LEFT_EXT);
-				bind_tex(dpy, w->glxpm, GLX_FRONT_LEFT_EXT, NULL);
-				w->attached = 1;
-				w->rebind = 0;
-				if (tracing) {
-					double b = now() - b0;
-					bind_s += b;
-					if (b > 0.002) trace("bound %lx %dx%d: %.1f ms", w->id, w->tw, w->th, b * 1e3);
-				}
-				glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-				glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+				if (rebind_all) w->attached = 0;     /* (released after each frame: see below) */
+				attach_picture(w);
 			}
+
+	/* Damage reported while the pictures were attached: into this frame, not the next.
+	 * Each attach waits for the X server (Mesa's XSync), which meanwhile carries on with
+	 * what programs have sent it: a list scrolled by copying (GTK) sends the copy, then
+	 * the strip it paints, and the strip's damage used to come a frame after the copy's,
+	 * two frames a step on the 12-inch PowerBook. Those windows' pictures are attached
+	 * again, and no more is waited for. (G4_NO_LATE_DAMAGE=1: off.) */
+	static int late_off = -1;
+	if (late_off < 0) late_off = getenv("G4_NO_LATE_DAMAGE") != NULL;
+	late_damage = 0;
+	if (tfp && !late_off) {
+		XEvent le;
+		while (XCheckTypedEvent(dpy, damage_event + XDamageNotify, &le)) {
+			on_damage((XDamageNotifyEvent *)&le);
+			late_damage++;
+		}
+		if (late_damage)
+			for (Win *w = wins; w; w = w->next)
+				if (bound(w) && w->rebind) attach_picture(w);
+	}
 
 	int all = full_damage || animating(t) || age <= 0 || age > ring_n + 1 || age > 3;
 	if (subcopy) {
@@ -3399,10 +3484,10 @@ static void paint(void)
 		double xm, wmm, shm, mem, allm, iom;
 		trace_cpu(&xm, &wmm, &shm, &mem, &allm, &iom);
 		int bw = all ? sw : sc[2] - sc[0], bh = all ? sh : sc[3] - sc[1];
-		trace("frame: gap %.0f ms, pictures %.1f, binding %.1f, drawing %.1f, showing %.1f, %dx%d%s in %d%s; "
+		trace("frame: gap %.0f ms, pictures %.1f, binding %.1f, drawing %.1f, showing %.1f, %dx%d%s in %d%s%s; "
 		      "processor since: X %.1f, g4-wm %.1f, g4-shell %.1f, this %.1f, all %.0f; disk wait %.0f",
 		      last_frame ? (t - last_frame) * 1e3 : 0, (td - tu) * 1e3, bind_s * 1e3, (ts - td - bind_s) * 1e3,
-		      (now() - ts) * 1e3, bw, bh, all ? " (all)" : "", all ? 1 : MAX(nbox, 1), only_boxes ? " (top window only)" : "", xm, wmm, shm, mem, allm, iom);
+		      (now() - ts) * 1e3, bw, bh, all ? " (all)" : "", all ? 1 : MAX(nbox, 1), only_boxes ? " (top window only)" : "", late_damage ? " (late damage)" : "", xm, wmm, shm, mem, allm, iom);
 		last_frame = t;
 	}
 	if (debug) {
@@ -4466,56 +4551,7 @@ int main(int argc, char **argv)
 						damage_win(w);
 					}
 				} else if (e.type == damage_event + XDamageNotify) {
-					XDamageNotifyEvent *d = (XDamageNotifyEvent *)&e;
-					Win *dw = find(d->drawable);
-					if (dw && dw->direct) {     /* (X draws it: nothing for us to do) */
-						XDamageSubtract(dpy, d->damage, None, None);
-						continue;
-					}
-					/* A held window's program drawing its own window (most of it): its new
-					 * picture is ready a moment later. */
-					Win *held = NULL;
-					for (Win *w = wins; w && !held; w = w->next)
-						if (w->hold_damage && w->hold_damage == d->damage) held = w;
-					if (held) {
-						/* (A program draws in pieces, the sidebar, the toolbar, the rest: counted together.) */
-						held->hold_drawn += (long)d->area.width * d->area.height;
-						if ((held->hold_until > 0 || held->first_until > 0) && !held->drawn_at &&
-						    2 * held->hold_drawn >= (long)held->hold_cw * held->hold_ch)
-							held->drawn_at = now();
-						XDamageSubtract(dpy, d->damage, None, None);
-						continue;
-					}
-					if (dw) dw->rebind = 1;     /* (its picture to be attached again: see paint) */
-					/* Another workspace's (parked, its program still drawing): its picture
-					 * kept up to date, but nothing on this screen changed. */
-					int away = dw && dw->managed && !here(dw);
-					if (dw && !away) under_changed(dw);
-					if (dw && dw->is_desk) bd_desk_ok = 0;      /* (Files' icons: in the overview's backdrop) */
-					/* (Without a frame to tell apart: most of the window, its pieces counted together.) */
-					if (dw && dw->hold_until > 0 && !dw->drawn_at && !dw->hold_damage &&
-					    2 * (dw->hold_drawn += (long)d->area.width * d->area.height) >= (long)dw->tw * dw->th)
-						dw->drawn_at = now();
-					if (dw && dw->pending) {
-						/* (Subtract sets its region to the parts: merge them into what's pending.) */
-						static XserverRegion parts;
-						if (!parts) parts = XFixesCreateRegion(dpy, NULL, 0);
-						XDamageSubtract(dpy, d->damage, None, parts);
-						XFixesUnionRegion(dpy, dw->pending, dw->pending, parts);
-						dw->dmg = 1;
-						/* (Where it was drawn; all of it while an effect, the jelly or a zoom draws it
-						 * elsewhere than its place.) */
-						if (away) ;
-						else if (dw->anim || dw->wob || dw->zoom != 1.0f)
-							damage_drawn(dw, dw->x, dw->y, dw->w + 2 * dw->bw, dw->h + 2 * dw->bw);
-						else
-							damage_drawn(dw, dw->x + dw->bw + d->area.x, dw->y + dw->bw + d->area.y, d->area.width, d->area.height);
-					} else {
-						XDamageSubtract(dpy, d->damage, None, None);
-					}
-					/* (Another workspace's drawing: its picture is attached again at the next
-					 * frame there is, the cube's or the overview's; none needed for it.) */
-					if (!away) dirty = 1;
+					on_damage((XDamageNotifyEvent *)&e);
 				}
 			}
 		}
