@@ -1,3 +1,7 @@
+# icons-1-r6: Dark's icons: WhiteSur-dark, only the action and place icons at 16-24 px that
+#             WhiteSur draws in dark grey (toolbars, buttons, lists), drawn light, and G4-Dark,
+#             the G4 theme with them first, which g4-settingsd chooses in Dark (g4_dark_icons).
+#             Other programs' toolbar icons stay visible on a dark window.
 # icons-1-r5: the App Store's "A" (and Software Update's) and Photos' petals go too: G4 Linux's
 #             own App Store, Software Update and Photos, matched by picture, not only by name
 #             (g4_replace); the build stops if a copy of a replaced picture is left. And
@@ -193,6 +197,91 @@ g4_replace_all() {
 	done
 }
 
+# Dark's icons. WhiteSur draws its small action and place icons (16-24 px: toolbars, buttons,
+# lists) in dark grey, #363636, which can't be seen on a dark window; its install.sh makes a
+# -dark theme with them in #dedede. G4 Linux keeps of it only those: each name in WhiteSur-dark's
+# actions and places at 16, 22 and 24 whose picture is WhiteSur's own with that one colour
+# changed (so not the ones G4 Linux replaced in WhiteSur, nor those already the same), and it
+# inherits WhiteSur for everything else. (Symbolic icons GTK colours itself.) G4-Dark is G4 with
+# WhiteSur-dark before WhiteSur; g4-settingsd chooses it in Dark, G4 in Light.
+g4_dark_icons() {
+	local icons=$1 ws=$1/WhiteSur dk=$1/WhiteSur-dark tmp=${T}/g4-dark d n i p t l h k=0 sections=""
+	local -a ent=() lit=() er=() lr=() del=() bad=()
+	local -A lsha=() dsha=() rsha=() keep=() final=()
+	[[ -d ${dk} ]] || die "WhiteSur's install.sh made no -dark theme"
+	# Each entry (picture or link) with a WhiteSur namesake: not symbolic icons (GTK colours
+	# those), nor the names g4_no_apple_logo makes neutral in WhiteSur.
+	for d in actions/16 actions/22 actions/24 places/16 places/22 places/24; do
+		[[ -d ${dk}/${d} ]] || die "WhiteSur-dark has no ${d}"
+		while IFS= read -r -d '' p; do
+			n=${p##*/}
+			case ${n} in
+			*-symbolic*|start-here*|xfce4-whiskermenu*|folder-apple*|computer.svg|multimedia-player-ipod-mini*) continue ;;
+			esac
+			[[ -e ${ws}/${d}/${n} ]] || continue
+			ent+=("${p}"); lit+=("${ws}/${d}/${n}")
+		done < <(find "${dk}/${d}" -mindepth 1 -maxdepth 1 -print0)
+	done
+	# The pictures they lead to, and fingerprints: WhiteSur's, WhiteSur-dark's, and WhiteSur-dark's
+	# with the grey put back. All in a few processes (one or more each is slow in an emulated build).
+	mapfile -d '' er < <(printf '%s\0' "${ent[@]}" | xargs -0 realpath -m -z)
+	mapfile -d '' lr < <(printf '%s\0' "${lit[@]}" | xargs -0 realpath -m -z)
+	[[ ${#er[@]} == "${#ent[@]}" && ${#lr[@]} == "${#lit[@]}" ]] || die "realpath lost some of WhiteSur-dark's icons"
+	while read -r h p; do lsha[${p}]=${h}; done < <(printf '%s\0' "${lr[@]}" | sort -zu | xargs -0 sha256sum 2>/dev/null)
+	while read -r h p; do dsha[${p}]=${h}; done < <(printf '%s\0' "${er[@]}" | sort -zu | xargs -0 sha256sum 2>/dev/null)
+	mkdir -p "${tmp}" || die
+	printf '%s\0' "${!dsha[@]}" | tar --null -T - -cf - 2>/dev/null | tar -xf - -C "${tmp}" || die
+	find "${tmp}" -type f -print0 | xargs -0 sed -i 's/#dedede/#363636/g' || die
+	while read -r h p; do rsha[/${p#${tmp}/}]=${h}; done < <(find "${tmp}" -type f -print0 | xargs -0 sha256sum)
+	rm -rf "${tmp}" || die
+	# Kept: WhiteSur's picture with its grey made light, and nothing else changed.
+	for i in "${!ent[@]}"; do
+		t=${er[i]} l=${lr[i]}
+		[[ -n ${dsha[${t}]:-} && -n ${lsha[${l}]:-} ]] || continue
+		[[ ${dsha[${t}]} != "${lsha[${l}]}" && ${rsha[${t}]:-} == "${lsha[${l}]}" ]] || continue
+		keep[${ent[i]}]=1; final[${ent[i]}]=${t}
+		[[ -L ${ent[i]} && ${t%/*} == "${ent[i]%/*}" ]] && keep[${t}]=1      # (and the picture it shows)
+	done
+	for d in actions/16 actions/22 actions/24 places/16 places/22 places/24; do
+		while IFS= read -r -d '' p; do
+			[[ -n ${keep[${p}]:-} ]] || del+=("${p}")
+		done < <(find "${dk}/${d}" -mindepth 1 -maxdepth 1 -print0)
+	done
+	printf '%s\0' "${del[@]}" | xargs -0 rm -f || die
+	# Links that led through what went, or to another folder: straight to their picture, or a copy of it.
+	mapfile -d '' bad < <(find "${dk}"/{actions,places}/{16,22,24} -mindepth 1 -maxdepth 1 \( -xtype l -o -lname '*/*' \) -print0)
+	for p in "${bad[@]}"; do
+		t=${final[${p}]:-}
+		[[ -n ${t} ]] || die "WhiteSur-dark's ${p#${dk}/} leads to nothing kept"
+		if [[ ${t%/*} == "${p%/*}" ]]; then ln -sfn "${t##*/}" "${p}" || die
+		else cp --remove-destination "${t}" "${p}" || die; fi
+	done
+	# What isn't action or place icons at those sizes goes (only now: links led there).
+	find "${dk}" -mindepth 1 -maxdepth 1 ! -name actions ! -name places ! -name index.theme -exec rm -rf {} + || die
+	find "${dk}"/actions "${dk}"/places -mindepth 1 -maxdepth 1 ! -name 16 ! -name 22 ! -name 24 -exec rm -rf {} + || die
+	[[ -z $(find "${dk}" -xtype l) ]] || die "WhiteSur-dark has links to nothing: $(find "${dk}" -xtype l | head -n 3)"
+	grep -rlF "0.55189-0.68713" "${dk}" && die "Apple's logo is in WhiteSur-dark"
+	for d in actions/16 actions/22 actions/24 places/16 places/22 places/24; do
+		n=${d%/*}
+		sections+=$(printf '\n[%s]\nSize=%s\nContext=%s\nType=Fixed\n' "${d}" "${d#*/}" "${n^}")
+		sections+=$'\n'
+	done
+	cat > "${dk}/index.theme" <<-EOF || die
+	[Icon Theme]
+	Name=WhiteSur-dark
+	Comment=WhiteSur's small action and place icons, drawn light for Dark (G4 Linux)
+	Inherits=WhiteSur
+	Directories=actions/16,actions/22,actions/24,places/16,places/22,places/24
+	EOF
+	printf '%b' "${sections}" >> "${dk}/index.theme" || die
+	gtk-update-icon-cache -q -f -t "${dk}" || die
+	k=$(find "${dk}" -type f -name '*.svg' | wc -l)
+	mkdir -p "${icons}/G4-Dark" || die
+	cp "${FILESDIR}/G4-Dark.theme" "${icons}/G4-Dark/index.theme" || die
+	einfo "Dark's icons: ${k} pictures of WhiteSur-dark's (${#keep[@]} names), $(du -sh "${dk}" | cut -f1)"
+	[[ ${k} -gt 1000 ]] || die "too few of WhiteSur-dark's icons kept (${k})"
+}
+
 g4_own_icons() {
 	local ws=$1
 	g4_replace "${ws}" g4-files system-file-manager
@@ -232,8 +321,9 @@ g4_own_icons() {
 
 src_install() {
 	bash ./install.sh -d "${ED}/usr/share/icons" -n WhiteSur >/dev/null || die "WhiteSur's install.sh failed"
-	# (It makes -dark and -light siblings too: the first is the one G4 Linux uses.)
-	rm -rf "${ED}"/usr/share/icons/WhiteSur-{dark,light} || die
+	# (It makes -dark and -light siblings too: the first is the one G4 Linux uses, and of
+	# -dark Dark keeps a little, below.)
+	rm -rf "${ED}"/usr/share/icons/WhiteSur-light || die
 	[[ -d ${ED}/usr/share/icons/WhiteSur ]] || die "no WhiteSur theme"
 	g4_no_apple_logo "${ED}/usr/share/icons/WhiteSur"
 	g4_own_icons "${ED}/usr/share/icons/WhiteSur"
@@ -254,6 +344,8 @@ src_install() {
 	# Its icon cache made again, with the new folders (install.sh made one before them, and
 	# GTK goes by the cache: what isn't in it isn't looked for).
 	gtk-update-icon-cache -q -f -t "${ws}" || die
+	# Dark's: compared with WhiteSur as G4 Linux has it now (replacements and all).
+	g4_dark_icons "${ED}/usr/share/icons"
 	# Adwaita's symbolic icons too (Gentoo's adwaita-icon-theme), into Adwaita's own
 	# SIZExSIZE folders, which its index.theme lists before its symbolic ones: ours, beside
 	# Gentoo's files. All of them, though WhiteSur has most of the names: a personal build's

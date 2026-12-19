@@ -442,7 +442,7 @@ static void apply_look(void)
 	g_autofree char *user = g_build_filename(g_get_user_config_dir(), "gtk-3.0", "settings.ini", NULL);
 	const char *files[] = {sys, user};
 	gboolean changed = FALSE;
-	g_autofree char *theme = NULL, *modules = NULL;
+	g_autofree char *theme = NULL, *modules = NULL, *icons = NULL;
 	for (int f = 0; f < 2; f++) {
 		g_key_file_free(k);
 		k = g_key_file_new();
@@ -460,7 +460,10 @@ static void apply_look(void)
 				}
 			} else {
 				g_autofree char *v = g_key_file_get_string(k, "Settings", INI_MAP[i].ini, &e);
-				if (!e && v)
+				if (!e && v && !strcmp(INI_MAP[i].ini, "gtk-icon-theme-name")) {
+					g_free(icons);   /* (published below, once Light or Dark is known) */
+					icons = g_strdup(g_strstrip(v));
+				} else if (!e && v)
 					changed |= xs_put(INI_MAP[i].xname, g_strstrip(v), 0, FALSE);
 			}
 			g_clear_error(&e);
@@ -486,6 +489,16 @@ static void apply_look(void)
 	gboolean g4 = !theme || !g_ascii_strcasecmp(theme, "G4"), fast = have_module();
 	const char *name = g4 ? appearance_theme(&a, appear_dark, fast) : theme;
 	changed |= xs_put("Net/ThemeName", name, 0, FALSE);
+	/* G4's icons in Dark are G4-Dark's: WhiteSur's small action and place icons (toolbars,
+	 * buttons, lists), dark grey in G4, drawn light, so other programs' icons show on a
+	 * dark window (our own programs' are symbolic: GTK colours those). GTK programs change
+	 * over as they are, as for the theme. */
+	if (icons) {
+		g_autofree char *dark_index = g4_system_path("/usr/share/icons/G4-Dark/index.theme");
+		gboolean g4_dark = g4 && appear_dark && !g_ascii_strcasecmp(icons, "G4") &&
+				   g_file_test(dark_index, G_FILE_TEST_EXISTS);
+		changed |= xs_put("Net/IconThemeName", g4_dark ? "G4-Dark" : icons, 0, FALSE);
+	}
 	/* The menu bar (g4-shell) shows the program in front's own menus, as the Mac's: GTK
 	 * programs (GtkApplicationWindow) don't draw their own menu bar, nor their own menu
 	 * (under their name), as well. */

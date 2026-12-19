@@ -1,0 +1,12 @@
+[Icon Theme]
+Name=G4-Dark
+Comment=G4 Linux in Dark: G4's icons, with WhiteSur's small action and place icons drawn light
+Inherits=G4-Mac,WhiteSur-dark,G4-Own,Adwaita,hicolor
+Directories=scalable/apps
+
+[scalable/apps]
+Size=64
+MinSize=16
+MaxSize=256
+Context=Applications
+Type=Scalable

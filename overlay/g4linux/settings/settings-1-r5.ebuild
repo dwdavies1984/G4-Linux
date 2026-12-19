@@ -13,6 +13,8 @@
 # disconnect, remove, their batteries; pairing's questions as sheets, through its own BlueZ agent
 # in GLib's D-Bus), and Sound lists Bluetooth headphones and speakers, the output following them
 # as they connect (g4-settingsd, over bluez-alsa's D-Bus). Nothing new to link: GIO is GLib's.
+# r5: in Dark, g4-settingsd gives GTK programs the G4-Dark icons (icons-1-r6: WhiteSur's small
+# action and place icons drawn light) and G4's in Light, switching them as it does the theme.
 EAPI=8
 inherit toolchain-funcs xdg
 
