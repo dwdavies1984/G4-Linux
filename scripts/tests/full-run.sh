@@ -106,6 +106,19 @@ if step disk; then
   keep_screens disk
   [ "$up" = yes ] || fail disk "out/screens/$edition-disk: the login window did not come up"
   grep -qE "^== (FAILED|EXITED)" "$logs/full-run-$edition-disk.log" && fail disk "out/logs/full-run-$edition-disk.log"
+  # Logging in reached a session, not only the login window: g4-dm's own log, on the disk.
+  # (In 2026-12 every login there went back to the login window, and the screen alone passed.)
+  session=no
+  if read -r off size < <(python3 "$ROOT/scripts/tests/apm-partition.py" "$disk" g4linux); then
+    lo=$(sudo losetup -f --show -r -o "$off" --sizelimit "$size" "$disk"); m=$(mktemp -d)
+    if sudo mount -r -o noload "$lo" "$m" 2>/dev/null; then
+      sudo grep -a "g4-dm\[" "$m/var/log/g4-dm.log" 2>/dev/null | tail -n 6 | sed 's/^/   /'
+      sudo grep -aq " logged in (session" "$m/var/log/g4-dm.log" 2>/dev/null && session=yes
+      sudo umount "$m"
+    fi
+    rmdir "$m"; sudo losetup -d "$lo"
+  fi
+  [ "$session" = yes ] || fail disk "logging in didn't reach a session (g4-dm's lines above)"
 fi
 # (No upgrade step: G4 Linux 27 installs fresh only.)
 echo "== done ($(date +%H:%M)): look at the last screenshots of each step"

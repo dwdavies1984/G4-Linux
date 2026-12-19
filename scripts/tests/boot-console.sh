@@ -55,23 +55,25 @@ if [ -n "$disk" ] && [ "$firmware" = 1 ]; then
   bootpart=$(parted -sm "$disk" print 2>/dev/null | awk -F: '$6 == "bootstrap" { print $1 }' | tail -n 1)
   QEMU+=(-boot c -prom-env "boot-device=hd:${bootpart:-2},\\System\\Library\\CoreServices\\grub.elf")
 elif [ -n "$disk" ]; then
-  # An installed disk: its own kernel, initramfs and GRUB's default entry, read from it.
+  # An installed disk: its own kernel, initramfs (if it has one) and GRUB's default entry,
+  # read from its G4 Linux partition. (By offset, from the Apple partition map: the VM's
+  # kernel may not read that map, so a loop device's partitions can't be counted on.)
   QEMU+=(-drive "file=$disk,format=raw,if=ide,index=0")
-  loop=$(sudo losetup -fP --show -r "$disk")
+  read -r off size < <(python3 "$ROOT/scripts/tests/apm-partition.py" "$disk" g4linux)
+  loop=$(sudo losetup -f --show -r -o "$off" --sizelimit "$size" "$disk")
   mnt="$T/mnt"; mkdir -p "$mnt"
-  for p in "$loop"p*; do
-    sudo mount -r "$p" "$mnt" 2>/dev/null || continue
-    if [ -f "$mnt/boot/grub/grub.cfg" ]; then
-      sudo cp "$mnt/boot/grub/grub.cfg" "$T/grub.cfg"
-      k=$(awk '$1 == "linux" { print $2; exit }' "$T/grub.cfg"); i=$(awk '$1 == "initrd" { print $2; exit }' "$T/grub.cfg")
-      sudo cp "$mnt$k" "$T/vmlinux"; sudo cp "$mnt$i" "$T/initrd"; sudo chown "$(id -u)" "$T"/*
-      args=$(awk '$1 == "linux" { $1 = ""; $2 = ""; sub(/^ +/, ""); print; exit }' "$T/grub.cfg")
-    fi
-    sudo umount "$mnt"
-  done
+  if sudo mount -r "$loop" "$mnt" 2>/dev/null && [ -f "$mnt/boot/grub/grub.cfg" ]; then
+    sudo cp "$mnt/boot/grub/grub.cfg" "$T/grub.cfg"
+    k=$(awk '$1 == "linux" { print $2; exit }' "$T/grub.cfg"); i=$(awk '$1 == "initrd" { print $2; exit }' "$T/grub.cfg")
+    sudo cp "$mnt$k" "$T/vmlinux"; [ -n "$i" ] && sudo cp "$mnt$i" "$T/initrd"
+    sudo chown "$(id -u)" "$T"/*
+    args=$(awk '$1 == "linux" { $1 = ""; $2 = ""; sub(/^ +/, ""); print; exit }' "$T/grub.cfg")
+  fi
+  mountpoint -q "$mnt" && sudo umount "$mnt"
   sudo losetup -d "$loop"
   [ -f "$T/vmlinux" ] || { echo "no /boot/grub/grub.cfg with a kernel on $disk" >&2; exit 1; }
-  QEMU+=(-kernel "$T/vmlinux" -initrd "$T/initrd")
+  QEMU+=(-kernel "$T/vmlinux")
+  [ -f "$T/initrd" ] && QEMU+=(-initrd "$T/initrd")
 fi
 [ "$firmware" = 1 ] || QEMU+=(-append "$args console=tty0 console=ttyS0")
 shown="${args:-the menu, from Open Firmware}"
