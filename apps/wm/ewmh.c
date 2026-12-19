@@ -506,6 +506,12 @@ void handle_client_message(XClientMessageEvent *e)
 		}
 		return;
 	}
+	if (t == A(NET_SHOWING_DESKTOP) && e->window == root) {
+		/* Show the desktop (1) or cover it again (0): Hot Corners' Desktop without the
+		 * compositor, or a pager. */
+		show_desktop(e->data.l[0] != 0);
+		return;
+	}
 	if (t == A(G4_FORCE_QUIT) && e->window == root) {
 		/* The menu bar's Force Quit… (the G4 menu): the window Option-Command-Escape
 		 * opens, in front. (Its time, or ours: the shell sends CurrentTime.) */

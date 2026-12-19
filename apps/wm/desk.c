@@ -44,10 +44,47 @@ static Client *last_focused_here(void)
 	return best;
 }
 
+/* ---- Showing the desktop (_NET_SHOWING_DESKTOP) ----
+ * Without the compositor, whose overview slides the windows aside: this workspace's
+ * windows hidden, as Hot Corners' Desktop (g4-shell) and pagers ask, and shown again
+ * when asked again, when one of them or a new one is brought forward (activate, manage),
+ * or on going to another workspace. Minimised ones stay in the Dock; the desktop's own
+ * window and the Dock's stay. */
+static bool showing_desktop;
+
+void show_desktop(bool on)
+{
+	if (on == showing_desktop)
+		return;
+	showing_desktop = on;
+	assist_forget(NULL);
+	Client *keep = NULL;
+	for (Client *c = clients; c; c = c->next) {
+		if (on && c->visible && is_visible_here(c) && c->type != T_DOCK && c->type != T_DESKTOP) {
+			c->desk_hidden = true;
+			hide_client(c);
+		} else if (!on && c->desk_hidden) {
+			c->desk_hidden = false;
+			if (is_visible_here(c))
+				show_client(c);
+		}
+	}
+	if (!on) {
+		restack();
+		keep = last_focused_here();
+	}
+	focus_client(keep, last_time);
+	long v = on;
+	set_cardinals(root, A(NET_SHOWING_DESKTOP), XA_CARDINAL, &v, 1);
+	say("desktop %s", on ? "shown: this workspace's windows hidden" : "covered again: its windows back");
+	dirty_stack = dirty_lists = true;
+}
+
 void switch_desktop(unsigned long d, Time t)
 {
 	if (d >= ndesktops || d == cur_desktop)
 		return;
+	show_desktop(false);
 	assist_forget(NULL);
 	debug("workspace %lu -> %lu", cur_desktop, d);
 	Client *keep = NULL;

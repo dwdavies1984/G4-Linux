@@ -373,6 +373,7 @@ void activate(Client *c, Time t, bool from_pager)
 	(void)from_pager;
 	if (c->type == T_DOCK)
 		return;
+	show_desktop(false);         /* (a window brought forward: the desktop shown is covered again) */
 	/* In front first, and the X server told so, then shown: a window coming back from
 	 * the Dock appears (and plays its Genie) in front of the others, not for a moment
 	 * behind the one that was in front. */

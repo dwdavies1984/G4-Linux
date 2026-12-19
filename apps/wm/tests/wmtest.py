@@ -689,6 +689,35 @@ def t_minimise(s):
     check(wait_for(lambda: s.wm_state(m) == 1 and s.viewable(m)), 'mapped by itself again: shown')
 
 
+def t_show_desktop(s):
+    """Showing the desktop without the compositor (_NET_SHOWING_DESKTOP, as Hot Corners'
+    Desktop asks then): this workspace's windows hidden, minimised ones left in the Dock;
+    and back on asking again, on one being chosen (the Dock), or on a new window."""
+    a = s.make('Shown A', 300, 200)
+    b = s.make('Shown B', 320, 220)
+    m = s.make('Minimised', 200, 100)
+    s.message(m, 'WM_CHANGE_STATE', 3)
+    check(wait_for(lambda: s.wm_state(m) == 3), 'one minimised')
+    s.message(0, '_NET_SHOWING_DESKTOP', 1)
+    check(wait_for(lambda: s.prop(s.root, '_NET_SHOWING_DESKTOP') == [1]), '_NET_SHOWING_DESKTOP 1')
+    check(wait_for(lambda: not s.viewable(a) and not s.viewable(b)), 'the windows hidden')
+    check(s.wm_state(m) == 3 and not s.viewable(m), 'the minimised one still in the Dock')
+    s.message(0, '_NET_SHOWING_DESKTOP', 0)
+    check(wait_for(lambda: s.viewable(a) and s.viewable(b)), 'back on asking again')
+    check(wait_for(lambda: s.prop(s.root, '_NET_SHOWING_DESKTOP') == [0]), '_NET_SHOWING_DESKTOP 0')
+    check(not s.viewable(m), 'the minimised one stays in the Dock')
+    s.message(0, '_NET_SHOWING_DESKTOP', 1)
+    check(wait_for(lambda: not s.viewable(a) and not s.viewable(b)), 'hidden again')
+    s.message(a, '_NET_ACTIVE_WINDOW', 2, 0)
+    check(wait_for(lambda: s.viewable(a) and s.viewable(b)), 'back when one is chosen (the Dock)')
+    check(wait_for(lambda: s.active() == a), 'the chosen one in front')
+    s.message(0, '_NET_SHOWING_DESKTOP', 1)
+    check(wait_for(lambda: not s.viewable(a) and not s.viewable(b)), 'hidden once more')
+    c = s.make('New', 200, 120)
+    check(wait_for(lambda: s.viewable(a) and s.viewable(b) and s.viewable(c)), 'back when a new window comes')
+    check(wait_for(lambda: s.prop(s.root, '_NET_SHOWING_DESKTOP') == [0]), 'and _NET_SHOWING_DESKTOP 0')
+
+
 def t_desktops(s):
     """Workspaces: by message (the compositor's and the menu bar's), Control-arrows (round
     from 4 to 1), windows sent to one, and Control-Option-Shift-arrows taking one along."""
@@ -3363,7 +3392,7 @@ def t_desktops_dynamic(s):
 
 
 TESTS = [t_startup, t_xterm, t_gtk, t_chooser, t_csd, t_tk, t_transient, t_modal, t_override, t_selfresize,
-         t_hints, t_fullscreen, t_minimise, t_desktops, t_struts, t_workarea_quiet, t_crash, t_stress, t_close, t_focus_stealing,
+         t_hints, t_fullscreen, t_minimise, t_show_desktop, t_desktops, t_struts, t_workarea_quiet, t_crash, t_stress, t_close, t_focus_stealing,
          t_restart, t_replace, t_exit, t_move, t_keys, t_shaped, t_frame_extents, t_argb, t_zenity, t_adopt,
          t_moveresize, t_sync, t_click_focus, t_close_focus, t_layers, t_take_focus, t_screen_resize, t_screen_restore, t_screen_restore_parked, t_fullscreen_game, t_monitors, t_mpv, t_wmaker, t_titles, t_rest, t_log, t_snap_drag, t_drag_said, t_snap_unsnap, t_snap_keys, t_snap_split,
          t_snap_hints, t_snap_restart, t_fullscreen_reveal, t_reused_ids, t_tile_real, t_tile_minimums,

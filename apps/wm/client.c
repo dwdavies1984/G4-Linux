@@ -1068,6 +1068,8 @@ void manage(Window w, bool adopting)
 		return;
 	unsigned long serial = NextRequest(dpy);
 	assist_forget(NULL);                /* (a new window: Snap Assist's cards go) */
+	if (!adopting)
+		show_desktop(false);        /* (and the desktop shown is covered again) */
 	XGrabServer(dpy);
 	if (!XGetWindowAttributes(dpy, w, &wa) || wa.override_redirect || wa.class == InputOnly) {
 		debug("0x%lx: not to be managed (gone, override-redirect or input-only)", w);

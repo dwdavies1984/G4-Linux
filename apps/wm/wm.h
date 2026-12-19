@@ -106,6 +106,7 @@ struct Client {
 	unsigned long desktop;      /* 0..ndesktops-1, or ALL_DESKTOPS */
 	bool visible;               /* shown: its frame is mapped, on the workspace shown */
 	bool parked;                /* another workspace's, kept mapped for its picture (park_client) */
+	bool desk_hidden;           /* hidden to show the desktop (show_desktop), shown again after */
 
 	/* _NET_WM_STRUT(_PARTIAL): left right top bottom, then the ranges */
 	long strut[12];
@@ -342,6 +343,7 @@ bool focus_allowed(Client *c);
 
 /* ---- desk.c ---- */
 void switch_desktop(unsigned long d, Time t);
+void show_desktop(bool on);
 void send_to_desktop(Client *c, unsigned long d);
 void set_desktop_count(unsigned long n, Time t);
 void set_cardinals(Window w, Atom prop, Atom type, const long *v, int n);
