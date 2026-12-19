@@ -574,6 +574,9 @@ static const char CSS[] =
 	".g4passwords .summary .key { font-size: 11px; font-weight: 700; color: @g4_text_secondary; }"
 	".g4passwords .summary .value { font-size: 11px; }"
 	".g4passwords .password { font-family: monospace; min-height: 20px; }"
+	/* (its box seen in Dark too: there a field's border is the content's own colour) */
+	".g4passwords .summary .password { background-color: mix(@g4_content, @g4_search, 0.25);"
+	" border-color: mix(@g4_border, @g4_text_tertiary, 0.4); }"
 	".g4passwords treeview.view { -GtkTreeView-vertical-separator: 0; }"
 	".g4passwords .empty { color: @g4_text_secondary; font-size: 15px; }";
 
