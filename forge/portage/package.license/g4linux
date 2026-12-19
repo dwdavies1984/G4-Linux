@@ -4,3 +4,6 @@ sys-firmware/b43-firmware Broadcom
 g4linux/* G4Linux
 # The AirPort Extreme's firmware, carried switched off (g4linux/wifi-firmware).
 g4linux/wifi-firmware Broadcom
+# A build tool only, never installed on a Mac: it unpacks id's shareware Quake archive
+# (games-fps/quake1-demodata).
+app-arch/lha lha

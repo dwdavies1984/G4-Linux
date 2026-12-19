@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="project">
+		<name>G4 Linux</name>
+	</maintainer>
+	<longdescription>QuakeSpasm, the Quake engine as it was with modern fixes, on SDL2 and OpenGL 1, with the shareware episode.</longdescription>
+</pkgmetadata>

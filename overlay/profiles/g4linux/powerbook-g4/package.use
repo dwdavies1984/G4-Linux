@@ -135,3 +135,6 @@ net-dns/avahi dbus -gtk -qt6 -python -introspection -mdnsresponder-compat -howl-
 # HomeBank without OFX import (libofx would bring C++ glibmm 2.66, libxml++ 2.6 and
 # OpenJade for it); QIF and CSV statements still import.
 app-office/homebank -ofx
+
+# QuakeSpasm plays the shareware episode at once: its data as the default id1.
+games-fps/quake1-demodata symlink
