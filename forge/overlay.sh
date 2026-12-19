@@ -74,6 +74,7 @@ pack g4linux/shell "g4-shell-@PV@.tar.gz" "$ROOT" shell
 pack g4linux/help "g4-help-@PV@.tar.gz" "$ROOT" help
 pack g4linux/mac-look "g4-mac-look-@PV@.tar.gz" "$ROOT" mac-look
 pack g4linux/radio "g4-radio-@PV@.tar.gz" "$ROOT" radio
+pack g4linux/play "g4-play-@PV@.tar.gz" "$ROOT/apps" play
 pack g4linux/files "g4-files-@PV@.tar.gz" "$ROOT/apps" files
 pack g4linux/terminal "g4-terminal-@PV@.tar.gz" "$ROOT/apps" terminal
 pack g4linux/diskutil "g4-diskutil-@PV@.tar.gz" "$ROOT/apps" diskutil

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Mednafen
+Comment=Mega Drive, Master System, Game Gear, PC Engine, Lynx, Neo Geo Pocket and WonderSwan games
+Exec=g4-play --title=Mednafen "--types=Mega Drive and Genesis:md,gen,smd,bin;Master System:sms;Game Gear:gg;PC Engine and TurboGrafx:pce,sgx,cue;Atari Lynx:lnx;Neo Geo Pocket:ngp,ngc;WonderSwan:ws,wsc;Zipped games:zip" mednafen -video.fs 1 -- %f
+Icon=input-gaming
+Terminal=false
+Categories=Game;Emulator;
