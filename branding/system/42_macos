@@ -13,6 +13,7 @@ detect=/usr/libexec/g4linux/g4-macos-boot
 [ -x "$detect" ] || exit 0
 . "${pkgdatadir:-/usr/share/grub}/grub-mkconfig_lib"
 "$detect" --detect | while read -r kind dev n name; do
+	case "$kind" in macosx|macos9) ;; *) continue ;; esac   # (only its own lines)
 	cmd="boot hd:$n,\\\\:tbxi"
 	echo "menuentry '$(echo "$name" | grub_quote)' --class macosx --class os \$menuentry_id_option 'g4linux-$kind-$n' {"
 	echo "	echo '$(echo "$name is started by Open Firmware, not GRUB. At its prompt (0 >), type:" | grub_quote)'"
