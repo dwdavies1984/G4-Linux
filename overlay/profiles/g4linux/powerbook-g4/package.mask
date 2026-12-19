@@ -10,3 +10,7 @@
 # openMSX 20 draws only with OpenGL 2.1, which the Radeon 9000 and 9200 Macs don't have
 # (and uploads its frames as little-endian bytes): G4 Linux's 19.1 (overlay) runs on every G4.
 >=games-emulation/openmsx-20
+
+# GNOME Sudoku 45 and later are GTK 4 and libadwaita, which G4 Linux doesn't carry: its 44.0
+# (overlay), the last on GTK 3.
+>=games-puzzle/gnome-sudoku-45
