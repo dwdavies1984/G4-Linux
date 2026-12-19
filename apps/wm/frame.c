@@ -545,10 +545,12 @@ void frame_set_focus_look(Client *c)
 	}
 }
 
-/* The grip is there for a window that can be resized by its edges now. */
+/* The grip is there for a window that can be resized by its edges now: one with g4-wm's frame, or one that draws
+ * its own (a GTK header bar's: the theme gives it g4-wm's 1-px edge, so this, just outside, is its handle too). */
 void frame_update_grip(Client *c)
 {
-	bool want = c->visible && c->decorated && resizable(c) && !c->fullscreen && !(c->max_v && c->max_h);
+	bool own_frame = c->csd_motif && (c->type == T_NORMAL || c->type == T_DIALOG || c->type == T_UTILITY);
+	bool want = c->visible && (c->decorated || own_frame) && resizable(c) && !c->fullscreen && !(c->max_v && c->max_h);
 	if (want)
 		XMapWindow(dpy, c->grip);
 	else

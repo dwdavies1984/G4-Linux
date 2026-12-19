@@ -480,3 +480,42 @@ window.g4-glass.popup menu, window.g4-glass.popup .menu, window.g4-glass.popup .
 window.g4-glass.popup menu:backdrop, window.g4-glass.popup .menu:backdrop, window.g4-glass.popup .context-menu:backdrop { background-color: @g4_menu_glass; }
 /* (g4-wm gives GTK's menus .solid-csd, not .csd, so their rounding is said here: g4glass.h frosts to the same radius) */
 window.g4-glass.popup menu, window.g4-glass.popup .menu, window.g4-glass.popup .context-menu { border-radius: 6px; border: 1px solid @g4_menu_glass_border; }
+
+/* ---- Title bars that programs draw (GtkHeaderBar: Remmina, GNOME's programs, dialogs and file choosers with one) ----
+ * GTK draws these windows' frame and buttons; they look as g4-wm's own (apps/wm/frame.c and look.c). g4-wm doesn't
+ * offer _GTK_FRAME_EXTENTS (the compositor draws every shadow), so GTK's frame is the solid one with the compositor
+ * or without it: a 1-px edge, as g4-wm's, not Adwaita's light 5-px one (menus and tooltips keep theirs). The window
+ * buttons are the traffic lights: close, minimise and zoom, 12 px across and 20 apart, the first one's middle 15 px
+ * in from the window's edge; grey in a window behind, unless the pointer is over them; under the pointer, the mark
+ * g4-wm draws (assets/, by scripts/theme/titlebutton-marks.c); darker while held down. (GTK leaves out the buttons
+ * a window can't use, where g4-wm greys them: zoom when it can't be resized; minimise and zoom in a dialog.) */
+.solid-csd:not(.popup):not(tooltip) > decoration {
+	margin: 0; padding: 0; border: 1px solid @g4_frame_edge; border-radius: 0; background-color: @g4_frame_edge; box-shadow: none; }
+.solid-csd:not(.popup):not(tooltip) > decoration:backdrop { border-color: @g4_frame_edge_backdrop; background-color: @g4_frame_edge_backdrop; box-shadow: none; }
+.solid-csd headerbar:dir(ltr), .solid-csd headerbar:dir(rtl) { margin: 0; }
+headerbar > box.left { margin-left: 1px; }
+.maximized headerbar > box.left, .fullscreen headerbar > box.left { margin-left: 2px; }   /* (no edge: still 15 px in) */
+/* (each painted as g4-wm paints it: the rim's circle, the light's inside it (5.25 px across, as a gradient that fades
+ * over the pixel its edge crosses, so the edges blend as cairo's do over the rim, never twice), then the mark) */
+headerbar button.titlebutton:not(.appmenu), headerbar button.titlebutton:not(.appmenu):backdrop {
+	min-width: 12px; min-height: 12px; padding: 0; margin: 0 1px; border: none; border-radius: 6px; box-shadow: none;
+	background-color: @g4_light_off_rim; background-image: none, radial-gradient(circle 6px at center, @g4_light_off 4.75px, alpha(@g4_light_off, 0) 5.75px);
+	background-origin: border-box; background-clip: border-box; background-repeat: no-repeat;
+	color: transparent; transition: none; }
+headerbar button.titlebutton:not(.appmenu) > image { margin: -2px; color: transparent; }   /* (GTK's own icons: the marks are ours) */
+headerbar button.titlebutton.close:not(:backdrop), headerbar button.titlebutton.close:hover {
+	background-color: #e0443e; background-image: none, radial-gradient(circle 6px at center, #ff5f57 4.75px, alpha(#ff5f57, 0) 5.75px); }
+headerbar button.titlebutton.minimize:not(:backdrop), headerbar button.titlebutton.minimize:hover {
+	background-color: #dea123; background-image: none, radial-gradient(circle 6px at center, #febc2e 4.75px, alpha(#febc2e, 0) 5.75px); }
+headerbar button.titlebutton.maximize:not(:backdrop), headerbar button.titlebutton.maximize:hover {
+	background-color: #1aab29; background-image: none, radial-gradient(circle 6px at center, #28c840 4.75px, alpha(#28c840, 0) 5.75px); }
+headerbar button.titlebutton.close:hover { background-image: url("assets/titlebutton-close.png"), radial-gradient(circle 6px at center, #ff5f57 4.75px, alpha(#ff5f57, 0) 5.75px); }
+headerbar button.titlebutton.minimize:hover { background-image: url("assets/titlebutton-minimize.png"), radial-gradient(circle 6px at center, #febc2e 4.75px, alpha(#febc2e, 0) 5.75px); }
+headerbar button.titlebutton.maximize:hover { background-image: url("assets/titlebutton-maximize.png"), radial-gradient(circle 6px at center, #28c840 4.75px, alpha(#28c840, 0) 5.75px); }
+/* (held down: g4-wm's colours times 0.8, as cairo makes them) */
+headerbar button.titlebutton.close:hover:active {
+	background-color: #b33631; background-image: url("assets/titlebutton-close.png"), radial-gradient(circle 6px at center, #cc4c45 4.75px, alpha(#cc4c45, 0) 5.75px); }
+headerbar button.titlebutton.minimize:hover:active {
+	background-color: #b2811c; background-image: url("assets/titlebutton-minimize.png"), radial-gradient(circle 6px at center, #cb9624 4.75px, alpha(#cb9624, 0) 5.75px); }
+headerbar button.titlebutton.maximize:hover:active {
+	background-color: #148920; background-image: url("assets/titlebutton-maximize.png"), radial-gradient(circle 6px at center, #20a033 4.75px, alpha(#20a033, 0) 5.75px); }

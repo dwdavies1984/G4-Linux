@@ -38,6 +38,13 @@
 @define-color g4_menu_glass_border rgba(0, 0, 0, 0.18);
 @define-color g4_sidebar_backdrop #f6f6f6;    /* (a glass window behind others: its sidebar solid) */
 
+/* g4-wm's frame (apps/wm/look.c), for programs that draw their own title bar (base.css, "Title bars that
+ * programs draw"): the edge, in front and behind, and the traffic lights of a window behind */
+@define-color g4_frame_edge #a3a3a9;
+@define-color g4_frame_edge_backdrop #bdbdc2;
+@define-color g4_light_off #d6d6d8;
+@define-color g4_light_off_rim #c4c4c7;
+
 /* Words */
 @define-color g4_text #1d1d1f;
 @define-color g4_text_secondary #6e6e73;

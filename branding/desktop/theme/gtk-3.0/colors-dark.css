@@ -30,6 +30,10 @@
 @define-color g4_menu_glass rgba(42, 42, 46, 0.62);
 @define-color g4_menu_glass_border rgba(255, 255, 255, 0.12);
 @define-color g4_sidebar_backdrop #2d2e30;    /* (a glass window behind others: its sidebar solid) */
+@define-color g4_frame_edge #0e0e10;
+@define-color g4_frame_edge_backdrop #1c1c1e;
+@define-color g4_light_off #4e4e51;
+@define-color g4_light_off_rim #434346;
 
 @define-color g4_text #e5e5e7;
 @define-color g4_text_secondary #98989d;
