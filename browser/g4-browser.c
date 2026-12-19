@@ -1725,6 +1725,16 @@ static void setup(GApplication *app, gpointer data)
 	g_setenv("WEBKIT_SCRIPT_CACHE_DIR", scripts_dir, TRUE);
 	jit_forced_off = g_file_test("/etc/g4linux/browser-no-jit", G_FILE_TEST_EXISTS);
 	apply_jit(jit_wanted());
+	/* Temporary, until WebKit patch 0022 is fixed: its JPEG subsampling decodes a JPEG again on
+	 * every repaint while it's on screen, so scrolling past photos stalls (1.5 s frames on a G4;
+	 * off: 0.5 s at worst, 17% faster on average). WebKit only checks that the variable is set,
+	 * so WEBKIT_DISABLE_IMAGE_SUBSAMPLING=0 in the person's own environment turns subsampling
+	 * back on, for testing. */
+	const char *subsampling = g_getenv("WEBKIT_DISABLE_IMAGE_SUBSAMPLING");
+	if (!subsampling)
+		g_setenv("WEBKIT_DISABLE_IMAGE_SUBSAMPLING", "1", TRUE);
+	else if (!g_strcmp0(subsampling, "0"))
+		g_unsetenv("WEBKIT_DISABLE_IMAGE_SUBSAMPLING");
 
 	context = WEBKIT_WEB_CONTEXT(g_object_new(WEBKIT_TYPE_WEB_CONTEXT,
 		"website-data-manager", data_mgr, "memory-pressure-settings", mem, NULL));
