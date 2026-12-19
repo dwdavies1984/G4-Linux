@@ -25,10 +25,10 @@ win() { timeout 5 xdotool search --onlyvisible --classname g4-settings 2>/dev/nu
 shot() { local w x y; w=$(win); [ -n "$w" ] || { echo "no window for $1"; return 1; }; x=$(xwininfo -id "$w" | sed -n 's/.*Absolute upper-left X: *//p'); y=$(xwininfo -id "$w" | sed -n 's/.*Absolute upper-left Y: *//p'); $T/vmshot $OUT/$1.png $x $y 680 ${2:-330}; echo "out/settings/$1.png"; }
 $S start desktop > /dev/null; sleep 2.5
 shot wallpapers-1-default
-# the second picture (Split Apple): its credit
+# the second picture (Tokangawha): its credit
 w=$(win); [ -n "$w" ] || { echo "no Settings window"; $S stop > /dev/null; exit 1; }; CX=$(xwininfo -id "$w" | sed -n 's/.*Absolute upper-left X: *//p'); CY=$(xwininfo -id "$w" | sed -n 's/.*Absolute upper-left Y: *//p')
 xdotool mousemove $((CX + 255)) $((CY + 140)) click 1; sleep 1.5
-shot wallpapers-2-split-apple
+shot wallpapers-2-tokangawha
 echo "chosen: $(cat $T/config/g4linux/wallpaper 2>/dev/null)"
 # the last: scroll to the end, the markup row's picture
 for i in $(seq 12); do xdotool mousemove $((CX + 330)) $((CY + 150)) click 5; sleep .1; done; sleep 1

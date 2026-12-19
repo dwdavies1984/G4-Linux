@@ -51,6 +51,13 @@ src_install() {
 		insinto /usr/share/g4linux/wallpapers/large
 		doins art/wallpapers/g4/large/*.jpg
 	fi
+	# Tokangawha's old name (split-apple.jpg, before G4 Linux 27), a link in each size's folder,
+	# so a wallpaper chosen by it still shows (the choosers list it once, by its own name).
+	local size
+	for size in "" thumbs/ large/; do
+		[[ -e ${ED}/usr/share/g4linux/wallpapers/${size}tokangawha.jpg ]] &&
+			dosym tokangawha.jpg "/usr/share/g4linux/wallpapers/${size}split-apple.jpg"
+	done
 	insinto /usr/share/g4linux/system
 	doins system/{os-release,nftables.rules,sudoers,zram-init.conf,dhcpcd.conf,iwd.conf,iwd.confd,pbbuttonsd.confd}
 	# Bluetooth (branding-16): BlueZ's settings, bluealsa's, and the udev rule that starts both

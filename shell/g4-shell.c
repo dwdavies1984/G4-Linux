@@ -2133,10 +2133,17 @@ static GPtrArray *all_wallpapers(void)
 		GDir *dir = g_dir_open(dirs[d], 0, NULL);
 		const char *n;
 		guint from = files->len;
-		while (dir && (n = g_dir_read_name(dir)))
-			if ((g_str_has_suffix(n, ".jpg") || g_str_has_suffix(n, ".png") || g_str_has_suffix(n, ".jpeg")) &&
-			    !(d == 0 && hidden && g_strv_contains((const char *const *)hidden, n)))
-				g_ptr_array_add(files, g_build_filename(dirs[d], n, NULL));
+		while (dir && (n = g_dir_read_name(dir))) {
+			if (!(g_str_has_suffix(n, ".jpg") || g_str_has_suffix(n, ".png") || g_str_has_suffix(n, ".jpeg")) ||
+			    (d == 0 && hidden && g_strv_contains((const char *const *)hidden, n)))
+				continue;
+			char *path = g_build_filename(dirs[d], n, NULL);
+			/* (a system picture's old name, a link to it: listed once, by its own name) */
+			if (d == 0 && g_file_test(path, G_FILE_TEST_IS_SYMLINK))
+				g_free(path);
+			else
+				g_ptr_array_add(files, path);
+		}
 		if (dir)
 			g_dir_close(dir);
 		if (files->len > from)
@@ -5331,6 +5338,20 @@ static GdkFilterReturn on_any_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 	return GDK_FILTER_CONTINUE;
 }
 
+/* A wallpaper's old name, kept as a link to the picture beside it (split-apple.jpg, now
+ * tokangawha.jpg): the picture itself, the one the Wallpaper window lists and marks. */
+static char *real_wallpaper(const char *file)
+{
+	if (g_file_test(file, G_FILE_TEST_IS_SYMLINK)) {
+		g_autofree char *to = g_file_read_link(file, NULL);
+		if (to && !strchr(to, '/')) {
+			g_autofree char *dir = g_path_get_dirname(file);
+			return g_build_filename(dir, to, NULL);
+		}
+	}
+	return g_strdup(file);
+}
+
 static void set_wallpaper(const char *file, gboolean remember)
 {
 	cairo_surface_t *s = picture(file);
@@ -5339,7 +5360,7 @@ static void set_wallpaper(const char *file, gboolean remember)
 	if (wall)
 		cairo_surface_destroy(wall);
 	wall = s;
-	char *copy = g_strdup(file);
+	char *copy = real_wallpaper(file);
 	g_free(wall_file);
 	wall_file = copy;
 	put_on_root();

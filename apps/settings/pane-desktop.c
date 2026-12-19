@@ -37,7 +37,7 @@ static GPtrArray *thumb_queue;          /* flowbox children still to get their p
 /* G4 Linux's default: the first of these there is (as g4-shell and the lock screen find it). */
 static char *default_wallpaper(void)
 {
-	const char *first[] = {"/wallpapers/aoraki-dusk.jpg", "/wallpapers/split-apple.jpg", "/wallpapers/tasman.jpg", "/wallpapers/AltiVec.jpg"};
+	const char *first[] = {"/wallpapers/aoraki-dusk.jpg", "/wallpapers/tokangawha.jpg", "/wallpapers/tasman.jpg", "/wallpapers/AltiVec.jpg"};
 	for (guint i = 0; i < G_N_ELEMENTS(first); i++) {
 		g_autofree char *rel = g_strconcat(DATA, first[i], NULL);
 		char *p = sys_path(rel);
@@ -48,6 +48,20 @@ static char *default_wallpaper(void)
 	return NULL;
 }
 
+/* A wallpaper's old name, kept as a link to the picture beside it (split-apple.jpg, now
+ * tokangawha.jpg): the picture itself, which is the one the chooser lists. */
+static char *real_wallpaper(char *file)
+{
+	if (!g_file_test(file, G_FILE_TEST_IS_SYMLINK))
+		return file;
+	g_autofree char *to = g_file_read_link(file, NULL);
+	if (!to || strchr(to, '/'))
+		return file;
+	g_autofree char *dir = g_path_get_dirname(file);
+	g_free(file);
+	return g_build_filename(dir, to, NULL);
+}
+
 /* The one chosen, or G4 Linux's default. */
 static char *current_wallpaper(void)
 {
@@ -56,7 +70,7 @@ static char *current_wallpaper(void)
 	if (g_file_get_contents(f, &chosen, NULL, NULL)) {
 		g_strstrip(chosen);
 		if (g_file_test(chosen, G_FILE_TEST_IS_REGULAR))
-			return chosen;
+			return real_wallpaper(chosen);
 		g_free(chosen);
 	}
 	return default_wallpaper();
@@ -204,10 +218,17 @@ static GPtrArray *all_wallpapers(void)
 	for (int d = 0; d < 2; d++) {
 		g_autoptr(GDir) dir = g_dir_open(dirs[d], 0, NULL);
 		guint from = files->len;
-		for (const char *n; dir && (n = g_dir_read_name(dir));)
-			if ((g_str_has_suffix(n, ".jpg") || g_str_has_suffix(n, ".jpeg") || g_str_has_suffix(n, ".png")) &&
-			    !(d == 0 && hidden && g_strv_contains((const char *const *)hidden, n)))
-				g_ptr_array_add(files, g_build_filename(dirs[d], n, NULL));
+		for (const char *n; dir && (n = g_dir_read_name(dir));) {
+			if (!(g_str_has_suffix(n, ".jpg") || g_str_has_suffix(n, ".jpeg") || g_str_has_suffix(n, ".png")) ||
+			    (d == 0 && hidden && g_strv_contains((const char *const *)hidden, n)))
+				continue;
+			char *path = g_build_filename(dirs[d], n, NULL);
+			/* (a system picture's old name, a link to it: listed once, by its own name) */
+			if (d == 0 && g_file_test(path, G_FILE_TEST_IS_SYMLINK))
+				g_free(path);
+			else
+				g_ptr_array_add(files, path);
+		}
 		if (files->len > from)
 			qsort(files->pdata + from, files->len - from, sizeof(gpointer), d == 0 ? by_place : by_version);
 	}

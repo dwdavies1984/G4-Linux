@@ -10,7 +10,7 @@ the picture in the wallpaper chooser).
 
 | File | Place | Photographer | Licence | Source | Changes made |
 |---|---|---|---|---|---|
-| `split-apple.jpg` | Split Apple Rock, Abel Tasman National Park | Tristan Schmurr | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Split_Apple_Rock_%288511299348%29.jpg), from [Flickr](https://www.flickr.com/photos/kewl/8511299348/) | Cropped to 4:3 (4352×3264 from 4928×3264, a little right of centre); scaled; lightly sharpened; metadata removed |
+| `tokangawha.jpg` | Tokangawhā, Abel Tasman National Park | Tristan Schmurr | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Split_Apple_Rock_%288511299348%29.jpg), from [Flickr](https://www.flickr.com/photos/kewl/8511299348/) | Cropped to 4:3 (4352×3264 from 4928×3264, a little right of centre); scaled; lightly sharpened; metadata removed |
 | `anchorage.jpg` | Anchorage Bay from the air, Abel Tasman National Park | Hagai Agmon-Snir | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:AnchorageBayNZDec022024_01.jpg) | Not cropped (already 4:3); scaled; lightly sharpened; metadata removed |
 | `tonga-island.jpg` | Tonga Island across the Tonga Roadstead, Abel Tasman National Park | A S | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Tonga_Roadstead_-_Abel_Tasman_National_Park.jpg), from [Flickr](https://www.flickr.com/photos/aschaf/15280318967/) | Cropped to 4:3 (centre, 4554×3416); scaled; lightly sharpened; metadata removed |
 | `totaranui.jpg` | Totaranui Beach, Abel Tasman National Park | Krzysztof Golik | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Totaranui_Beach_02.jpg) | Cropped to 4:3 (centre, 3569×2677); scaled; lightly sharpened; metadata removed |
@@ -26,6 +26,9 @@ as JPEG in the sRGB colour space. The light sharpening is on the two smaller siz
 The versions here of the CC BY-SA 4.0 photographs are shared under
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) too. None of the
 photographers endorses G4 Linux.
+
+`tokangawha.jpg` was `split-apple.jpg` until G4 Linux 27: the old name stays as a link to it, so a
+wallpaper chosen by that name still shows, and the choosers list it once.
 
 `tasman.jpg` and `AltiVec.jpg` are G4 Linux's own artwork, drawn by the programs in
 `branding/art/wallpapers/`.

@@ -22,7 +22,7 @@ static char *wallpaper(void)
 			return chosen;
 		g_free(chosen);
 	}
-	static const char *first[] = {DATA "/wallpapers/aoraki-dusk.jpg", DATA "/wallpapers/split-apple.jpg", DATA "/wallpapers/tasman.jpg", DATA "/wallpapers/AltiVec.jpg"};
+	static const char *first[] = {DATA "/wallpapers/aoraki-dusk.jpg", DATA "/wallpapers/tokangawha.jpg", DATA "/wallpapers/tasman.jpg", DATA "/wallpapers/AltiVec.jpg"};
 	for (guint i = 0; i < G_N_ELEMENTS(first); i++)
 		if (g_file_test(first[i], G_FILE_TEST_EXISTS))
 			return g_strdup(first[i]);

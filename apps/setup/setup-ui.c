@@ -334,7 +334,7 @@ GtkWidget *sui_drive(int size, gboolean usb)
 
 char *sui_default_wallpaper(void)
 {
-	static const char *first[] = {"wallpapers/aoraki-dusk.jpg", "wallpapers/split-apple.jpg", "wallpapers/tasman.jpg",
+	static const char *first[] = {"wallpapers/aoraki-dusk.jpg", "wallpapers/tokangawha.jpg", "wallpapers/tasman.jpg",
 				      "wallpapers/AltiVec.jpg"};
 	for (guint i = 0; i < G_N_ELEMENTS(first); i++) {
 		char *f = sui_data(first[i]);
