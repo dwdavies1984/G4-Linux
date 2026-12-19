@@ -925,6 +925,7 @@ static void mac_note(gpointer data, const char *name)
 static void mac_progress(gpointer data, guint64 done, guint64 total)
 {
 	set_progress(data, done, total);
+	maybe_slow();   /* (the tests' pause, G4_ARCHIVE_TEST_SLOW, for old Mac archives too) */
 }
 
 static TryResult expand_mac(Job *j, const char *path, const char *tmp, char **reason)
