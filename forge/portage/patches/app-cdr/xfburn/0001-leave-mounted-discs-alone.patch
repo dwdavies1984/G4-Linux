@@ -1,0 +1,281 @@
+Xfburn: a disc that is open in Files is left alone until a blank is confirmed.
+
+Xfburn unmounted the disc in a burner whenever it looked at the drive: at start, and each
+time a dialog refreshed it, without asking (its own "FIXME: ask if we should unmount?").
+On a G4 that took a DVD out of Files just by opening Xfburn. Now looking at a drive never
+unmounts: a mounted disc is reported as "The disc is open in Files" and its drive is not
+grabbed. A mounted disc can't be burned onto (it isn't blank). A rewritable one (as udev
+knows it from the drive) can be blanked: the Blank dialog first asks "The disc in the drive
+will be ejected from Files. Continue?", and unmounts it only on Continue. (G4 Linux)
+
+--- a/xfburn/xfburn-blank-dialog.c
++++ b/xfburn/xfburn-blank-dialog.c
+@@ -254,6 +254,11 @@
+     return FALSE;
+   }
+ 
++  /* G4 Linux: a mounted disc wasn't looked at closely; udev says if it can be blanked */
++  if (xfburn_device_is_mounted (device))
++    return xfburn_device_mounted_disc_is_rewritable (device)
++           && (mode == XFBURN_BLANK_FAST || mode == XFBURN_BLANK_COMPLETE);
++
+   g_object_get (G_OBJECT (device), "profile-no", &profile_no, "erasable", &erasable, "disc-status", &disc_state, NULL);
+ 
+   if (profile_no == 0x13) {
+@@ -438,6 +443,37 @@
+   return blank_mode;
+ }
+ 
++/* G4 Linux: if the disc is open in the file manager, ask before taking it from there
++ * (unmounting it), and do it only if the answer is yes. TRUE: the blanking can go ahead. */
++static gboolean
++confirm_unmount (XfburnBlankDialog *dialog, XfburnDevice *device)
++{
++#ifdef HAVE_GUDEV
++  XfburnUdevManager *udevman = xfburn_udev_manager_get_global ();
++  GtkWidget *ask;
++  gint answer;
++
++  if (!xfburn_udev_manager_device_is_mounted (udevman, device, NULL))
++    return TRUE;
++
++  ask = gtk_message_dialog_new (GTK_WINDOW (dialog), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
++                                GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "%s",
++                                _("The disc in the drive will be ejected from Files. Continue?"));
++  gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (ask), "%s",
++                                            _("Blanking erases everything on it."));
++  gtk_dialog_add_buttons (GTK_DIALOG (ask), _("Cancel"), GTK_RESPONSE_CANCEL, _("Continue"), GTK_RESPONSE_ACCEPT, NULL);
++  gtk_dialog_set_default_response (GTK_DIALOG (ask), GTK_RESPONSE_ACCEPT);
++  answer = gtk_dialog_run (GTK_DIALOG (ask));
++  gtk_widget_destroy (ask);
++  if (answer != GTK_RESPONSE_ACCEPT)
++    return FALSE;
++
++  return xfburn_udev_manager_check_ask_umount (udevman, device);
++#else
++  return TRUE;
++#endif
++}
++
+ static void
+ xfburn_blank_dialog_response_cb (XfburnBlankDialog * dialog, gint response_id, gpointer user_data)
+ {
+@@ -450,6 +486,12 @@
+ 
+     device = xfburn_device_box_get_selected_device (XFBURN_DEVICE_BOX (priv->device_box));
+ 
++    /* (the dialog stays open if the answer is no) */
++    if (!confirm_unmount (dialog, device)) {
++      g_signal_stop_emission_by_name (dialog, "response");
++      return;
++    }
++
+ 
+     dialog_progress = xfburn_progress_dialog_new (GTK_WINDOW (dialog));
+     g_object_set (dialog_progress, "animate", TRUE, NULL);
+--- a/xfburn/xfburn-device-box.c
++++ b/xfburn/xfburn-device-box.c
+@@ -451,6 +451,17 @@
+ 
+   DBG ("blank_mode = %d", priv->blank_mode);
+ 
++  if (xfburn_device_is_mounted (device)) {
++    /* G4 Linux: the disc is open in the file manager and was left alone. It can't be
++     * written to (a mounted disc isn't blank); a rewritable one can be blanked, and the
++     * blank dialog asks before taking it from the file manager. */
++    priv->valid_disc = priv->blank_mode && xfburn_device_mounted_disc_is_rewritable (device);
++    priv->status_text = _("The disc is open in Files");
++    gtk_widget_set_sensitive (priv->combo_speed, FALSE);
++    status_label_update (priv);
++    return priv->valid_disc;
++  }
++
+   if (!priv->blank_mode) {
+     /* for burning */
+     switch (profile_no) {
+--- a/xfburn/xfburn-device.c
++++ b/xfburn/xfburn-device.c
+@@ -90,6 +90,10 @@
+   int profile_no;
+   char profile_name[80];
+   int is_erasable;
++
++  /* G4 Linux: the disc is mounted (open in the file manager), so it was left alone */
++  gboolean mounted;
++  gboolean mounted_rewritable;
+ };
+ 
+ G_DEFINE_TYPE_WITH_PRIVATE (XfburnDevice, xfburn_device, G_TYPE_OBJECT)
+@@ -437,9 +441,6 @@
+   gchar drive_addr[BURN_DRIVE_ADR_LEN];
+   int i;
+   const int max_checks = 4;
+-#ifdef HAVE_GUDEV
+-  XfburnUdevManager *udevman = xfburn_udev_manager_get_global ();
+-#endif
+ 
+   ret = burn_drive_convert_fs_adr (priv->addr, drive_addr);
+   if (ret <= 0) {
+@@ -454,12 +455,8 @@
+     if (ret > 0)
+       break;
+     else if  (i < max_checks) {
+-#ifdef HAVE_GUDEV
+-      if (!xfburn_udev_manager_check_ask_umount (udevman, device))
+-        usleep(i*100001);
+-#else
++      /* (G4 Linux: a mounted disc is not unmounted here, just to grab the drive) */
+       usleep(i*100001);
+-#endif
+     }
+   }
+ 
+@@ -493,6 +490,18 @@
+   g_slist_free (priv->supported_speeds);
+   priv->supported_speeds = NULL;
+ 
++#ifdef HAVE_GUDEV
++  /* G4 Linux: a disc that is open in the file manager is left alone (its drive can't be
++   * grabbed without unmounting it); the device box says so */
++  priv->mounted_rewritable = FALSE;
++  priv->mounted = xfburn_udev_manager_device_is_mounted (xfburn_udev_manager_get_global (), device,
++                                                         &priv->mounted_rewritable);
++  if (priv->mounted) {
++    priv->disc_status = BURN_DISC_UNGRABBED;
++    return FALSE;
++  }
++#endif
++
+   if (!xfburn_device_grab (device, &drive_info)) {
+     ret = FALSE;
+     g_warning ("Couldn't grab drive in order to update speed list.");
+@@ -549,6 +558,24 @@
+   return priv->name;
+ }
+ 
++/* G4 Linux: the disc was mounted when the drive was last looked at (and left alone) */
++gboolean
++xfburn_device_is_mounted (XfburnDevice *device)
++{
++  XfburnDevicePrivate *priv = GET_PRIVATE (device);
++
++  return priv->mounted;
++}
++
++/* ... and, if so, whether it is a disc that can be blanked */
++gboolean
++xfburn_device_mounted_disc_is_rewritable (XfburnDevice *device)
++{
++  XfburnDevicePrivate *priv = GET_PRIVATE (device);
++
++  return priv->mounted && priv->mounted_rewritable;
++}
++
+ gboolean
+ xfburn_device_can_burn (XfburnDevice *device)
+ {
+--- a/xfburn/xfburn-device.h
++++ b/xfburn/xfburn-device.h
+@@ -60,6 +60,8 @@
+ gboolean xfburn_device_release (struct burn_drive_info *drive_info, gboolean eject);
+ const gchar * xfburn_device_set_name (XfburnDevice *device, const gchar *vendor, const gchar *product);
+ gboolean xfburn_device_can_burn (XfburnDevice *device);
++gboolean xfburn_device_is_mounted (XfburnDevice *device);
++gboolean xfburn_device_mounted_disc_is_rewritable (XfburnDevice *device);
+ gboolean xfburn_device_can_dummy_write (XfburnDevice *device);
+ 
+ G_END_DECLS
+--- a/xfburn/xfburn-udev-manager.c
++++ b/xfburn/xfburn-udev-manager.c
+@@ -361,21 +361,17 @@
+   return FALSE;
+ }
+ 
+-/* @Return TRUE if the drive is now accessible, FALSE if not.
+- */
+-gboolean
+-xfburn_udev_manager_check_ask_umount (XfburnUdevManager *udevman, XfburnDevice *device)
++/* The mount of the disc in DEVICE's drive (a reference), or NULL if it isn't mounted. */
++static GMount *
++device_mount (XfburnUdevManagerPrivate *priv, XfburnDevice *device)
+ {
+-  XfburnUdevManagerPrivate *priv = XFBURN_UDEV_MANAGER_GET_PRIVATE (udevman);
+-  gboolean unmounted = FALSE;
+   gchar *device_file;
+   GList *mounts;
+   GMount *mount = NULL;
+   GList *i;
+-  gchar *mp;
+ 
+   if (priv->volume_monitor == NULL)
+-    return FALSE;
++    return NULL;
+ 
+   mounts = g_volume_monitor_get_mounts (priv->volume_monitor);
+ 
+@@ -402,7 +398,55 @@
+     mount = NULL;
+   }
+   g_list_free (mounts);
++  g_free (device_file);
++  return mount;
++}
++
++/* Is the disc in DEVICE's drive mounted (open in the file manager)? Nothing is done to it:
++ * looking at a drive never unmounts its disc (G4 Linux). If REWRITABLE isn't NULL, it is
++ * set to whether the disc is one that can be blanked, as udev knows it from the drive. */
++gboolean
++xfburn_udev_manager_device_is_mounted (XfburnUdevManager *udevman, XfburnDevice *device, gboolean *rewritable)
++{
++  XfburnUdevManagerPrivate *priv = XFBURN_UDEV_MANAGER_GET_PRIVATE (udevman);
++  GMount *mount = device_mount (priv, device);
++
++  if (mount == NULL)
++    return FALSE;
++  g_object_unref (mount);
++
++  if (rewritable != NULL) {
++    gchar *device_file;
++    GUdevDevice *udevice;
++
++    *rewritable = FALSE;
++    g_object_get (G_OBJECT (device), "address", &device_file, NULL);
++    udevice = priv->client ? g_udev_client_query_by_device_file (priv->client, device_file) : NULL;
++    if (udevice != NULL) {
++      *rewritable = g_udev_device_get_property_as_boolean (udevice, "ID_CDROM_MEDIA_CD_RW")
++                    || g_udev_device_get_property_as_boolean (udevice, "ID_CDROM_MEDIA_DVD_RW")
++                    || g_udev_device_get_property_as_boolean (udevice, "ID_CDROM_MEDIA_DVD_PLUS_RW")
++                    || g_udev_device_get_property_as_boolean (udevice, "ID_CDROM_MEDIA_BD_RE");
++      g_object_unref (udevice);
++    }
++    g_free (device_file);
++  }
++  return TRUE;
++}
++
++/* Unmounts the disc in DEVICE's drive, if it is mounted: only once the person has agreed
++ * to it (G4 Linux: the blank dialog asks), never just to look at the drive.
++ * @Return TRUE if the drive is now accessible, FALSE if not.
++ */
++gboolean
++xfburn_udev_manager_check_ask_umount (XfburnUdevManager *udevman, XfburnDevice *device)
++{
++  XfburnUdevManagerPrivate *priv = XFBURN_UDEV_MANAGER_GET_PRIVATE (udevman);
++  gboolean unmounted = FALSE;
++  GMount *mount;
++  gchar *mp;
+ 
++  mount = device_mount (priv, device);
+   if (mount == NULL)
+     return TRUE;
+ 
+--- a/xfburn/xfburn-udev-manager.h
++++ b/xfburn/xfburn-udev-manager.h
+@@ -59,6 +59,7 @@
+ void xfburn_udev_manager_send_volume_changed (void);
+ GList *xfburn_udev_manager_get_devices (XfburnUdevManager *udevman, gint *drives, gint *burners);
+ gboolean xfburn_udev_manager_check_ask_umount (XfburnUdevManager *udevman, XfburnDevice *device);
++gboolean xfburn_udev_manager_device_is_mounted (XfburnUdevManager *udevman, XfburnDevice *device, gboolean *rewritable);
+ 
+ G_END_DECLS
+ 

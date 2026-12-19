@@ -5,6 +5,8 @@
 # G4 Linux's profile, so installed Macs accept it too. Each result goes to
 # out/logs/addons/SUMMARY:  built | failed | not found.
 #   bin/forge run forge/build-addons.sh [ATOM...]
+# How hard it works, when the build root is shared (the build root's make.conf otherwise):
+#   ADDON_MAKEOPTS=-j2 ADDON_JOBS=1 ADDON_NICE=10 bin/forge run forge/build-addons.sh ...
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/forge/lib.sh"
@@ -22,8 +24,12 @@ ATOMS=("$@")
 	games-strategy/wesnoth games-strategy/freeciv games-simulation/lincity-ng games-strategy/lgeneral
 	games-action/chromium-bsu games-arcade/opentyrian games-puzzle/frozen-bubble games-puzzle/pingus
 	games-roguelike/nethack games-board/gnuchess games-board/xboard games-emulation/fceux games-emulation/mgba media-gfx/tuxpaint
-	app-office/homebank dev-util/geany app-cdr/xfburn x11-misc/grsync
+	app-office/homebank dev-util/geany app-cdr/xfburn x11-misc/grsync net-misc/remmina
+	# G4 Linux's own add-ons that aren't on the disc (the disc's build makes the rest): Dictionary's words.
+	g4linux/dictionary-data
 )
+LOAD="${ADDON_MAKEOPTS:+MAKEOPTS='$ADDON_MAKEOPTS' }${ADDON_NICE:+nice -n $ADDON_NICE }"
+JOBS="${ADDON_JOBS:+--jobs=$ADDON_JOBS}"
 pretend() { in_chroot "$BR" "emerge --pretend --usepkg=n --color=n --nospinner $1" > "$L/$2.pretend" 2>&1; }
 for a in "${ATOMS[@]}"; do
 	n=${a//\//_}
@@ -51,13 +57,21 @@ for a in "${ATOMS[@]}"; do
 		pretend "$a" "$n"
 	done
 	if grep -qE "masked by: package.mask" "$L/$n.pretend"; then echo "$a masked by Gentoo (see $n.pretend)" >> "$L/SUMMARY"; continue; fi
-	if in_chroot "$BR" "emerge --oneshot --usepkg=n --buildpkg=y --quiet-build=y --color=n --nospinner --keep-going $a" > "$L/$n.log" 2>&1; then
+	if in_chroot "$BR" "${LOAD}emerge --oneshot $JOBS --usepkg=n --buildpkg=y --quiet-build=y --color=n --nospinner --keep-going $a" > "$L/$n.log" 2>&1; then
 		echo "$a built" >> "$L/SUMMARY"
 	else
 		echo "$a failed (out/logs/addons/$n.log)" >> "$L/SUMMARY"
 	fi
 done
 echo "== done $(date +%T)" >> "$L/SUMMARY"
+# The App Store's list against what can be installed now: each app's package exists, has a
+# binary package here (or is on the disc), and is no other app's (scripts/tests/store-conf-check.sh).
+if ! "$ROOT/scripts/tests/store-conf-check.sh" > "$L/store-conf-check" 2>&1; then
+	cat "$L/store-conf-check" >&2
+	echo "== store.conf check FAILED: see out/logs/addons/store-conf-check" | tee -a "$L/SUMMARY" >&2
+	exit 1
+fi
+tail -n 1 "$L/store-conf-check" >> "$L/SUMMARY"
 # Store notes (for store.conf, from cubeengine.com/wiki/Performance_Guide, for a G4's 64 MB
 # GeForce FX / Radeon): sauerbraten's open= is
 #   sauerbraten -w800 -h600 -b16 -a0 -f0 "-xmaxtexsize 128; texcompress 128; shaderdetail 0; dynshadow 0; grass 0; waterreflect 0; waterrefract 0; vsync 0"

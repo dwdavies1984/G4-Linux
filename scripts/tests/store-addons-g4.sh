@@ -5,6 +5,7 @@
 # its window photographed through QEMU's monitor, in Light and in Dark.
 #
 #   store-addons-g4.sh boot ISO [VMLINUX]   start the emulated G4 and wait for the desktop
+#                                           (G4_EXTRA_CD=FILE: a second drive, that disc in it)
 #   store-addons-g4.sh serve DIR            serve DIR's add-on tars to it (http://10.0.2.2:18766/)
 #   store-addons-g4.sh install NAME         unpack NAME.tar from DIR into /
 #   store-addons-g4.sh run CMD [SECONDS]    a command as root on its serial console
@@ -16,8 +17,8 @@
 #   store-addons-g4.sh stop
 # In the forge VM. Its QEMU and web server run in process groups of their own (setsid),
 # stopped through the IDs saved as they start: nothing is signalled by name or pattern.
-# One emulated Mac at a time, with 1 GB, and only with 6 GB of the VM's memory free
-# (store-addons-user.sh tries add-ons with far less, beside big builds).
+# One emulated Mac at a time, with 1 GB, and only with 6 GB of the VM's memory free; it is
+# stopped if that falls under 4 GB (store-addons-user.sh tries add-ons with far less).
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="${G4_WORK:-$HOME/work}"
@@ -73,13 +74,21 @@ PY
 	(cd $V/x && echo init | cpio -o -H newc 2>/dev/null | xz --check=crc32 > $V/extra.xz)
 	cat $V/initramfs.xz $V/extra.xz > $V/initrd.xz
 	rm -f $V/serial $V/monitor
+	# (G4_EXTRA_CD=FILE: a second drive with that disc in it)
+	extra=(); [ -n "${G4_EXTRA_CD:-}" ] && extra=(-drive "file=$G4_EXTRA_CD,format=raw,if=ide,index=3,media=cdrom,readonly=on")
 	setsid qemu-system-ppc -M mac99,via=pmu -cpu 7450 -m 1024 -g 1024x768x32 \
 		-netdev user,id=n0 -device sungem,netdev=n0 \
-		-drive "file=$ISO,format=raw,if=ide,index=2,media=cdrom,readonly=on" \
+		-drive "file=$ISO,format=raw,if=ide,index=2,media=cdrom,readonly=on" "${extra[@]}" \
 		-kernel "$VMLINUX" -initrd $V/initrd.xz -append "g4linux.live quiet" \
 		-display none -serial "unix:$V/serial,server,nowait" -monitor "unix:$V/monitor,server,nowait" \
 		> $V/qemu.log 2>&1 &
 	echo $! > $V/qemu.pid
+	# A guard: the emulated G4 is stopped if the VM's available memory falls under 4 GB.
+	setsid bash -c 'q=$1; while kill -0 "$q" 2> /dev/null; do
+		a=$(awk "/^MemAvailable:/ {print int(\$2 / 1048576)}" /proc/meminfo)
+		[ "$a" -ge 4 ] || { echo "$(date +%T) only $a GB available: stopping the emulated G4" >&2; kill -- -"$q"; exit; }
+		sleep 10; done' guard "$(cat $V/qemu.pid)" 2>> $V/guard.log < /dev/null &
+	echo $! > $V/guard.pid
 	sleep 3
 	python3 - "$V/serial" <<'PY'
 import socket, sys, time
@@ -140,7 +149,7 @@ type)
 		echo "sendkey $k" | socat - "UNIX-CONNECT:$V/monitor" > /dev/null 2>&1; sleep 0.4
 	done ;;
 stop)
-	for f in qemu http; do [ -f $V/$f.pid ] && { kill -- -"$(cat $V/$f.pid)" 2>/dev/null; rm -f $V/$f.pid; }; done
+	for f in guard qemu http; do [ -f $V/$f.pid ] && { kill -- -"$(cat $V/$f.pid)" 2>/dev/null; rm -f $V/$f.pid; }; done
 	echo stopped ;;
-*) sed -n 3,19p "$0" ;;
+*) sed -n 3,20p "$0" ;;
 esac

@@ -135,6 +135,10 @@ net-dns/avahi dbus -gtk -qt6 -python -introspection -mdnsresponder-compat -howl-
 # HomeBank without OFX import (libofx would bring C++ glibmm 2.66, libxml++ 2.6 and
 # OpenJade for it); QIF and CSV statements still import.
 app-office/homebank -ofx
+# Remmina for VNC and RDP (FreeRDP), without the tray indicator (Ayatana's libraries).
+net-misc/remmina vnc rdp -appindicator
+# FreeRDP only as far as Remmina uses it: no SDL client, FUSE drive mapping or USB redirection.
+net-misc/freerdp:3 -sdl -fuse -usb
 
 # QuakeSpasm plays the shareware episode at once: its data as the default id1.
 games-fps/quake1-demodata symlink

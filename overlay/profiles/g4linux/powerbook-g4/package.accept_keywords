@@ -221,6 +221,8 @@ games-emulation/mgba ~ppc
 
 # App Store add-ons (G4 Linux 27): built and run on PowerPC, not yet keyworded there.
 app-office/homebank ~ppc
+<net-misc/remmina-9999 **
+net-misc/freerdp:3 ~ppc
 <games-emulation/openmsx-9999 **
 <dev-embedded/xa-9999 **
 <games-emulation/atari800-9999 **

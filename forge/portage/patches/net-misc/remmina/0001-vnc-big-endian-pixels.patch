@@ -1,0 +1,52 @@
+Remmina's VNC plugin: the server's pixels read in the byte order Remmina asked for.
+
+Remmina asks a VNC server for pixels in the machine's own byte order (format.bigEndian, from
+check_for_endianness), then read every pixel as if it were little-endian: at 32 bits, red from
+byte 2, green from byte 1, blue from byte 0; at 16 bits, the two bytes low first. On a
+big-endian G4 the server sends X, R, G, B, so a VNC screen showed red as green, green as red
+and no blue at all (white came out yellow). Now the bytes are read in the order asked for.
+Little-endian machines are unchanged. (G4 Linux)
+
+--- a/plugins/vnc/vnc_plugin.c
++++ b/plugins/vnc/vnc_plugin.c
+@@ -613,6 +613,7 @@
+ 	guchar c;
+ 	gint rs, gs, bs, rm, gm, bm, rl, gl, bl, rr, gr, br;
+ 	gint r;
++	gint big;
+ 	guint32 *destptr;
+ 
+ 	union {
+@@ -625,16 +626,19 @@
+ 	bytesPerPixel = cl->format.bitsPerPixel / 8;
+ 	switch (cl->format.bitsPerPixel) {
+ 	case 32:
+-		/* The following codes fill in the Alpha channel swap red/green value */
++		/* The following codes fill in the Alpha channel swap red/green value.
++		 * (The server sends each pixel in the byte order asked for: on a big-endian
++		 * machine, big-endian, so its red, green and blue are bytes 1, 2 and 3.) */
++		big = cl->format.bigEndian ? 1 : 0;
+ 		for (iy = 0; iy < h; iy++) {
+ 			destptr = (guint32 *)(dest + iy * dest_rowstride);
+ 			srcptr = src + iy * src_rowstride;
+ 			for (ix = 0; ix < w; ix++) {
+ 				if (!mask || *mask++) {
+ 					dst_pixel.colors.a = 0xff;
+-					dst_pixel.colors.r = *(srcptr + 2);
+-					dst_pixel.colors.g = *(srcptr + 1);
+-					dst_pixel.colors.b = *srcptr;
++					dst_pixel.colors.r = *(srcptr + (big ? 1 : 2));
++					dst_pixel.colors.g = *(srcptr + (big ? 2 : 1));
++					dst_pixel.colors.b = *(srcptr + (big ? 3 : 0));
+ 					*destptr++ = ntohl(dst_pixel.argb);
+ 				} else {
+ 					*destptr++ = 0;
+@@ -662,7 +666,7 @@
+ 			for (ix = 0; ix < w; ix++) {
+ 				src_pixel = 0;
+ 				for (i = 0; i < bytesPerPixel; i++)
+-					src_pixel += (*srcptr++) << (8 * i);
++					src_pixel += (*srcptr++) << (8 * (cl->format.bigEndian ? bytesPerPixel - 1 - i : i));
+ 
+ 				if (!mask || *mask++) {
+ 					dst_pixel.colors.a = 0xff;
