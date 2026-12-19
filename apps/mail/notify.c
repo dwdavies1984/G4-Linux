@@ -80,9 +80,11 @@ static void send_note(const char *summary, const char *body, gint64 msg)
 	char *s = g_strdup(summary ? summary : "");
 	Pending *p = g_new0(Pending, 1);
 	p->msg = msg;
+	/* Mail's own picture (its launcher's), as Calendar's banners have Calendar's: a one-colour
+	 * envelope (mail-unread) drawn dark is all but lost on the Dark banner. */
 	g_dbus_connection_call(bus, "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
 			       "org.freedesktop.Notifications", "Notify",
-			       g_variant_new("(susssasa{sv}i)", APP_NAME, (guint32)0, "mail-unread", s, b, &actions, &hints, -1),
+			       g_variant_new("(susssasa{sv}i)", APP_NAME, (guint32)0, "mail-client", s, b, &actions, &hints, -1),
 			       G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 3000, NULL, on_notified, p);
 	g_free(b);
 	g_free(s);
