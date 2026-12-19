@@ -202,6 +202,8 @@ static void entry_clear(Entry *e)
 	g_clear_pointer(&e->name, g_free);
 	g_clear_pointer(&e->key, g_free);
 	g_clear_pointer(&e->fold, g_free);
+	g_clear_pointer(&e->date_text, g_free);
+	g_clear_pointer(&e->size_text, g_free);
 }
 
 void entry_free(Entry *e)

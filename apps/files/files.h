@@ -64,6 +64,11 @@ typedef struct Entry {
 	Tex *tex;              /* Covers' texture made from big */
 	GList *lru;
 	gint64 size, mtime;
+	char *date_text;       /* the list's Date Modified, as last shown: for mtime date_for, on day date_day */
+	gint64 date_for;
+	int date_day;
+	char *size_text;       /* the list's Size, for size size_for */
+	gint64 size_for;
 	int thumb_px;          /* the size the small preview was last asked for */
 	guint8 tags;           /* its colour tags, a bit each (TAG_OTHER: a tag of another name) */
 	guint8 cat;            /* CAT_... */
@@ -439,6 +444,10 @@ GFile *prefs_new_window_location(void);
 char *prefs_rename_name(GtkWindow *parent, GFile *file, const char *typed);  /* NULL: not renamed */
 int entry_label_len(Entry *e);              /* its name shown: without a hidden extension */
 char *entry_label(Entry *e);
+
+/* celltext.c: the list's text cells, drawn from a cache of finished layouts */
+GtkCellRenderer *cached_text_new(void);
+void cached_text_set(GtkCellRenderer *r, const char *text);
 void view_options_show(Win *w);
 void view_options_forget(Win *w);
 void win_prefs_changed(gboolean sidebar, gboolean views);   /* window.c: every window again */

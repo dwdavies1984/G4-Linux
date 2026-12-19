@@ -15,6 +15,7 @@
 #include "g4glass.h"
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define CMD_MASK (GDK_CONTROL_MASK | GDK_MOD4_MASK | GDK_SUPER_MASK)
 
@@ -100,18 +101,33 @@ static void dots_data(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m,
 	g_object_set(r, "pixbuf", e && !e->dummy ? tags_dots_pixbuf(e->tags) : NULL, NULL);
 }
 
+/* (Each row is drawn again and again as the list scrolls: its date and size are
+ * formatted once and kept, until the file or the day changes.) */
+static int today_number(void)
+{
+	time_t t = time(NULL);
+	struct tm tm;
+	localtime_r(&t, &tm);
+	return tm.tm_year * 400 + tm.tm_yday;
+}
+
 static void date_data(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m, GtkTreeIter *it, gpointer d)
 {
 	(void)c;
 	(void)d;
 	Entry *e = row_entry(m, it);
 	if (!e || e->dummy) {
-		g_object_set(r, "text", "", NULL);
+		cached_text_set(r, "");
 		return;
 	}
-	char *s = format_date(e->mtime);
-	g_object_set(r, "text", s, NULL);
-	g_free(s);
+	int day = today_number();
+	if (!e->date_text || e->date_for != e->mtime || e->date_day != day) {
+		g_free(e->date_text);
+		e->date_text = format_date(e->mtime);
+		e->date_for = e->mtime;
+		e->date_day = day;
+	}
+	cached_text_set(r, e->date_text);
 }
 
 static void size_data(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m, GtkTreeIter *it, gpointer d)
@@ -120,16 +136,19 @@ static void size_data(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m,
 	(void)d;
 	Entry *e = row_entry(m, it);
 	if (!e || e->dummy) {
-		g_object_set(r, "text", "", NULL);
+		cached_text_set(r, "");
 		return;
 	}
 	if (e->is_dir) {
-		g_object_set(r, "text", "--", NULL);
+		cached_text_set(r, "--");
 		return;
 	}
-	char *s = g_format_size(e->size);
-	g_object_set(r, "text", s, NULL);
-	g_free(s);
+	if (!e->size_text || e->size_for != e->size) {
+		g_free(e->size_text);
+		e->size_text = g_format_size(e->size);
+		e->size_for = e->size;
+	}
+	cached_text_set(r, e->size_text);
 }
 
 static void kind_data(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m, GtkTreeIter *it, gpointer d)
@@ -137,7 +156,7 @@ static void kind_data(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m,
 	(void)c;
 	(void)d;
 	Entry *e = row_entry(m, it);
-	g_object_set(r, "text", e && !e->dummy ? e->kind : "", NULL);
+	cached_text_set(r, e && !e->dummy && e->kind ? e->kind : "");
 }
 
 static void sync_sort_headers(Win *w);
@@ -593,7 +612,7 @@ void list_attach_dnd(Win *w, GtkWidget *tv)
 
 static GtkTreeViewColumn *text_column(GtkTreeView *tv, const char *title, int sort, int width, float xalign, GtkTreeCellDataFunc f, Win *w)
 {
-	GtkCellRenderer *r = gtk_cell_renderer_text_new();
+	GtkCellRenderer *r = cached_text_new();
 	g_object_set(r, "xalign", xalign, "ellipsize", PANGO_ELLIPSIZE_END, NULL);
 	GtkTreeViewColumn *c = gtk_tree_view_column_new();
 	gtk_tree_view_column_set_title(c, title);
@@ -609,8 +628,21 @@ static GtkTreeViewColumn *text_column(GtkTreeView *tv, const char *title, int so
 	return c;
 }
 
+/* Rows show nothing for the pointer over them (the theme's treeview:hover is clear), but
+ * GtkTreeView still draws the row under the pointer again, and the one it left, on every
+ * pointer move and every scroll step: a scroll step drew five rows where three are new.
+ * Moves over the rows with no button down go no further; drags, rubber bands, column
+ * headers and tooltips are untouched. */
+static gboolean list_hover(GtkWidget *tv, GdkEventMotion *ev, gpointer d)
+{
+	(void)d;
+	return ev->window == gtk_tree_view_get_bin_window(GTK_TREE_VIEW(tv)) &&
+	       !(ev->state & (GDK_BUTTON1_MASK | GDK_BUTTON2_MASK | GDK_BUTTON3_MASK));
+}
+
 void list_columns_add(Win *w, GtkTreeView *tv, gboolean expanders)
 {
+	g_signal_connect(tv, "motion-notify-event", G_CALLBACK(list_hover), NULL);
 	GtkTreeViewColumn *c = gtk_tree_view_column_new();
 	gtk_tree_view_column_set_title(c, "Name");
 	/* Fixed widths: the first row may be a group's title, with no icon or tags to
