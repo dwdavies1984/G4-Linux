@@ -3,8 +3,9 @@
 """g4-wm with the real menu bar and Dock (g4-shell, a copy built for the VM): its struts
 make the work area; windows get Dock icons (_NET_WM_ICON_GEOMETRY); a click on a Dock
 icon minimises the window in front into the Dock (XIconifyWindow) and brings it back
-(_NET_ACTIVE_WINDOW); the menu bar's Window menu zooms (_NET_WM_STATE). Screenshots of the
-whole desktop go to out/g4-wm/. Run by run.sh shell (optionally with the compositor)."""
+(_NET_ACTIVE_WINDOW); over a full-screen window, the menu bar comes at the top edge and
+stays while one of its menus is open. Screenshots of the whole desktop go to out/g4-wm/.
+Run by run.sh shell (optionally with the compositor)."""
 import os
 import subprocess
 import sys
@@ -21,6 +22,20 @@ COMP = w.T + '/comp/g4-compositor'
 def icon_centre(s, c):
     g = s.prop(s.win(c), '_NET_WM_ICON_GEOMETRY')
     return (g[0] + g[2] // 2, g[1] + g[3] // 2) if g else None
+
+
+def menu_below(s, bar):
+    """An open menu of the menu bar: a window of its own (override-redirect, drawn) just under it, as g4-wm
+    looks for one (reveal.c's menu_open): (x, y, w, h), or None."""
+    bx, by, bw, bh = s.geom(bar)
+    for k in s.root.query_tree().children:
+        a = k.get_attributes()
+        if not a.override_redirect or a.map_state != w.X.IsViewable or a.win_class != w.X.InputOutput:
+            continue
+        g = k.get_geometry()
+        if g.width >= 8 and g.height >= 8 and by <= g.y <= by + bh + 8:
+            return (g.x, g.y, g.width, g.height)
+    return None
 
 
 def main():
@@ -83,12 +98,14 @@ def main():
         xdo('mousemove', 600, 0)
         check(wait_for(lambda: above()), 'the pointer at the top: the menu bar over it')
         time.sleep(0.5)
-        xdo('mousemove', 245, 10)          # the Window menu
+        # (The G4 menu, at its left end: the titles after it are the program in front's, and move with it.)
+        xdo('mousemove', 30, 10)
         xdo('click', 1)
-        time.sleep(0.8)
-        xdo('mousemove', 260, 60)
+        check(wait_for(lambda: menu_below(s, bar), 3), 'its G4 menu open')
+        mx, my, mw, mh = menu_below(s, bar)
+        xdo('mousemove', mx + mw // 2, my + min(mh // 2, 40))     # (into the menu, below the bar)
         time.sleep(0.6)
-        check(above(), 'its Window menu open: it stays')
+        check(above(), 'the pointer in its menu: it stays')
         s.shot('fullscreen-reveal' + ('-comp' if with_comp else ''))
         xdo('key', 'Escape')
         xdo('mousemove', 600, 400)
