@@ -84,7 +84,7 @@ build)
 	mkdir -p $T/keychain && cp -a "$REPO"/apps/keychain/. $T/keychain/
 	(cd $T/keychain && make -s clean && make -s CFLAGS="-O2 -g" 2>&1 | grep -E "warning|error")
 	sudo install -m 755 $T/build/g4-dm $T/shell/g4-login "$REPO"/apps/dm/tests/session.sh "$REPO"/apps/dm/tests/power.sh \
-		"$REPO"/apps/dm/tests/bad-greeter.sh "$REPO"/apps/dm/tests/pam-daemon.sh \
+		"$REPO"/apps/dm/tests/bad-greeter.sh "$REPO"/apps/dm/tests/pam-daemon.sh "$REPO"/apps/dm/tests/slow-reset-x.py \
 		$T/keychain/g4-keychaind $T/keychain/g4-keychain $T/bin/
 	ls -la $T/bin | awk 'NR > 1 {print $1, $5, $9}' ;;
 test)

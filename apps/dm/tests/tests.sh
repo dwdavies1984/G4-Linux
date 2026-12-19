@@ -997,9 +997,21 @@ t_handoff() {
 	finish
 }
 
+# An X server whose reset at a login takes 45 s of work (xkbcomp's on the emulated G4): waited
+# for while it works, rather than given up on at 30 s with the login lost (2026-12-19: every
+# login on the emulated installed disk went back to the login window).
+t_slow_reset() {
+	write_conf "autologin=$U" "x-server=$B/slow-reset-x.py"
+	start_dm
+	if wait_until 120 test -e $O/started-$U; then ok "logged in, after a 45-second reset"; else bad "no login after a slow reset"; fi
+	check "...said it waited while the server worked" in_log "isn't back from its reset after 30 seconds but is still working: waiting"
+	check "...and never gave up on it" not in_log "didn't come back from its reset"
+	finish
+}
+
 # ---- Running them ----
 
-all="cycle wrong faillock refused basic autologin live greeter-kill give-up x-kill dm-kill sigterm bad-greeter xhost power users daemon logcap keychain handoff"
+all="cycle wrong faillock refused basic autologin live greeter-kill give-up x-kill dm-kill sigterm bad-greeter xhost power users daemon logcap keychain handoff slow-reset"
 [ "$(id -u)" = 0 ] || { echo "tests.sh: run as root (vm.sh test)"; exit 2; }
 [ -x $B/g4-dm ] || { echo "tests.sh: build first (vm.sh build)"; exit 2; }
 for name in ${@:-$all}; do

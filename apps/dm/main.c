@@ -307,6 +307,41 @@ static void x_leftover(void)
 	}
 }
 
+/* Wait for the X server's next "ready" (a SIGUSR1 more than BEFORE): LIMIT seconds; past
+ * that, on while the server is still working (it used the CPU in the last
+ * X_PROGRESS_SECONDS), up to X_START_MAX_SECONDS. A server stuck in a driver uses none and
+ * is given up on at LIMIT, as before; one that is slow from cold caches, on a slow G4 or
+ * under emulation (xkbcomp compiling the keymap alone took 45 s there), is waited for, at
+ * its start and at the reset for a login alike. WHAT says which, once, in the log. */
+static void x_wait(int before, int limit, const char *what)
+{
+	double start = now(), until = start + limit - X_PROGRESS_SECONDS;
+	double hard = start + X_START_MAX_SECONDS;
+	/* (a first look X_PROGRESS_SECONDS before the limit, to compare the next with) */
+	while (x_ready == before && xsrv.pid && !stopping && now() < until)
+		wait_event(-1, ms_until(until));
+	long long ticks = xsrv.pid ? cpu_ticks(xsrv.pid) : -1;
+	until = start + limit;
+	bool said = false;
+	for (;;) {
+		while (x_ready == before && xsrv.pid && !stopping && now() < until)
+			wait_event(-1, ms_until(until));
+		if (x_ready != before || !xsrv.pid || stopping || now() >= hard)
+			break;
+		long long t = cpu_ticks(xsrv.pid);
+		if (t < 0 || ticks < 0 || t == ticks)
+			break;                     /* gone, or no work since the last look: stuck */
+		if (!said) {
+			say("the X server %s after %d seconds but is still working: waiting", what, limit);
+			said = true;
+		}
+		ticks = t;
+		until = now() + X_PROGRESS_SECONDS;
+		if (until > hard)
+			until = hard;
+	}
+}
+
 static bool x_start(void)
 {
 	log_rotate_if_big();
@@ -356,35 +391,8 @@ static bool x_start(void)
 	int len = snprintf(text, sizeof text, "%d\n", (int)pid);
 	if (!write_file(SERVER_PID, text, len, 0600, 0, 0))
 		say("can't write %s: %s", SERVER_PID, strerror(errno));
-	/* Wait X_START_SECONDS; past that, keep waiting while the server is still working (it
-	 * used the CPU or read from disk in the last X_PROGRESS_SECONDS), up to X_START_MAX_SECONDS. A server
-	 * stuck in a driver uses none and is restarted as before; one starting slowly from
-	 * cold caches, on a slow G4 or under emulation, is no longer killed mid-start. */
-	double start = now(), until = start + X_START_SECONDS - X_PROGRESS_SECONDS;
-	double hard = start + X_START_MAX_SECONDS;
-	/* (a first look X_PROGRESS_SECONDS before the limit, to compare the next with) */
-	while (!x_ready && xsrv.pid && !stopping && now() < until)
-		wait_event(-1, ms_until(until));
-	long long ticks = xsrv.pid ? cpu_ticks(xsrv.pid) : -1;
-	until = start + X_START_SECONDS;
-	bool said = false;
-	for (;;) {
-		while (!x_ready && xsrv.pid && !stopping && now() < until)
-			wait_event(-1, ms_until(until));
-		if (x_ready || !xsrv.pid || stopping || now() >= hard)
-			break;
-		long long t = cpu_ticks(xsrv.pid);
-		if (t < 0 || ticks < 0 || t == ticks)
-			break;                     /* gone, or no work since the last look: stuck */
-		if (!said) {
-			say("the X server isn't ready after %d seconds but is still working: waiting", X_START_SECONDS);
-			said = true;
-		}
-		ticks = t;
-		until = now() + X_PROGRESS_SECONDS;
-		if (until > hard)
-			until = hard;
-	}
+	double start = now();
+	x_wait(0, X_START_SECONDS, "isn't ready");
 	if (x_ready) {
 		say("the X server is ready (%s on %s)", conf.x_server, conf.display);
 		return true;
@@ -408,9 +416,7 @@ static bool x_reset(void)
 		return false;
 	int before = x_ready;
 	kill(xsrv.pid, SIGHUP);
-	double until = now() + X_RESET_SECONDS;
-	while (x_ready == before && xsrv.pid && !stopping && now() < until)
-		wait_event(-1, ms_until(until));
+	x_wait(before, X_RESET_SECONDS, "isn't back from its reset");
 	if (x_ready > before)
 		return true;
 	say("the X server didn't come back from its reset");
