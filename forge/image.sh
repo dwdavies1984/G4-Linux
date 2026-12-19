@@ -124,7 +124,9 @@ chroot_umount "$IMG"
 log "Copying the build root into $IMG"
 sudo mkdir -p "$IMG"
 # Bind mounts from the same disk look like ordinary directories to rsync, so
-# every mount in the build root is excluded by name.
+# every mount in the build root is excluded by name. (Also distcc's client state,
+# /root/.distcc, which changes under any compile: a file vanishing mid-copy
+# stopped an image.)
 sudo rsync -aHAX --numeric-ids --one-file-system --delete --delete-excluded \
   --exclude='/proc/*' --exclude='/sys/*' --exclude='/dev/*' --exclude='/run/*' \
   --exclude='/tmp/*' --exclude='/var/tmp/*' \
@@ -133,6 +135,7 @@ sudo rsync -aHAX --numeric-ids --one-file-system --delete --delete-excluded \
   --exclude='/var/log/portage/*' --exclude='/var/log/emerge.log' \
   --exclude='/var/log/emerge-fetch.log' --exclude='/var/log/distccd.log' \
   --exclude='/root/.bash_history' --exclude='/root/.cache' --exclude='/root/.lesshst' \
+  --exclude='/root/.distcc' \
   --exclude='/etc/resolv.conf' --exclude='/usr/src/*' \
   "$BR/" "$IMG/"
 
