@@ -75,12 +75,16 @@ done
 # Gentoo packages we patch (forge/portage/patches): rebuilt when a patch is
 # newer than the installed build, so a fix reaches the image without a hand rebuild.
 sudo rsync -r --delete "$ROOT/forge/portage/patches/" "$BR/etc/portage/patches/"
+# (Each installed package the folder applies to: with gtk+ 2 and 3 both installed, "gtk+"
+# once meant the first of them, GTK 2, rebuilt with GTK 3's patches.)
 for d in "$ROOT"/forge/portage/patches/*/*/; do
-  p="$(basename "$(dirname "$d")")/$(basename "$d")"
-  pvr="$(installed_pvr "$BR" "$p")" || continue
-  built="$(cat "$BR/var/db/pkg/$p-$pvr/BUILD_TIME" 2>/dev/null || echo 0)"
+  cat="$(basename "$(dirname "$d")")"
   newest="$(find "$d" -type f -printf '%T@\n' | sort -n | tail -n 1)"
-  if [ "${newest%.*}" -gt "$built" ]; then own="$own =$p-$pvr"; fi
+  [ -n "$newest" ] || continue
+  for pf in $(patched_installed "$BR" "$cat" "$(basename "$d")"); do
+    built="$(cat "$BR/var/db/pkg/$cat/$pf/BUILD_TIME" 2>/dev/null || echo 0)"
+    if [ "${newest%.*}" -gt "$built" ]; then own="$own =$cat/$pf"; fi
+  done
 done
 if [ "${G4_SKIP_OWN:-0}" = 1 ]; then
   # (G4_SKIP_OWN=1: they were rebuilt from these same sources by a run that stopped

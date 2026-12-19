@@ -84,6 +84,20 @@ XR="$WORK/crossroot-amd64"
 TARGET="powerpc-unknown-linux-gnut64"
 DISTCC_PORT=3632
 
+# patched_installed ROOT CATEGORY FOLDER: each installed package (its PF) that a folder of
+# forge/portage/patches applies to, as Portage's eapply_user picks it: the folder is named
+# PN, PN-PV or PN-PV-PR, each optionally with :SLOT (x11-libs/gtk+:3 is GTK 3's, not GTK 2's).
+patched_installed() {
+  local v pf p pn slot
+  for v in "$1/var/db/pkg/$2"/*/; do
+    [ -d "$v" ] || continue
+    pf=$(basename "$v"); p=${pf%-r[0-9]*}
+    pn=$(printf '%s\n' "$p" | sed -E 's/-[0-9][^-]*$//')
+    slot=$(cut -d/ -f1 "$v/SLOT" 2>/dev/null)
+    case "$3" in "$pf"|"$p"|"$pn"|"$pf:$slot"|"$p:$slot"|"$pn:$slot") echo "$pf" ;; esac
+  done
+}
+
 # installed_pvr ROOT CATEGORY/NAME: version-revision of an installed package.
 installed_pvr() {
   local d

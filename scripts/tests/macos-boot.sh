@@ -71,5 +71,25 @@ if [ -z "$LIB" ] || [ -z "$CHECK" ]; then echo "     (no GRUB tools here: skippe
 		ok "two entries: Mac OS X 10.5.8 (Leopard) and Mac OS 9" || no "entries: $(echo "$out" | grep '^menuentry')"
 	echo "$out" | grep -qF "boot hd:3,\\\\:tbxi" && echo "$out" | grep -q "^	suspend$" && ok "each says what to type, then stops at Open Firmware's prompt" || no "the command or suspend"
 fi
+
+echo "4. a volume already mounted read-write (the bootstrap partition while the installer runs grub-mkconfig)"
+# mount says "mount warning: ... Can't mount, would change RO state" on stdout then: in 2026.12
+# Tasman builds that became two broken menu entries in 42_macos and stopped every install at
+# 92%. A stand-in mount says it the same way, for a partition that is a real block device.
+blk=$(for d in /dev/loop0 /dev/vda /dev/sda /dev/disk0; do [ -b "$d" ] && { echo "$d"; break; }; done)
+if [ -z "$blk" ]; then echo "     (no block device here to stand in for a partition: skipped)"; else
+	mkdir -p "$T/bin" "$T/disk"; ln -sf "$blk" "$T/disk/sdz2"
+	printf '#!/bin/sh\nprintf "mount warning:\\n        * sdz2: Can'"'"'t mount, would change RO state\\n"\nexit 32\n' > "$T/bin/mount"
+	printf '#!/bin/sh\necho hfs\n' > "$T/bin/blkid"; chmod +x "$T/bin/mount" "$T/bin/blkid"
+	sed "s|^PATH=|PATH=$T/bin:|" $B > "$T/g4-macos-boot"   # (its own PATH, with the stand-ins first)
+	d=$(env -u G4_MACOS_ROOTS G4_MODEL=PowerBook6,2 sh "$T/g4-macos-boot" --detect "$T/disk/sdz")
+	[ -z "$d" ] && ok "--detect says nothing of mount's warning" || no "--detect printed: $d"
+	if [ -n "$LIB" ] && [ -n "$CHECK" ]; then
+		printf '#!/bin/sh\necho "mount warning:"\necho "        * sda2: Can'"'"'t mount, would change RO state"\nG4_MODEL=PowerBook6,2 exec sh %s/%s --detect /dev/sda\n' "$PWD" "$B" > "$T/detect"
+		out=$(pkgdatadir="$T/lib" sh "$T/42_macos"); echo "$out" > "$T/42b.cfg"
+		"$CHECK" "$T/42b.cfg" && [ "$(echo "$out" | grep -c '^menuentry')" = 1 ] &&
+			ok "42_macos keeps only Mac OS lines: one entry, GRUB script GRUB reads" || { no "42_macos with stray lines"; cat "$T/42b.cfg"; }
+	fi
+fi
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]
