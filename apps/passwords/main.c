@@ -702,10 +702,11 @@ static void build_window(void)
 	gtk_style_context_add_class(gtk_widget_get_style_context(grid), "summary");
 	gtk_grid_set_row_spacing(GTK_GRID(grid), 3);
 	gtk_grid_set_column_spacing(GTK_GRID(grid), 8);
-	const char *keys[] = {"g4-passwords", "dialog-password", NULL};   /* (our gold key) */
-	GIcon *ki = g_themed_icon_new_from_names((char **)keys, -1);
-	GtkWidget *key = gtk_image_new_from_gicon(ki, GTK_ICON_SIZE_DIALOG);
-	g_object_unref(ki);
+	/* Our padlock (g4-passwords.svg, in hicolor), or the theme's password picture where it isn't
+	 * installed. Asked for by one name: given both, GTK takes whichever the first theme has, and
+	 * the theme ahead of hicolor has dialog-password. */
+	GtkWidget *key = gtk_image_new_from_icon_name(gtk_icon_theme_has_icon(gtk_icon_theme_get_default(), "g4-passwords")
+						      ? "g4-passwords" : "dialog-password", GTK_ICON_SIZE_DIALOG);
 	gtk_image_set_pixel_size(GTK_IMAGE(key), 48);
 	gtk_widget_set_valign(key, GTK_ALIGN_START);
 	gtk_widget_set_margin_end(key, 6);
@@ -899,6 +900,7 @@ int main(int argc, char **argv)
 		return check_keychain();
 	}
 	g_set_application_name("Passwords");
+	gtk_window_set_default_icon_name("g4-passwords");   /* (its windows' picture, in the Dock as it runs) */
 	p.app = gtk_application_new("org.g4linux.Passwords", G_APPLICATION_DEFAULT_FLAGS);
 	g_signal_connect(p.app, "activate", G_CALLBACK(activate), NULL);
 	int r = g_application_run(G_APPLICATION(p.app), argc, argv);

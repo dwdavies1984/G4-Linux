@@ -28,6 +28,7 @@ kc-client.o: $(KC_DIR)/kc-client.c $(KC_DIR)/kc-client.h
 install: g4-passwords
 	install -Dm755 g4-passwords $(DESTDIR)$(PREFIX)/bin/g4-passwords
 	install -Dm644 g4-passwords.desktop $(DESTDIR)$(PREFIX)/share/applications/g4-passwords.desktop
+	install -Dm644 g4-passwords.svg $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/g4-passwords.svg
 
 clean:
 	rm -f g4-passwords *.o

@@ -467,7 +467,7 @@ static cairo_surface_t *icon_named(const char *name)
 	 * whose picture goes by another name. */
 	static const char *const alias[][2] = {
 		{"g4-text", "g4-editor"}, {"g4-archive", "g4-archives"},
-		{"g4-help", "help-browser"}, {"g4-passwords", "dialog-password"},
+		{"g4-help", "help-browser"},
 	};
 	for (guint i = 0; i < G_N_ELEMENTS(alias); i++)
 		if (!strcmp(name, alias[i][0])) {

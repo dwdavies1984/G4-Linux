@@ -4,8 +4,8 @@
 square, radius 13, on a 64-pixel canvas, a soft shadow under it), so they sit with the
 rest of the Dock, and Files' and Browser's one-colour (symbolic) glyphs; and Photos (a stack
 of photographs). Written here as SVG: g4-files.svg, g4-browser.svg, g4-mail.svg,
-g4-files-symbolic.svg, g4-browser-symbolic.svg, g4-photos.svg; and Passwords (a key on a
-keyring, and a key as its one-colour glyph) and Sound Mixer (faders): g4-passwords.svg,
+g4-files-symbolic.svg, g4-browser-symbolic.svg, g4-photos.svg; and Passwords (a padlock with
+the G4 rainbow along it, and a key as its one-colour glyph) and Sound Mixer (faders): g4-passwords.svg,
 g4-passwords-symbolic.svg, g4-mixer.svg. (App Store is G4 Linux's own already:
 branding/art/apps/store.svg, copied here as g4-store.svg.)
 The G4 rainbow is G4 Linux's mark's (branding/art/menu-g4.svg)."""
@@ -103,18 +103,22 @@ def photos():
 
 
 def passwords():
-    # A key on a keyring, gold on deep blue: G4 Linux's Passwords (its login keychain).
-    defs = '''<linearGradient id="gold" x1="0" y1="20" x2="0" y2="44" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ffe08a"/><stop offset=".5" stop-color="#f2bd3c"/><stop offset="1" stop-color="#c98b14"/></linearGradient>
-<filter id="keyshadow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation=".9"/></filter>'''
-    key = ('<path fill-rule="evenodd" d="M20 23a9 9 0 1 1 0 18 9 9 0 0 1 0-18zm0 5.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6z"/>'
-           '<path d="M27.6 30h22a1.6 1.6 0 0 1 1.6 1.6v1.6a1.6 1.6 0 0 1-1.6 1.6H49v4.4h-3.4v-4.4h-2.2v6.2H40v-6.2H27.6z"/>')
-    # the ring goes through the key's bow: drawn behind the key, so it shows in the hole and outside it
-    ring = '<circle cx="13.5" cy="27.3" r="7" fill="none" stroke="#dfe3ea" stroke-width="1.7"/>'
-    body = (f'<g transform="translate(3 -1) rotate(-28 32 33)">{ring}'
-            f'<g fill="#000" opacity=".35" transform="translate(.6 1.6)" filter="url(#keyshadow)">{key}</g>'
-            f'<g fill="url(#gold)">{key}</g>'
-            f'<path d="M28 30.6h21.4" stroke="#fff6d6" stroke-opacity=".7" stroke-width=".8"/></g>')
-    return tile("#3f6aa6", "#1d3762", body, defs)
+    # A padlock, the G4 rainbow along the top of its body, on deep teal: G4 Linux's Passwords
+    # (the login passwords, kept locked until the login password opens them). Ours: no key,
+    # keyring or keyhole tile, and it reads at 16 pixels as a white lock on teal.
+    stripes = "".join(
+        f'<rect x="{16 + i * 32 / 6:.3f}" y="28" width="{32 / 6 + .05:.3f}" height="3.4" fill="{c}"/>' for i, c in enumerate(RAINBOW))
+    defs = '''<linearGradient id="shackle" x1="0" y1="12" x2="0" y2="30" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#f6f8fa"/><stop offset="1" stop-color="#aeb8c2"/></linearGradient>
+<linearGradient id="body" x1="0" y1="28" x2="0" y2="51" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#dce3e9"/></linearGradient>
+<filter id="lockshadow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="1"/></filter>
+<clipPath id="lockbody"><rect x="16" y="28" width="32" height="23" rx="5"/></clipPath>'''
+    body = (f'<path d="M23.2 30v-6.4a8.8 8.8 0 0 1 17.6 0V30" fill="none" stroke="#000" stroke-opacity=".3" stroke-width="4.8" transform="translate(0 1.2)" filter="url(#lockshadow)"/>'
+            f'<path d="M23.2 30v-6.4a8.8 8.8 0 0 1 17.6 0V30" fill="none" stroke="url(#shackle)" stroke-width="4.8"/>'
+            f'<rect x="16" y="29.4" width="32" height="23" rx="5" fill="#000" opacity=".35" filter="url(#lockshadow)"/>'
+            f'<rect x="16" y="28" width="32" height="23" rx="5" fill="url(#body)"/>'
+            f'<g clip-path="url(#lockbody)">{stripes}</g>'
+            f'<path fill="#0f5c56" d="M32 35.4a3.3 3.3 0 0 1 1.7 6.1l.9 5.3h-5.2l.9-5.3A3.3 3.3 0 0 1 32 35.4z"/>')
+    return tile("#22a093", "#0b5d55", body, defs)
 
 
 def mixer():
