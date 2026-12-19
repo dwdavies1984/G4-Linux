@@ -19,8 +19,12 @@ import traceback
 from Xlib import X, Xatom, Xutil, display, error, protocol
 from Xlib.ext import shape
 
-T = os.environ.get('G4WM_TMP', '/tmp/g4wm')
-OUT = os.environ.get('G4WM_OUT', '/tmp/g4wm/out')
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'scripts', 'tests',
+                                'dual-display'))
+import own_procs   # (the processes the tests start: each in a group of its own, stopped only through that)
+
+T = os.environ.get('G4WM_TMP', os.path.expanduser('~/work/g4wm'))     # (as run.sh has it)
+OUT = os.environ.get('G4WM_OUT', os.path.join(T, 'out'))
 WM = os.environ.get('G4WM_BIN', T + '/g4-wm')
 GTK = os.environ.get('G4WM_GTKTEST', T + '/gtktest')
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -28,6 +32,8 @@ DPY = ':88'
 SW, SH = 1024, 768
 FRAME = [10, 1, 26, 1]           # _G4_FRAME of a framed window
 EXT = [1, 1, 26, 1]              # _NET_FRAME_EXTENTS: left right top bottom
+
+XPID = os.path.join(T, 'xvfb.pid')   # (the tests' Xvfb on DPY: its pid, which is its process group)
 
 os.environ['DISPLAY'] = DPY
 SLOW = float(os.environ.get('G4WM_SLOW', '1'))     # the G4's build under qemu-user is slower
@@ -37,30 +43,75 @@ class Fail(Exception):
     pass
 
 
+# ---------------------------------------------------------------- the processes the tests start
+
+# Each is started in a process group of its own (start_new_session) and stopped only through the Popen kept
+# for it, with whatever it started: never by name or pattern (the forge VM is shared, and a pattern can reach
+# another builder's work: scripts/tests/own-procs.sh).
+
+def stop_groups(procs, sig=signal.SIGTERM):
+    """Each one's group: SIG (TERM unless said), up to 5 s, then KILL (own_procs.stop_all). A group whose
+    leader was already waited for is left alone: its number may be another program's by now."""
+    own_procs.stop_all([p for p in procs if p is not None and p.returncode is None], sig)
+
+
+def free_display(n, saved):
+    """Display :N made ready for an X server of the tests': one an earlier run left there (its pid, which is
+    its group, kept in SAVED) stopped; one that isn't the tests' is left alone, and the tests stop."""
+    lock, sock = '/tmp/.X%d-lock' % n, '/tmp/.X11-unix/X%d' % n
+    try:
+        owner = int(open(lock).read().split()[0])
+    except (OSError, ValueError, IndexError):
+        owner = 0
+    if owner and os.path.exists('/proc/%d' % owner):
+        try:
+            ours = int(open(saved).read())
+        except (OSError, ValueError):
+            ours = 0
+        try:
+            prog = os.path.basename(open('/proc/%d/cmdline' % owner).read().split('\0')[0])
+        except OSError:
+            prog = '?'
+        if owner != ours or prog not in ('Xvfb', 'Xephyr'):   # (pids come round again)
+            raise Fail('display :%d is in use by another program (pid %d, %s): not ours to stop' % (n, owner, prog))
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(ours, sig)
+            except ProcessLookupError:
+                break
+            for _ in range(50):
+                if not os.path.exists('/proc/%d' % ours):
+                    break
+                time.sleep(0.1)
+    for f in (lock, sock):   # (left by a server that's gone)
+        try:
+            os.unlink(f)
+        except OSError:
+            pass
+
+
 # ---------------------------------------------------------------- the X server and g4-wm
 
 class Session:
     def __init__(self, dpy=DPY):
         self.procs = []
         self.wm = None
+        self.wms = []        # (every g4-wm this started: one replaced, or started again, stopped too)
+        self.x = None
+        self.xservers = []   # (this one's Xvfb, and a nested Xephyr: stopped last, with TERM, so they tidy up)
         self.d = None
         self.dpy = dpy
         self.env = dict(os.environ, DISPLAY=dpy, G4_FILES_NO_UNIQUE='1', G4_TEXT_NO_UNIQUE='1')
 
     def start_x(self):
-        subprocess.run(['pkill', '-f', 'Xvfb :88'], stderr=subprocess.DEVNULL)
-        for _ in range(50):
-            if not os.path.exists('/tmp/.X11-unix/X88'):
-                break
-            time.sleep(0.05)
-        for f in ('/tmp/.X88-lock', '/tmp/.X11-unix/X88'):
-            try:
-                os.unlink(f)
-            except OSError:
-                pass
+        # (Its pid kept where run.sh keeps its own Xvfb's, so either finds the other's left over.)
+        free_display(int(DPY[1:]), XPID)
         listen = ['-listen', 'tcp'] if os.environ.get('G4WM_XTCP') else ['-nolisten', 'tcp']
-        self.x = subprocess.Popen(['Xvfb', DPY, '-screen', '0', '%dx%dx24' % (SW, SH)] + listen,
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        self.x = own_procs.start(['Xvfb', DPY, '-screen', '0', '%dx%dx24' % (SW, SH)] + listen,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with open(XPID, 'w') as f:
+            f.write('%d\n' % self.x.pid)
+        self.xservers.append(self.x)
         for _ in range(100):
             try:
                 self.d = display.Display(DPY)
@@ -74,9 +125,9 @@ class Session:
 
     def start_wm(self, *args, log='wm.log'):
         f = open(os.path.join(T, log), 'a')
-        p = subprocess.Popen([WM, '--debug'] + list(args), stdout=f, stderr=subprocess.STDOUT,
-                             start_new_session=True, env=self.env)
+        p = own_procs.start([WM, '--debug'] + list(args), stdout=f, stderr=subprocess.STDOUT, env=self.env)
         self.wm = p
+        self.wms.append(p)
         if not wait_for(lambda: self.prop(self.root, '_NET_SUPPORTING_WM_CHECK') and p.poll() is None, 5 * SLOW):
             raise Fail('g4-wm did not start (exit %s)' % p.poll())
         time.sleep(0.1)
@@ -84,41 +135,30 @@ class Session:
 
     def spawn(self, cmd, name=None):
         out = open(os.path.join(T, (name or os.path.basename(cmd[0])) + '.out'), 'w')
-        p = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, start_new_session=True, env=self.env)
+        p = own_procs.start(cmd, stdout=out, stderr=subprocess.STDOUT, env=self.env)
         self.procs.append(p)
         return p
 
     def stop_wm_only(self):
-        if self.wm and self.wm.poll() is None:
-            self.wm.terminate()
-            try:
-                self.wm.wait(5)
-            except subprocess.TimeoutExpired:
-                self.wm.kill()
+        stop_groups(self.wms)
         try:
             self.d.close()
         except Exception:
             pass
 
     def stop(self):
-        for p in self.procs:
-            if p.poll() is None:
-                p.kill()
-        if self.wm and self.wm.poll() is None:
-            self.wm.terminate()
-            try:
-                self.wm.wait(5)
-            except subprocess.TimeoutExpired:
-                self.wm.kill()
+        stop_groups(self.procs, signal.SIGKILL)    # (the programs: at once, as before)
+        stop_groups(self.wms)                      # (g4-wm: TERM first, so it leaves the windows as they were)
         try:
             self.d.close()
         except Exception:
             pass
-        self.x.terminate()
-        try:
-            self.x.wait(5)
-        except subprocess.TimeoutExpired:
-            self.x.kill()
+        stop_groups(self.xservers)
+        for f in (XPID, os.path.join(T, 'xephyr.pid')):
+            try:
+                os.unlink(f)
+            except OSError:
+                pass
 
     # ---- properties and geometry ----
 
@@ -1441,8 +1481,7 @@ def t_wmaker(s):
     s.wm.wait(5)
     s.wm = None
     os.makedirs(T + '/home/GNUstep', exist_ok=True)
-    wmk = subprocess.Popen(['wmaker', '--no-autolaunch'], stdout=open(T + '/wmaker.out', 'w'),
-                           stderr=subprocess.STDOUT, start_new_session=True)
+    wmk = own_procs.start(['wmaker', '--no-autolaunch'], stdout=open(T + '/wmaker.out', 'w'), stderr=subprocess.STDOUT)
     s.procs.append(wmk)
     check(wait_for(lambda: s.prop(s.root, '_NET_SUPPORTING_WM_CHECK'), 10), 'Window Maker running')
     s.spawn(['xterm', '-title', 'Under WMaker'], 'xwmk')
@@ -1453,18 +1492,17 @@ def t_wmaker(s):
     check(wait_for(lambda: all((f := s.frame(w)) and s.prop(s.win(f), '_G4_FRAME') == FRAME for w in (a, b)), 8),
           'g4-wm took over and framed its windows')
     check(s.viewable(a) and s.viewable(b), 'both showing')
-    subprocess.run(['pkill', '-f', 'WindowMaker'])
+    stop_groups([wmk])     # (wmaker and the WindowMaker it starts: its group)
     s.wm.terminate()
     check(s.wm.wait(5) == 0, 'g4-wm left cleanly')
     s.wm = None
-    wmk2 = subprocess.Popen(['wmaker', '--no-autolaunch'], stdout=open(T + '/wmaker2.out', 'w'),
-                            stderr=subprocess.STDOUT, start_new_session=True)
+    wmk2 = own_procs.start(['wmaker', '--no-autolaunch'], stdout=open(T + '/wmaker2.out', 'w'), stderr=subprocess.STDOUT)
     s.procs.append(wmk2)
     check(wait_for(lambda: s.prop(s.root, '_NET_SUPPORTING_WM_CHECK'), 10), 'Window Maker back')
     time.sleep(1.5)
     for w in (a, b):
         check(s.viewable(w), 'window %x still there, mapped' % w)
-    subprocess.run(['pkill', '-f', 'WindowMaker'])
+    stop_groups([wmk2])
 
 def t_moveresize(s):
     """_NET_WM_MOVERESIZE: no drag without a button held (else it would never end); a move
@@ -1679,9 +1717,11 @@ def nested(s, args):
         s.wm.wait(5)
         s.wm = None
     listen = ['-listen', 'tcp'] if os.environ.get('G4WM_XTCP') else ['-nolisten', 'tcp']
-    eph = subprocess.Popen(['Xephyr', ':89'] + args + listen,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    s.procs.append(eph)
+    free_display(89, T + '/xephyr.pid')
+    eph = own_procs.start(['Xephyr', ':89'] + args + listen, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with open(T + '/xephyr.pid', 'w') as f:
+        f.write('%d\n' % eph.pid)
+    s.xservers.append(eph)
     n = Session(':89')
     for _ in range(100):
         try:

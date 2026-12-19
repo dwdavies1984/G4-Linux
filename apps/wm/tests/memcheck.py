@@ -31,9 +31,7 @@ def main():
         for d in (1, 2, 3, 0):
             s.message(0, '_NET_CURRENT_DESKTOP', d, 0)
             time.sleep(0.05)
-        for p in g:
-            p.kill()
-            p.wait()
+        w.stop_groups(g, w.signal.SIGKILL)
         time.sleep(0.5)
         sizes.append(w.rss(s.wm.pid))
         print('round %d: %d kB, %d windows managed' % (r + 1, sizes[-1], len(s.clients())), flush=True)

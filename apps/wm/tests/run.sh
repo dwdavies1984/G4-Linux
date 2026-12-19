@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
 # g4-wm's tests, headless in the forge VM (x86_64): Xvfb on :88, G4 Linux's GTK theme,
-# icons and Inter font from the build root, and a scratch home in /tmp/g4wm/home.
+# icons and Inter font from the build root, and a scratch home in ~/work/g4wm/home (G4WM_TMP: elsewhere;
+# not /tmp, which is the VM's memory).
 #   bin/forge run apps/wm/tests/run.sh build        compile g4-wm and the GTK test program
 #   bin/forge run apps/wm/tests/run.sh all          everything: build, then each test (a fresh X each)
 #   bin/forge run apps/wm/tests/run.sh test [NAME]  the tests (or those whose names contain NAME)
@@ -23,7 +24,7 @@ if [ -z "${G4WM_OWN_BUS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; th
 	esac
 fi
 REPO=$(cd "$(dirname "$0")/../../.." && pwd)
-T=/tmp/g4wm
+T=${G4WM_TMP:-$HOME/work/g4wm}
 BR=/home/dylandavies.linux/work/buildroot-ppc
 mkdir -p $T/home $T/config/gtk-3.0 $T/runtime $REPO/out/g4-wm
 chmod 700 $T/runtime
@@ -40,18 +41,34 @@ export G4_ROOT=$BR          # (g4-wm's dock.conf, icons and Applications: the bu
 CONF
 printf '[Settings]\ngtk-theme-name = G4\ngtk-icon-theme-name = G4\ngtk-font-name = Inter 10\ngtk-decoration-layout = close,minimize,maximize:\ngtk-enable-animations = false\n' > $T/config/gtk-3.0/settings.ini
 
+# Xvfb and g4-wm started here by hand: each in a process group of its own, its pid (its group) kept in
+# $T/xvfb.pid and $T/wm.pid, and stopped only through that (scripts/tests/own-procs.sh), never by name: the
+# forge VM is shared. (wmtest.py keeps its Xvfb's pid in the same file, so either finds the other's.)
+. "$REPO/scripts/tests/own-procs.sh"
+# (a pid kept from an earlier start: stopped only while it's still the program started then, as pids come round again)
+saved_stop() {
+	p=$(cat $T/$1.pid 2>/dev/null)
+	[ -n "$p" ] && [ "$(cat /proc/$p/cmdline 2>/dev/null | tr '\0' '\n' | head -n 1)" = "$2" ] && group_stop "$p"
+	rm -f $T/$1.pid
+}
 xstart() {
-	pkill -f "Xvfb :88" 2>/dev/null; sleep .3
+	saved_stop xvfb Xvfb
+	o=$(cat /tmp/.X88-lock 2>/dev/null | tr -dc 0-9)
+	if [ -n "$o" ] && [ -d /proc/$o ]; then
+		echo "display :88 is in use by another program (pid $o): not ours to stop"; exit 1
+	fi
 	rm -f /tmp/.X88-lock /tmp/.X11-unix/X88
 	setsid Xvfb :88 -screen 0 1024x768x24 -nolisten tcp +extension Composite > $T/xvfb.log 2>&1 < /dev/null &
+	echo $! > $T/xvfb.pid
 	for i in 1 2 3 4 5 6 7 8 9 10; do xdpyinfo >/dev/null 2>&1 && break; sleep .3; done
 	xsetroot -solid '#3a5f8a' 2>/dev/null
 }
 wmstart() {
-	pkill -f "$T/g4-wm" 2>/dev/null; sleep .2
+	saved_stop wm $T/g4-wm
 	setsid $T/g4-wm --debug "$@" > $T/wm.log 2>&1 < /dev/null &
+	echo $! > $T/wm.pid
 	sleep .6
-	pgrep -f "$T/g4-wm" > /dev/null && echo "g4-wm started" || { echo "g4-wm died"; cat $T/wm.log; }
+	kill -0 "$(cat $T/wm.pid)" 2>/dev/null && echo "g4-wm started" || { echo "g4-wm died"; cat $T/wm.log; }
 }
 case "${1:-}" in
 build)
@@ -59,7 +76,7 @@ build)
 start)
 	shift; xstart; wmstart "$@" ;;
 stop)
-	pkill -f "$T/g4-wm"; pkill -f "Xvfb :88"; echo stopped ;;
+	saved_stop wm $T/g4-wm; saved_stop xvfb Xvfb; echo stopped ;;
 test)
 	shift; python3 "$REPO/apps/wm/tests/wmtest.py" "$@" ;;
 all)
@@ -85,7 +102,7 @@ shell)
 	mkdir -p $T/shell
 	cp "$REPO"/shell/*.h $T/shell/
 	sed "s|#define DATA \"/usr/share/g4linux\"|#define DATA \"$BR/usr/share/g4linux\"|" "$REPO/shell/g4-shell.c" > $T/shell/g4-shell.c
-	gcc -O1 -std=gnu11 -w -o $T/shell/g4-shell $T/shell/g4-shell.c $(pkg-config --cflags --libs gtk+-3.0 alsa x11 xcomposite xext) -lm || exit 1
+	gcc -O1 -std=gnu11 -w -o $T/shell/g4-shell $T/shell/g4-shell.c $(pkg-config --cflags --libs gtk+-3.0 alsa x11 xcomposite xext xrandr) -lm || exit 1
 	python3 "$REPO/apps/wm/tests/shelltest.py" "$@" ;;
 memcheck)
 	# A plain build, as shipped (-O2, no sanitizers): does its memory stay put?

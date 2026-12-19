@@ -52,7 +52,8 @@ def main():
     s = w.Session()
     s.start_x()
     f = open(os.path.join(w.T, 'perf-wm.log'), 'w')
-    s.wm = subprocess.Popen([w.WM], stdout=f, stderr=subprocess.STDOUT, start_new_session=True, env=s.env)
+    s.wm = w.own_procs.start([w.WM], stdout=f, stderr=subprocess.STDOUT, env=s.env)
+    s.wms.append(s.wm)     # (stopped with the session's, by its group)
     if not w.wait_for(lambda: s.prop(s.root, '_NET_SUPPORTING_WM_CHECK') and s.wm.poll() is None, 5):
         print('g4-wm did not start')
         return 1

@@ -4,7 +4,7 @@
 #   bin/forge run apps/wm/tests/build-vm.sh
 set -u
 SRC=$(cd "$(dirname "$0")/.." && pwd)
-OUT=/tmp/g4wm
+OUT=${G4WM_TMP:-$HOME/work/g4wm}   # (as run.sh has it)
 mkdir -p $OUT/build
 cp "$SRC"/*.c "$SRC"/*.h "$SRC"/Makefile $OUT/build/ || exit 1
 cd $OUT/build && make -s CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" LDFLAGS="-fsanitize=address,undefined" 2>&1 | grep -E "warning|error|Error" | head -60

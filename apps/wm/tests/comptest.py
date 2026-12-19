@@ -23,7 +23,7 @@ def main():
     s.start_wm()
     log = open(w.T + '/comp.log', 'w')
     env = dict(os.environ, G4_EFFECTS_SLOW='4')
-    comp = subprocess.Popen([COMP, '--debug'], stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+    comp = w.own_procs.start([COMP, '--debug'], stdout=log, stderr=subprocess.STDOUT, env=env)
     ok = True
     try:
         time.sleep(1.5)
@@ -153,7 +153,7 @@ def main():
         print('FAIL', e)
         ok = False
     finally:
-        comp.terminate()
+        w.stop_groups([comp])
         s.stop()
     print('PASS' if ok else 'FAIL')
     return 0 if ok else 1

@@ -10,11 +10,11 @@ def start(args, **kw):
     return subprocess.Popen(args, start_new_session=True, **kw)
 
 
-def stop_all(procs):
-    """Each group stopped, the last started first: TERM, up to 5 s, then KILL."""
+def stop_all(procs, sig=signal.SIGTERM):
+    """Each group stopped, the last started first: SIG (TERM unless said), up to 5 s, then KILL."""
     for p in reversed(procs):
         try:
-            os.killpg(p.pid, signal.SIGTERM)
+            os.killpg(p.pid, sig)
         except ProcessLookupError:
             continue
         for _ in range(25):

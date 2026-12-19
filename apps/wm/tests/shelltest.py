@@ -43,8 +43,7 @@ def main():
         print('      work area', wa)
         check(wa[1] > 0 and wa[1] + wa[3] < w.SH, 'the menu bar and Dock reserve their room')
         if with_comp:
-            comp = subprocess.Popen([COMP], stdout=open(w.T + '/comp.log', 'w'), stderr=subprocess.STDOUT,
-                                    start_new_session=True)
+            comp = w.own_procs.start([COMP], stdout=open(w.T + '/comp.log', 'w'), stderr=subprocess.STDOUT)
             time.sleep(1.5)
         s.spawn([w.GTK, 'normal', 'A GTK Window'], 'sg')
         a = s.find('A GTK Window')
@@ -99,8 +98,7 @@ def main():
         print('FAIL', e)
         ok = False
     finally:
-        if comp:
-            comp.terminate()
+        w.stop_groups([comp])
         s.stop()
     print('PASS' if ok else 'FAIL')
     return 0 if ok else 1
