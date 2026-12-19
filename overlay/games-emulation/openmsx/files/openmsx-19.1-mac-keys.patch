@@ -1,0 +1,42 @@
+--- a/share/scripts/keybindings.tcl
++++ b/share/scripts/keybindings.tcl
+@@ -3,6 +3,9 @@
+ 
+ variable is_dingux [string match dingux "[openmsx_info platform]"]
+ variable is_android [string match android "[openmsx_info platform]"]
++# A Mac: macOS, or a PowerPC Mac running Linux (G4 Linux), whose keyboard has the Command
++# key (META) and no Menu key: the Mac's bindings.
++variable is_mac [expr {$tcl_platform(os) eq "Darwin" || [string match "ppc*" $tcl_platform(machine)]}]
+ 
+ # cycle_machine
+ bind_default CTRL+PAGEUP cycle_machine
+@@ -21,8 +24,10 @@
+ }
+ 
+ # osd_menu
+-if {$tcl_platform(os) eq "Darwin"} { ;# Mac
++if {$is_mac} { ;# Mac
+ 	bind_default "keyb META+O" main_menu_toggle
++	bind_default "keyb MENU"   main_menu_toggle ;# (a PC keyboard plugged in)
++	bind_default "keyb META+Q" exit             ;# (as the Mac's app menu has it)
+ } elseif {$is_dingux} { ;# OpenDingux
+ 	bind_default "keyb RETURN" main_menu_toggle ;# START button
+ 	bind_default "keyb HOME" main_menu_toggle ;# power slider flick
+@@ -50,7 +55,7 @@
+ bind_default PAGEDOWN -repeat "go_forward_one_step"
+ 
+ # savestate
+-if {$tcl_platform(os) eq "Darwin"} {
++if {$is_mac} {
+ 	bind_default META+S savestate
+ 	bind_default META+R loadstate
+ } else {
+@@ -70,7 +75,7 @@
+ # assume it's OK).
+ set my_type_command {type [regsub -all "\r?\n" [get_clipboard_text] "\r"]}
+ bind_default "mouse button2 down" "$my_type_command"
+-if {$tcl_platform(os) eq "Darwin"} { ;# Mac
++if {$is_mac} { ;# Mac
+ 	bind_default "keyb META+C" {set_clipboard_text [get_screen]}
+ 	bind_default "keyb META+V" "$my_type_command"
+ } else { ;# any other

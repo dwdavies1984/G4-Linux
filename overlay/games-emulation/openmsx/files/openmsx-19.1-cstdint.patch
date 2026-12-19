@@ -1,0 +1,10 @@
+--- a/src/utils/outer.hh
++++ b/src/utils/outer.hh
+@@ -2,6 +2,7 @@
+ #define OUTER_HH
+ 
+ #include <cstddef>
++#include <cstdint>
+ 
+ // Example usage:
+ //   class Foo {

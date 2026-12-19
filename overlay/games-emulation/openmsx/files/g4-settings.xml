@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<!DOCTYPE settings SYSTEM 'settings.dtd'>
+<settings>
+	<!--
+	G4 Linux's initial settings (a player's own, once saved, take their place): full screen
+	at 1x. On a G4, which draws with openMSX's SDL renderer, that shows about 50 frames a
+	second against about 33 for the 2x window, one menu away (Command-O, Video Settings).
+	-->
+	<settings>
+		<setting id="fullscreen">true</setting>
+		<setting id="scale_factor">1</setting>
+	</settings>
+</settings>

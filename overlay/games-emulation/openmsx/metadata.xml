@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="project">
+		<name>G4 Linux</name>
+	</maintainer>
+	<longdescription>openMSX 19.1, the last with the SDL renderer beside the OpenGL 2 one: it runs on every G4, the Radeon 9000 and 9200 included, with the free C-BIOS and the Mac's key bindings.</longdescription>
+</pkgmetadata>

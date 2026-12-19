@@ -1,0 +1,14 @@
+https://bugs.gentoo.org/958161
+https://sources.debian.org/patches/openmsx/20.0%2Bdfsg-1.2/c%2B%2B20-iterator.diff/
+
+The same fix, for 19.1 (the same code, two lines lower): GCC 15 needs the constraint.
+--- a/src/utils/view.hh
++++ b/src/utils/view.hh
+@@ -208,6 +208,7 @@ public:
+ 	}
+ 
+ 	[[nodiscard]] constexpr friend difference_type operator-(const TransformIterator& x, const TransformIterator& y)
++	requires std::sized_sentinel_for<Iterator, Iterator>
+ 	{
+ 		return x.it - y.it;
+ 	}

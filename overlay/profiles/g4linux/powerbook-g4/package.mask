@@ -6,3 +6,7 @@
 >net-print/libppd-2.1.1-r400
 <net-print/cups-filters-2.0.1-r400
 >net-print/cups-filters-2.0.1-r400
+
+# openMSX 20 draws only with OpenGL 2.1, which the Radeon 9000 and 9200 Macs don't have
+# (and uploads its frames as little-endian bytes): G4 Linux's 19.1 (overlay) runs on every G4.
+>=games-emulation/openmsx-20
