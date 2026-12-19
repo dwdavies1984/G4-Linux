@@ -697,19 +697,32 @@ static void on_hot_corners(GtkButton *b, gpointer u)
 	gtk_grid_attach(GTK_GRID(grid), screen, 1, 1, 1, 1);
 	g_autofree char *f = config_path("hot-corners");
 	g_autoptr(KvFile) kv = kv_load(f, NULL);
-	/* The overview's three only where g4-compositor is (it draws them). */
-	g_autofree char *compositor = g_find_program_in_path("g4-compositor");
+	/* All Windows and Application Windows are the compositor's (it draws them): offered
+	 * always, greyed while it isn't drawing the screen, with what they need said below.
+	 * Desktop works either way (without it, g4-wm hides the windows: hotcorners.h). */
+	gboolean fx = gdk_screen_is_composited(gtk_widget_get_screen(d));
 	for (int i = 0; i < 4; i++) {
-		GtkWidget *c = gtk_combo_box_text_new();
+		GtkListStore *store = gtk_list_store_new(3, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_BOOLEAN);
 		for (guint k = 0; k < G_N_ELEMENTS(hc_ids); k++)
-			if (compositor || k < 1 || k > 3)
-				gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(c), hc_ids[k], hc_labels[k]);
+			gtk_list_store_insert_with_values(store, NULL, -1, 0, hc_ids[k], 1, hc_labels[k],
+							  2, fx || (k != 1 && k != 2), -1);
+		GtkWidget *c = gtk_combo_box_new_with_model(GTK_TREE_MODEL(store));
+		g_object_unref(store);
+		gtk_combo_box_set_id_column(GTK_COMBO_BOX(c), 0);
+		GtkCellRenderer *r = gtk_cell_renderer_text_new();
+		gtk_cell_layout_pack_start(GTK_CELL_LAYOUT(c), r, TRUE);
+		gtk_cell_layout_set_attributes(GTK_CELL_LAYOUT(c), r, "text", 1, "sensitive", 2, NULL);
 		const char *now = kv_get(kv, hc_corners[i]);
 		if (!now || !gtk_combo_box_set_active_id(GTK_COMBO_BOX(c), now))
 			gtk_combo_box_set_active(GTK_COMBO_BOX(c), 0);
 		g_signal_connect(c, "changed", G_CALLBACK(on_corner), (gpointer)hc_corners[i]);
 		gtk_widget_set_valign(c, i < 2 ? GTK_ALIGN_START : GTK_ALIGN_END);
 		gtk_grid_attach(GTK_GRID(grid), c, i & 1 ? 2 : 0, i & 2 ? 2 : 0, 1, 1);
+	}
+	if (!fx) {
+		GtkWidget *hint = note_new("All Windows and Application Windows need Desktop Effects, in Settings \xe2\x80\xba Desktop & Dock.");
+		gtk_widget_set_halign(hint, GTK_ALIGN_CENTER);
+		gtk_grid_attach(GTK_GRID(grid), hint, 0, 3, 3, 1);
 	}
 	gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(d))), grid, TRUE, TRUE, 0);
 	gtk_widget_show_all(d);

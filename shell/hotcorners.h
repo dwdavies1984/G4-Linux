@@ -12,7 +12,9 @@
  * Each corner: none (the default), launchpad, notification-center, lock-screen (g4-lock
  * --now), or g4-compositor's overview: mission-control, application-windows or desktop,
  * asked for through _G4_OVERVIEW on the root window (all, app or desktop), as F9-F11
- * would.
+ * would. Without the compositor running, desktop is g4-wm's: _NET_SHOWING_DESKTOP, which
+ * hides the workspace's windows until the corner is reached again or one is chosen; the
+ * other two then do nothing (Settings shows them greyed, saying what they need).
  *
  * A corner with something to do gets a window of its own: one pixel, input only and
  * above the rest, whose EnterNotify is the pointer reaching the corner. Nothing else: no
@@ -41,6 +43,15 @@ static void hc_place(int i, int size)
 	XMoveResizeWindow(dpy, hc_win[i], MX + (i & 1 ? SW - size : 0), MY + (i & 2 ? SH - size : 0), size, size);
 }
 
+/* Whether the compositor is drawing the screen (it holds _NET_WM_CM_Sn): All Windows,
+ * Application Windows and its Desktop are its. */
+static gboolean hc_compositor(void)
+{
+	char name[32];
+	g_snprintf(name, sizeof name, "_NET_WM_CM_S%d", DefaultScreen(dpy));
+	return XGetSelectionOwner(dpy, atom(name)) != None;
+}
+
 static void hc_act(const char *what)
 {
 	if (!strcmp(what, "launchpad"))
@@ -52,7 +63,14 @@ static void hc_act(const char *what)
 	else {
 		const char *v = !strcmp(what, "mission-control") ? "all" : !strcmp(what, "application-windows") ? "app"
 			      : !strcmp(what, "desktop") ? "desktop" : NULL;
-		if (v)
+		if (v && !strcmp(v, "desktop") && !hc_compositor()) {
+			/* No compositor to slide the windows aside: g4-wm hides them, and the
+			 * corner again (or choosing one) brings them back. */
+			unsigned long n = 0, *on = prop(root, "_NET_SHOWING_DESKTOP", &n);
+			tell(root, "_NET_SHOWING_DESKTOP", !(n && on[0]), 0, 0);
+			if (on)
+				XFree(on);
+		} else if (v)
 			XChangeProperty(dpy, root, atom("_G4_OVERVIEW"), XA_STRING, 8, PropModeReplace, (const unsigned char *)v, strlen(v));
 	}
 }
