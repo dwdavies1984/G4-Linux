@@ -3,7 +3,9 @@
 # Build the App Store's add-on apps in the build root, one at a time, unattended.
 # A package Gentoo hasn't marked tested on PowerPC is accepted (~ppc, then **) in
 # G4 Linux's profile, so installed Macs accept it too. Each result goes to
-# out/logs/addons/SUMMARY:  built | failed | not found.
+# out/logs/addons/SUMMARY:  built | failed | not found | masked. An atom whose last result
+# there was "built" is skipped on the next run; any other is tried again (its keywords,
+# licence or ebuild may have come since) and its new result added.
 #   bin/forge run forge/build-addons.sh [ATOM...]
 # How hard it works, when the build root is shared (the build root's make.conf otherwise):
 #   ADDON_MAKEOPTS=-j2 ADDON_JOBS=1 ADDON_NICE=10 bin/forge run forge/build-addons.sh ...
@@ -31,9 +33,12 @@ ATOMS=("$@")
 LOAD="${ADDON_MAKEOPTS:+MAKEOPTS='$ADDON_MAKEOPTS' }${ADDON_NICE:+nice -n $ADDON_NICE }"
 JOBS="${ADDON_JOBS:+--jobs=$ADDON_JOBS}"
 pretend() { in_chroot "$BR" "emerge --pretend --usepkg=n --color=n --nospinner $1" > "$L/$2.pretend" 2>&1; }
+# The last result SUMMARY has for an atom (its first word: built, failed, not, masked), or
+# nothing. (Matched as a whole field, not a pattern: an atom may hold a "+".)
+last_result() { awk -v a="$1" '$1 == a { r = $2 } END { print r }' "$L/SUMMARY" 2>/dev/null; }
 for a in "${ATOMS[@]}"; do
 	n=${a//\//_}
-	grep -q "^$a " "$L/SUMMARY" 2>/dev/null && continue
+	[ "$(last_result "$a")" = built ] && continue
 	pretend "$a" "$n"
 	if grep -qE "there are no ebuilds|nothing similar" "$L/$n.pretend"; then echo "$a not found" >> "$L/SUMMARY"; continue; fi
 	for k in "~ppc" "**" "**" "**"; do
